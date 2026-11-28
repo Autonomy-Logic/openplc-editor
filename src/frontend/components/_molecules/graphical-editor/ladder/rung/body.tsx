@@ -22,6 +22,7 @@ import {
 
 import type { PLCVariable } from '../../../../../../middleware/shared/ports/types'
 import {
+  applyRungLayout,
   displayShift,
   LADDER_STYLE,
   layoutRungOrStored,
@@ -195,8 +196,14 @@ export const RungBody = ({ rung, className, nodeDivergences = [], isDebuggerActi
     () => rungPresentation(canvas?.presentation ?? presentPou([layout], 0), layout),
     [canvas?.presentation, layout],
   )
-  const shifts = useMemo(() => withTransientShifts(presentation, rungLocal.nodes), [presentation, rungLocal.nodes])
-  const displayNodes = useMemo(() => toDisplayNodes(rungLocal.nodes, shifts), [rungLocal.nodes, shifts])
+  const debugLayout = canvas?.debugValues === true
+  // A debug layout is drawn without being stored: the nodes take its geometry for display only.
+  const drawnNodes = useMemo(
+    () => (debugLayout ? applyRungLayout(rungLocal, layout).nodes : rungLocal.nodes),
+    [debugLayout, rungLocal, layout],
+  )
+  const shifts = useMemo(() => withTransientShifts(presentation, drawnNodes), [presentation, drawnNodes])
+  const displayNodes = useMemo(() => toDisplayNodes(drawnNodes, shifts), [drawnNodes, shifts])
   const palette = useLadderThemePalette()
   const rungView = useMemo(() => ({ layout, labelSource, palette }), [layout, labelSource, palette])
 
@@ -635,7 +642,10 @@ export const RungBody = ({ rung, className, nodeDivergences = [], isDebuggerActi
   })
 
   const onNodesChange: OnNodesChange<FlowNode> = useStableCallback((displayChanges) => {
-    const changes = displayChanges.map(toCanonicalChange)
+    // Sizes measured on a debug layout are display only and must not reach the rung.
+    const changes = displayChanges
+      .filter((change) => !(debugLayout && change.type === 'dimensions'))
+      .map(toCanonicalChange)
     setRungLocal((rung) => {
       let selectedNodes: FlowNode[] = rung.nodes.filter((node) => node.selected)
       changes.forEach((change) => {

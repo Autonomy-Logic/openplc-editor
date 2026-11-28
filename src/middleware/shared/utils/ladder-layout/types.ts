@@ -6,7 +6,8 @@ export interface LabelBox {
   sizePx: number
   weight: 400 | 600
   anchor: 'start' | 'middle' | 'end'
-  role: 'name' | 'location' | 'blockType' | 'instance' | 'pinFormal' | 'pinVariable'
+  /** `debugValue`: where a debug layout puts a pin variable's live value; its text is empty. */
+  role: 'name' | 'location' | 'blockType' | 'instance' | 'pinFormal' | 'pinVariable' | 'debugValue'
 }
 
 /** A node's stored geometry; for a block, the box only (no instance line, no side label columns). Handles are relative to the node. */

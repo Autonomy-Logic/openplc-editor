@@ -357,13 +357,11 @@ const VariableElement = (block: VariableProps) => {
           placeholder={EMPTY_NAME_PLACEHOLDER}
           width={width ?? DEFAULT_VARIABLE_WIDTH}
           badge={
-            isDebuggerVisible && isAVariable ? (
-              <DebugValueBadge
-                compositeKey={compositeKey}
-                variableType={variableType}
-                position={data.variant === 'output' ? 'right' : 'left'}
-              />
-            ) : undefined
+            isDebuggerVisible && isAVariable
+              ? (position) => (
+                  <DebugValueBadge compositeKey={compositeKey} variableType={variableType} position={position} />
+                )
+              : undefined
           }
           nameSlot={(label) => (
             <LadderNameField

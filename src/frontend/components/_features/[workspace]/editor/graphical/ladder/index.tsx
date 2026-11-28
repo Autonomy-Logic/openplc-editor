@@ -229,7 +229,7 @@ export default function LadderEditor() {
   const viewportWidth = useVisibleWidth(scrollableRef)
   const diagramRef = useRef<HTMLDivElement>(null)
   const scrollPastEnd = useScrollPastEnd(scrollableRef, diagramRef)
-  const pouCanvas = useLadderPouCanvasValue(pouName, rungs, viewportWidth)
+  const pouCanvas = useLadderPouCanvasValue(pouName, rungs, viewportWidth, isDebuggerVisible)
   // A rung drag starts after 4 px, so a click on the gutter still selects the rung.
   const rungDragSensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
@@ -237,11 +237,12 @@ export default function LadderEditor() {
   )
 
   // Stored coordinates are engine output: a rename, an instance name or a changed location re-lays the rung out.
+  // A debug layout is display only and is never stored.
   useLayoutEffect(() => {
-    if (isDebuggerVisible) return
+    if (isDebuggerVisible || pouCanvas.debugValues) return
     const laidOut = withLaidOutGeometry(rungs, pouCanvas.layouts)
     if (laidOut !== rungs) ladderFlowActions.setRungs({ editorName: pouName, rungs: [...laidOut] })
-  }, [rungs, pouCanvas.layouts, isDebuggerVisible, ladderFlowActions, pouName])
+  }, [rungs, pouCanvas.layouts, pouCanvas.debugValues, isDebuggerVisible, ladderFlowActions, pouName])
 
   useEffect(() => {
     if (scrollableRef.current) {
