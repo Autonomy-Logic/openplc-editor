@@ -1,11 +1,19 @@
 /** @jest-environment node */
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative, sep } from 'node:path'
 
 import {
-  extractFx3u,
   FX3U_VPP,
   rawZipEntriesFromDir,
   signTestPackage,
@@ -62,13 +70,42 @@ function destination(name: string): string {
   return dir
 }
 
-it('extracts the fx3u package into the tree extract-zip produced: same paths, same bytes, same permission bits', async () => {
-  const reference = await extractFx3u(destination('reference'))
+function appliedMode(requested: number): string {
+  const probe = join(work, `probe-${requested.toString(8)}`)
+  writeFileSync(probe, '', { mode: requested })
+  return (statSync(probe).mode & 0o777).toString(8)
+}
+
+const FX3U_DIRECTORIES = ['assets', 'assets/boards', 'hal', 'hal/arduino', 'screens']
+
+const FX3U_FILES: [string, string][] = [
+  ['assets/boards/fx3u-14m.jpg', '52df56ae8c962874acfbe0ef114e2aceb8eac31a8215ffe2debbfc791bbf709f'],
+  ['assets/boards/fx3u-24mr.jpg', 'f230e1c687f3e48de8c12262f4cd719453d9de26d6774f29c1fed5722120b0be'],
+  ['assets/boards/generic.png', '17d3f9d2a0377ddaea7917558f6de2c54edf64da925ec7669a5d6586d87b1e39'],
+  ['assets/logo.png', '17d3f9d2a0377ddaea7917558f6de2c54edf64da925ec7669a5d6586d87b1e39'],
+  ['hal/arduino/fx3u-14-WS3U.cpp', 'e95e92eef848f9bbe68ae481407fcd4aae9f831578561368cc2d1405ee8822ad'],
+  ['hal/arduino/fx3u-14.cpp', '29c36ada8a0f839c4d7e3145eda61fb499cbf47d1d6aec2d91c28b052b65db8c'],
+  ['hal/arduino/fx3u-24MR-DT.cpp', '61c88691c91f369a17116fc8dbbafda54dbda5507752e978135576a0b0ea46cc'],
+  ['manifest.json', '7212c2d6616f3d83cecae0d2997b19e82835c6a5d897a673ae44f56b856ce4f5'],
+  ['screens/network-spi.json', '21c2b7e1d1dfad07daa9342f2188ca037bd34ab93b94c9c5faffe01b5e43daa5'],
+  ['screens/serial.json', 'c4eda9e053a0ddb9c0c8d258ebe5e17024543bd6f7722489d912e4ef39dbcae6'],
+  ['signature.json', '07bd3985847474190d75201cd0f58960d713ca35dc781a4394dabbf041d0080d'],
+]
+
+function recordedTree(fileMode: string, directoryMode: string): TreeNode[] {
+  return [
+    ...FX3U_DIRECTORIES.map((path): TreeNode => ({ path, kind: 'directory', mode: directoryMode, sha256: '' })),
+    ...FX3U_FILES.map(([path, sha256]): TreeNode => ({ path, kind: 'file', mode: fileMode, sha256 })),
+  ].sort((left, right) => left.path.localeCompare(right.path))
+}
+
+it('extracts the fx3u package into the tree recorded from the previous extractor: same paths, same bytes, same permission bits', async () => {
   const produced = destination('produced')
+  const expected = recordedTree(appliedMode(0o644), appliedMode(0o777))
 
   await extractVppArchive(FX3U_VPP, produced)
 
-  expect(tree(produced)).toEqual(tree(reference))
+  expect(tree(produced)).toEqual(expected)
 })
 
 it('writes nothing when a later entry of the archive is a symbolic link', async () => {
