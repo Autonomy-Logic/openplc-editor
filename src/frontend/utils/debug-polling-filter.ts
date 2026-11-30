@@ -16,8 +16,8 @@
  * unless the user switches tabs or FB instance selection.
  */
 
-import type { FbInstanceInfo, PLCPou } from '../../middleware/shared/ports/types'
-import { buildGlobalCompositeKey } from './debug-variable-finder'
+import type { FbInstanceInfo, PLCGlobalVariableList, PLCPou } from '../../middleware/shared/ports/types'
+import { buildGlobalCompositeKey, resolveReferenceCompositeKey } from './debug-variable-finder'
 import { edgeTriggerInstanceName, edgeTriggerTypeForVariant } from './PLC/edge-trigger-instance'
 
 /**
@@ -25,7 +25,7 @@ import { edgeTriggerInstanceName, edgeTriggerTypeForVariant } from './PLC/edge-t
  * Defined locally to avoid coupling the utils layer to the store layer.
  */
 export interface DebugPollingState {
-  project: { data: { pous: PLCPou[] } }
+  project: { data: { pous: PLCPou[]; globalVariableLists?: PLCGlobalVariableList[] } }
   workspace: {
     debugVariableIndexes: Map<string, number>
     debugForcedVariables: Map<string, unknown>
@@ -318,15 +318,20 @@ function computeVisibleVariableKeys(
     workspace: { fbSelectedInstance, fbDebugInstances },
   } = state
 
-  // Helper to make composite key respecting FB instance context
-  const makeKey = (variableName: string): string | null => {
-    if (currentPou.pouType === 'function-block') {
-      const resolved = resolveFbInstance(currentPou.name, fbSelectedInstance, fbDebugInstances)
-      if (!resolved) return null
-      return `${resolved.programName}:${resolved.fbVariableName}.${variableName}`
-    }
-    return `${currentPou.name}:${variableName}`
-  }
+  const pouVariables = currentPou.interface?.variables ?? []
+  const globalVariableListNames = (state.project.data.globalVariableLists ?? []).map((gvl) => gvl.name)
+
+  // Composite key for a body reference: globals resolve to their canonical
+  // key (no FB instance needed); locals respect the FB instance context.
+  const makeKey = (variableName: string): string | null =>
+    resolveReferenceCompositeKey(variableName, pouVariables, globalVariableListNames, (name) => {
+      if (currentPou.pouType === 'function-block') {
+        const resolved = resolveFbInstance(currentPou.name, fbSelectedInstance, fbDebugInstances)
+        if (!resolved) return null
+        return `${resolved.programName}:${resolved.fbVariableName}.${name}`
+      }
+      return `${currentPou.name}:${name}`
+    })
 
   // Helper to find all leaf keys matching a prefix in the debug tree
   const addLeavesWithPrefix = (prefix: string) => {

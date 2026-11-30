@@ -15,7 +15,9 @@ import {
   findVariableIndexWithFallback,
   getFieldIndexFromMapWithFallback,
   getIndexFromMapWithFallback,
+  isGlobalReference,
   type PLCInstanceMapping,
+  resolveReferenceCompositeKey,
 } from '../debug-variable-finder'
 
 // ---------------------------------------------------------------------------
@@ -312,5 +314,52 @@ describe('appendToDebugPath', () => {
 
   it('handles already uppercased child name', () => {
     expect(appendToDebugPath('INSTANCE0', 'VAR')).toBe('INSTANCE0.VAR')
+  })
+})
+
+describe('isGlobalReference', () => {
+  const pouVariables = [
+    { name: 'Motor1', class: 'external' },
+    { name: 'm0', class: 'local' },
+    { name: 'Shadow', class: 'local' },
+  ]
+  const gvlNames = ['Equipment', 'Shadow']
+
+  it('treats a VAR_EXTERNAL root as global, case-insensitively', () => {
+    expect(isGlobalReference('Motor1.Running', pouVariables, gvlNames)).toBe(true)
+    expect(isGlobalReference('MOTOR1', pouVariables, gvlNames)).toBe(true)
+  })
+
+  it('treats a global variable list root as global', () => {
+    expect(isGlobalReference('Equipment.Motor2.Running', pouVariables, gvlNames)).toBe(true)
+    expect(isGlobalReference('equipment.Motor2[1].Running', pouVariables, gvlNames)).toBe(true)
+  })
+
+  it('keeps local variables local, even when they shadow a global variable list name', () => {
+    expect(isGlobalReference('m0', pouVariables, gvlNames)).toBe(false)
+    expect(isGlobalReference('Shadow.Field', pouVariables, gvlNames)).toBe(false)
+  })
+
+  it('returns false for unknown or empty references', () => {
+    expect(isGlobalReference('Unknown.X', pouVariables, gvlNames)).toBe(false)
+    expect(isGlobalReference('', pouVariables, gvlNames)).toBe(false)
+    expect(isGlobalReference('.X', pouVariables, gvlNames)).toBe(false)
+  })
+})
+
+describe('resolveReferenceCompositeKey', () => {
+  const pouVariables = [{ name: 'Motor1', class: 'external' }]
+  const localKey = (name: string) => `Main:${name}`
+
+  it('uses the canonical global key for global references', () => {
+    expect(resolveReferenceCompositeKey('Motor1.Running', pouVariables, [], localKey)).toBe('Config0:Motor1.Running')
+    expect(resolveReferenceCompositeKey('Equipment.Motor2.Running', [], ['Equipment'], localKey)).toBe(
+      'Config0:Equipment.Motor2.Running',
+    )
+  })
+
+  it('defers to the local key builder otherwise', () => {
+    expect(resolveReferenceCompositeKey('m0', pouVariables, ['Equipment'], localKey)).toBe('Main:m0')
+    expect(resolveReferenceCompositeKey('m0', [], [], () => null)).toBeNull()
   })
 })
