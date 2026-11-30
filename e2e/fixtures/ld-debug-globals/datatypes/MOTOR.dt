@@ -1,0 +1,9 @@
+TYPE
+  MOTOR : STRUCT
+    Running : BOOL;
+    Fault : BOOL;
+    Speed : REAL;
+    SpeedSP : REAL;
+    Starts : DINT;
+  END_STRUCT;
+END_TYPE
