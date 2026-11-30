@@ -58,6 +58,54 @@ describe('parsePousXml', () => {
     ])
   })
 
+  it('reads the body language from the POU addData when the ST body is Python', () => {
+    const { pous } = parsePousXml({
+      '@name': 'pyFb',
+      '@pouType': 'functionBlock',
+      interface: {},
+      documentation: '',
+      body: { ST: { 'xhtml:p': 'print("hi")' } },
+      addData: {
+        data: {
+          '@name': 'openplc.org/pou-body-language',
+          '@handleUnknown': 'preserve',
+          bodyLanguage: { '@value': 'python' },
+        },
+      },
+    })
+    expect(pous[0].body).toEqual({ language: 'python', value: 'print("hi")' })
+  })
+
+  it('keeps ST for an ST body whose addData carries another vendor extension', () => {
+    const { pous } = parsePousXml({
+      '@name': 'stProg',
+      '@pouType': 'program',
+      interface: {},
+      documentation: '',
+      body: { ST: { 'xhtml:p': 'x := 1;' } },
+      addData: { data: { '@name': 'other.org/thing', '@handleUnknown': 'discard' } },
+    })
+    expect(pous[0].body.language).toBe('st')
+  })
+
+  it('falls back to ST when the addData language is not a text body language', () => {
+    const { pous } = parsePousXml({
+      '@name': 'weird',
+      '@pouType': 'program',
+      interface: {},
+      documentation: '',
+      body: { ST: { 'xhtml:p': 'x := 1;' } },
+      addData: {
+        data: {
+          '@name': 'openplc.org/pou-body-language',
+          '@handleUnknown': 'preserve',
+          bodyLanguage: { '@value': 'ld' },
+        },
+      },
+    })
+    expect(pous[0].body.language).toBe('st')
+  })
+
   it('parses an IL function-block', () => {
     const { pous } = parsePousXml({
       '@name': 'fb1',

@@ -1,4 +1,10 @@
-import type { PLCPou, PLCVariable, PouType, VariableClass } from '../../../../middleware/shared/ports/types'
+import type {
+  PLCPou,
+  PLCVariable,
+  PouLanguage,
+  PouType,
+  VariableClass,
+} from '../../../../middleware/shared/ports/types'
 import { lookupBaseTypeByXmlElement } from '../../iec-types-registry'
 import { parseFbdXml } from './language/fbd-xml'
 import { LadderParseContext, parseLadderXml } from './language/ladder-xml'
@@ -12,6 +18,20 @@ const VAR_GROUP_TO_CLASS: Record<string, VariableClass> = {
   externalVars: 'external',
   localVars: 'local',
   tempVars: 'temp',
+}
+
+// Written by the generator for a Python or C++ body, which travels as plain <ST>.
+const POU_BODY_LANGUAGE_DATA_NAME = 'openplc.org/pou-body-language'
+
+const TEXT_BODY_LANGUAGES = new Set<PouLanguage>(['st', 'python', 'cpp'])
+
+function parseTextBodyLanguage(addDataXml: unknown): PouLanguage {
+  const entry = asArray(asRecord(addDataXml).data)
+    .map(asRecord)
+    .find((item) => item['@name'] === POU_BODY_LANGUAGE_DATA_NAME)
+  if (!entry) return 'st'
+  const language = asString(asRecord(entry.bodyLanguage)['@value']) as PouLanguage
+  return TEXT_BODY_LANGUAGES.has(language) ? language : 'st'
 }
 
 const POU_TYPE_FROM_XML: Record<string, PouType> = {
@@ -93,7 +113,7 @@ export function parsePousXml(
         name,
         pouType: type,
         interface: pouInterface,
-        body: { language: 'st', value: extractXhtmlText(body.ST) },
+        body: { language: parseTextBodyLanguage(entry.addData), value: extractXhtmlText(body.ST) },
         documentation,
       })
       continue
