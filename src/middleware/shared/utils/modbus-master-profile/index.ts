@@ -16,8 +16,9 @@ export {
   DEFAULT_REMOTE_DEVICE_HOST,
   DEFAULT_REMOTE_DEVICE_PORT,
   firstBoardRtuPort,
+  type RemoteDeviceDefaultsContext,
 } from './default-config'
-export { endpointKey } from './endpoint'
+export { endpointKey, endpointReconnect } from './endpoint'
 export {
   DEFAULT_RTU_LINE,
   DEFAULT_SLAVE_ID,
@@ -66,5 +67,6 @@ export {
   type SerialScreenState,
   storedRs485Pins,
   UART_PIN_MAP_FIELD_TYPE,
+  uartPinMapPlacementIssues,
   withoutLegacyRs485Pin,
 } from './rs485-pins'

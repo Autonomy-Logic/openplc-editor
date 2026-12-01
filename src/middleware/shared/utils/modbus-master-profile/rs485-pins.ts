@@ -181,6 +181,64 @@ export function screenHasUartPinMap(definition: unknown): boolean {
   )
 }
 
+/** One `uart-pin-map` field of a screen, with its section and the id of the outermost group it is nested in. */
+interface UartPinMapPlacement {
+  field: Record<string, unknown>
+  section: Record<string, unknown>
+  group: unknown
+}
+
+/** Collects the `uart-pin-map` fields of a `fields[]` tree, nested groups included. */
+function collectUartPinMaps(
+  fields: unknown,
+  section: Record<string, unknown>,
+  group: unknown,
+  into: UartPinMapPlacement[],
+): void {
+  if (!Array.isArray(fields)) return
+  for (const field of fields) {
+    if (!isPlainObject(field)) continue
+    if (field.type === UART_PIN_MAP_FIELD_TYPE) into.push({ field, section, group })
+    if (field.fields !== undefined) collectUartPinMaps(field.fields, section, group ?? field.id ?? '(no id)', into)
+  }
+}
+
+/**
+ * Every rule a `uart-pin-map` field of a parsed screen definition breaks: the build reads the pins only
+ * from `serial.rs485_en_pins`, so the field must have the id `rs485_en_pins`, no `persistAs`, sit directly
+ * in the fields of the section `serial`, outside any group, and that section must have no `persistence`.
+ * Empty when every such field is placed so, or the screen has none.
+ */
+export function uartPinMapPlacementIssues(definition: unknown): string[] {
+  if (!isPlainObject(definition) || !Array.isArray(definition.sections)) return []
+  const placements: UartPinMapPlacement[] = []
+  for (const section of definition.sections) {
+    if (isPlainObject(section)) collectUartPinMaps(section.fields, section, undefined, placements)
+  }
+  const issues: string[] = []
+  for (const { field, section, group } of placements) {
+    const name = `the uart-pin-map field ${JSON.stringify(field.id) ?? 'with no id'}`
+    if (field.id !== RS485_PINS_KEY) issues.push(`${name} must have the id "${RS485_PINS_KEY}"`)
+    if (field.persistAs !== undefined) {
+      issues.push(`${name} has persistAs ${JSON.stringify(field.persistAs)}; it must have no persistAs`)
+    }
+    if (group !== undefined) {
+      issues.push(`${name} is inside the group ${JSON.stringify(group)}; it must sit directly in the section's fields`)
+    }
+    if (section.id !== SERIAL_SCREEN_STATE_KEY) {
+      issues.push(
+        `${name} is in the section ${JSON.stringify(section.id) ?? 'with no id'}; it must sit in the section "${SERIAL_SCREEN_STATE_KEY}"`,
+      )
+    }
+    if (section.persistence !== undefined) {
+      issues.push(
+        `${name} is in a section with persistence ${JSON.stringify(section.persistence)}; the section must have no persistence`,
+      )
+    }
+  }
+  return issues
+}
+
 /** Name the device's Serial screen is keyed under, case-insensitively, or `undefined` when it ships none. */
 export function findSerialScreenName(screens: Record<string, unknown> | undefined): string | undefined {
   return findBoardScreen(screens, BOARD_SERIAL_SCREEN)

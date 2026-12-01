@@ -144,6 +144,7 @@ void link_poll_connect(uint16_t e)
         ep.in_flight = false;
         ep.quiet = false;
         ep.rx_len = 0;
+        mb_master_link_up(MB_MASTER_TCP, e);
     }
     else if (status != bm_net::BM_CONN_PENDING)
     {
@@ -189,11 +190,11 @@ void take_response(Endpoint &ep)
         const uint16_t tid = get16(&ep.rx[0]);
         const uint16_t protocol = get16(&ep.rx[2]);
         const uint16_t length = get16(&ep.rx[4]);
-        const uint32_t frame = 6u + length;
+        const uint32_t frame = mbap_frame_len(length);
 
         if (tid != ep.tid)
         {
-            if (protocol != 0 || length < 2 || frame > sizeof(ep.rx))
+            if (protocol != 0 || frame < MB_MASTER_MBAP_LEN + 1u || frame > sizeof(ep.rx))
             {
                 ep.rx_len = 0;
                 return;
@@ -355,12 +356,15 @@ void mb_master_tcp_service(void)
     const uint32_t now = (uint32_t)millis();
     for (uint16_t e = 0; e < MB_MASTER_ENDPOINT_COUNT; e++)
     {
-        if (g_endpoints[e].state == LINK_WAIT && reached(now, g_endpoints[e].retry_at))
+        Endpoint &ep = g_endpoints[e];
+        if (ep.state != LINK_WAIT || !reached(now, ep.retry_at))
+            continue;
+        if (network_up())
         {
-            if (network_up())
-                link_connect(e);
+            link_connect(e);
             return;
         }
+        ep.retry_at = now;
     }
 }
 

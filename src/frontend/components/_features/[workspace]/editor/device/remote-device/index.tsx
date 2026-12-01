@@ -6,6 +6,7 @@ import {
   firstBoardRtuPort,
   type ModbusMasterTransport,
   resolveReconnect,
+  resolveRtuServerUart,
 } from '@root/middleware/shared/utils/modbus-master-profile'
 import { Download, Upload } from 'lucide-react'
 import { ChangeEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
@@ -61,6 +62,9 @@ const TRANSPORT_OPTIONS: { value: ModbusMasterTransport; label: string }[] = [
   { value: 'tcp', label: 'TCP/IP' },
   { value: 'rtu', label: 'RTU (Serial)' },
 ]
+
+/** Label of a stored transport the target does not offer, shown as a disabled option. */
+const unavailableTransportLabel = (label: string): string => `${label} (not available on this target)`
 
 /** Inline help below the Reconnect checkbox. */
 const RECONNECT_HELP =
@@ -587,6 +591,8 @@ const RemoteDeviceEditor = () => {
   const runtime = useRuntime()
   const isEditingLocked = useIsEditingLocked()
   const profile = useModbusMasterProfile()
+  const deviceBoard = useOpenPLCStore((s) => s.deviceDefinitions.configuration.deviceBoard)
+  const board = useOpenPLCStore((s) => s.deviceAvailableOptions.availableBoards.get(deviceBoard))
   const openVppScreen = useOpenVppScreen()
   const reconnectId = useId()
   const reconnectHelpId = useId()
@@ -605,7 +611,8 @@ const RemoteDeviceEditor = () => {
 
   const isBaremetal = profile.showBoardLinks
   const boardRtuPorts = profile.rtuPorts.source === 'board' ? profile.rtuPorts.ports : null
-  const defaultSerialPort = boardRtuPorts ? (firstBoardRtuPort(profile) ?? '') : DEFAULT_SERIAL_PORT
+  const rtuServerUart = resolveRtuServerUart(project.data.servers, board)
+  const defaultSerialPort = boardRtuPorts ? (firstBoardRtuPort(profile, rtuServerUart) ?? '') : DEFAULT_SERIAL_PORT
   const transportOptions = TRANSPORT_OPTIONS.filter((option) => profile.transports.includes(option.value))
   const boardSerialPortOptions = useMemo<SerialPortOption[]>(
     () => (boardRtuPorts ?? []).map((boardPort) => ({ value: boardPort, label: boardPort })),
@@ -620,6 +627,9 @@ const RemoteDeviceEditor = () => {
   // Transport type state
   const [transport, setTransport] = useState<'tcp' | 'rtu'>('tcp')
   const showTimeoutHelp = isBaremetal && transport === 'tcp'
+  const unavailableTransport = TRANSPORT_OPTIONS.find(
+    (option) => option.value === transport && !profile.transports.includes(option.value),
+  )
 
   // TCP-specific state
   const [host, setHost] = useState('')
@@ -1037,6 +1047,21 @@ const RemoteDeviceEditor = () => {
                     </span>
                   </SelectItem>
                 ))}
+                {unavailableTransport && (
+                  <SelectItem
+                    value={unavailableTransport.value}
+                    disabled
+                    className={cn(
+                      selectItemStyles,
+                      'cursor-not-allowed hover:bg-transparent dark:hover:bg-transparent',
+                    )}
+                    data-testid='remote-device-transport-unavailable-option'
+                  >
+                    <span className='text-start font-caption text-xs font-normal text-neutral-400 dark:text-neutral-500'>
+                      {unavailableTransportLabel(unavailableTransport.label)}
+                    </span>
+                  </SelectItem>
+                )}
               </SelectContent>
             </Select>
           </div>

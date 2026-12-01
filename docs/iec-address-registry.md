@@ -191,6 +191,9 @@ while a Modbus device is one the board cannot run (`checkModbusMaster`), and the
 board-switch dialog says so: the device stays in the project until it is fixed
 or removed. A remote device that is not a Modbus device (EtherCAT) gets a
 warning naming it on a baremetal board; the build ignores it and continues.
+The board-switch dialog also names such a device as "disabled during
+compilation" when the new board has no EtherCAT, and shows that paragraph
+next to the refused-device one when a switch affects both.
 
 ## 6. Aliases and variable binding
 

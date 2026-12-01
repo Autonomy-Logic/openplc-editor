@@ -7,13 +7,18 @@
 #include "Controllino.h"
 #endif
 
-void mb_rs485_init(Stream *port, int16_t pin)
+void mb_rs485_pin_init(int16_t pin)
 {
     if (pin >= 0)
     {
         pinMode(pin, OUTPUT);
         digitalWrite(pin, LOW);
     }
+}
+
+void mb_rs485_init(Stream *port, int16_t pin)
+{
+    mb_rs485_pin_init(pin);
 
 #if defined(CONTROLLINO_MAXI) || defined(CONTROLLINO_MEGA)
     if (port == &Serial3)

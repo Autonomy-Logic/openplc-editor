@@ -47,6 +47,9 @@
 #include "opcua_log.h"
 #include "s7comm_server.h"   // brings in s7comm_config.h -> S7COMM_ENABLED
 #include "modbus_master.h"
+#if MB_MASTER_RTU_ENABLED
+#include "modbus_rs485.h"
+#endif
 
 // HMI host on the board's panel, present when the build adds it to the library.
 #if defined(__has_include)
@@ -204,6 +207,11 @@ void setup()
             {
                 if (pinMask_AOUT[i] == pin) pinMask_AOUT[i] = 255;
             }
+        }
+        for (uint16_t b = 0; b < MB_MASTER_BUS_COUNT; b++)
+        {
+            if (MB_MASTER_BUSES[b].rs485_pin != MB_MASTER_NO_PIN)
+                mb_rs485_pin_init(MB_MASTER_BUSES[b].rs485_pin);
         }
     #endif
 

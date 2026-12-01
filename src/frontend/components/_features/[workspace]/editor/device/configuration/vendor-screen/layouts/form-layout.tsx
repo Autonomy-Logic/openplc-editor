@@ -5,7 +5,7 @@ import { FieldHelpIcon, TooltipProvider } from '@root/frontend/components/_atoms
 import { useOpenPLCStore } from '@root/frontend/store'
 import { evalVisible, type VisibleCondition } from '@root/frontend/utils/vpp/eval-visible'
 import { resolveFieldOptions } from '@root/frontend/utils/vpp/field-options'
-import { UART_PIN_MAP_FIELD_TYPE } from '@root/middleware/shared/utils/modbus-master-profile'
+import { RS485_PINS_KEY, UART_PIN_MAP_FIELD_TYPE } from '@root/middleware/shared/utils/modbus-master-profile'
 import { useEffect } from 'react'
 
 import { UartPinMapField } from '../components/uart-pin-map-field'
@@ -45,7 +45,9 @@ type FieldDef = {
   visible?: VisibleCondition
 }
 
+/** Key a field persists under in its section's state: `rs485_en_pins` for a `uart-pin-map` field, else `persistAs ?? id`. */
 function storageKeyFor(field: FieldDef): string {
+  if (field.type === UART_PIN_MAP_FIELD_TYPE) return RS485_PINS_KEY
   return field.persistAs && field.persistAs.length > 0 ? field.persistAs : field.id
 }
 

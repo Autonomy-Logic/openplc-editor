@@ -22,6 +22,8 @@ export const DEFAULT_SLAVE_ID = 1
 
 const UINT32_MAX = 0xffffffff
 const UINT16_MAX = 0xffff
+/** Longest group cycle time in ms: the firmware compares deadlines as signed 32-bit differences. */
+const MAX_CYCLE_MS = 0x7fffffff
 const MODBUS_ADDRESS_SPACE = 0x10000
 
 /** IEC image area of a point, as the firmware's `MB_IMG_*` names it. */
@@ -194,12 +196,12 @@ function groupIssues(device: string, group: ModbusIOGroup): MasterIssue[] {
   const issues: MasterIssue[] = []
   const label = `group ${shown(group.name)}`
 
-  if (!isIntegerIn(group.cycleTime, 1, UINT32_MAX)) {
+  if (!isIntegerIn(group.cycleTime, 1, MAX_CYCLE_MS)) {
     issues.push(
       fieldError(
         device,
         'cycle time',
-        `${label} cycle time ${shown(group.cycleTime)} is not an integer of at least 1 ms`,
+        `${label} cycle time ${shown(group.cycleTime)} is not an integer from 1 to ${MAX_CYCLE_MS} ms`,
       ),
     )
   }

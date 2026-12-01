@@ -67,6 +67,10 @@ void mb_master_fail(const mb_master_request_t *req);
  *  their error handling. */
 void mb_master_link_down(uint8_t transport, uint16_t link);
 
+/** A link has connected: every group on it that is not mid-poll is due now,
+ *  however long the link was down. */
+void mb_master_link_up(uint8_t transport, uint16_t link);
+
 #endif
 
 #endif

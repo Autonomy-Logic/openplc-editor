@@ -6,6 +6,7 @@ import { evaluateVppBackplaneGate, vppGateStateFor } from '@root/middleware/shar
 import {
   canHostModbusMaster,
   devicesBaremetalCannotRun,
+  isModbusRemoteDevice,
   quotedList,
   resolveModbusMasterProfile,
 } from '@root/middleware/shared/utils/modbus-master-profile'
@@ -365,16 +366,19 @@ const Board = memo(function () {
       }
 
       const hasServers = servers && servers.length > 0
-      const hasRemoteDevices = remoteDevices && remoteDevices.length > 0
       const targetCantHostServers = !targetCaps.modbusTcpServer && !targetCaps.opcuaServer && !targetCaps.s7Server
       const targetMasterProfile = resolveModbusMasterProfile(targetBoardInfo, targetCaps)
-      const targetCantHostRemoteIo = !canHostModbusMaster(targetMasterProfile) && !targetCaps.ethercat
+      const targetHostsMaster = canHostModbusMaster(targetMasterProfile)
       const refusedDevices = devicesBaremetalCannotRun(remoteDevices ?? [], targetMasterProfile, {
         serialPorts: targetBoardInfo?.serialPorts,
       })
 
       const losingServers = hasServers && targetCantHostServers
-      const losingRemoteIo = hasRemoteDevices && targetCantHostRemoteIo && refusedDevices.length === 0
+      const losingRemoteIo = (remoteDevices ?? []).some(
+        (device) =>
+          !refusedDevices.includes(device.name) &&
+          (isModbusRemoteDevice(device) ? !targetHostsMaster : !targetCaps.ethercat),
+      )
 
       if (losingServers || losingRemoteIo || refusedDevices.length > 0) {
         setPendingBoardChange({ board: normalizedBoard, formattedBoard: board })

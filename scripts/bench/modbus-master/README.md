@@ -37,14 +37,14 @@ the scenarios name variables, never addresses: read them by name in the debugger
 
 ## Open prerequisites
 
-- Signed RTOP-410 packages: pending. The compile checks and the bench need the packages that declare
+- Signed packages of this demand: pending. The compile checks and the bench need the packages that declare
   `modbusTcpMaster`, signed (the editor refuses an unsigned package); production packages without the
   capability make the build refuse TCP. Install them into the editor or into a `--user-data` folder with
   `--install`.
 - AS-09 W5500 rows: the board is pending (it needs a W5500 and the S7 server; the Uno and the Mega declare no
   S7 server). Its project is added with the board.
-- RTU RS-485 pins: the per-UART pin (`rs485_en_pins`) and the FX3U's fixed `PA14` exist only in the RTOP-410
-  packages, which declare `minEditorVersion` 4.4.0, and the package manager refuses a package that needs a
+- RTU RS-485 pins: the per-UART pin (`rs485_en_pins`) and the FX3U's fixed `PA14` exist only in the packages
+  of this demand, which declare `minEditorVersion` 4.5.0, and the package manager refuses a package that needs a
   newer editor. Until the signed packages land, run the checks that need them with a local package build that
   accepts the running editor, never committed; they stay pending with the signed packages.
 
@@ -144,7 +144,7 @@ the `/compile-arduino` request of both builds carries `src/modbus_master_config.
 
 | Check | Project | Board | Command | Status |
 | --- | --- | --- | --- | --- |
-| OPC-UA project for the Nano RP2040 Connect built with `OPCUA_DEBUG_LOG=1` compiles | `tc17-nano-rp2040-connect-s7-opcua` | Nano RP2040 Connect (`arduino:mbed_nano:nanorp2040connect`) | see below | pending, with the compile matrix and the signed RTOP-410 packages |
+| OPC-UA project for the Nano RP2040 Connect built with `OPCUA_DEBUG_LOG=1` compiles | `tc17-nano-rp2040-connect-s7-opcua` | Nano RP2040 Connect (`arduino:mbed_nano:nanorp2040connect`) | see below | pending, with the compile matrix and the signed packages of this demand |
 
 ```sh
 npm run compile:matrix -- /tmp/mm-projects/tc17-nano-rp2040-connect-s7-opcua --user-data <dir> --clean \
@@ -423,7 +423,7 @@ find /tmp/mm-projects/compile-rtu-master*/build -name modbus_master_config.h -ex
 The projects have every FC on `Drive` (slave id 1, timeout 500 ms) and a second device, `Drive2` (slave id 2,
 timeout 200 ms), on the same UART at 19200 bd, even parity. `compile-rtu-master` gives `Serial1` the RS-485 pin
 `4`, `compile-rtu-master-no-pin` none, and `compile-rtu-master-fx3u` puts both devices on `Serial3`, where the
-package fixes `PA14`. `<dir>` holds the RTOP-410 packages: a local build that accepts the running editor until
+package fixes `PA14`. `<dir>` holds the packages of this demand: a local build that accepts the running editor until
 the signed packages land (see "Open prerequisites").
 
 Pass: every board compiles, and the bus row of each build is `{ &Serial1, 19200, MB_PARITY_E, 1, 8, 200, 4 }`
@@ -474,8 +474,8 @@ succeeds and runs in the Simulator, shows the Simulator's "remote devices are ig
 | AS-07 RTU rows | `as07-rtu-19200`, `as07-rtu-115200` | Mega + USB-TTL | hardware, analyzer |
 | AS-04 row 3 | `as04-row3-mega-w5500-rtu-server` | Mega + W5500 + two USB-TTL | hardware |
 
-`tc08-rtu-every-fc` (its RS-485 pin) and `as04-row3-mega-w5500-rtu-server` (its TCP master) need the RTOP-410
-packages; the other RTU bench projects build with the production packages.
+`tc08-rtu-every-fc` (its RS-485 pin) and `as04-row3-mega-w5500-rtu-server` (its TCP master) need the packages
+of this demand; the other RTU bench projects build with the production packages.
 
 ### TC08: every FC over RTU (AC02), and the enable pin (UC08)
 

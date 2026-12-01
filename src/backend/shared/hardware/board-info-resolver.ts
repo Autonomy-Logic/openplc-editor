@@ -31,7 +31,11 @@ import type {
   PlatformOption,
 } from '../../../middleware/shared/ports/types'
 import { boardHardwareFromManifestDevice } from '../../../middleware/shared/utils/board-hardware/from-manifest-device'
-import { findSerialScreenName, isRs485PerUartAware } from '../../../middleware/shared/utils/modbus-master-profile'
+import {
+  findSerialScreenName,
+  isRs485PerUartAware,
+  uartPinMapPlacementIssues,
+} from '../../../middleware/shared/utils/modbus-master-profile'
 import { classifyBoardRuntime } from '../../../middleware/shared/utils/target-capabilities/runtime-kind'
 import type { TargetCapabilities } from '../../../middleware/shared/utils/target-capabilities/types'
 import { findVppDeviceByBoardName } from './find-vpp-device'
@@ -395,22 +399,30 @@ export class BoardInfoResolver {
   /**
    * Parsed Serial screen definition of `device`, or `undefined` when no reader is configured or the device
    * declares no Serial screen.
-   * @throws Error naming the board, the package and the screen's path when the screen cannot be read or parsed.
+   * @throws Error naming the board, the package and the screen's path when the screen cannot be read or parsed,
+   *   or when it places a `uart-pin-map` field anywhere but as `rs485_en_pins` directly in the section `serial`.
    */
   #readSerialScreen(boardName: string, device: PackageManifest['devices'][number], pkg: InstalledPackage): unknown {
     const read = this.config.readPackageFile
     const screenName = findSerialScreenName(device.screens)
     if (!read || !device.screens || screenName === undefined) return undefined
     const relPath = device.screens[screenName]
+    let screen: unknown
     try {
-      const screen: unknown = JSON.parse(read(pkg, relPath))
-      return screen
+      screen = JSON.parse(read(pkg, relPath))
     } catch (error) {
       const cause = error instanceof Error ? error.message : String(error)
       throw new Error(
         `Board "${boardName}": cannot read the Serial screen "${relPath}" of package ${pkg.packageId}: ${cause}`,
       )
     }
+    const issues = uartPinMapPlacementIssues(screen)
+    if (issues.length > 0) {
+      throw new Error(
+        `Board "${boardName}": the Serial screen "${relPath}" of package ${pkg.packageId} places a uart-pin-map field where the build cannot read its pins: ${issues.join('; ')}`,
+      )
+    }
+    return screen
   }
 
   /** Add runtime-classification flags + `boardRuntime` mirror on

@@ -183,6 +183,27 @@ bool room_for(bm_client_impl_t& client, size_t need)
     return room > 0 && (size_t)room >= need;
 }
 
+/** Whether `A` and `B` are the same type. */
+template <typename A, typename B>
+struct same_type
+{
+    static const bool value = false;
+};
+
+/** Whether `A` and `B` are the same type: they are. */
+template <typename A>
+struct same_type<A, A>
+{
+    static const bool value = true;
+};
+
+/** Whether client type `C` declares its own availableForWrite() instead of inheriting Print's, which reports 0. */
+template <typename C>
+struct metered_client
+{
+    static const bool value = !same_type<decltype(&C::availableForWrite), decltype(&Print::availableForWrite)>::value;
+};
+
 }
 #endif
 
@@ -776,9 +797,12 @@ SendResult Connection::send(const uint8_t* buf, size_t len)
     if (sent == 0)
         return BM_SEND_NO_ROOM;
 #else
-    if (!room_for(client_, len))
+    const bool metered = metered_client<bm_client_impl_t>::value;
+    if (metered && !room_for(client_, len))
         return BM_SEND_NO_ROOM;
     const size_t sent = client_.write(buf, len);
+    if (!metered && sent == 0)
+        return BM_SEND_NO_ROOM;
 #endif
     if (sent != len)
     {

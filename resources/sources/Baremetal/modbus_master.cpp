@@ -432,6 +432,16 @@ void mb_master_link_down(uint8_t transport, uint16_t link)
     }
 }
 
+void mb_master_link_up(uint8_t transport, uint16_t link)
+{
+    const uint32_t now = (uint32_t)millis();
+    for (uint16_t g = 0; g < MB_MASTER_GROUP_COUNT; g++)
+    {
+        if (on_link(g, transport, link) && (g_groups[g].flags & GROUP_ACTIVE) == 0)
+            g_groups[g].due = now;
+    }
+}
+
 #else
 
 void mb_master_commit_inputs(void)
@@ -457,6 +467,10 @@ void mb_master_fail(const mb_master_request_t *)
 }
 
 void mb_master_link_down(uint8_t, uint16_t)
+{
+}
+
+void mb_master_link_up(uint8_t, uint16_t)
 {
 }
 

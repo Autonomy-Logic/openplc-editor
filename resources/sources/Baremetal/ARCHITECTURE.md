@@ -49,7 +49,7 @@ calls `mbtask()` once per scan cycle.
 | **`modbus_debug.*`** | The always-on **debugger** FCs (`0x41`–`0x48`): info / set / get / md5 / status / version / device-id. Growth home for future custom FCs (e.g. the `0x49+` licensing set). | — | `frame`, `arduino_runtime_glue`, `license_gate` |
 | **`modbus_pdu.*`** | The **protocol** layer: `process_mbpacket()` dispatches each FC to its handler, and it owns the **per-FC frame shape** — `mb_pdu_request_len()` (RTU length by FC) and `mb_pdu_skips_crc()` (which FCs bypass CRC). Single source of truth for "the set of function codes". | — | `registers`, `debug` |
 | **`modbus_serial.*`** | The **RTU** transport (single- and dual-serial). Declared-length framing (robust over USB-CDC), one-byte resync, RS485 tx-enable timing (the T3.5 waits around the blocking send; the switching itself goes through `modbus_rs485`), per-port RX assembly buffers. | `MB_SERIAL_ACTIVE` | `pdu`, `crc`, `rs485`, `frame` |
-| **`modbus_tcp.*`** | The **TCP** transport (Ethernet / WiFi / ESP ETH). Brings the network stack up, accepts up to `MAX_SRV_CLIENTS`, services MBAP-framed requests. On ESP32 Wi-Fi it turns modem sleep off (`WiFi.setSleep(false)` right after `WiFi.begin()`): the radio stays in receive between beacons, so frames to the board are not lost while it sleeps, at the cost of the active-receive current all the time instead of the modem-sleep average (not measured), for every ESP32 Wi-Fi project. | `MBTCP` (link bring-up: `OPLC_NET_ENABLED`) | `pdu`, `frame` |
+| **`modbus_tcp.*`** | The **TCP** transport (Ethernet / WiFi / ESP ETH). Brings the network stack up, accepts up to `MAX_SRV_CLIENTS`, services MBAP-framed requests. On ESP32 Wi-Fi with the Modbus TCP master (`MB_MASTER_TCP_ENABLED`, from `modbus_master_config.h`) it turns modem sleep off (`WiFi.setSleep(false)` right after `WiFi.begin()`): the radio stays in receive between beacons, so frames to the board are not lost while it sleeps, at the cost of the active-receive current all the time instead of the modem-sleep average (not measured). An ESP32 Wi-Fi project without the TCP master (no remote device, or an RTU-only master) keeps modem sleep. | `MBTCP` (link bring-up: `OPLC_NET_ENABLED`) | `pdu`, `frame` |
 | **`ModbusSlave.*`** | **Umbrella** header (re-includes every `modbus_*.h`, so `Baremetal.ino` is untouched) + the `mbtask()` facade that fans out to `handle_tcp()` / `handle_serial()`. | — | all |
 
 ## Build gates
@@ -227,7 +227,15 @@ MB_MASTER_ENABLED`, so a point with no program variable still has storage.
    (`Connection::send()` returns `BM_SEND_NO_ROOM` otherwise, and the poll fails);
    on `BOARD_WIFININA` the module's answer to the send command is the meter: a
    send is one module exchange with no retry and no data-sent poll, and a send the
-   module takes none of is `BM_SEND_NO_ROOM`, never retried in the pass. The wait
+   module takes none of is `BM_SEND_NO_ROOM`, never retried in the pass. Two rules
+   apply on the library-client branch (`BM_NET_CONNECT_CLIENT`), chosen at compile
+   time from the client type: a client that declares its own `availableForWrite()`
+   (W5x00 `EthernetClient`, ESP8266 and Pico W `WiFiClient`) is written only when
+   it reports room for the whole request, since its `write()` into a full buffer
+   waits for room; a client that inherits `Print::availableForWrite()`, which
+   reports 0 (WiFiS3 `WiFiClient` of the Uno R4 WiFi), is written once and the
+   count decides as on NINA: none is `BM_SEND_NO_ROOM` with the connection kept,
+   part closes the connection as lost, all is sent. The wait
    for its response is bounded by the endpoint timeout from the send; a pass reads
    at most one buffer per connection. At most one connect starts per pass, and
    none in a pass in which any endpoint's connection was closed, so a pass is held
@@ -252,6 +260,12 @@ MB_MASTER_ENABLED`, so a point with no program variable still has storage.
    that finds the link up, whatever its Reconnect. A lost established connection
    follows Reconnect whatever the link answer. While an endpoint is not connected
    its read groups follow their error handling and its write groups send nothing.
+   No deadline goes stale however long an outage lasts, even past the 2^31 ms
+   that `reached()` can compare: every endpoint whose wait has elapsed stays due
+   on each pass that finds the link down, so it connects on the first pass that
+   may start a connect once the link is back, and when a connection comes up
+   (`mb_master_link_up()`) every group on it that is not mid-poll is due at once,
+   as after a RUN edge.
 4. **Constant tables, IPv4 only.** Every endpoint, device, group and point comes
    from the generated tables; there is no name resolution anywhere.
 5. **The slave's state is not the master's.** The RTU master never names
@@ -271,7 +285,7 @@ timeout_ms)`, `poll()` (`BM_CONN_PENDING`, `BM_CONN_CONNECTED`, `BM_CONN_FAILED`
 |---|---|---|
 | `BM_NET_CONNECT_LWIP` | ESP32 core (`BOARD_ESP32`, and `BOARD_PORTENTA` Wi-Fi on the esp32 core) | raw lwIP socket with `O_NONBLOCK`; `poll()` follows it, room from `select()` |
 | `BM_NET_CONNECT_MBED` | mbed core (`MBETH_MBED_LWIP`, `BOARD_PORTENTA` Wi-Fi) | `TCPSocket` with `set_blocking(false)` |
-| `BM_NET_CONNECT_CLIENT` | every other target | the library client, with its connect timeout set to the endpoint timeout (a three-argument `connect`, `setConnectionTimeout` or `setTimeout`, whichever the library has); room from `availableForWrite()`, except on `BOARD_WIFININA`, where `NinaClient::write()` is one `ServerDrv::sendData()` exchange and the module's count is the answer (all of it: sent; none: `BM_SEND_NO_ROOM`; part: lost) |
+| `BM_NET_CONNECT_CLIENT` | every other target | the library client, with its connect timeout set to the endpoint timeout (a three-argument `connect`, `setConnectionTimeout` or `setTimeout`, whichever the library has); room from `availableForWrite()` where the client type declares it (otherwise one `write()` and its count, as on NINA), except on `BOARD_WIFININA`, where `NinaClient::write()` is one `ServerDrv::sendData()` exchange and the module's count is the answer (all of it: sent; none: `BM_SEND_NO_ROOM`; part: lost) |
 
 `bm_net::link_up()` tells the master whether the board's network interface is
 up and addressed. It never waits: it reads the driver's state or makes at most one
@@ -371,8 +385,13 @@ nothing is discarded that could be a response.
 every pin mask element (`pinMask_DIN`, `pinMask_AIN`, `pinMask_DOUT`,
 `pinMask_AOUT`) equal to a bus's `rs485_pin` is set to 255, as for
 `MBSERIAL_TXPIN`, so the program's I/O never drives the master's transceiver.
+Then each bus's `rs485_pin` is set as an output and driven low (receive) through
+`mb_rs485_pin_init()`, before `runtime_init_plc_state()`, for every bus with a pin,
+a bus whose UART is reserved or whose line setting the core lacks included, so the
+line is low from `setup()` and never floats until the first RUN or on a bus left
+off. The UART `begin()` and the CONTROLLINO transceiver stay on the first RUN edge.
 Only with `MB_MASTER_RTU_ENABLED`; the stub and a TCP-only master leave the masks
-as they are.
+and pins as they are.
 
 **UART mechanisms.** On the first RUN edge each bus's UART is begun with its baud
 rate and line setting (`SERIAL_8E1` and the like, 7 or 8 data bits, parity N, E or

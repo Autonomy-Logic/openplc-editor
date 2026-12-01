@@ -43,6 +43,7 @@ import {
   createDefaultRemoteDeviceConfig,
   type ModbusMasterProfile,
   resolveBoardModbusMasterProfile,
+  resolveRtuServerUart,
 } from '../../../../middleware/shared/utils/modbus-master-profile'
 import {
   type AddressProducerCapabilities,
@@ -2464,12 +2465,16 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
       const devices = getState().project.data.remoteDevices ?? []
       if (devices.some((d) => d.name === dto.data.name)) return fail('Remote device already exists')
 
+      const live = getState()
       setState(
         produce((slice: ProjectSlice) => {
           if (!slice.project.data.remoteDevices) slice.project.data.remoteDevices = []
           const device = { ...dto.data }
           if (device.protocol === 'modbus-tcp' && !device.modbusTcpConfig) {
-            device.modbusTcpConfig = createDefaultRemoteDeviceConfig(resolveMasterProfile(getState()))
+            device.modbusTcpConfig = createDefaultRemoteDeviceConfig(resolveMasterProfile(live), {
+              devices,
+              rtuServerUart: resolveRtuServerUart(live.project.data.servers, resolveBoardInfo(live)),
+            })
           }
           slice.project.data.remoteDevices.push(device)
 

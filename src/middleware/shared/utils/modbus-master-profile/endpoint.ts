@@ -1,6 +1,7 @@
-import type { ModbusRemoteTcpConfig } from '../../ports/types'
-import { hostOf, parseIpv4, tcpPortOf, transportOf } from './fields'
+import type { ModbusRemoteTcpConfig, PLCRemoteDevice } from '../../ports/types'
+import { hostOf, isModbusRemoteDevice, parseIpv4, tcpPortOf, transportOf } from './fields'
 import type { ModbusMasterProfile } from './profile'
+import { resolveReconnect } from './reconnect'
 
 /**
  * The key that groups TCP devices sharing one connection: `host:port`.
@@ -17,4 +18,25 @@ export function endpointKey(config: ModbusRemoteTcpConfig, profile: ModbusMaster
   if (profile.hostKind === 'ipv4-or-hostname') return `${host}:${port}`
   const octets = parseIpv4(host)
   return octets ? `${octets.join('.')}:${port}` : null
+}
+
+/**
+ * The Reconnect setting the Modbus devices already on the endpoint of `config`
+ * agree on, a device saved without it counting as checked; `undefined` when
+ * `config` has no endpoint key, no device shares it, or they disagree.
+ */
+export function endpointReconnect(
+  devices: readonly PLCRemoteDevice[],
+  config: ModbusRemoteTcpConfig,
+  profile: ModbusMasterProfile,
+): boolean | undefined {
+  const key = endpointKey(config, profile)
+  if (key === null) return undefined
+  const values = new Set(
+    devices
+      .filter(isModbusRemoteDevice)
+      .filter((device) => endpointKey(device.modbusTcpConfig, profile) === key)
+      .map((device) => resolveReconnect(device.modbusTcpConfig)),
+  )
+  return values.size === 1 ? values.has(true) : undefined
 }

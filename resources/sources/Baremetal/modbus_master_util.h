@@ -25,4 +25,10 @@ static inline uint16_t get16(const uint8_t *p)
     return (uint16_t)(((uint16_t)p[0] << 8) | p[1]);
 }
 
+/** Bytes of a Modbus TCP frame whose MBAP length field is `length`: the 6 header bytes before the unit id, in 32 bits. */
+static inline constexpr uint32_t mbap_frame_len(uint16_t length)
+{
+    return (uint32_t)length + 6u;
+}
+
 #endif

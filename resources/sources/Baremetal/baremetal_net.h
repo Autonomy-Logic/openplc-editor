@@ -352,8 +352,9 @@ public:
     int read(uint8_t* buf, size_t cap);
 
     /** Queue the whole of `buf` without blocking: BM_SEND_NO_ROOM when the stack
-     *  has no room for all of it (nothing is sent; on NINA, when the module took
-     *  none of it), BM_SEND_LOST on a send error or a partial send. */
+     *  has no room for all of it (nothing is sent; on NINA, or on a library client
+     *  with no availableForWrite() of its own, when one write() took none of it),
+     *  BM_SEND_LOST on a send error or a partial send. */
     SendResult send(const uint8_t* buf, size_t len);
 
     /** Close the connection and give its socket back. Idempotent: on a closed
