@@ -41,6 +41,10 @@
   types: on a client without its own `availableForWrite()` it calls `write()` once and judges by the count (the whole
   request is `BM_SEND_OK`, 0 is `BM_SEND_NO_ROOM` with the connection kept, a partial count is `BM_SEND_LOST` with the
   connection closed); on a metered client with no room it is `BM_SEND_NO_ROOM` with no `write()`.
+  The generic `MBTCP_WIFI` branch (the Industrial Shields ESP32 PLC on Wi-Fi, `ISPLC_ESP32_PLC_14_4_20MA`) selects
+  `BM_NET_CONNECT_LWIP` with `BM_NET_CLOSE_WAITS` 0 when `ARDUINO_ARCH_ESP32` is defined, and the library client with
+  `BM_NET_CLOSE_WAITS` 1 when it is not, taking `WiFi.h` in both; on the esp32 core `bm_net::Connection::send()` is one
+  `lwip_send()` with `MSG_DONTWAIT` and calls no client `write()`.
   Skipped unless `MB_MASTER_HOST_COMPILE=1` is set.
 - `firmware-master-tcp-link.test.ts`: the TCP master's network link gate and Reconnect timing on the host. It copies
   the real master sources unchanged next to stand-ins for the network seam (a scripted `bm_net::Connection` and

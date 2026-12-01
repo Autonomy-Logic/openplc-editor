@@ -1047,3 +1047,67 @@ describeOnHost('bm_net::Connection::send() on a library client with or without a
     })
   })
 })
+
+/** Evaluates the adapter macros of `baremetal_net.h` with `#if`, one probe macro per value. */
+const ADAPTER_PROBE = `#include "baremetal_net.h"
+#if BM_NET_CONNECT == BM_NET_CONNECT_LWIP
+#define PROBE_CONNECT_LWIP 1
+#elif BM_NET_CONNECT == BM_NET_CONNECT_MBED
+#define PROBE_CONNECT_MBED 1
+#elif BM_NET_CONNECT == BM_NET_CONNECT_CLIENT
+#define PROBE_CONNECT_CLIENT 1
+#endif
+#if BM_NET_CLOSE_WAITS == 0
+#define PROBE_CLOSE_WAITS_0 1
+#elif BM_NET_CLOSE_WAITS == 1
+#define PROBE_CLOSE_WAITS_1 1
+#endif
+`
+
+interface NetAdapter {
+  connect: 'LWIP' | 'MBED' | 'CLIENT' | null
+  closeWaits: 0 | 1 | null
+  headers: { wifiNina: boolean; wifi: boolean }
+}
+
+/** The connection kind, the close rule and the Wi-Fi header `baremetal_net.h` selects for `build`. */
+function netAdapter(build: Build): NetAdapter {
+  const dump = preprocess({ source: ADAPTER_PROBE }, build, true)
+  const connect = (['LWIP', 'MBED', 'CLIENT'] as const).find((kind) => defines(dump, `PROBE_CONNECT_${kind}`))
+  const closeWaits = ([0, 1] as const).find((value) => defines(dump, `PROBE_CLOSE_WAITS_${value}`))
+  return { connect: connect ?? null, closeWaits: closeWaits ?? null, headers: wifiHeaders(dump) }
+}
+
+/** The Industrial Shields ESP32 PLC on Wi-Fi: no BOARD_* identity, so it reaches the generic MBTCP_WIFI branch. */
+const ISPLC_WIFI = ['ISPLC_ESP32_PLC_14_4_20MA', 'MBTCP_WIFI']
+
+/** `bm_net::Connection::send()` in `baremetal_net.cpp` built for `defines` with one TCP device. */
+function connectionSendBody(defines: string[]): string {
+  const send = functionsOf(netUnit(defines)).find((fn) => fn.name === 'Connection::send')
+  if (send === undefined) throw new Error(`bm_net::Connection::send() is not defined for ${defines.join(', ')}`)
+  return send.body
+}
+
+/** Whether each `lwip_send()` call in `body` passes `MSG_DONTWAIT`, in call order. */
+const lwipSendsDontWait = (body: string): boolean[] =>
+  [...body.matchAll(/\blwip_send\s*\(([^;]*)\)\s*;/g)].map((call) => /\bMSG_DONTWAIT\b/.test(call[1]))
+
+describeOnHost('Generic MBTCP_WIFI on the esp32 core: the non-blocking lwIP connection (F19-1, M5)', () => {
+  it('selects BM_NET_CONNECT_LWIP without the close wait on the esp32 core, the library client with it elsewhere', () => {
+    expect({
+      esp32Core: netAdapter({ defines: [...ISPLC_WIFI, 'ARDUINO_ARCH_ESP32'], masterConfig: TCP_CONFIG() }),
+      otherCore: netAdapter({ defines: ISPLC_WIFI, masterConfig: TCP_CONFIG() }),
+    }).toEqual({
+      esp32Core: { connect: 'LWIP', closeWaits: 0, headers: { wifiNina: false, wifi: true } },
+      otherCore: { connect: 'CLIENT', closeWaits: 1, headers: { wifiNina: false, wifi: true } },
+    })
+  })
+
+  it('sends with one lwip_send() and MSG_DONTWAIT in bm_net::Connection::send(), never a client write()', () => {
+    const body = connectionSendBody([...ISPLC_WIFI, 'ARDUINO_ARCH_ESP32'])
+    expect({
+      lwipSend: lwipSendsDontWait(body),
+      clientWrites: body.match(/(?:\.|->)\s*write\s*\(/g) ?? [],
+    }).toEqual({ lwipSend: [true], clientWrites: [] })
+  })
+})
