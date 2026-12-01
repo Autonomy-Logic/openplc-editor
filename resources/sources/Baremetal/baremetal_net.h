@@ -203,7 +203,11 @@ private:
     #include <WiFi.h>
     typedef WiFiServer bm_server_impl_t;
     typedef WiFiClient bm_client_impl_t;
-    #define BM_NET_CLOSE_WAITS 1
+    #if defined(ARDUINO_ARCH_ESP32)
+        #define BM_NET_CONNECT BM_NET_CONNECT_LWIP
+    #else
+        #define BM_NET_CLOSE_WAITS 1
+    #endif
 
 #else
     #error "baremetal_net: no network adapter for this target. Add a branch keyed on the target's capability define -- do not add a fallback."

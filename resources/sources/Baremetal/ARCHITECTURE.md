@@ -283,7 +283,7 @@ timeout_ms)`, `poll()` (`BM_CONN_PENDING`, `BM_CONN_CONNECTED`, `BM_CONN_FAILED`
 
 | Mechanism | Targets | Connect |
 |---|---|---|
-| `BM_NET_CONNECT_LWIP` | ESP32 core (`BOARD_ESP32`, and `BOARD_PORTENTA` Wi-Fi on the esp32 core) | raw lwIP socket with `O_NONBLOCK`; `poll()` follows it, room from `select()` |
+| `BM_NET_CONNECT_LWIP` | ESP32 core (`BOARD_ESP32`, `BOARD_PORTENTA` Wi-Fi on the esp32 core, and the generic `MBTCP_WIFI` branch on the esp32 core, such as the Industrial Shields ESP32 PLC on Wi-Fi) | raw lwIP socket with `O_NONBLOCK`; `poll()` follows it, room from `select()` |
 | `BM_NET_CONNECT_MBED` | mbed core (`MBETH_MBED_LWIP`, `BOARD_PORTENTA` Wi-Fi) | `TCPSocket` with `set_blocking(false)` |
 | `BM_NET_CONNECT_CLIENT` | every other target | the library client, with its connect timeout set to the endpoint timeout (a three-argument `connect`, `setConnectionTimeout` or `setTimeout`, whichever the library has); room from `availableForWrite()` where the client type declares it (otherwise one `write()` and its count, as on NINA), except on `BOARD_WIFININA`, where `NinaClient::write()` is one `ServerDrv::sendData()` exchange and the module's count is the answer (all of it: sent; none: `BM_SEND_NO_ROOM`; part: lost) |
 
@@ -348,8 +348,10 @@ due endpoint connects on a later pass.
 Branches whose library has no close that skips its wait set
 `BM_NET_CLOSE_WAITS`: `BOARD_PORTENTA` with `MBTCP_WIFI` on the Renesas core (Uno
 R4 WiFi, WiFiS3: `stop()` is one modem command, bounded by the library's
-`MODEM_TIMEOUT` of 10 s) and the generic `MBTCP_WIFI` branch (its library is not
-identified, so it is treated the same way). On those, the STOP edge closes one
+`MODEM_TIMEOUT` of 10 s) and the generic `MBTCP_WIFI` branch off the esp32 core
+(its library is not identified, so it is treated the same way). On the esp32 core
+the generic `MBTCP_WIFI` branch takes the lwIP connection, whose `lwip_close()`
+does not wait, so it does not set it. On those that set it, the STOP edge closes one
 connection and each following pass closes the next, so a pass holds at most one
 such close; no request is sent while STOPPED. A RUN edge before they are all
 closed closes the rest one per pass before the endpoint connects again.
