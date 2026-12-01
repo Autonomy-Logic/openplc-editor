@@ -752,19 +752,19 @@ describeOnHost('bm_net::link_up() stays as it was on every adapter but ESP32 Wi-
   })
 })
 
-/** `modbus_tcp.cpp` preprocessed for `defines` with the skeleton stub, its own lines only. */
-const tcpUnit = (defines: string[]): string =>
+/** `modbus_tcp.cpp` preprocessed for `defines` with `masterConfig` (the skeleton stub by default), its own lines only. */
+const tcpUnit = (defines: string[], masterConfig: string = STUB_CONFIG()): string =>
   ownCode(
-    preprocess({ file: join(BAREMETAL_DIR, 'modbus_tcp.cpp') }, { defines, masterConfig: STUB_CONFIG() }, false),
+    preprocess({ file: join(BAREMETAL_DIR, 'modbus_tcp.cpp') }, { defines, masterConfig }, false),
     'modbus_tcp.cpp',
   )
 
 const ESP32_WIFI_NET = ['BOARD_ESP32', 'MBTCP_WIFI', 'OPLC_NET_ENABLED']
 const ESP8266_WIFI_NET = ['BOARD_ESP8266', 'MBTCP_WIFI', 'OPLC_NET_ENABLED']
 
-describeOnHost('modbus_tcp.cpp turns modem sleep off on ESP32 Wi-Fi only (MT-6)', () => {
-  it('calls setSleep(false) in mbconfig_ethernet_iface() after WiFi.begin() and before the join wait', () => {
-    const body = definedBody(tcpUnit(ESP32_WIFI_NET), 'mbconfig_ethernet_iface')
+describeOnHost('modbus_tcp.cpp turns modem sleep off on ESP32 Wi-Fi with the TCP master only (MT-6, C5)', () => {
+  it('with a TCP master, calls setSleep(false) in mbconfig_ethernet_iface() after WiFi.begin() and before the join wait', () => {
+    const body = definedBody(tcpUnit(ESP32_WIFI_NET, TCP_CONFIG()), 'mbconfig_ethernet_iface')
     if (body === null) throw new Error('mbconfig_ethernet_iface() is not defined for an ESP32 Wi-Fi build')
     const begin = body.search(/\bbegin\s*\(/)
     const sleepOff = body.search(/\bsetSleep\s*\(\s*false\s*\)/)
@@ -782,6 +782,13 @@ describeOnHost('modbus_tcp.cpp turns modem sleep off on ESP32 Wi-Fi only (MT-6)'
     ['generic MBTCP_WIFI', ['MBTCP_WIFI', 'OPLC_NET_ENABLED']],
   ])('%s: calls no setSleep()', (_family, defines) => {
     expect(tcpUnit(defines)).not.toMatch(/\bsetSleep\s*\(/)
+  })
+
+  it.each([
+    ['the skeleton stub (no remote device)', STUB_CONFIG],
+    ['an RTU-only master', RTU_CONFIG],
+  ])('ESP32 Wi-Fi with %s: calls no setSleep()', (_build, masterConfig) => {
+    expect(tcpUnit(ESP32_WIFI_NET, masterConfig()).match(/\bsetSleep\s*\(/g) ?? []).toEqual([])
   })
 })
 
@@ -812,5 +819,231 @@ describeOnHost('modbus_tcp.cpp and loop() carry no Wi-Fi supervision (CR14-1, CR
 
   it.each(NETWORK_BUILDS)('%s: loop() names no mbconfig_wifi_supervise', (_family, defines) => {
     expect((functionBody(sketchFor(defines), 'loop') ?? '').match(/\bmbconfig_wifi_supervise\b/g) ?? []).toEqual([])
+  })
+})
+
+/** `Arduino.h` for the send harness: `Print` with the core's `availableForWrite()` that returns 0, and `Stream`. */
+const SEND_ARDUINO_STAND_IN = String.raw`#ifndef STAND_IN_ARDUINO_H
+#define STAND_IN_ARDUINO_H
+#include <stddef.h>
+#include <stdint.h>
+unsigned long millis();
+class HardwareSerial
+{
+};
+class IPAddress
+{
+public:
+    IPAddress(uint8_t a, uint8_t b, uint8_t c, uint8_t d)
+        : value(((uint32_t)a << 24) | ((uint32_t)b << 16) | ((uint32_t)c << 8) | d)
+    {
+    }
+    explicit IPAddress(uint32_t address) : value(address) {}
+    bool operator!=(const IPAddress &other) const { return value != other.value; }
+    uint32_t value;
+};
+class Print
+{
+public:
+    virtual ~Print() {}
+    virtual size_t write(uint8_t) = 0;
+    virtual size_t write(const uint8_t *buffer, size_t size) = 0;
+    virtual int availableForWrite() { return 0; }
+};
+class Stream : public Print
+{
+public:
+    virtual int available() = 0;
+    virtual int read() = 0;
+    virtual int peek() = 0;
+    void setTimeout(unsigned long) {}
+};
+#endif
+`
+
+/** `Client.h` for the send harness: Arduino's abstract `Client`, with no `availableForWrite()` of its own. */
+const SEND_CLIENT_STAND_IN = String.raw`#ifndef STAND_IN_CLIENT_H
+#define STAND_IN_CLIENT_H
+#include <Arduino.h>
+class Client : public Stream
+{
+public:
+    virtual int connect(IPAddress ip, uint16_t port) = 0;
+    virtual int connect(const char *host, uint16_t port) = 0;
+    virtual size_t write(uint8_t) = 0;
+    virtual size_t write(const uint8_t *buf, size_t size) = 0;
+    virtual int available() = 0;
+    virtual int read() = 0;
+    virtual int read(uint8_t *buf, size_t size) = 0;
+    virtual int peek() = 0;
+    virtual void flush() = 0;
+    virtual void stop() = 0;
+    virtual uint8_t connected() = 0;
+    virtual operator bool() = 0;
+};
+#endif
+`
+
+/** `WiFi.h` for the send harness: a `WiFiClient` counting `write()` calls; its own `availableForWrite()` only with `STAND_IN_METERED`, else `Print`'s, as on WiFiS3. */
+const SEND_WIFI_STAND_IN = String.raw`#ifndef STAND_IN_WIFI_H
+#define STAND_IN_WIFI_H
+#include <Client.h>
+enum wl_status_t { WL_IDLE_STATUS = 0, WL_CONNECTED = 3 };
+struct StandInWiFi
+{
+    wl_status_t status() { return WL_CONNECTED; }
+};
+extern StandInWiFi WiFi;
+struct StandInCalls
+{
+    int writes;
+    size_t write_returns;
+    int room;
+};
+extern StandInCalls g_calls;
+class WiFiClient : public Client
+{
+public:
+    int connect(IPAddress, uint16_t) override { return 1; }
+    int connect(const char *, uint16_t) override { return 1; }
+    size_t write(uint8_t) override
+    {
+        g_calls.writes++;
+        return g_calls.write_returns > 0 ? 1 : 0;
+    }
+    size_t write(const uint8_t *, size_t) override
+    {
+        g_calls.writes++;
+        return g_calls.write_returns;
+    }
+#ifdef STAND_IN_METERED
+    int availableForWrite() override { return g_calls.room; }
+#endif
+    int available() override { return 0; }
+    int read() override { return -1; }
+    int read(uint8_t *, size_t) override { return 0; }
+    int peek() override { return -1; }
+    void flush() override {}
+    void stop() override {}
+    uint8_t connected() override { return 1; }
+    operator bool() override { return true; }
+};
+class WiFiServer
+{
+public:
+    explicit WiFiServer(uint16_t) {}
+};
+#endif
+`
+
+/** Connects one `bm_net::Connection`, sends a 12-byte request with `write()` returning argv[1] (room argv[2]), and prints the result. */
+const SEND_DRIVER = String.raw`#include <stdio.h>
+#include <stdlib.h>
+#include "baremetal_net.h"
+StandInWiFi WiFi;
+StandInCalls g_calls = {0, 0, 0};
+unsigned long millis()
+{
+    return 0;
+}
+int main(int argc, char **argv)
+{
+    if (argc != 3)
+        return 2;
+    const uint8_t ip[4] = {192, 168, 1, 50};
+    uint8_t request[12] = {0};
+    bm_net::Connection conn;
+    if (!conn.start(ip, 502, 500))
+        return 3;
+    g_calls.write_returns = (size_t)strtoul(argv[1], NULL, 10);
+    g_calls.room = atoi(argv[2]);
+    const bm_net::SendResult result = conn.send(request, sizeof(request));
+    const bool connected = conn.poll() == bm_net::BM_CONN_CONNECTED;
+    printf("{\"result\":%d,\"writes\":%d,\"connected\":%s}\n", (int)result, g_calls.writes, connected ? "true" : "false");
+    return 0;
+}
+`
+
+/** What one send of the harness reports. */
+interface SendOutcome {
+  result: 'BM_SEND_OK' | 'BM_SEND_NO_ROOM' | 'BM_SEND_LOST'
+  writes: number
+  connected: boolean
+}
+
+const SEND_RESULTS: Array<SendOutcome['result']> = ['BM_SEND_OK', 'BM_SEND_NO_ROOM', 'BM_SEND_LOST']
+
+/** The Uno R4 WiFi branch of the seam: BOARD_PORTENTA with MBTCP_WIFI on a core that is neither ESP32 nor mbed. */
+const UNO_R4_WIFI = ['BOARD_PORTENTA', 'MBTCP_WIFI']
+
+describeOnHost('bm_net::Connection::send() on a library client with or without a send-room query (C2, M5)', () => {
+  let dir = ''
+  const binaries = { unmetered: '', metered: '' }
+
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'mb-master-send-'))
+    const own = join(dir, 'build')
+    const standIns = join(dir, 'stand-ins')
+    mkdirSync(own)
+    mkdirSync(standIns)
+    writeFileSync(join(own, 'defines.h'), `${UNO_R4_WIFI.map((name) => `#define ${name}`).join('\n')}\n`)
+    writeFileSync(join(own, 'modbus_master_config.h'), TCP_CONFIG())
+    writeFileSync(join(standIns, 'Arduino.h'), SEND_ARDUINO_STAND_IN)
+    writeFileSync(join(standIns, 'Client.h'), SEND_CLIENT_STAND_IN)
+    writeFileSync(join(standIns, 'WiFi.h'), SEND_WIFI_STAND_IN)
+    writeFileSync(join(own, 'driver.cpp'), SEND_DRIVER)
+    for (const kind of ['unmetered', 'metered'] as const) {
+      const binary = join(dir, `send-${kind}`)
+      const run = spawnSync(
+        'g++',
+        [
+          '-std=gnu++11',
+          '-Wall',
+          ...(kind === 'metered' ? ['-DSTAND_IN_METERED'] : []),
+          '-iquote',
+          own,
+          '-iquote',
+          BAREMETAL_DIR,
+          '-iquote',
+          ARDUINO_DIR,
+          '-I',
+          standIns,
+          '-o',
+          binary,
+          join(own, 'driver.cpp'),
+          join(BAREMETAL_DIR, 'baremetal_net.cpp'),
+        ],
+        { encoding: 'utf-8', env: { ...process.env, LC_ALL: 'C', LANG: 'C' } },
+      )
+      if (run.status !== 0) {
+        throw new Error(`baremetal_net.cpp did not build on the host:\n${run.stderr ?? ''}${run.error?.message ?? ''}`)
+      }
+      binaries[kind] = binary
+    }
+  }, 120_000)
+
+  afterAll(() => {
+    if (dir !== '') rmSync(dir, { recursive: true, force: true })
+  })
+
+  const send = (kind: 'unmetered' | 'metered', writeReturns: number, room: number): SendOutcome => {
+    const run = spawnSync(binaries[kind], [String(writeReturns), String(room)], { encoding: 'utf-8' })
+    if (run.status !== 0) throw new Error(`the send harness failed (${run.status}):\n${run.stderr ?? ''}`)
+    const raw: { result: number; writes: number; connected: boolean } = JSON.parse(run.stdout)
+    return { result: SEND_RESULTS[raw.result], writes: raw.writes, connected: raw.connected }
+  }
+
+  it('writes once and judges by the count on a client without its own availableForWrite(); waits for room on a metered one', () => {
+    expect({
+      unmeteredWhole: send('unmetered', 12, 0),
+      unmeteredNone: send('unmetered', 0, 0),
+      unmeteredPartial: send('unmetered', 5, 0),
+      meteredNoRoom: send('metered', 12, 0),
+    }).toEqual({
+      unmeteredWhole: { result: 'BM_SEND_OK', writes: 1, connected: true },
+      unmeteredNone: { result: 'BM_SEND_NO_ROOM', writes: 1, connected: true },
+      unmeteredPartial: { result: 'BM_SEND_LOST', writes: 1, connected: false },
+      meteredNoRoom: { result: 'BM_SEND_NO_ROOM', writes: 0, connected: true },
+    })
   })
 })

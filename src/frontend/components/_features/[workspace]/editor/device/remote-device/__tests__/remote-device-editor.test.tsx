@@ -2,7 +2,7 @@ import type { OpenPLCStore } from '@root/frontend/store'
 import { CreateRemoteDeviceEditor } from '@root/frontend/store/slices/tabs/utils'
 import { createStoreWrapper, createTestPorts, createTestStore } from '@root/frontend/store/testing'
 import { EDITOR_CAPABILITIES } from '@root/middleware/shared/ports/platform-capabilities'
-import type { BoardInfo, PLCRemoteDevice } from '@root/middleware/shared/ports/types'
+import type { BoardInfo, PLCRemoteDevice, PLCServer } from '@root/middleware/shared/ports/types'
 import type { PlatformPorts } from '@root/middleware/shared/providers/types'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 
@@ -70,6 +70,21 @@ const tcpDevice = (reconnect?: boolean): PLCRemoteDevice => ({
   },
 })
 
+/** The Modbus server of the project, answering on RTU on `Serial1`. */
+const RTU_SERVER_ON_SERIAL1: PLCServer = {
+  name: 'Modbus',
+  protocol: 'modbus-tcp',
+  modbusSlaveConfig: {
+    enabled: true,
+    transports: ['rtu'],
+    networkInterface: '0.0.0.0',
+    port: 502,
+    serialPort: 'Serial1',
+  },
+}
+
+const UNAVAILABLE_RTU = 'RTU (Serial) (not available on this target)'
+
 const rtuDevice = (serialPort?: string): PLCRemoteDevice => ({
   name: 'Pump',
   protocol: 'modbus-tcp',
@@ -97,11 +112,13 @@ const selectBoard = (name: string, board: BoardInfo) => {
   store.getState().deviceActions.setDeviceBoard(name)
 }
 
-/** Opens a project holding `device` on `board` and renders its Remote Device screen. */
-const openDevice = (boardName: string, board: BoardInfo, device: PLCRemoteDevice) => {
+/** Opens a project holding `device` and `servers` on `board` and renders its Remote Device screen. */
+const openDevice = (boardName: string, board: BoardInfo, device: PLCRemoteDevice, servers: PLCServer[] = []) => {
   selectBoard(boardName, board)
   const { project } = store.getState()
-  store.getState().projectActions.setProject({ ...project, data: { ...project.data, remoteDevices: [device] } })
+  store
+    .getState()
+    .projectActions.setProject({ ...project, data: { ...project.data, remoteDevices: [device], servers } })
   store.getState().editorActions.setEditor(CreateRemoteDeviceEditor(device.name, 'modbus-tcp'))
   render(<RemoteDeviceEditor />, { wrapper: createStoreWrapper(store, ports) })
 }
@@ -189,6 +206,23 @@ describe('Remote Device screen transports (TC19)', () => {
   })
 })
 
+describe('Remote Device screen with a stored transport the target does not offer (C8)', () => {
+  it('shows an RTU device on the Uno as not available, in the trigger and as a disabled item after TCP/IP, and keeps it stored', () => {
+    openDevice('Arduino Uno', UNO, rtuDevice('Serial1'))
+    const trigger = screen.getByTestId('remote-device-transport-select').textContent ?? ''
+
+    const offered = offeredBy('remote-device-transport-select')
+    const unavailable = screen.queryByTestId('remote-device-transport-unavailable-option')
+
+    expect({
+      trigger: trigger.includes(UNAVAILABLE_RTU),
+      offered,
+      disabled: unavailable !== null && isDisabled(unavailable),
+      stored: configOf()?.transport,
+    }).toEqual({ trigger: true, offered: ['TCP/IP', UNAVAILABLE_RTU], disabled: true, stored: 'rtu' })
+  })
+})
+
 describe('Remote Device screen serial port (AC02)', () => {
   it("lists the Mega's UARTs without the debugger's", () => {
     openDevice('Arduino Mega', MEGA, rtuDevice('Serial1'))
@@ -210,6 +244,14 @@ describe('Remote Device screen serial port (AC02)', () => {
 
     expect(configOf()?.transport).toBe('rtu')
     expect(configOf()?.serialPort).toBe('Serial1')
+  })
+
+  it('puts a device switched to RTU on Serial2 when the Modbus server serves RTU on Serial1 (C7)', () => {
+    openDevice('Arduino Mega', MEGA, tcpDevice(), [RTU_SERVER_ON_SERIAL1])
+
+    chooseTransport('RTU (Serial)')
+
+    expect(configOf()?.serialPort).toBe('Serial2')
   })
 
   it("lists the runtime's ports on Runtime v4, as today", async () => {

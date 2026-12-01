@@ -241,6 +241,16 @@ describe('P07-4: the master helpers live in one internal header', () => {
   })
 })
 
+describe('C1: modbus_master_tcp.cpp takes the MBAP frame length from mbap_frame_len()', () => {
+  it('computes the frame through mbap_frame_len( and keeps no 6u + length', () => {
+    const code = codeOf(readBaremetal('modbus_master_tcp.cpp'))
+    expect({
+      helper: /\bmbap_frame_len\s*\(\s*length\s*\)/.test(code),
+      sums: code.match(/\b6u?\s*\+\s*length\b|\blength\s*\+\s*6u?\b/g) ?? [],
+    }).toEqual({ helper: true, sums: [] })
+  })
+})
+
 /** Every name of the Wi-Fi supervision, its header, its rules, its constants, its state and its callbacks. */
 const SUPERVISION_NAMES = [
   'wifi_supervision',

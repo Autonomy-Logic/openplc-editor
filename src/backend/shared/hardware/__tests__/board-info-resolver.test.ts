@@ -697,10 +697,9 @@ describe('BoardInfoResolver', () => {
 
 describe('BoardInfoResolver Serial screen and per-UART RS-485 pins', () => {
   const SERIAL_SCREEN = 'screens/serial.json'
+  const PIN_MAP_FIELD = { id: 'rs485_en_pins', type: 'uart-pin-map', label: 'RS-485 enable pin' }
   const PER_UART_SCREEN = JSON.stringify({
-    sections: [
-      { title: 'RS-485', fields: [{ id: 'rs485_en_pins', type: 'uart-pin-map', label: 'RS-485 enable pin' }] },
-    ],
+    sections: [{ id: 'serial', title: 'RS-485', fields: [PIN_MAP_FIELD] }],
   })
   const SINGLE_PIN_SCREEN = JSON.stringify({
     sections: [{ title: 'RS-485', fields: [{ id: 'rs485_en_pin', type: 'text', label: 'RS-485 enable pin' }] }],
@@ -795,6 +794,29 @@ describe('BoardInfoResolver Serial screen and per-UART RS-485 pins', () => {
     expect(message).toContain('com.openplc.arduino')
     expect(message).toContain(SERIAL_SCREEN)
   })
+
+  it.each<[string, Record<string, unknown>, RegExp]>([
+    ['another id', { id: 'serial', fields: [{ ...PIN_MAP_FIELD, id: 'pins' }] }, /\bid\b/],
+    ['persistAs', { id: 'serial', fields: [{ ...PIN_MAP_FIELD, persistAs: 'pins' }] }, /persistAs/],
+    ['a group around it', { id: 'serial', fields: [{ id: 'rs485', type: 'group', fields: [PIN_MAP_FIELD] }] }, /group/],
+    ['another section id', { id: 'rs485', fields: [PIN_MAP_FIELD] }, /section/],
+    ['a section with persistence', { id: 'serial', persistence: 'hal-config', fields: [PIN_MAP_FIELD] }, /persistence/],
+  ])(
+    'fails the resolution for a uart-pin-map field with %s, naming the board, package, screen and rule (C10)',
+    (_placement, section, rule) => {
+      const files = packageFiles({
+        [join(PKG_PATH, SERIAL_SCREEN)]: JSON.stringify({ sections: [{ title: 'Serial Port', ...section }] }),
+      })
+      const message = resolveError(resolverFor(megaDevice(), files.read), 'Arduino Mega')
+
+      expect({
+        board: message.includes('Arduino Mega'),
+        package: message.includes('com.openplc.arduino'),
+        screen: message.includes(SERIAL_SCREEN),
+        rule: rule.test(message),
+      }).toEqual({ board: true, package: true, screen: true, rule: true })
+    },
+  )
 
   it('fails the resolution when the declared Serial screen path leaves the package', () => {
     const device = megaDevice({ screens: { Serial: '../common/serial.json' } })

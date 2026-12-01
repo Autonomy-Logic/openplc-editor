@@ -14,7 +14,8 @@
   units include. No Wi-Fi supervision is left: `wifi_supervision.h` is gone, no Baremetal file (`ARCHITECTURE.md`
   included) names a supervision identifier, the code of `modbus_tcp.cpp` calls no `reconnect()`, `onEvent()` or
   `onStationMode*()` and names no `WiFiEventHandler`, and still calls `setSleep(false)` after `WiFi.begin()` and
-  before the join wait. Read as text; runs everywhere.
+  before the join wait. `modbus_master_tcp.cpp` takes the MBAP frame length from `mbap_frame_len(length)` and keeps
+  no `6u + length` sum. Read as text; runs everywhere.
 - `firmware-master-gates.test.ts`: the build gates, through the host C preprocessor (`g++ -E`) with every
   Arduino and network library header replaced by an empty stand-in. `baremetal_net.h` opens for a TCP master
   and stays closed for an RTU-only master or the stub; a NINA board takes `WiFiNINA.h`; `Baremetal.ino` calls
@@ -26,6 +27,8 @@
   `OPCUA_DEBUG_LOG 1` (an `opcua_config.h` override), `NinaServer` declares `available()` and every member
   `opcua_log.cpp` calls on the log server, and `NinaClient` declares `port()` and every member `opcua_log.cpp`
   and the accept log of `baremetal_net.cpp` call on a client; with `OPCUA_DEBUG_LOG 0` the log unit is empty.
+  On ESP32 Wi-Fi with `OPLC_NET_ENABLED`, `modbus_tcp.cpp` calls `setSleep(false)` after `WiFi.begin()` and before
+  the join wait with a TCP master, and calls no `setSleep()` with the skeleton stub or an RTU-only master.
   On ESP32 and ESP8266 Wi-Fi with `OPLC_NET_ENABLED`, ESP32 `MBTCP_ETHERNET`, NINA Wi-Fi and ESP32 Wi-Fi without
   `OPLC_NET_ENABLED`, `modbus_tcp.cpp` defines no `mbconfig_wifi_supervise()` and calls no `reconnect()`, `onEvent()`
   or `onStationMode*()`, and `loop()` names no `mbconfig_wifi_supervise`.
@@ -33,6 +36,11 @@
   `STA.connected()`, `STA.linkUp()`, `localIP()`) and answers up only when the status is `WL_CONNECTED`, the station
   is associated, its interface is up and its address is not `0.0.0.0`. On ESP8266, NINA and generic `MBTCP_WIFI` it
   stays `return WiFi.status() == WL_CONNECTED;`, and no branch but ESP32 Wi-Fi names `STA`.
+  `bm_net::Connection::send()` on the Uno R4 WiFi branch (`BOARD_PORTENTA` with `MBTCP_WIFI`, no ESP32 or mbed
+  core) is compiled with `g++` from the real `baremetal_net.cpp` against stand-in `Print`, `Client` and `WiFiClient`
+  types: on a client without its own `availableForWrite()` it calls `write()` once and judges by the count (the whole
+  request is `BM_SEND_OK`, 0 is `BM_SEND_NO_ROOM` with the connection kept, a partial count is `BM_SEND_LOST` with the
+  connection closed); on a metered client with no room it is `BM_SEND_NO_ROOM` with no `write()`.
   Skipped unless `MB_MASTER_HOST_COMPILE=1` is set.
 - `firmware-master-tcp-link.test.ts`: the TCP master's network link gate and Reconnect timing on the host. It copies
   the real master sources unchanged next to stand-ins for the network seam (a scripted `bm_net::Connection` and
@@ -41,7 +49,12 @@
   pass: no connect while the link is down and at most one link query per pass; a connect that fails while the link is
   down is not counted; the 2 s, x1.5, up to 30 s back-off; a truncated frame or a late answer of an old transaction
   costs failed polls and keeps the connection; with Reconnect on, a failed poll (an exception answer, then a truncated
-  answer and silence) costs failed polls and keeps the connection. Skipped unless `MB_MASTER_HOST_COMPILE=1` is set.
+  answer and silence) costs failed polls and keeps the connection. S10 and S11 move the fake clock by 0x10000000 ms
+  per pass nine times, an outage past 2^31 ms: after a connection refused that long (S10) the first request goes out
+  within five passes of the reconnect, and after the network link was down that long while two endpoints waited (S11)
+  each endpoint connects within three passes of the link coming back, one connect per pass. A probe that includes
+  `modbus_master_util.h` is checked by `clang++ --target=avr -mmcu=atmega328p` (16-bit `int`): `mbap_frame_len()`
+  never wraps. Skipped unless `MB_MASTER_HOST_COMPILE=1` is set.
 - `firmware-master-rtu-sources.test.ts`: the RTU master and the RS-485 helper ship; the RTU master calls no
   `flush()`, `delayMicroseconds()` or `delay()`, never touches `mb_frame`, `mb_rx_*` or the frame-bound
   `calcCrc()`, and includes `modbus_crc.h`; the server and the master both include `modbus_rs485.h`, which
@@ -52,7 +65,14 @@
   `modbus_rs485` keeps the CONTROLLINO MAXI and MEGA calls on `Serial3`, the MICRO DE and RE pins on
   `Serial2`, and neither on another board; with an RTU master whose bus has an RS-485 pin, `setup()` sets to 255,
   after `hardwareInit()`, the pin-mask elements equal to each `MB_MASTER_BUSES` pin, and names no
-  `MB_MASTER_BUSES` with the stub or a TCP-only master. Skipped unless `MB_MASTER_HOST_COMPILE=1` is set.
+  `MB_MASTER_BUSES` with the stub or a TCP-only master. The part of `setup()` between `hardwareInit()` and
+  `runtime_init_plc_state()` is built with `g++` against the real `modbus_rs485.cpp` and recording stand-ins, for a
+  bus on `Serial1` with pin 2 and a bus on `Serial2` with none: it sets pin 2 `OUTPUT` and `LOW`, touches no other
+  pin and begins no UART. Skipped unless `MB_MASTER_HOST_COMPILE=1` is set.
+
+CI runs the host suites: the "Run tests with coverage" step of `.github/workflows/ci-unit-tests.yml` sets
+`MB_MASTER_HOST_COMPILE: '1'` in both repositories. They need `g++` and `clang++` with the AVR target on the host
+(`ubuntu-latest` has both).
 
 Run the host checks locally from the repository root:
 

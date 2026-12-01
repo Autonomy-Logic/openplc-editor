@@ -561,6 +561,25 @@ describe('checkModbusMaster: field ranges on baremetal (CRA M4)', () => {
     expect(issues.find((issue) => field.test(issue.item))?.message).toMatch(field)
   })
 
+  it('bounds a group cycle time at 2147483647 ms (2^31 - 1), naming the group (C6)', () => {
+    const withCycle = (cycleTime: number): PLCRemoteDevice => tcp('Gateway', { ioGroups: [group({ cycleTime })] })
+    expect({
+      above: errorsOf(check('baremetal', [withCycle(2147483648)])),
+      atBound: check('baremetal', [withCycle(2147483647)]),
+    }).toEqual({
+      above: [
+        {
+          severity: 'error',
+          devices: ['Gateway'],
+          item: 'cycle time',
+          message:
+            'Remote device "Gateway": group "Inputs" cycle time 2147483648 is not an integer from 1 to 2147483647 ms.',
+        },
+      ],
+      atBound: [],
+    })
+  })
+
   it('accepts every field at its valid boundary', () => {
     const issues = check('baremetal', [
       tcp('Low', { host: '0.0.0.0', port: 1, slaveId: 0, timeout: 1, ioGroups: [group({ cycleTime: 1 })] }),

@@ -4,7 +4,7 @@ import { join } from 'path'
 
 import { createTestStore } from '@root/frontend/store/testing'
 
-const USER_DATA = mkdtempSync(join(tmpdir(), 'rtop410-userdata-'))
+const USER_DATA = mkdtempSync(join(tmpdir(), 'modbus-master-userdata-'))
 
 jest.mock('electron', () => ({
   app: {
@@ -74,7 +74,7 @@ writeFileSync(join(USER_DATA, 'User', 'Runtime', 'arduino-core-control.json'), '
 
 /** A project on disk for `board`, with one file per remote device under devices/remote. */
 function writeProject(board: string, devices: Array<ReturnType<typeof tcpDevice>>): string {
-  const root = mkdtempSync(join(tmpdir(), 'rtop410-cli-'))
+  const root = mkdtempSync(join(tmpdir(), 'modbus-master-cli-'))
   roots.push(root)
   mkdirSync(join(root, 'devices', 'remote'), { recursive: true })
   mkdirSync(join(root, 'pous', 'programs'), { recursive: true })

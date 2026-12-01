@@ -31,6 +31,24 @@ const PER_UART_SECTION = {
   ],
 } as ScreenSection
 
+/** A Serial screen whose uart-pin-map field has its own id and `persistAs`. */
+const OWN_KEY_SECTION = {
+  id: 'serial',
+  title: 'Serial Port',
+  layout: 'form',
+  fields: [
+    BAUD_FIELD,
+    {
+      id: 'pins',
+      persistAs: 'pin_map',
+      label: 'RS-485 EN Pin',
+      type: 'uart-pin-map',
+      optionsRef: 'board.serialPorts',
+      validation: '^[A-Z]{0,2}\\d{1,3}$',
+    },
+  ],
+} as ScreenSection
+
 /** Today's Serial screen: one pin behind a switch. */
 const LEGACY_SECTION = {
   id: 'serial',
@@ -70,6 +88,7 @@ const board = (section: ScreenSection, over: Partial<BoardInfo>): BoardInfo => (
 const MEGA = board(PER_UART_SECTION, { serialPorts: ['Serial', 'Serial1', 'Serial2', 'Serial3'] })
 const FX3U = board(PER_UART_SECTION, { serialPorts: ['Serial', 'Serial3'], rs485FixedPins: { Serial3: 'PA14' } })
 const LEGACY_MEGA = board(LEGACY_SECTION, { serialPorts: ['Serial', 'Serial1', 'Serial2', 'Serial3'] })
+const OWN_KEY_MEGA = board(OWN_KEY_SECTION, { serialPorts: ['Serial', 'Serial1', 'Serial2', 'Serial3'] })
 
 const LEGACY_STATE = { baud_rate: '115200', enable_rs485_en_pin: true, rs485_en_pin: '17' }
 
@@ -211,6 +230,20 @@ describe('Serial screen uart-pin-map field', () => {
       enterPin('Serial1', '22')
 
       expect(serialBucket()).toEqual({ baud_rate: '115200', rs485_en_pins: { Serial1: '22' } })
+    })
+  })
+
+  describe('the storage key of the field (C10)', () => {
+    it('reads and writes rs485_en_pins whatever the field id or persistAs', () => {
+      openSerialScreen(OWN_KEY_MEGA, OWN_KEY_SECTION, { baud_rate: '115200', rs485_en_pins: { Serial1: '22' } })
+      const shown = pinInput('Serial1').value
+
+      enterPin('Serial2', '7')
+
+      expect({ shown, bucket: serialBucket() }).toEqual({
+        shown: '22',
+        bucket: { baud_rate: '115200', rs485_en_pins: { Serial1: '22', Serial2: '7' } },
+      })
     })
   })
 

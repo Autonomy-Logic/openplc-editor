@@ -111,6 +111,21 @@ describe('creating a Modbus remote device (TC18)', () => {
     expect(configOf('Drive')?.reconnect).toBe(false)
   })
 
+  it('takes Reconnect checked from a TCP device saved without the option on 127.0.0.1:502, where it is created (C11)', () => {
+    selectBoard('OpenPLC Runtime v4', RUNTIME_V4)
+    openProjectWith([
+      {
+        name: 'Meter',
+        protocol: 'modbus-tcp',
+        modbusTcpConfig: { transport: 'tcp', host: '127.0.0.1', port: 502, slaveId: 1, timeout: 1000, ioGroups: [] },
+      },
+    ])
+
+    store.getState().projectActions.createRemoteDevice({ data: { name: 'Pump', protocol: 'modbus-tcp' } })
+
+    expect(configOf('Pump')).toMatchObject({ transport: 'tcp', host: '127.0.0.1', port: 502, reconnect: true })
+  })
+
   it('saves Reconnect unchecked even with no target selected', () => {
     store.getState().remoteDeviceActions.create({ name: 'Pump', protocol: 'modbus-tcp' })
 

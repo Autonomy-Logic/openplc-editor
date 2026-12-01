@@ -3,7 +3,11 @@ import { createStoreWrapper, createTestStore } from '@root/frontend/store/testin
 import { EDITOR_CAPABILITIES } from '@root/middleware/shared/ports/platform-capabilities'
 import type { BoardInfo, PLCRemoteDevice, PLCServer } from '@root/middleware/shared/ports/types'
 import type { PlatformPorts } from '@root/middleware/shared/providers/types'
-import { RUNTIME_V3_CAPABILITIES, SIMULATOR_CAPABILITIES } from '@root/middleware/shared/utils/target-capabilities'
+import {
+  RUNTIME_V3_CAPABILITIES,
+  RUNTIME_V4_CAPABILITIES,
+  SIMULATOR_CAPABILITIES,
+} from '@root/middleware/shared/utils/target-capabilities'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 
 import { Board } from '../board'
@@ -58,6 +62,14 @@ const RUNTIME_V3: BoardInfo = {
   capabilities: RUNTIME_V3_CAPABILITIES,
 }
 
+const RUNTIME_V4: BoardInfo = {
+  compiler: 'openplc-compiler',
+  core: '',
+  preview: '',
+  specs: {},
+  capabilities: RUNTIME_V4_CAPABILITIES,
+}
+
 const SIMULATOR: BoardInfo = {
   compiler: 'simulator',
   core: '',
@@ -68,6 +80,7 @@ const SIMULATOR: BoardInfo = {
 
 const BOARDS = new Map<string, BoardInfo>([
   ['OpenPLC Runtime v3', RUNTIME_V3],
+  ['OpenPLC Runtime v4', RUNTIME_V4],
   ['OpenPLC Simulator', SIMULATOR],
   ['Arduino Mega', MEGA],
   ['Arduino Uno', UNO],
@@ -88,6 +101,15 @@ const RTU_ON_SERIAL2: PLCRemoteDevice = {
     ioGroups: [],
   },
 }
+
+const ETHERCAT_BUS: PLCRemoteDevice = { name: 'Bus', protocol: 'ethercat', ethercatConfig: { devices: [] } }
+
+/** Whether `text` holds both sentences of the paragraph that says `board` disables the project's Remote IO. */
+const saysRemoteIoDisabled = (text: string, board: string): boolean =>
+  text.includes(`The selected target (${board}) does not support Remote IO configuration.`) &&
+  text.includes(
+    'Your project contains Remote IO configurations that will be disabled during compilation on this target.',
+  )
 
 const MODBUS_SERVER: PLCServer = {
   name: 'Modbus',
@@ -210,6 +232,24 @@ describe('Board switch dialog for remote devices', () => {
     expect(text).toMatch(/fixed or removed/i)
     expect(text).not.toContain('will be disabled during compilation')
     expect(text).not.toContain(V4_ONLY_SENTENCE)
+  })
+
+  it('warns that an EtherCAT bus is disabled when a Runtime v4 project switches to a board without EtherCAT (C9)', async () => {
+    renderBoard('OpenPLC Runtime v4', { remoteDevices: [ETHERCAT_BUS] })
+    switchTo('Arduino Mega')
+
+    expect(saysRemoteIoDisabled(await dialogText(), 'Arduino Mega')).toBe(true)
+  })
+
+  it('names both the disabled EtherCAT bus and the refused device when a switch affects both (C9)', async () => {
+    renderBoard('Arduino Mega', { remoteDevices: [ETHERCAT_BUS, RTU_ON_SERIAL2] })
+    switchTo('Arduino Uno')
+
+    const text = await dialogText()
+    expect({
+      disabled: saysRemoteIoDisabled(text, 'Arduino Uno'),
+      refused: text.includes('The selected target (Arduino Uno) cannot run the remote device "Drive".'),
+    }).toEqual({ disabled: true, refused: true })
   })
 
   it('switches without a dialog to a baremetal board that runs every device', () => {

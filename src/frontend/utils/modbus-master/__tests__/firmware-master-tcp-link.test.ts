@@ -58,23 +58,51 @@ const G1: ModbusIOGroup = {
   })),
 }
 
+const G2: ModbusIOGroup = {
+  id: 'g2',
+  name: 'g2',
+  functionCode: '3',
+  cycleTime: 100,
+  offset: '0',
+  length: 2,
+  errorHandling: 'set-to-zero',
+  ioPoints: Array.from({ length: 2 }, (_, index) => ({
+    id: `g2_${index}`,
+    name: `g2_${index}`,
+    type: 'WORD',
+    iecLocation: `%IW${10 + index}`,
+  })),
+}
+
+/** A TCP device named `name` on 192.168.1.50:`port`, timeout 500 ms, with `reconnect` and `group`. */
+const tcpDevice = (name: string, port: number, reconnect: boolean, group: ModbusIOGroup): PLCRemoteDevice => ({
+  name,
+  protocol: 'modbus-tcp',
+  modbusTcpConfig: {
+    transport: 'tcp',
+    host: '192.168.1.50',
+    port,
+    reconnect,
+    slaveId: 1,
+    timeout: 500,
+    ioGroups: [group],
+  },
+})
+
 /** The `modbus_master_config.h` of one device on 192.168.1.50:502, timeout 500 ms, with `reconnect`. */
 function masterConfig(reconnect: boolean): string {
-  const device: PLCRemoteDevice = {
-    name: 'Slave',
-    protocol: 'modbus-tcp',
-    modbusTcpConfig: {
-      transport: 'tcp',
-      host: '192.168.1.50',
-      port: 502,
-      reconnect,
-      slaveId: 1,
-      timeout: 500,
-      ioGroups: [G1],
-    },
-  }
+  return headerFor([tcpDevice('Slave', 502, reconnect, G1)])
+}
+
+/** The `modbus_master_config.h` of two endpoints with Reconnect on: 192.168.1.50:502 and 192.168.1.50:503. */
+function twoEndpointConfig(): string {
+  return headerFor([tcpDevice('Slave', 502, true, G1), tcpDevice('Slave2', 503, true, G2)])
+}
+
+/** The `modbus_master_config.h` a baremetal build writes for `devices` on the Mega. */
+function headerFor(devices: PLCRemoteDevice[]): string {
   const generated = generateModbusMasterHeader({
-    devices: [device],
+    devices,
     profile: PROFILE,
     board: { serialPorts: MEGA.serialPorts, defaultSerial: MEGA.defaultSerial },
     rs485Pins: {},
@@ -195,7 +223,13 @@ const DRIVER = String.raw`#include <stdio.h>
 #include "modbus_pdu.h"
 #include "openplc.h"
 
-enum ConnectMode { REFUSE, ACCEPT, PEND_THEN_FAIL };
+enum ConnectMode { REFUSE, ACCEPT, PEND_THEN_FAIL, RESET };
+
+/** One clock jump: from jump_from on, each of the scenario's jumps passes moves the clock JUMP_MS instead of 10 ms. */
+static const uint32_t JUMP_MS = 0x10000000u;
+
+/** The pass after nine jumps from 1000 ms: an outage of 0x90000000 ms, past 2^31 ms. */
+static const uint32_t LONG_OUTAGE_END = 1000u + 9u * JUMP_MS;
 
 struct Scenario
 {
@@ -204,6 +238,8 @@ struct Scenario
     ConnectMode (*mode_at)(uint32_t t);
     void (*on_send)(uint32_t request, uint16_t tid);
     uint32_t end_ms;
+    uint32_t jump_from;
+    uint8_t jumps;
 };
 
 struct Chunk
@@ -330,11 +366,11 @@ Connection::Connection()
 {
 }
 
-bool Connection::start(const uint8_t[4], uint16_t, uint32_t)
+bool Connection::start(const uint8_t[4], uint16_t port, uint32_t)
 {
-    char fields[48];
-    bool ok = g_link && g_mode != REFUSE;
-    snprintf(fields, sizeof(fields), "\"ok\":%d,\"up\":%d", ok ? 1 : 0, g_link ? 1 : 0);
+    char fields[64];
+    bool ok = g_link && g_mode != REFUSE && g_mode != RESET;
+    snprintf(fields, sizeof(fields), "\"ok\":%d,\"up\":%d,\"port\":%u", ok ? 1 : 0, g_link ? 1 : 0, (unsigned)port);
     event("start", fields);
     g_announced = false;
     g_rx_count = 0;
@@ -371,6 +407,8 @@ ConnStatus Connection::poll()
 
 int Connection::read(uint8_t *buf, size_t cap)
 {
+    if (g_mode == RESET && g_status == BM_CONN_CONNECTED)
+        return -1;
     size_t got = 0;
     int kept = 0;
     for (int i = 0; i < g_rx_count; i++)
@@ -449,6 +487,16 @@ static ConnectMode pend_then_accept(uint32_t t)
 static ConnectMode pend_then_refuse(uint32_t t)
 {
     return t < 1000 ? PEND_THEN_FAIL : REFUSE;
+}
+
+static bool link_down_until_long_outage_end(uint32_t t)
+{
+    return t >= LONG_OUTAGE_END;
+}
+
+static ConnectMode reset_until_long_outage_end(uint32_t t)
+{
+    return t < 500 || t >= LONG_OUTAGE_END ? ACCEPT : RESET;
 }
 
 static void answer_all(uint32_t, uint16_t tid)
@@ -559,6 +607,8 @@ static const Scenario SCENARIOS[] = {
     {"S6", link_always, accept, late_valid_answer, 2000},
     {"S7", link_always, accept, truncated_then_remainder, 3000},
     {"S9", link_always, accept, exception_then_truncated_silence, 2000},
+    {"S10", link_always, reset_until_long_outage_end, answer_all, LONG_OUTAGE_END + 1000, 1000, 9},
+    {"S11", link_down_until_long_outage_end, accept, 0, LONG_OUTAGE_END + 1000, 1000, 9},
 };
 
 int main(int argc, char **argv)
@@ -576,7 +626,8 @@ int main(int argc, char **argv)
     uint16_t shown[10];
     bool shown_once = false;
     printf("[\n");
-    for (g_now = 0; g_now <= g_scenario->end_ms; g_now += 10)
+    uint8_t jumped = 0;
+    for (g_now = 0; g_now <= g_scenario->end_ms;)
     {
         g_link = g_scenario->link_at(g_now);
         g_mode = g_scenario->mode_at(g_now);
@@ -597,6 +648,15 @@ int main(int argc, char **argv)
         mb_master_task();
         if (g_pass_queries > g_max_queries)
             g_max_queries = g_pass_queries;
+        if (jumped < g_scenario->jumps && g_now >= g_scenario->jump_from)
+        {
+            g_now += JUMP_MS;
+            jumped++;
+        }
+        else
+        {
+            g_now += 10;
+        }
     }
     char fields[48];
     snprintf(fields, sizeof(fields), "\"maxQueriesPerPass\":%d", g_max_queries);
@@ -611,15 +671,16 @@ type TraceEvent = {
   ev: 'start' | 'failed' | 'connected' | 'close' | 'link' | 'send' | 'image' | 'end'
   ok?: 0 | 1
   up?: 0 | 1
+  port?: number
   tid?: number
   v?: number[]
   maxQueriesPerPass?: number
 }
 
-/** The driver binaries: one built with Reconnect off, one with Reconnect on. */
-type Binaries = { off: string; on: string }
+/** The driver binaries: one device with Reconnect off, one with Reconnect on, and two endpoints with Reconnect on. */
+type Binaries = { off: string; on: string; two: string }
 
-/** Copies the master sources unchanged next to the stand-ins and builds the driver for both Reconnect settings. */
+/** Copies the master sources unchanged next to the stand-ins and builds the driver for each configuration. */
 function build(dir: string): Binaries {
   for (const name of MASTER_SOURCES) copyFileSync(join(BAREMETAL_DIR, name), join(dir, name))
   copyFileSync(join(ARDUINO_DIR, 'modbus_master_types.h'), join(dir, 'modbus_master_types.h'))
@@ -631,12 +692,17 @@ function build(dir: string): Binaries {
   writeFileSync(join(dir, 'baremetal_net.h'), NET_STAND_IN)
   writeFileSync(join(dir, 'driver.cpp'), DRIVER)
 
-  const binaries: Binaries = { off: join(dir, 'driver-reconnect-off'), on: join(dir, 'driver-reconnect-on') }
-  for (const [reconnect, binary] of [
-    [false, binaries.off],
-    [true, binaries.on],
+  const binaries: Binaries = {
+    off: join(dir, 'driver-reconnect-off'),
+    on: join(dir, 'driver-reconnect-on'),
+    two: join(dir, 'driver-two-endpoints'),
+  }
+  for (const [config, binary] of [
+    [masterConfig(false), binaries.off],
+    [masterConfig(true), binaries.on],
+    [twoEndpointConfig(), binaries.two],
   ] as const) {
-    writeFileSync(join(dir, 'modbus_master_config.h'), masterConfig(reconnect))
+    writeFileSync(join(dir, 'modbus_master_config.h'), config)
     const run = spawnSync(
       'g++',
       [
@@ -697,18 +763,59 @@ const imagesOf = (trace: TraceEvent[]): Array<{ t: number; first: number; all: n
 
 const range = (first: number): number[] => Array.from({ length: 10 }, (_, index) => first + index)
 
+/** The clock after the nine 0x10000000 ms jumps from 1000 ms of S10 and S11: where the outage ends. */
+const LONG_OUTAGE_END = 1000 + 9 * 0x10000000
+
 const describeHostCompile = process.env.MB_MASTER_HOST_COMPILE === '1' ? describe : describe.skip
+
+/** A translation unit for an 8-bit AVR board (16-bit `int`) that checks `mbap_frame_len()` at compile time. */
+const FRAME_LENGTH_PROBE = `#include "modbus_master_util.h"
+static_assert(sizeof(int) == 2, "the probe builds for a 16-bit int board");
+static_assert(mbap_frame_len(0xFFFA) == 0x10000UL, "0xFFFA + 6 does not wrap");
+static_assert(mbap_frame_len(0xFFFF) == 0x10005UL, "0xFFFF + 6 does not wrap");
+static_assert(mbap_frame_len(2) == 8, "the 6 MBAP bytes before the unit id");
+`
+
+describeHostCompile('modbus_master_util.h computes the MBAP frame length in 32 bits on an AVR board (C1, M1)', () => {
+  it('mbap_frame_len() never wraps in 16 bits, checked by clang++ for the atmega328p', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mb-master-frame-len-'))
+    try {
+      const probe = join(dir, 'probe.cpp')
+      writeFileSync(probe, FRAME_LENGTH_PROBE)
+      const run = spawnSync(
+        'clang++',
+        [
+          '--target=avr',
+          '-mmcu=atmega328p',
+          '-std=gnu++11',
+          '-ffreestanding',
+          '-fsyntax-only',
+          '-iquote',
+          BAREMETAL_DIR,
+          probe,
+        ],
+        { encoding: 'utf-8', env: { ...process.env, LC_ALL: 'C', LANG: 'C' } },
+      )
+      expect({ status: run.status, diagnostics: `${run.stderr ?? ''}${run.error?.message ?? ''}` }).toEqual({
+        status: 0,
+        diagnostics: '',
+      })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
 
 describeHostCompile('modbus_master_tcp.cpp waits for the network link before a connect (MT-7)', () => {
   let dir = ''
-  let binaries: Binaries = { off: '', on: '' }
+  let binaries: Binaries = { off: '', on: '', two: '' }
   const traces = new Map<string, TraceEvent[]>()
 
-  const trace = (reconnect: 'off' | 'on', scenario: string): TraceEvent[] => {
-    const key = `${reconnect}:${scenario}`
+  const trace = (build: keyof Binaries, scenario: string): TraceEvent[] => {
+    const key = `${build}:${scenario}`
     const cached = traces.get(key)
     if (cached !== undefined) return cached
-    const fresh = runScenario(binaries[reconnect], scenario)
+    const fresh = runScenario(binaries[build], scenario)
     traces.set(key, fresh)
     return fresh
   }
@@ -881,6 +988,32 @@ describeHostCompile('modbus_master_tcp.cpp waits for the network link before a c
         zeroAtException: true,
         recoveredAfterTimeout: true,
       })
+    })
+  })
+
+  describe('S10: a connection refused for 0x90000000 ms (past 2^31 ms), Reconnect on (C3 a)', () => {
+    it('sends the first request within a few passes of the connection coming back up', () => {
+      const run = trace('on', 'S10')
+      const connected = run.find((e) => e.ev === 'connected' && e.t >= LONG_OUTAGE_END)
+      const firstSend = run.find((e) => e.ev === 'send' && e.t >= LONG_OUTAGE_END)
+      expect({
+        connectedAt: connected?.t,
+        sendWithinFivePasses: firstSend !== undefined && firstSend.t <= LONG_OUTAGE_END + 50,
+      }).toEqual({ connectedAt: LONG_OUTAGE_END, sendWithinFivePasses: true })
+    })
+  })
+
+  describe('S11: the network link down for 0x90000000 ms (past 2^31 ms) while two endpoints wait (C3 b)', () => {
+    it('connects each endpoint within a few passes of the link coming back, one connect per pass', () => {
+      const run = trace('two', 'S11')
+      const firstStart = (port: number): number | undefined =>
+        run.find((e) => e.ev === 'start' && e.port === port && e.t >= LONG_OUTAGE_END)?.t
+      const starts = [firstStart(502), firstStart(503)]
+      expect({
+        startsWhileDown: startsOf(run).filter((t) => t < LONG_OUTAGE_END),
+        bothWithinThreePasses: starts.every((t) => t !== undefined && t <= LONG_OUTAGE_END + 30),
+        onePerPass: starts[0] !== starts[1],
+      }).toEqual({ startsWhileDown: [], bothWithinThreePasses: true, onePerPass: true })
     })
   })
 

@@ -306,3 +306,178 @@ describeOnHost("Baremetal.ino keeps the master's RS-485 enable pins out of the H
     expect(named(afterHardwareInit(tcpOnlyConfig()), ['MB_MASTER_BUSES'])).toEqual([])
   })
 })
+
+/** The `modbus_master_config.h` for two RTU buses: `Serial1` with RS-485 enable pin 2 and `Serial2` with none. */
+function twoBusConfig(): string {
+  const onSerial2: PLCRemoteDevice = {
+    name: 'Meter',
+    protocol: 'modbus-tcp',
+    modbusTcpConfig: {
+      transport: 'rtu',
+      serialPort: 'Serial2',
+      baudRate: 19200,
+      parity: 'N',
+      stopBits: 1,
+      dataBits: 8,
+      slaveId: 2,
+      timeout: 500,
+      ioGroups: [GROUP],
+    },
+  }
+  const generated = generateModbusMasterHeader({
+    devices: [RTU_SLAVE, onSerial2],
+    profile: PROFILE,
+    board: { serialPorts: ESP32.serialPorts, defaultSerial: ESP32.defaultSerial },
+    rs485Pins: { Serial1: '2' },
+  })
+  if (!generated.ok) throw new Error(`the fixture was refused: ${JSON.stringify(generated.issues)}`)
+  return generated.header
+}
+
+/** `Arduino.h` for the setup harness: UARTs that count `begin()`, and `pinMode()`/`digitalWrite()` that record each call. */
+const PIN_ARDUINO_STAND_IN = String.raw`#ifndef STAND_IN_ARDUINO_H
+#define STAND_IN_ARDUINO_H
+#include <stddef.h>
+#include <stdint.h>
+#define INPUT 0
+#define OUTPUT 1
+#define LOW 0
+#define HIGH 1
+extern int g_begins;
+void pinMode(uint8_t pin, uint8_t mode);
+void digitalWrite(uint8_t pin, uint8_t value);
+class Stream
+{
+public:
+    virtual ~Stream() {}
+};
+class HardwareSerial : public Stream
+{
+public:
+    void begin(unsigned long) { g_begins++; }
+    void begin(unsigned long, uint8_t) { g_begins++; }
+};
+extern HardwareSerial Serial;
+extern HardwareSerial Serial1;
+extern HardwareSerial Serial2;
+#endif
+`
+
+/** Runs the part of setup() between hardwareInit() and runtime_init_plc_state(), then prints the pin calls and UART begins. */
+const pinHarness = (segment: string): string => `#include <stdio.h>
+#include <Arduino.h>
+#include "modbus_master_config.h"
+#include "modbus_rs485.h"
+int g_begins = 0;
+static char g_calls[1024];
+static size_t g_used = 0;
+HardwareSerial Serial;
+HardwareSerial Serial1;
+HardwareSerial Serial2;
+static void record(const char *name, uint8_t pin, uint8_t value)
+{
+    g_used += (size_t)snprintf(&g_calls[g_used], sizeof(g_calls) - g_used, "%s{\\"call\\":\\"%s\\",\\"pin\\":%u,\\"value\\":%u}",
+                               g_used ? "," : "", name, (unsigned)pin, (unsigned)value);
+}
+void pinMode(uint8_t pin, uint8_t mode)
+{
+    record("pinMode", pin, mode);
+}
+void digitalWrite(uint8_t pin, uint8_t value)
+{
+    record("digitalWrite", pin, value);
+}
+static const int NUM_DISCRETE_INPUT = 2;
+static const int NUM_ANALOG_INPUT = 2;
+static const int NUM_DISCRETE_OUTPUT = 2;
+static const int NUM_ANALOG_OUTPUT = 2;
+uint8_t pinMask_DIN[] = {2, 3};
+uint8_t pinMask_AIN[] = {4, 5};
+uint8_t pinMask_DOUT[] = {6, 7};
+uint8_t pinMask_AOUT[] = {8, 9};
+static void after_hardware_init()
+{
+${segment}
+}
+int main()
+{
+    after_hardware_init();
+    printf("{\\"calls\\":[%s],\\"begins\\":%d}\\n", g_calls, g_begins);
+    return 0;
+}
+`
+
+/** What the setup segment did on the host: its pin calls, as `name(pin, value)`, and its UART `begin()` count. */
+interface SetupPins {
+  calls: string[]
+  begins: number
+}
+
+describeOnHost('Baremetal.ino drives each RS-485 enable pin low from setup() (C4)', () => {
+  const segmentOf = (masterConfig: string): string => {
+    const setup =
+      functionBody(
+        preprocess(including('Baremetal.ino'), { defines: ['BOARD_ESP32', 'DEBUGGER_ENABLED'], masterConfig }),
+        'setup',
+      ) ?? ''
+    const init = /\bhardwareInit\s*\(\s*\)\s*;/.exec(setup)
+    if (init === null) throw new Error('setup() does not call hardwareInit()')
+    const after = setup.slice(init.index + init[0].length)
+    const state = after.search(/\bruntime_init_plc_state\s*\(/)
+    if (state < 0) throw new Error('setup() does not call runtime_init_plc_state() after hardwareInit()')
+    return after.slice(0, state)
+  }
+
+  const run = (masterConfig: string): SetupPins => {
+    const root = mkdtempSync(join(tmpdir(), 'mb-master-rs485-setup-'))
+    try {
+      const own = join(root, 'build')
+      const standIns = join(root, 'stand-ins')
+      mkdirSync(own)
+      mkdirSync(standIns)
+      writeFileSync(join(own, 'defines.h'), '#define BOARD_ESP32\n#define DEBUGGER_ENABLED\n')
+      writeFileSync(join(own, 'modbus_master_config.h'), masterConfig)
+      writeFileSync(join(standIns, 'Arduino.h'), PIN_ARDUINO_STAND_IN)
+      writeFileSync(join(own, 'harness.cpp'), pinHarness(segmentOf(masterConfig)))
+      const binary = join(root, 'harness')
+      const build = spawnSync(
+        'g++',
+        [
+          '-std=gnu++11',
+          '-iquote',
+          own,
+          '-iquote',
+          BAREMETAL_DIR,
+          '-iquote',
+          ARDUINO_DIR,
+          '-I',
+          standIns,
+          '-o',
+          binary,
+          join(own, 'harness.cpp'),
+          join(BAREMETAL_DIR, 'modbus_rs485.cpp'),
+        ],
+        { encoding: 'utf-8', env: { ...process.env, LC_ALL: 'C', LANG: 'C' } },
+      )
+      if (build.status !== 0) {
+        throw new Error(
+          `the setup segment did not build on the host:\n${build.stderr ?? ''}${build.error?.message ?? ''}`,
+        )
+      }
+      const ran = spawnSync(binary, [], { encoding: 'utf-8' })
+      if (ran.status !== 0) throw new Error(`the setup harness failed:\n${ran.stderr ?? ''}`)
+      const raw: { calls: Array<{ call: string; pin: number; value: number }>; begins: number } = JSON.parse(ran.stdout)
+      const levels: Record<string, string[]> = { pinMode: ['INPUT', 'OUTPUT'], digitalWrite: ['LOW', 'HIGH'] }
+      return {
+        calls: raw.calls.map((c) => `${c.call}(${c.pin}, ${levels[c.call]?.[c.value] ?? c.value})`).sort(),
+        begins: raw.begins,
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+
+  it('sets pin 2 of the Serial1 bus OUTPUT and LOW before RUN, makes no pin call for the Serial2 bus with no pin, and begins no UART', () => {
+    expect(run(twoBusConfig())).toEqual({ calls: ['digitalWrite(2, LOW)', 'pinMode(2, OUTPUT)'], begins: 0 })
+  })
+})
