@@ -1,4 +1,4 @@
-import type { PLCVariable } from '../../middleware/shared/ports/types'
+import type { DebugEnumMember, PLCVariable } from '../../middleware/shared/ports/types'
 import { parseDurationLiteral } from './iec-duration'
 import { type IECTypeMetadata, type IECWireFormat, lookupBaseType } from './iec-types-registry'
 
@@ -316,19 +316,20 @@ export function parseValueByTypeName(
  * For enum-typed leaves, pass `enumValues`. The function matches the
  * input against member names (case-insensitive) first, falls back to
  * integer parsing so power users can still type a number, and emits
- * the underlying INT bytes either way.
+ * the bytes of the member's declared value either way.
  */
-export function encodeForceValue(input: string, typeName: string, enumValues?: string[]): Uint8Array {
+export function encodeForceValue(input: string, typeName: string, enumValues?: DebugEnumMember[]): Uint8Array {
   const trimmed = input.trim()
 
-  // Enum: name → index, with numeric fallback.
   let numericInput = trimmed
   if (enumValues && enumValues.length > 0) {
-    const idx = enumValues.findIndex((name) => name.toLowerCase() === trimmed.toLowerCase())
-    if (idx >= 0) {
-      numericInput = String(idx)
+    const member = enumValues.find(({ name }) => name.toLowerCase() === trimmed.toLowerCase())
+    if (member) {
+      numericInput = String(member.value)
     } else if (!/^-?\d+$/.test(trimmed)) {
-      throw new Error(`Unknown enum member: "${trimmed}". Expected one of: ${enumValues.join(', ')}`)
+      throw new Error(
+        `Unknown enum member: "${trimmed}". Expected one of: ${enumValues.map(({ name }) => name).join(', ')}`,
+      )
     }
   }
 

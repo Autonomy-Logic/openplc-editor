@@ -23,7 +23,7 @@
 
 import { useCallback, useEffect, useRef } from 'react'
 
-import type { DebugTreeNode } from '../../middleware/shared/ports/types'
+import type { DebugEnumMember, DebugTreeNode } from '../../middleware/shared/ports/types'
 import { useCapabilities, useDebugger } from '../../middleware/shared/providers'
 import { useOpenPLCStore, useOpenPLCStoreApi } from '../store'
 import { DEBUG_MEDIUM_PROFILE, debugProfileFor, DEFAULT_DEBUG_MEDIUM } from '../utils/debug-medium-profile'
@@ -36,8 +36,8 @@ const MIN_BATCH_SIZE = 2
 interface LeafMeta {
   compositeKey: string
   type: string
-  /** Enum member names indexed by integer value, when the leaf is enum-typed. */
-  enumValues?: string[]
+  /** Enum members with their values, when the leaf is enum-typed. */
+  enumValues?: DebugEnumMember[]
 }
 
 /**
@@ -257,7 +257,7 @@ export function useDebugPolling({ debugTreesRef }: UseDebugPollingOptions): void
           // panel, ladder, FBD, hover) reads the same display value.
           // Out-of-range falls back to the raw integer.
           const enumValues = metas[0].enumValues
-          const stored = enumValues !== undefined ? (enumValues[Number(value)] ?? value) : value
+          const stored = enumValues?.find((member) => String(member.value) === value)?.name ?? value
           const changed = type === 'BOOL' ? changedBool : changedNonBool
           const current = type === 'BOOL' ? currentBool : currentNonBool
           for (const m of metas) {

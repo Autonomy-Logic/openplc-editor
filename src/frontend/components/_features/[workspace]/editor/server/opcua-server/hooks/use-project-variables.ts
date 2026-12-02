@@ -66,7 +66,7 @@ const buildVariableNode = (
   const variablePath = parentPath ? `${parentPath}.${name}` : name
 
   // Filter out enumerations
-  if (isEnumerationType(typeName, dataTypes)) {
+  if (isEnumerationType(typeName, dataTypes, systemLibraries)) {
     return null
   }
 

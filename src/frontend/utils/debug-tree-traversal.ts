@@ -7,7 +7,7 @@
  */
 
 import type { SystemLibrary } from '../../middleware/shared/ports/library-types'
-import type { PLCDataType, PLCPou, PLCVariable } from '../../middleware/shared/ports/types'
+import type { DebugEnumMember, PLCDataType, PLCPou, PLCVariable } from '../../middleware/shared/ports/types'
 import type { DebugVariableEntry } from './debug-parser'
 import {
   buildGlobalCompositeKey,
@@ -16,6 +16,7 @@ import {
   findDebugVariableForField,
 } from './debug-variable-finder'
 import {
+  findEnumerationMembers,
   findFunctionBlockExternalVariables,
   findFunctionBlockVariables,
   findStructureVariables,
@@ -40,20 +41,18 @@ export function resolveLeafType(projectType: string, debugVar: DebugVariableEntr
 }
 
 /**
- * If `projectType` names an enumerated data type, return its member names
- * indexed by the underlying integer value. Returns undefined for any other
- * type so callers can attach the result unconditionally.
+ * The members of the enumerated type `projectType` names, project or library, with their values. Returns undefined for
+ * any other type, and for an enumeration without members, so callers can attach the result unconditionally.
  *
  * Exported for testing.
  */
-export function lookupEnumValues(projectType: string, dataTypes: PLCDataType[]): string[] | undefined {
-  const target = projectType.toUpperCase()
-  for (const dt of dataTypes) {
-    if (dt.name.toUpperCase() !== target) continue
-    if (dt.derivation !== 'enumerated') return undefined
-    return dt.values.map((v) => v.description)
-  }
-  return undefined
+export function lookupEnumValues(
+  projectType: string,
+  dataTypes: PLCDataType[],
+  systemLibraries: SystemLibrary[],
+): DebugEnumMember[] | undefined {
+  const members = findEnumerationMembers(projectType, dataTypes, systemLibraries)
+  return members !== null && members.length > 0 ? members : undefined
 }
 
 /**
@@ -84,9 +83,10 @@ export interface DebugNodeVisitor<T> {
   /**
    * Called for leaf nodes (base types that have a debug index).
    *
-   * `enumValues` is set when the variable's project type is an enumerated
-   * data type. The wire still carries the underlying INT — consumers map
-   * the integer to `enumValues[i]` for display and reverse-map for force.
+   * `enumValues` is set when the variable's type is an enumerated data type
+   * of the project or a library. The wire still carries the integer:
+   * consumers show the member whose `value` equals it and force by a
+   * member's `value`.
    */
   visitLeaf(
     name: string,
@@ -94,7 +94,7 @@ export interface DebugNodeVisitor<T> {
     compositeKey: string,
     typeName: string,
     debugIndex: number | undefined,
-    enumValues?: string[],
+    enumValues?: DebugEnumMember[],
   ): T
 
   /**
@@ -267,7 +267,7 @@ function traverseNestedNode<T>(
         compositeKey,
         resolveLeafType(typeName, debugVar),
         debugVar?.index,
-        lookupEnumValues(typeName, dataTypes),
+        lookupEnumValues(typeName, dataTypes, systemLibraries),
       )
     }
 
@@ -365,7 +365,7 @@ function traverseNestedNode<T>(
         compositeKey,
         resolveLeafType(typeName, debugVar),
         debugVar?.index,
-        lookupEnumValues(typeName, dataTypes),
+        lookupEnumValues(typeName, dataTypes, systemLibraries),
       )
     }
 
@@ -441,7 +441,7 @@ function traverseNestedNode<T>(
     compositeKey,
     resolveLeafType(typeName, debugVar),
     debugVar?.index,
-    lookupEnumValues(typeName, dataTypes),
+    lookupEnumValues(typeName, dataTypes, systemLibraries),
   )
 }
 

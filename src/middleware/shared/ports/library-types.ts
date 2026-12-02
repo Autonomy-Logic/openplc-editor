@@ -83,6 +83,19 @@ export interface SystemLibraryStruct {
   fields: SystemLibraryStructField[]
 }
 
+/** A member of a library enumerated type with its integer value. */
+export interface SystemLibraryEnumMember {
+  name: string
+  value: number
+}
+
+/** An enumerated type a library declares. */
+export interface SystemLibraryEnum {
+  name: string
+  /** Members with their integer values, in declaration order; empty when a member's value cannot be read. */
+  members: SystemLibraryEnumMember[]
+}
+
 export interface SystemLibrary {
   name: string
   /**
@@ -99,6 +112,8 @@ export interface SystemLibrary {
   pous: SystemLibraryPou[]
   /** The library's STRUCT types; absent when it declares none. */
   structs?: SystemLibraryStruct[]
+  /** The library's enumerated types; absent when it declares none. */
+  enums?: SystemLibraryEnum[]
 }
 
 export interface UserLibrary {

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 
-import type { DebugTreeNode } from '../../../../middleware/shared/ports/types'
+import type { DebugEnumMember, DebugTreeNode } from '../../../../middleware/shared/ports/types'
 import ViewIcon from '../../../assets/icons/interface/View'
 import ZapIcon from '../../../assets/icons/interface/Zap'
 import { cn } from '../../../utils/cn'
@@ -110,7 +110,7 @@ const VariablesPanel = ({
     compositeKey: string
     lookupKey: string
     variableType: string
-    enumValues?: string[]
+    enumValues?: DebugEnumMember[]
     position: { x: number; y: number }
   } | null>(null)
   const [forceValueModalOpen, setForceValueModalOpen] = useState<boolean>(false)
@@ -119,7 +119,7 @@ const VariablesPanel = ({
     compositeKey: string
     lookupKey: string
     variableType: string
-    enumValues?: string[]
+    enumValues?: DebugEnumMember[]
   } | null>(null)
 
   const getValue = (compositeKey: string): string | undefined => {

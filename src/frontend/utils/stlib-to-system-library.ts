@@ -47,6 +47,8 @@ import {
 import type { StlibArchiveDTO } from '../../middleware/shared/ports/library-port'
 import type {
   SystemLibrary,
+  SystemLibraryEnum,
+  SystemLibraryEnumMember,
   SystemLibraryPou,
   SystemLibraryStruct,
   SystemLibraryStructField,
@@ -168,6 +170,62 @@ function libraryStructs(types: StlibArchiveDTO['manifest']['types']): SystemLibr
     }))
 }
 
+/** The digits pattern and the `BigInt` prefix of each IEC integer literal base, keyed by the base as written. */
+const IEC_INTEGER_BASES = new Map<string, { digits: RegExp; prefix: string }>([
+  ['2', { digits: /^[01](?:_?[01])*$/, prefix: '0b' }],
+  ['8', { digits: /^[0-7](?:_?[0-7])*$/, prefix: '0o' }],
+  ['10', { digits: /^[0-9](?:_?[0-9])*$/, prefix: '' }],
+  ['16', { digits: /^[0-9A-Fa-f](?:_?[0-9A-Fa-f])*$/, prefix: '0x' }],
+])
+
+/**
+ * An IEC integer literal (optional sign, decimal or `2#`, `8#`, `16#` digits, single underscores between digits) as a
+ * safe integer, or null when the text is not one.
+ */
+function iecIntegerValue(text: string): number | null {
+  const match = /^([+-]?)(?:(2|8|16)#)?(.+)$/.exec(text)
+  if (match === null) return null
+  const [, sign, radix = '10', digits] = match
+  const base = IEC_INTEGER_BASES.get(radix)
+  if (base === undefined || !base.digits.test(digits)) return null
+  const magnitude = BigInt(`${base.prefix}${digits.replace(/_/g, '')}`)
+  const value = sign === '-' ? -magnitude : magnitude
+  if (value > BigInt(Number.MAX_SAFE_INTEGER) || value < BigInt(Number.MIN_SAFE_INTEGER)) return null
+  return Number(value)
+}
+
+/**
+ * A manifest enumeration's members, each valued as declared or as the previous value plus one (0 first); empty when an
+ * entry or a value cannot be read. Members not named by an IEC identifier are dropped after valuing.
+ */
+function enumMembers(members: readonly unknown[]): SystemLibraryEnumMember[] {
+  const valued: Array<{ name: unknown; value: number }> = []
+  let previous = -1
+  for (const member of members) {
+    if (typeof member !== 'object' || member === null) return []
+    const declared: unknown = 'value' in member ? member.value : undefined
+    let value = previous + 1
+    if (declared !== undefined) {
+      const read = typeof declared === 'string' ? iecIntegerValue(declared) : null
+      if (read === null) return []
+      value = read
+    }
+    if (!Number.isSafeInteger(value)) return []
+    valued.push({ name: 'name' in member ? member.name : undefined, value })
+    previous = value
+  }
+  return valued.filter(
+    (member): member is SystemLibraryEnumMember => typeof member.name === 'string' && isValidIecIdentifier(member.name),
+  )
+}
+
+/** The manifest's enumerated types, each with the members `enumMembers` gives. */
+function libraryEnums(types: StlibArchiveDTO['manifest']['types']): SystemLibraryEnum[] {
+  return types
+    .filter((type) => type.kind === 'enum')
+    .map((type) => ({ name: type.name, members: enumMembers(type.members ?? []) }))
+}
+
 function classFromDirection(d: 'input' | 'output' | 'inout'): SystemLibraryVariable['class'] {
   if (d === 'inout') return 'inOut'
   return d
@@ -253,6 +311,8 @@ export function stlibToSystemLibrary(archive: StlibArchiveDTO): SystemLibrary {
   if (m.displayName) result.displayName = m.displayName
   const structs = libraryStructs(m.types)
   if (structs.length > 0) result.structs = structs
+  const enums = libraryEnums(m.types)
+  if (enums.length > 0) result.enums = enums
   return result
 }
 
