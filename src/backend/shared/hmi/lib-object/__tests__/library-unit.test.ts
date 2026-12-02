@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import type { WasmCompileRequest, WasmCompileResult } from '../../../../../middleware/shared/ports/wasm-toolchain-types'
+import { compileUserLibrary } from '../../../library/__tests__/fixtures/user-library'
 import { composeHmiArtefact } from '../../artefact/compose-hmi-artefact'
 import { buildHmiPreview, type HmiPreviewResources } from '../../preview/build-hmi-preview'
 import { sampleProject } from '../../unit/__tests__/fixtures/sample-project'
@@ -60,6 +61,33 @@ const done: WasmCompileResult = {
   diagnostics: [],
 }
 
+/** A user widget library whose widget runs a TON, compiled against the bundled widget libraries and iec-standard-fb. */
+const blinkLibrary = (): unknown =>
+  compileUserLibrary(
+    'user-blink',
+    `FUNCTION_BLOCK BlinkLamp EXTENDS HmiLamp
+  VAR Pulse : TON; END_VAR
+  Pulse(IN := NOT Pulse.Q, PT := T#500ms);
+  Value := Pulse.Q;
+END_FUNCTION_BLOCK
+`,
+    [...installedWidgetArchives(), plcLibrary('iec-standard-fb')],
+  )
+
+const BLINKING = `FUNCTION_BLOCK Blinking EXTENDS HmiScreen
+  VAR
+    Body : HmiVerticalStack;
+    Lamp : BlinkLamp := (Parent := 'Body');
+  END_VAR
+END_FUNCTION_BLOCK
+`
+
+/** The sample project with a screen showing the user library's widget. */
+const blinkProject = () => ({
+  ...sampleProject(),
+  screens: [...sampleProject().screens, { name: 'Blinking', source: BLINKING }],
+})
+
 async function previewRequest(project = sampleProject(), extra: unknown[] = []): Promise<WasmCompileRequest> {
   const requests: WasmCompileRequest[] = []
   const withExtra = { ...resources, projectLibraries: [...resources.projectLibraries, ...extra] }
@@ -90,19 +118,20 @@ describe('widget library units', () => {
       ownFlags: true,
       library: { name: 'standard-widgets', kind: 'hmi', key: expect.stringMatching(/^[0-9a-f]{64}$/) },
     })
-    expect(factory.unit).toMatchObject({
+    expect(factory?.unit).toMatchObject({
       source: 'hmilib/standard_widgets/standard_widgets_factory.cpp',
       library: { name: 'standard-widgets', kind: 'hmi-factory' },
     })
-    expect(factory.unit.library?.key).not.toBe(unit.library?.key)
+    expect(factory?.unit.library?.key).not.toBe(unit.library?.key)
     const header = files['hmilib/standard_widgets/standard_widgets_libraries.hpp']
     expect(header).toContain('// Library: standard-widgets')
     expect(header).not.toMatch(/STRING_LENGTH|LIST_LENGTH|Library: project-widgets/)
     expect(libraryOfFile('lib_standard_widgets.cpp', files[unit.source])).toBe('standard-widgets')
-    expect(files[factory.unit.source]).toContain('#include "standard_widgets_libraries.hpp"')
-    expect(files[factory.unit.source]).toContain('void *hmi_factory_create__standard_widgets(int type)')
-    expect(factory.table.library).toBe('standard-widgets')
-    expect(Object.keys(factory.table.types)).toEqual(expect.arrayContaining(['HMILABEL', 'HMIBUTTON']))
+    const factorySource = files[factory?.unit.source ?? '']
+    expect(factorySource).toContain('#include "standard_widgets_libraries.hpp"')
+    expect(factorySource).toContain('void *hmi_factory_create__standard_widgets(int type)')
+    expect(factory?.table.library).toBe('standard-widgets')
+    expect(Object.keys(factory?.table.types ?? {})).toEqual(expect.arrayContaining(['HMILABEL', 'HMIBUTTON']))
     const again = await hmiLibraryUnits(widgetLibraries())
     expect(again.ok && again.units[0].files).toEqual(files)
   })
@@ -153,6 +182,35 @@ describe('widget library units', () => {
     expect(Object.values(withLibraries.files).some((f) => typeof f === 'string' && f.includes('STRING_LENGTH'))).toBe(
       true,
     )
+  })
+
+  it('gives a PLC library a user widget references its own HMI unit, with no factory table', async () => {
+    const request = await previewRequest(blinkProject(), [plcLibrary('iec-standard-fb'), blinkLibrary()])
+    const standard = request.units.filter((u) => u.library?.name === 'iec-standard-fb')
+    expect(standard).toEqual([
+      {
+        source: 'hmilib/iec_standard_fb/iec_standard_fb.cpp',
+        language: 'c++',
+        flags: [...HMI_LIBRARY_CXX_FLAGS],
+        ownFlags: true,
+        library: { name: 'iec-standard-fb', kind: 'hmi', key: expect.stringMatching(/^[0-9a-f]{64}$/) },
+      },
+    ])
+    expect(Object.keys(request.files)).not.toContain('unit/lib_iec_standard_fb.cpp')
+  })
+
+  it('keeps the bundled widget library units and keys when a user widget library references a PLC library', async () => {
+    const plain = libraryPart(await previewRequest())
+    const withUser = libraryPart(await previewRequest(blinkProject(), [plcLibrary('iec-standard-fb'), blinkLibrary()]))
+    const names = new Set(plain.units.map((u) => u.library?.name))
+    const folders = plain.units.map((u) => u.source.slice(0, u.source.lastIndexOf('/') + 1))
+    expect(names.has('standard-widgets')).toBe(true)
+    expect({
+      units: withUser.units.filter((u) => names.has(u.library?.name)),
+      files: Object.fromEntries(
+        Object.entries(withUser.files).filter(([path]) => folders.some((folder) => path.startsWith(folder))),
+      ),
+    }).toEqual(plain)
   })
 
   it('takes the library code out of the generated unit, keeping the widget blocks of the project', async () => {
