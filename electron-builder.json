@@ -8,6 +8,14 @@
   "beforePack": "scripts/before-pack-debug-seam.js",
   "afterPack": "scripts/mac-inject-local-network-usage.js",
   "afterSign": "scripts/notarize.js",
+  "electronFuses": {
+    "runAsNode": false,
+    "enableNodeOptionsEnvironmentVariable": false,
+    "enableNodeCliInspectArguments": false,
+    "enableEmbeddedAsarIntegrityValidation": true,
+    "onlyLoadAppFromAsar": true,
+    "resetAdHocDarwinSignature": true
+  },
   "directories": {
     "app": "release/app",
     "buildResources": "assets",
@@ -24,6 +32,10 @@
       "to": "./strucpp/libs"
     },
     {
+      "from": "./vendor/hmi-widgets",
+      "to": "./hmi-widgets"
+    },
+    {
       "from": "./release/yowasp-clang",
       "to": "./yowasp-clang",
       "filter": ["package.json", "README.md", "gen/**"]
@@ -31,6 +43,10 @@
     {
       "from": "./third-party-licenses/yowasp-clang",
       "to": "./yowasp-clang/licenses"
+    },
+    {
+      "from": "./release/hmi-objects",
+      "to": "./hmi-objects"
     },
     {
       "from": "./node_modules/@wasmer/sdk",
