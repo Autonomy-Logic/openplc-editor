@@ -229,6 +229,7 @@ export class AIInlineCompletionProvider implements monaco.languages.InlineComple
 
     const aiState = this.store.getState().ai
     if (!aiState.isEnabled) return emptyResult
+    if (!this.store.getState().workspace.aiAssistantEnabled) return emptyResult
     if (!aiState.preferences.inlineCompletionsEnabled) return emptyResult
 
     // IME composition characters must not read as type-through divergence.

@@ -32,6 +32,8 @@ export interface ProjectResponse {
     canEdit?: boolean
     /** Save before a build. Only a partner session that asked for it off sends `false`; absent means `true`. */
     autoSaveOnBuild?: boolean
+    /** Offer the AI assistant. Only a partner session whose AI assistant is off sends `false`; absent means `true`. */
+    aiAssistantEnabled?: boolean
     /** `null` means none exists; absent means this adapter doesn't expose READMEs. */
     readme?: string | null
     /** Converted from a pending PLCopen import; the caller must save immediately to clear the marker. */
@@ -149,6 +151,8 @@ export interface RawProjectFiles {
     canEdit?: boolean
     /** See {@link ProjectResponse.data.autoSaveOnBuild}. */
     autoSaveOnBuild?: boolean
+    /** See {@link ProjectResponse.data.aiAssistantEnabled}. */
+    aiAssistantEnabled?: boolean
     /** See {@link ProjectResponse.data.readme}. */
     readme?: string | null
     /** Set only when the directory is a bare pending-import marker instead of a normal project. */

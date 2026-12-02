@@ -1041,6 +1041,7 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
       getState().versionControlActions.setHeadContent(null)
       getState().workspaceActions.setCanEdit(data.canEdit !== false)
       getState().workspaceActions.setAutoSaveOnBuild(data.autoSaveOnBuild !== false)
+      getState().workspaceActions.setAiAssistantEnabled(data.aiAssistantEnabled !== false)
 
       if (data.fatalErrors?.length) {
         getState().projectActions.setProject({

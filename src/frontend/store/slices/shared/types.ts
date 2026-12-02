@@ -225,6 +225,8 @@ export type OpenProjectResponseData = {
   canEdit?: boolean
   /** `false` skips the save before a build or debug; only a partner session sends it. Absent means `true`. */
   autoSaveOnBuild?: boolean
+  /** `false` hides the AI assistant; only a session whose AI assistant is off sends it. Absent means `true`. */
+  aiAssistantEnabled?: boolean
 }
 
 export type SharedWorkspaceActions = {

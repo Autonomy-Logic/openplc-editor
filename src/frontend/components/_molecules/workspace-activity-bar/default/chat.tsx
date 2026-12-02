@@ -5,8 +5,9 @@ export const ChatButton = () => {
   const { isChatOpen, isEnabled, hasConsented } = useOpenPLCStore((s) => s.ai)
   const { toggleChat } = useOpenPLCStore((s) => s.aiActions)
   const { openModal } = useOpenPLCStore((s) => s.modalActions)
+  const aiAssistantEnabled = useOpenPLCStore((s) => s.workspace.aiAssistantEnabled)
 
-  if (!isEnabled) return null
+  if (!isEnabled || !aiAssistantEnabled) return null
 
   const handleClick = () => {
     if (!hasConsented) {
@@ -17,7 +18,12 @@ export const ChatButton = () => {
   }
 
   return (
-    <ActivityBarButton aria-label='AI Chat' onClick={handleClick} data-active={isChatOpen ? 'true' : undefined}>
+    <ActivityBarButton
+      aria-label='AI Chat'
+      data-testid='ai-chat-button'
+      onClick={handleClick}
+      data-active={isChatOpen ? 'true' : undefined}
+    >
       <svg width='20' height='20' viewBox='0 0 24 24' fill='none' xmlns='http://www.w3.org/2000/svg'>
         <rect x='4' y='4' width='17' height='17' rx='3.5' stroke='#B4D0FE' strokeWidth='1.8' />
         <text

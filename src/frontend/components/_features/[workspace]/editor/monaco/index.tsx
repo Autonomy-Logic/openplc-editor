@@ -132,6 +132,7 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
       isDebuggerVisible,
       fbSelectedInstance,
       fbDebugInstances,
+      aiAssistantEnabled,
     },
     project: {
       meta: { path: projectPath },
@@ -729,6 +730,7 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
 
   useEffect(() => {
     if (!capabilities.hasAIAssistant) return
+    if (!aiAssistantEnabled) return
     if (!aiState.isEnabled) return
     if (!aiState.hasConsented) return
     if (!aiState.preferences.inlineCompletionsEnabled) return
@@ -756,6 +758,7 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
     aiState.hasConsented,
     aiState.preferences.inlineCompletionsEnabled,
     capabilities.hasAIAssistant,
+    aiAssistantEnabled,
     aiPort,
     edgeAccount,
     store,
@@ -1152,6 +1155,7 @@ void loop()
 
   const inlineCompletionsActive =
     capabilities.hasAIAssistant &&
+    aiAssistantEnabled &&
     aiState.isEnabled &&
     aiState.hasConsented &&
     aiState.preferences.inlineCompletionsEnabled
