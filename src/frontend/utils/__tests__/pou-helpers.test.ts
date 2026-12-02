@@ -14,6 +14,7 @@ import {
   normalizeTypeString,
   type PouVariable,
 } from '../pou-helpers'
+import { ENUM_LIBRARY } from './fixtures/library-enums'
 import { STRUCT_LIBRARY, WRAPPER_STRUCT } from './fixtures/library-structs'
 
 /** Bundled system libraries — pre-populated by `jest-vi-shim.ts`
@@ -33,6 +34,10 @@ const findStructure: (
 /** `isStructureType` with the signature the library-aware lookup declares. */
 const isStructure: (typeName: string, dataTypes: PLCDataType[], systemLibraries: SystemLibrary[]) => boolean =
   isStructureType
+
+/** `isEnumerationType` with the signature the library-aware lookup declares. */
+const isEnumeration: (typeName: string, dataTypes: PLCDataType[], systemLibraries: SystemLibrary[]) => boolean =
+  isEnumerationType
 
 // ---------------------------------------------------------------------------
 // normalizeTypeString
@@ -372,16 +377,25 @@ describe('isEnumerationType', () => {
   ]
 
   it('returns true for enumerated types (case-insensitive)', () => {
-    expect(isEnumerationType('color', dataTypes)).toBe(true)
-    expect(isEnumerationType('COLOR', dataTypes)).toBe(true)
+    expect(isEnumeration('color', dataTypes, [])).toBe(true)
+    expect(isEnumeration('COLOR', dataTypes, [])).toBe(true)
   })
 
   it('returns false for structure types', () => {
-    expect(isEnumerationType('S1', dataTypes)).toBe(false)
+    expect(isEnumeration('S1', dataTypes, [])).toBe(false)
   })
 
   it('returns false for unknown types', () => {
-    expect(isEnumerationType('Unknown', dataTypes)).toBe(false)
+    expect(isEnumeration('Unknown', dataTypes, [])).toBe(false)
+  })
+})
+
+describe('isEnumerationType — library enumerated types', () => {
+  it('finds a library enumeration in any case, after the project type of the same name (AC13)', () => {
+    const projectMode: PLCDataType = { name: 'E_Mode', derivation: 'structure', variable: [] }
+
+    expect(isEnumeration('e_mode', [], [ENUM_LIBRARY])).toBe(true)
+    expect(isEnumeration('E_MODE', [projectMode], [ENUM_LIBRARY])).toBe(false)
   })
 })
 

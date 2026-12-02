@@ -1,6 +1,7 @@
 import type { StlibArchiveDTO } from '../../../middleware/shared/ports/library-port'
 import { libraryPouRequirements } from '../../../middleware/shared/utils/library/pou-requirements'
 import { projectPlcLibraries, stlibsToSystemLibraries, stlibToSystemLibrary } from '../stlib-to-system-library'
+import { manifestEnum, manifestMember } from './fixtures/library-enums'
 import { manifestField, manifestStruct } from './fixtures/library-structs'
 
 function makeArchive(overrides: Partial<StlibArchiveDTO['manifest']> = {}): StlibArchiveDTO {
@@ -316,6 +317,83 @@ describe('stlibToSystemLibrary — STRUCT types', () => {
         structs: [
           { name: 'ST_BAD', fields: [{ name: 'Y', type: { definition: 'base-type', value: 'INT' } }] },
           { name: 'ST_OK', fields: [{ name: 'Z', type: { definition: 'base-type', value: 'BOOL' } }] },
+        ],
+      }),
+    )
+    expect(lib.pous.map((p) => p.name)).toEqual(['FB_OK'])
+  })
+})
+
+describe('stlibToSystemLibrary — enumerated types', () => {
+  it('gives each member its declared value, or the previous value plus one, 0 for the first (AS3, T13)', () => {
+    const lib = stlibToSystemLibrary(
+      makeArchive({
+        types: [
+          manifestEnum('E_MODE', [manifestMember('STOP', '1'), manifestMember('RUN', '0')]),
+          manifestEnum('E_SPARSE', [
+            manifestMember('NEG', '-1'),
+            manifestMember('NEXT'),
+            manifestMember('HEX', '16#23'),
+          ]),
+          manifestEnum('E_IMPLICIT', [manifestMember('FIRST'), manifestMember('SECOND')]),
+        ],
+      }),
+    )
+
+    expect(lib).toEqual(
+      expect.objectContaining({
+        enums: [
+          {
+            name: 'E_MODE',
+            members: [
+              { name: 'STOP', value: 1 },
+              { name: 'RUN', value: 0 },
+            ],
+          },
+          {
+            name: 'E_SPARSE',
+            members: [
+              { name: 'NEG', value: -1 },
+              { name: 'NEXT', value: 0 },
+              { name: 'HEX', value: 35 },
+            ],
+          },
+          {
+            name: 'E_IMPLICIT',
+            members: [
+              { name: 'FIRST', value: 0 },
+              { name: 'SECOND', value: 1 },
+            ],
+          },
+        ],
+      }),
+    )
+  })
+
+  it('drops a badly named member, keeps the plain integer for an unreadable member and loads the rest (T14)', () => {
+    const lib = stlibToSystemLibrary(
+      makeArchive({
+        functionBlocks: [{ name: 'FB_OK', inputs: [], outputs: [], inouts: [] }],
+        types: [
+          manifestEnum('E_NAMES', [manifestMember('A'), manifestMember('B\r#x'), manifestMember('C')]),
+          manifestEnum('E_TEXT', [manifestMember('ON', '1'), manifestMember('OFF', 'abc')]),
+          manifestEnum('E_ENTRY', [manifestMember('X'), 'NOT_AN_OBJECT']),
+        ],
+      }),
+    )
+
+    expect(lib).toEqual(
+      expect.objectContaining({
+        enums: [
+          {
+            name: 'E_NAMES',
+            members: [
+              { name: 'A', value: 0 },
+              { name: 'C', value: 2 },
+            ],
+          },
+          { name: 'E_TEXT', members: [] },
+          { name: 'E_ENTRY', members: [] },
         ],
       }),
     )
