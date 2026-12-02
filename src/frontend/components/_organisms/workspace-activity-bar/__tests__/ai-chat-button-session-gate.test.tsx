@@ -3,9 +3,10 @@ import type { OpenPLCStore } from '@root/frontend/store'
 import type { OpenProjectResponseData } from '@root/frontend/store/slices/shared/types'
 import { createStoreWrapper, createTestPorts, createTestStore } from '@root/frontend/store/testing'
 import { EDITOR_CAPABILITIES } from '@root/middleware/shared/ports/platform-capabilities'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 
 import { ChatButton } from '../../../_molecules/workspace-activity-bar/default/chat'
+import { DefaultWorkspaceActivityBar } from '../default'
 
 /** A PLCopen XML file the importer parses into an empty project named `Imported`. */
 const PLCOPEN_XML =
@@ -35,6 +36,26 @@ function openData(overrides: Partial<OpenProjectResponseData> = {}): OpenProject
 function renderButton() {
   return render(<ChatButton />, { wrapper: createStoreWrapper(store) })
 }
+
+/** Renders the whole activity bar and returns its items, the elements laid out in its column. */
+function renderBarItems(): Element[] {
+  store.getState().workspaceActions.setCanEdit(false)
+  const { container } = render(<DefaultWorkspaceActivityBar />, {
+    wrapper: createStoreWrapper(store, createTestPorts({ capabilities: EDITOR_CAPABILITIES })),
+  })
+  return Array.from(container.children)
+}
+
+/** The activity bar items that hold no element and no text, which the column still spaces out. */
+function emptyItems(items: Element[]): Element[] {
+  return items.filter((item) => item.childElementCount === 0 && (item.textContent ?? '') === '')
+}
+
+/** The two store switches that hide the AI chat button, each turned off on its own. */
+const CHAT_HIDDEN_BY: ReadonlyArray<[string, () => void]> = [
+  ['the session AI assistant is off', () => store.getState().workspaceActions.setAiAssistantEnabled(false)],
+  ['AI is off for the deployment', () => store.getState().aiActions.setAIEnabled(false)],
+]
 
 beforeEach(() => {
   store = createTestStore()
@@ -115,5 +136,36 @@ describe('AI chat button with the session AI assistant on', () => {
     fireEvent.click(screen.getByTestId('ai-chat-button'))
 
     expect(store.getState().ai.isChatOpen).toBe(true)
+  })
+})
+
+describe('AI chat item in the activity bar', () => {
+  it('holds the AI chat button in an item of its own when the assistant is on', () => {
+    const items = renderBarItems()
+    const button = screen.getByTestId('ai-chat-button')
+
+    const item = items.find((candidate) => candidate.contains(button))
+
+    expect(item).toBeDefined()
+    expect(item).not.toBe(button)
+  })
+
+  it('has no empty item when the assistant is on', () => {
+    expect(emptyItems(renderBarItems())).toEqual([])
+  })
+
+  it.each(CHAT_HIDDEN_BY)('has no empty item when %s', (_label, hideChat) => {
+    hideChat()
+
+    expect(emptyItems(renderBarItems())).toEqual([])
+  })
+
+  it.each(CHAT_HIDDEN_BY)('has one item fewer than with the chat button shown when %s', (_label, hideChat) => {
+    const shown = renderBarItems().length
+    cleanup()
+
+    hideChat()
+
+    expect(renderBarItems().length).toBe(shown - 1)
   })
 })
