@@ -1,8 +1,8 @@
 /**
- * The OpenPLC Simulator build's library units: each library the program's code reaches is compiled from its own whole
- * unit, generated from its archive and its dependencies alone, instead of from the program's `lib_*.cpp` files, so its
- * object is the same in every project and survives every program edit. Each unit is tagged so its object is also kept
- * next to the library.
+ * The OpenPLC Simulator build's library units: each library the program's code reaches, and each library their code
+ * references, is compiled from its own whole unit, generated from its archive and its declared dependencies alone,
+ * instead of from the program's `lib_*.cpp` files, so its object is the same in every project and survives every
+ * program edit. Each unit is tagged so its object is also kept next to the library.
  */
 import { PLC_PROVIDED_HEADERS } from '@root/middleware/shared/utils/hmi/widget-libraries'
 import type { StlibArchive } from 'strucpp'
@@ -10,8 +10,8 @@ import type { StlibArchive } from 'strucpp'
 import type { WasmCompileUnit } from '../../../../middleware/shared/ports/wasm-toolchain-types'
 import {
   librariesInFiles,
-  libraryDependencies,
   libraryUnit,
+  libraryUnitPlan,
   type NamedArchive,
   withoutLibraryFiles,
 } from '../../library/library-unit'
@@ -45,32 +45,29 @@ function archiveText(archive: StlibArchive): string {
 }
 
 /**
- * The units of `libraries`, in `available` order, each generated whole from its archive and its dependencies found
- * among `available`, tagged with its library object key for `flags`.
+ * The units `libraryUnitPlan` gives for `roots` among `available`, in `available` order, each generated whole from its
+ * archive against its context, tagged with its library object key for `flags`. A library with no code adds nothing.
  */
 export async function simulatorLibraryUnitsOf(
-  libraries: ReadonlySet<string>,
+  roots: ReadonlySet<string>,
   available: readonly NamedArchive[],
   flags: readonly string[],
 ): Promise<{ ok: true; files: Record<string, string>; units: WasmCompileUnit[] } | { ok: false; error: string }> {
   const files: Record<string, string> = {}
   const units: WasmCompileUnit[] = []
-  const done = new Set<string>()
-  for (const library of available) {
-    if (!libraries.has(library.name) || done.has(library.name)) continue
-    done.add(library.name)
-    const dependencies = libraryDependencies(library, available)
+  for (const { library, context } of libraryUnitPlan(roots, available, PLC_PROVIDED_HEADERS)) {
     const built = libraryUnit(
       library.archive,
-      dependencies.map((d) => d.archive),
+      context.map((d) => d.archive),
       { dir: SIMULATOR_LIBRARY_DIR, providedHeaders: PLC_PROVIDED_HEADERS },
     )
     if (!built.ok) return built
+    if (built.unit === null) continue
     Object.assign(files, built.unit.files)
     const key = await libraryObjectKey({
       kind: 'simulator',
       archive: archiveText(library.archive),
-      dependencies: dependencies.map((d) => archiveText(d.archive)),
+      dependencies: context.map((d) => archiveText(d.archive)),
       flags,
       providedHeaders: [],
     })
@@ -84,9 +81,10 @@ export const namedArchives = (archives: readonly unknown[]): NamedArchive[] =>
   archives.filter(isStrucppArchive).map((archive) => ({ name: archive.manifest.name, archive }))
 
 /**
- * Takes the program's `lib_*.cpp` files out of `firmwareFiles` and gives each of those libraries, and every library
- * they depend on, its own whole unit. `archives` are the build's library archives, verbatim; `flags` the units'
- * compile flags, part of each library object's key. A library with no archive among them keeps its program file.
+ * Gives each library with a `lib_*.cpp` file in the program's output, and every library their code references, its own
+ * whole unit, and takes the program's files of the libraries that got one out of `firmwareFiles`. `archives` are the
+ * build's library archives, verbatim; `flags` the units' compile flags, part of each library object's key. A library
+ * with no archive among them, or no unit, keeps its program file.
  */
 export async function simulatorLibraryUnits(
   firmwareFiles: Readonly<Record<string, string>>,
@@ -97,16 +95,9 @@ export async function simulatorLibraryUnits(
   for (const [path, content] of Object.entries(firmwareFiles))
     if (path.startsWith(PROGRAM_DIR) && !path.slice(PROGRAM_DIR.length).includes('/'))
       programFiles[path.slice(PROGRAM_DIR.length)] = content
-  const reached = librariesInFiles(programFiles)
-  const available = namedArchives(archives)
-  const shared = new Set<string>()
-  for (const library of available) {
-    if (!reached.has(library.name)) continue
-    shared.add(library.name)
-    for (const dependency of libraryDependencies(library, available)) shared.add(dependency.name)
-  }
-  const built = await simulatorLibraryUnitsOf(shared, available, flags)
+  const built = await simulatorLibraryUnitsOf(librariesInFiles(programFiles), namedArchives(archives), flags)
   if (!built.ok) return built
+  const shared = new Set(built.units.flatMap((u) => (u.library ? [u.library.name] : [])))
   const kept = withoutLibraryFiles(programFiles, shared)
   const rest = Object.fromEntries(
     Object.entries(firmwareFiles).filter(
