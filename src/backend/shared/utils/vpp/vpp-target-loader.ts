@@ -91,6 +91,7 @@ export function createVppTargetLoader<TVerified extends { contentHash: string }>
     if (sameState(state, next)) return
     state = next
     for (const callback of subscribers) {
+      if (state !== next) return
       try {
         callback(next)
       } catch (error) {

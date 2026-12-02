@@ -151,7 +151,8 @@ const VendorPackageLoad = ({ state, isRetrying, onCancel, onRetry }: VendorPacka
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={percent ?? undefined}
-      className='h-2 w-full overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-700'
+      tabIndex={state.status === 'downloading' ? 0 : undefined}
+      className='h-2 w-full overflow-hidden rounded-full bg-neutral-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:bg-neutral-700'
     >
       <div
         className={cn('h-full rounded-full bg-brand transition-all duration-200', percent === null && 'animate-pulse')}

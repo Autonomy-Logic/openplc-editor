@@ -427,6 +427,20 @@ describe('accessibility of the package load', () => {
     expect(await screen.findByRole('progressbar', { name: 'Vendor package download' })).toBeTruthy()
   })
 
+  it('makes the bar reachable by keyboard, so the bytes received open on focus when the host sent no total', async () => {
+    renderList(createLoadStatePackages(NO_TOTAL).port)
+    const bar = await screen.findByRole('progressbar')
+
+    expect(bar.getAttribute('tabindex')).toBe('0')
+    expect(missingTokens(bar, 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand')).toEqual([])
+    await act(async () => {
+      bar.focus()
+      await Promise.resolve()
+    })
+
+    expect((await screen.findByRole('tooltip')).textContent).toContain('4.2 MB downloaded')
+  })
+
   it('announces each phase in a polite status region, not each byte', async () => {
     const packages = createLoadStatePackages(DOWNLOADING)
     renderList(packages.port)

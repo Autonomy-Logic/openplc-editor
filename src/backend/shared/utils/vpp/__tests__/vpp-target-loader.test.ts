@@ -869,6 +869,22 @@ describe('createVppTargetLoader state subscription', () => {
     await expect(loadingB).resolves.toEqual({ contentHash: TARGET_B.contentHash, bytes: BYTES_B })
   })
 
+  it('stops announcing a state to the later subscribers once an earlier one has changed it', async () => {
+    const { loader } = setup()
+    loader.setTarget(TARGET_A)
+    const laterStates: VppTargetLoadState[] = []
+    loader.onStateChanged((state) => {
+      if (state.status === 'downloading') loader.setTarget(null)
+    })
+    loader.onStateChanged((state) => laterStates.push(state))
+
+    void loader.load()
+    await flushMicrotasks()
+
+    expect(loader.getState()).toEqual({ status: 'idle' })
+    expect(laterStates).toEqual([{ status: 'idle' }])
+  })
+
   it('stops notifying a subscriber that unsubscribed', async () => {
     const { loader } = setup()
     loader.setTarget(TARGET_A)
