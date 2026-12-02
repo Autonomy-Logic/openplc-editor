@@ -178,7 +178,15 @@ const storedGroups = (): StoredGroup[] => {
   const parsed: { modbusTcpConfig: { ioGroups: StoredGroup[] } } = JSON.parse(readFileSync(REMOTE_FILE, 'utf-8'))
   return parsed.modbusTcpConfig.ioGroups
 }
-const storedNames = () => storedGroups().map((g) => g.name)
+/** The group names on disk, or null while the app is still rewriting the device file. */
+const storedNames = (): string[] | null => {
+  try {
+    return storedGroups().map((g) => g.name)
+  } catch (error) {
+    if (error instanceof SyntaxError) return null
+    throw error
+  }
+}
 
 /** Saves and waits until the device file on disk holds exactly @p names. */
 async function saveAndExpectNames(app: ElectronApplication, names: string[]) {
