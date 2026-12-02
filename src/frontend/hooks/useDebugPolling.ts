@@ -115,7 +115,6 @@ export function useDebugPolling({ debugTreesRef }: UseDebugPollingOptions): void
   const activeIndexesRef = useRef<number[] | null>(null)
 
   // Cache for diagram/source-visible variable scan results.
-  // Keyed by {pouName, language, fbContextKey, viewKey}. Invalidated on POU/FB switch.
   const visibleVarsCacheRef = useRef<{
     pouName: string
     language: string

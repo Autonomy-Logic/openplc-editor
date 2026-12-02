@@ -619,7 +619,7 @@ function vendorIoMappingScreenNames(state: RootState): string[] {
 
 /**
  * Writes the files whose addresses a recompute moved (`movedAddressFiles`), beside `fileName` that was just
- * written, and marks them saved. Saving one of them alone would leave the others on disk at their old addresses.
+ * written, and marks them saved.
  */
 async function saveMovedAddressFiles(
   store: OpenPLCStore,

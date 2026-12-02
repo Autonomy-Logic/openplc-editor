@@ -90,30 +90,18 @@ export function buildActiveIndexSet(
   const { editor } = state
   const { fbSelectedInstance } = state.workspace
 
-  // -----------------------------------------------------------------------
-  // 1. Debugger panel rows on screen
-  // -----------------------------------------------------------------------
   for (const compositeKey of debugPanelVisibleKeys) {
     activeKeys.add(compositeKey)
   }
 
-  // -----------------------------------------------------------------------
-  // 2. Forced variables
-  // -----------------------------------------------------------------------
   for (const compositeKey of debugForcedVariables.keys()) {
     activeKeys.add(compositeKey)
   }
 
-  // -----------------------------------------------------------------------
-  // 3. Graph-listed variables
-  // -----------------------------------------------------------------------
   for (const compositeKey of debugGraphList) {
     activeKeys.add(compositeKey)
   }
 
-  // -----------------------------------------------------------------------
-  // 4 & 5. Diagram-visible / Source-visible variables (cached)
-  // -----------------------------------------------------------------------
   const editorName = editor.meta.name
   const editorLanguage = 'language' in editor.meta ? (editor.meta.language as string) : ''
   const currentPou = pous.find((p) => p.name === editorName)

@@ -111,7 +111,6 @@ export const FBDBody = ({ rung, nodeDivergences = [], isDebuggerActive = false }
   const tracksDebugView = isDebuggerActive && isEditorActive && reactFlowInstance !== null
   const debugViewFrameRef = useRef(0)
 
-  /** Reports the nodes whose values the pane shows, so debug polling reads only those. */
   const reportDebugView = useStableCallback(() => {
     debugViewFrameRef.current = 0
     const pane = reactFlowViewportRef.current?.querySelector<HTMLElement>('.react-flow')

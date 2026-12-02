@@ -685,10 +685,7 @@ const validateVariableSet = (variables: PLCVariable[]): VariableSetValidation =>
   const seenNames = new Set<string>()
   const claims = createLocationClaims()
 
-  /** The location problems of `variable`, checked against the storage of the variables before it. */
   const checkLocation = (variable: PLCVariable, fail: (title: string, message: string) => void): void => {
-    // A variable with no class is a global-scope declaration (the resource
-    // globals and a GVL both omit it), and a location is legal there.
     const variableClass = variable.class
     if (variableClass && DISALLOWED_LOCATION_CLASSES.includes(variableClass)) {
       fail(
@@ -712,9 +709,6 @@ const validateVariableSet = (variables: PLCVariable[]): VariableSetValidation =>
       return
     }
 
-    // Collision is checked against the variables BEFORE this one only, so a
-    // clashing pair is reported once, on the second of the two — the same
-    // place the table reports it when the user types it.
     if (collidesWithClaims(claims, variable.location, slotsClaimedBy(variable))) {
       fail('Location already exists', 'Please make sure that the location is unique.')
     }

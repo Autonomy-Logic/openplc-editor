@@ -84,7 +84,6 @@ const SelectableTypeCell = ({
   })
   const [libraryFilter, setLibraryFilter] = useState('')
 
-  // Built only while the picker is open: a closed cell in a large table must not hold the library lists.
   const { variableTypes: VariableTypes, libraryTypes: LibraryTypes } = poppoverIsOpen
     ? buildTypePickerOptions({ dataTypes, libraries: sliceLibraries })
     : CLOSED_TYPE_PICKER_OPTIONS

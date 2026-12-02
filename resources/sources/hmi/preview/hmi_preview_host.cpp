@@ -233,7 +233,7 @@ void measure_drawn() {
             p += HMI_PAYLOAD_CLEAR;
             break;
         case HMI_OP_RECT:
-        case HMI_OP_RECT_STROKE: { /* a stroke is drawn inside its rectangle */
+        case HMI_OP_RECT_STROKE: {
             const size_t sz = op == HMI_OP_RECT ? HMI_PAYLOAD_RECT : HMI_PAYLOAD_RECT_STROKE;
             if (avail < sz) return;
             const int64_t x = hmi_rd_i32(p), y = hmi_rd_i32(p + 4), w = hmi_rd_i32(p + 8), h = hmi_rd_i32(p + 12);
