@@ -26,7 +26,6 @@ const createWorkspaceSlice: StateCreator<WorkspaceSlice, [], [], WorkspaceSlice>
       window: false,
       app: false,
     },
-    // PLC Logs
     isPlcLogsVisible: false,
     plcLogs: '',
     plcLogsLastId: null,
@@ -35,7 +34,6 @@ const createWorkspaceSlice: StateCreator<WorkspaceSlice, [], [], WorkspaceSlice>
       searchTerm: '',
       timestampFormat: 'full',
     },
-    // Debug state
     isDebuggerVisible: false,
     debuggerTargetIp: null,
     debugCContent: null,
@@ -54,10 +52,8 @@ const createWorkspaceSlice: StateCreator<WorkspaceSlice, [], [], WorkspaceSlice>
     debugDataStale: false,
     debugMd5Mismatch: null,
     debugTargetEndian: 'le',
-    // Project loading state
     isProjectLoading: false,
     projectLoadingMessage: '',
-    // Persist-permission flag (backend write access on the open project)
     canEdit: true,
     autoSaveOnBuild: true,
     aiAssistantEnabled: true,
@@ -150,9 +146,6 @@ const createWorkspaceSlice: StateCreator<WorkspaceSlice, [], [], WorkspaceSlice>
     clearWorkspace: () => {
       setState(
         produce(({ workspace }: WorkspaceSlice) => {
-          // A retrieved project's ephemeral marker belongs to the project, not
-          // to the session. Leaving it set would make the NEXT project opened
-          // refuse to save for a reason that no longer applies.
           workspace.isEphemeralProject = false
           workspace.editingState = 'initial-state'
           workspace.selectedProjectTreeLeaf = { label: '', type: null }
@@ -192,7 +185,6 @@ const createWorkspaceSlice: StateCreator<WorkspaceSlice, [], [], WorkspaceSlice>
         }),
       )
     },
-    // PLC Logs
     setPlcLogsVisible: (isVisible: boolean) => {
       setState(
         produce(({ workspace }: WorkspaceSlice) => {
@@ -257,7 +249,6 @@ const createWorkspaceSlice: StateCreator<WorkspaceSlice, [], [], WorkspaceSlice>
         }),
       )
     },
-    // Debug actions
     setDebuggerVisible: (isVisible: boolean) => {
       setState(
         produce(({ workspace }: WorkspaceSlice) => {
