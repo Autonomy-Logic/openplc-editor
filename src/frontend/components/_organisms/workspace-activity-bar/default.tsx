@@ -1189,9 +1189,7 @@ export const DefaultWorkspaceActivityBar = ({ zoom }: DefaultWorkspaceActivityBa
           />
         </TooltipSidebarWrapperButton>
       )}
-      <TooltipSidebarWrapperButton tooltipContent='AI Chat'>
-        <ChatButton />
-      </TooltipSidebarWrapperButton>
+      <ChatButton />
     </>
   )
 }
