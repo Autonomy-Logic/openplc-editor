@@ -95,8 +95,18 @@ describe('executeImportPlcopen', () => {
         configurations: { resource: { tasks: [], instances: [], globalVariables: [] } },
       },
       warnings: [],
+      aiAssistantEnabled: true,
     })
     expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'default' }))
+  })
+
+  it('carries the session AI assistant flag into the imported project', async () => {
+    store.getState().workspaceActions.setAiAssistantEnabled(false)
+    const projectPort = makeProjectPort()
+
+    await executeImportPlcopen(store, projectPort)
+
+    expect(handleOpenProjectResponse).toHaveBeenCalledWith(expect.objectContaining({ aiAssistantEnabled: false }))
   })
 
   it('falls back to "Imported Project" when the XML carries no project name', async () => {

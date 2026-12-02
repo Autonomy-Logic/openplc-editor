@@ -1,6 +1,9 @@
+import { EDITOR_CAPABILITIES } from '../../../middleware/shared/ports/platform-capabilities'
+import type { ProjectPort } from '../../../middleware/shared/ports/project-port'
+import { executeImportPlcopen } from '../../services/import-actions'
 import type { OpenPLCStore } from '../index'
 import type { OpenProjectResponseData } from '../slices/shared/types'
-import { createTestStore } from '../testing'
+import { createTestPorts, createTestStore } from '../testing'
 
 let store: OpenPLCStore
 
@@ -92,6 +95,78 @@ describe('opening a project', () => {
     store.getState().sharedWorkspaceActions.handleOpenProjectResponse(openData({ aiAssistantEnabled: false }))
 
     store.getState().sharedWorkspaceActions.clearStatesOnCloseProject()
+
+    expect(aiAssistantEnabled()).toBe(true)
+  })
+})
+
+/** A PLCopen XML file the importer parses into an empty project named `Imported`. */
+const PLCOPEN_XML =
+  '<?xml version="1.0"?><project><contentHeader name="Imported"/><types><dataTypes/><pous/></types><instances/></project>'
+
+/** A project port whose import picker returns `PLCOPEN_XML`. */
+function importPort(): ProjectPort {
+  return createTestPorts({
+    capabilities: EDITOR_CAPABILITIES,
+    project: { pickPlcopenImportFile: () => Promise.resolve({ success: true, content: PLCOPEN_XML }) },
+  }).project
+}
+
+/** Imports `PLCOPEN_XML` over the open project through File > Import from PLCOpen XML. */
+async function importPlcopen(): Promise<void> {
+  const result = await executeImportPlcopen(store, importPort())
+  expect(result).toEqual({ success: true })
+  expect(store.getState().project.meta.name).toBe('Imported')
+}
+
+/** Loads a project retrieved from a device, as the retrieve flow builds it: without the field. */
+function retrieveProject(): void {
+  store
+    .getState()
+    .sharedWorkspaceActions.openRetrievedProject(
+      openData({ meta: { name: 'retrieved', type: 'plc-project', path: '/scratch/retrieved' } }),
+    )
+  expect(store.getState().project.meta.name).toBe('retrieved')
+}
+
+describe('replacing the content of the open project inside a session', () => {
+  it('keeps the AI assistant off after a PLCopen import', async () => {
+    store.getState().sharedWorkspaceActions.handleOpenProjectResponse(openData({ aiAssistantEnabled: false }))
+
+    await importPlcopen()
+
+    expect(aiAssistantEnabled()).toBe(false)
+  })
+
+  it('keeps the AI assistant off after a project is retrieved from a device', () => {
+    store.getState().sharedWorkspaceActions.handleOpenProjectResponse(openData({ aiAssistantEnabled: false }))
+
+    retrieveProject()
+
+    expect(aiAssistantEnabled()).toBe(false)
+  })
+
+  it('keeps the AI assistant on after a PLCopen import', async () => {
+    store.getState().sharedWorkspaceActions.handleOpenProjectResponse(openData({ aiAssistantEnabled: true }))
+
+    await importPlcopen()
+
+    expect(aiAssistantEnabled()).toBe(true)
+  })
+
+  it('keeps the AI assistant on after a project is retrieved from a device', () => {
+    store.getState().sharedWorkspaceActions.handleOpenProjectResponse(openData({ aiAssistantEnabled: true }))
+
+    retrieveProject()
+
+    expect(aiAssistantEnabled()).toBe(true)
+  })
+
+  it('turns the AI assistant back on when a project without the field opens after an AI-off import', async () => {
+    store.getState().sharedWorkspaceActions.handleOpenProjectResponse(openData({ aiAssistantEnabled: false }))
+    await importPlcopen()
+
+    store.getState().sharedWorkspaceActions.handleOpenProjectResponse(openData())
 
     expect(aiAssistantEnabled()).toBe(true)
   })

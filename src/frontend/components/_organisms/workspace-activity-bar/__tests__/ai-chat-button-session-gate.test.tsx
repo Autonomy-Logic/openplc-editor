@@ -1,9 +1,15 @@
+import { executeImportPlcopen } from '@root/frontend/services/import-actions'
 import type { OpenPLCStore } from '@root/frontend/store'
 import type { OpenProjectResponseData } from '@root/frontend/store/slices/shared/types'
-import { createStoreWrapper, createTestStore } from '@root/frontend/store/testing'
+import { createStoreWrapper, createTestPorts, createTestStore } from '@root/frontend/store/testing'
+import { EDITOR_CAPABILITIES } from '@root/middleware/shared/ports/platform-capabilities'
 import { fireEvent, render, screen } from '@testing-library/react'
 
 import { ChatButton } from '../../../_molecules/workspace-activity-bar/default/chat'
+
+/** A PLCopen XML file the importer parses into an empty project named `Imported`. */
+const PLCOPEN_XML =
+  '<?xml version="1.0"?><project><contentHeader name="Imported"/><types><dataTypes/><pous/></types><instances/></project>'
 
 let store: OpenPLCStore
 
@@ -53,6 +59,34 @@ describe('AI chat button with the session AI assistant off', () => {
 
     expect(screen.queryByTestId('ai-chat-button')).toBeNull()
     expect(screen.queryByRole('button', { name: 'AI Chat' })).toBeNull()
+  })
+
+  it('stays hidden after a PLCopen import replaces the project', async () => {
+    store.getState().sharedWorkspaceActions.handleOpenProjectResponse(openData({ aiAssistantEnabled: false }))
+    const project = createTestPorts({
+      capabilities: EDITOR_CAPABILITIES,
+      project: { pickPlcopenImportFile: () => Promise.resolve({ success: true, content: PLCOPEN_XML }) },
+    }).project
+    expect(await executeImportPlcopen(store, project)).toEqual({ success: true })
+    enableAIForTheDeployment()
+
+    renderButton()
+
+    expect(screen.queryByTestId('ai-chat-button')).toBeNull()
+  })
+
+  it('stays hidden after a project is retrieved from a device', () => {
+    store.getState().sharedWorkspaceActions.handleOpenProjectResponse(openData({ aiAssistantEnabled: false }))
+    store
+      .getState()
+      .sharedWorkspaceActions.openRetrievedProject(
+        openData({ meta: { name: 'retrieved', type: 'plc-project', path: '/scratch/retrieved' } }),
+      )
+    enableAIForTheDeployment()
+
+    renderButton()
+
+    expect(screen.queryByTestId('ai-chat-button')).toBeNull()
   })
 })
 
