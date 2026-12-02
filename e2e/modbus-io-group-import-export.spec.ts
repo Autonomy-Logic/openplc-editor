@@ -357,6 +357,14 @@ test('long group and tag names are cut in the table and shown in full on hover',
   await expect(page.getByTestId(`io-point-name-${point.id}`)).toHaveCount(0)
 })
 
+/** Presses Escape until the open tooltip closes; Radix ignores Escape until the tooltip's dismiss layer has registered. */
+async function closeTooltipWithEscape() {
+  await expect(async () => {
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('tooltip')).toHaveCount(0, { timeout: 1000 })
+  }).toPass({ timeout: 10000 })
+}
+
 test('a cut tag name is reachable with Tab and shows in full on focus', async () => {
   const long = storedGroups().find((g) => g.name === LONG_NAME)
   if (!long) throw new Error('long group missing')
@@ -375,8 +383,7 @@ test('a cut tag name is reachable with Tab and shows in full on focus', async ()
   expect(reached).toBe(true)
   await expect(page.getByRole('tooltip')).toHaveText(`${LONG_NAME}_0`)
 
-  await page.keyboard.press('Escape')
-  await expect(page.getByRole('tooltip')).toHaveCount(0)
+  await closeTooltipWithEscape()
   await expand.click()
   await expect(cell).toHaveCount(0)
 })
