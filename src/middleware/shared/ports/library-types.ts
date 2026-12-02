@@ -59,6 +59,30 @@ export interface SystemLibraryPou {
   category?: string
 }
 
+/** A field of a library STRUCT, typed as project struct fields are. */
+export interface SystemLibraryStructField {
+  name: string
+  type:
+    | { definition: 'base-type'; value: string }
+    | { definition: 'user-data-type'; value: string }
+    | {
+        definition: 'array'
+        /** The declaration as project arrays spell it, such as `ARRAY[0..9] OF INT`. */
+        value: string
+        data: {
+          baseType: { definition: 'base-type' | 'user-data-type'; value: string }
+          /** One `start..end` per dimension. */
+          dimensions: Array<{ dimension: string }>
+        }
+      }
+}
+
+/** A STRUCT type a library declares. */
+export interface SystemLibraryStruct {
+  name: string
+  fields: SystemLibraryStructField[]
+}
+
 export interface SystemLibrary {
   name: string
   /**
@@ -73,6 +97,8 @@ export interface SystemLibrary {
   stPath: string
   cPath: string
   pous: SystemLibraryPou[]
+  /** The library's STRUCT types; absent when it declares none. */
+  structs?: SystemLibraryStruct[]
 }
 
 export interface UserLibrary {

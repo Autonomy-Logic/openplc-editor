@@ -175,22 +175,36 @@ export const isFunctionBlockType = (
 }
 
 /**
- * Find a structure definition by name in the project's data types.
- * Returns the variables array from the structure, or null if not found.
+ * Find a structure definition by name, case-insensitively: the project's data types first, then each library's STRUCT
+ * types in order; the first type of that name wins. Returns the structure's fields, or null if that type is not a
+ * structure or no type has the name.
  */
-export const findStructureVariables = (typeName: string, dataTypes: PLCDataType[]): PouVariable[] | null => {
-  const dataType = dataTypes.find((dt) => dt.name.toLowerCase() === typeName.toLowerCase())
-  if (dataType?.derivation === 'structure') {
-    return dataType.variable as PouVariable[]
+export const findStructureVariables = (
+  typeName: string,
+  dataTypes: PLCDataType[],
+  systemLibraries: SystemLibrary[],
+): PouVariable[] | null => {
+  const typeNameLower = typeName.toLowerCase()
+  const dataType = dataTypes.find((dt) => dt.name.toLowerCase() === typeNameLower)
+  if (dataType) {
+    return dataType.derivation === 'structure' ? (dataType.variable as PouVariable[]) : null
+  }
+  for (const lib of systemLibraries) {
+    const struct = lib.structs?.find((s) => s.name.toLowerCase() === typeNameLower)
+    if (struct) return struct.fields
   }
   return null
 }
 
 /**
- * Check if a type name is a structure.
+ * Check if a type name is a structure of the project or of a library.
  */
-export const isStructureType = (typeName: string, dataTypes: PLCDataType[]): boolean => {
-  return findStructureVariables(typeName, dataTypes) !== null
+export const isStructureType = (
+  typeName: string,
+  dataTypes: PLCDataType[],
+  systemLibraries: SystemLibrary[],
+): boolean => {
+  return findStructureVariables(typeName, dataTypes, systemLibraries) !== null
 }
 
 /**
@@ -269,7 +283,7 @@ export const findLeafVariables = (
   }
 
   // Try to find as structure
-  const structVariables = findStructureVariables(typeName, dataTypes)
+  const structVariables = findStructureVariables(typeName, dataTypes, systemLibraries)
   if (structVariables) {
     for (const field of structVariables) {
       const fieldPath = pathPrefix ? `${pathPrefix}.${field.name}` : field.name

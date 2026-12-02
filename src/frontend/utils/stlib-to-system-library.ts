@@ -36,6 +36,7 @@
  *   parameters become class `'inOut'` (camel-case the editor uses).
  */
 
+import { isValidIecIdentifier } from '@root/middleware/shared/utils/ethercat/softmotion-axis-naming'
 import {
   isUnusablePou,
   type LibraryPouRequirements,
@@ -47,6 +48,8 @@ import type { StlibArchiveDTO } from '../../middleware/shared/ports/library-port
 import type {
   SystemLibrary,
   SystemLibraryPou,
+  SystemLibraryStruct,
+  SystemLibraryStructField,
   SystemLibraryVariable,
 } from '../../middleware/shared/ports/library-types'
 
@@ -100,6 +103,69 @@ function typeRef(typeName: string): SystemLibraryVariable['type'] {
     return { definition: 'base-type', value: typeName }
   }
   return { definition: 'derived-type', value: typeName }
+}
+
+type StructElementType = { definition: 'base-type' | 'user-data-type'; value: string }
+
+/** A struct field or array element type: an IEC base type, else a user data type. */
+function structElementType(typeName: string): StructElementType {
+  return BASE_TYPE_NAMES.has(typeName.toUpperCase())
+    ? { definition: 'base-type', value: typeName }
+    : { definition: 'user-data-type', value: typeName }
+}
+
+/** The `start..end` text of each manifest array dimension, or null when any bound is not an integer. */
+function arrayDimensionRanges(dimensions: unknown): string[] | null {
+  if (!Array.isArray(dimensions) || dimensions.length === 0) return null
+  const entries: readonly unknown[] = dimensions
+  const ranges: string[] = []
+  for (const dimension of entries) {
+    if (typeof dimension !== 'object' || dimension === null) return null
+    const start: unknown = 'start' in dimension ? dimension.start : undefined
+    const end: unknown = 'end' in dimension ? dimension.end : undefined
+    if (!Number.isInteger(start) || !Number.isInteger(end)) return null
+    ranges.push(`${String(start)}..${String(end)}`)
+  }
+  return ranges
+}
+
+/**
+ * A manifest struct field as a `SystemLibraryStructField`, or null when it is not an object, its name is not an IEC
+ * identifier, its type is not a non-empty string, or its array shape is incomplete.
+ */
+function structField(field: unknown): SystemLibraryStructField | null {
+  if (typeof field !== 'object' || field === null) return null
+  const name: unknown = 'name' in field ? field.name : undefined
+  const type: unknown = 'type' in field ? field.type : undefined
+  if (typeof name !== 'string' || !isValidIecIdentifier(name)) return null
+  if (typeof type !== 'string' || type === '') return null
+  const dimensions: unknown = 'arrayDimensions' in field ? field.arrayDimensions : undefined
+  if (dimensions === undefined) return { name, type: structElementType(type) }
+
+  const elementTypeName: unknown = 'elementTypeName' in field ? field.elementTypeName : undefined
+  const ranges = arrayDimensionRanges(dimensions)
+  if (typeof elementTypeName !== 'string' || elementTypeName === '' || ranges === null) return null
+  return {
+    name,
+    type: {
+      definition: 'array',
+      value: `ARRAY[${ranges.join(', ')}] OF ${elementTypeName}`,
+      data: {
+        baseType: structElementType(elementTypeName),
+        dimensions: ranges.map((dimension) => ({ dimension })),
+      },
+    },
+  }
+}
+
+/** The manifest's STRUCT types, each with only the fields `structField` accepts. */
+function libraryStructs(types: StlibArchiveDTO['manifest']['types']): SystemLibraryStruct[] {
+  return types
+    .filter((type) => type.kind === 'struct')
+    .map((type) => ({
+      name: type.name,
+      fields: (type.fields ?? []).map(structField).filter((field): field is SystemLibraryStructField => field !== null),
+    }))
 }
 
 function classFromDirection(d: 'input' | 'output' | 'inout'): SystemLibraryVariable['class'] {
@@ -185,6 +251,8 @@ export function stlibToSystemLibrary(archive: StlibArchiveDTO): SystemLibrary {
     pous,
   }
   if (m.displayName) result.displayName = m.displayName
+  const structs = libraryStructs(m.types)
+  if (structs.length > 0) result.structs = structs
   return result
 }
 
