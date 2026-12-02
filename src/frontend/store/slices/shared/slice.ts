@@ -985,7 +985,10 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
     },
 
     openRetrievedProject: (data) => {
-      getState().sharedWorkspaceActions.handleOpenProjectResponse(data)
+      getState().sharedWorkspaceActions.handleOpenProjectResponse({
+        ...data,
+        aiAssistantEnabled: getState().workspace.aiAssistantEnabled,
+      })
       getState().workspaceActions.setIsEphemeralProject(true)
     },
 

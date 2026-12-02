@@ -248,8 +248,8 @@ export type SharedWorkspaceActions = {
    * converted to that layout is marked updated, so the next save writes it back.
    */
   handleOpenProjectResponse: (data: OpenProjectResponseData) => void
-  /** Shared tail of both platforms' retrieve adapters: load the project, and mark it as having no location
-   *  the user chose. */
+  /** Shared tail of both platforms' retrieve adapters: load the project with the current
+   *  `workspace.aiAssistantEnabled`, and mark it as having no location the user chose. */
   openRetrievedProject: (data: OpenProjectResponseData) => void
 }
 
