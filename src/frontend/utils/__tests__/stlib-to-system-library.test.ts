@@ -1,6 +1,7 @@
 import type { StlibArchiveDTO } from '../../../middleware/shared/ports/library-port'
 import { libraryPouRequirements } from '../../../middleware/shared/utils/library/pou-requirements'
 import { projectPlcLibraries, stlibsToSystemLibraries, stlibToSystemLibrary } from '../stlib-to-system-library'
+import { manifestField, manifestStruct } from './fixtures/library-structs'
 
 function makeArchive(overrides: Partial<StlibArchiveDTO['manifest']> = {}): StlibArchiveDTO {
   return {
@@ -228,6 +229,97 @@ describe('stlibToSystemLibrary — manifest passthrough', () => {
   it('omits displayName when manifest has none', () => {
     const lib = stlibToSystemLibrary(makeArchive())
     expect(lib.displayName).toBeUndefined()
+  })
+})
+
+describe('stlibToSystemLibrary — STRUCT types', () => {
+  it('converts each STRUCT with its base, user-data and array fields', () => {
+    const lib = stlibToSystemLibrary(
+      makeArchive({
+        types: [
+          manifestStruct('ST_MIX', [
+            manifestField('X', 'INT'),
+            manifestField('INNER', 'ST_A'),
+            {
+              name: 'BUF',
+              type: '__INLINE_ARRAY_INT',
+              arrayDimensions: [
+                { start: 0, end: 9 },
+                { start: 1, end: 2 },
+              ],
+              elementTypeName: 'INT',
+            },
+          ]),
+          { name: 'E_MODE', kind: 'enum' },
+        ],
+      }),
+    )
+
+    expect(lib).toEqual(
+      expect.objectContaining({
+        structs: [
+          {
+            name: 'ST_MIX',
+            fields: [
+              { name: 'X', type: { definition: 'base-type', value: 'INT' } },
+              { name: 'INNER', type: { definition: 'user-data-type', value: 'ST_A' } },
+              {
+                name: 'BUF',
+                type: {
+                  definition: 'array',
+                  value: 'ARRAY[0..9, 1..2] OF INT',
+                  data: {
+                    baseType: { definition: 'base-type', value: 'INT' },
+                    dimensions: [{ dimension: '0..9' }, { dimension: '1..2' }],
+                  },
+                },
+              },
+            ],
+          },
+        ],
+      }),
+    )
+  })
+
+  it('drops a field with a bad name, type or array shape and still loads the rest (AS2)', () => {
+    const lib = stlibToSystemLibrary(
+      makeArchive({
+        functionBlocks: [{ name: 'FB_OK', inputs: [], outputs: [], inouts: [] }],
+        types: [
+          manifestStruct('ST_BAD', [
+            manifestField('x\r#include', 'INT'),
+            manifestField('Y', 'INT'),
+            manifestField('EMPTY', ''),
+            { name: 'NUMBER', type: 42 },
+            'NOT_AN_OBJECT',
+            null,
+            {
+              name: 'HALF',
+              type: '__INLINE_ARRAY_INT',
+              arrayDimensions: [{ start: 0.5, end: 3 }],
+              elementTypeName: 'INT',
+            },
+            {
+              name: 'NO_ELEMENT',
+              type: '__INLINE_ARRAY_INT',
+              arrayDimensions: [{ start: 0, end: 3 }],
+              elementTypeName: '',
+            },
+          ]),
+          manifestStruct('ST_OK', [manifestField('Z', 'BOOL')]),
+        ],
+      }),
+    )
+
+    expect(lib).toEqual(
+      expect.objectContaining({
+        structs: [
+          { name: 'ST_BAD', fields: [{ name: 'Y', type: { definition: 'base-type', value: 'INT' } }] },
+          { name: 'ST_OK', fields: [{ name: 'Z', type: { definition: 'base-type', value: 'BOOL' } }] },
+        ],
+      }),
+    )
+    expect(lib.pous.map((p) => p.name)).toEqual(['FB_OK'])
   })
 })
 

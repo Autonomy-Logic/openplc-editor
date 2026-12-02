@@ -1,3 +1,4 @@
+import type { SystemLibrary } from '../../../middleware/shared/ports/library-types'
 import type { PLCDataType, PLCPou, PLCVariable } from '../../../middleware/shared/ports/types'
 import { createTestStore } from '../../store/testing'
 import {
@@ -11,7 +12,9 @@ import {
   isFunctionBlockType,
   isStructureType,
   normalizeTypeString,
+  type PouVariable,
 } from '../pou-helpers'
+import { STRUCT_LIBRARY, WRAPPER_STRUCT } from './fixtures/library-structs'
 
 /** Bundled system libraries — pre-populated by `jest-vi-shim.ts`
  *  reading the same `node_modules/strucpp/libs/*.stlib` archives the
@@ -19,6 +22,17 @@ import {
  *  the refactor passes it through as an explicit param so utils don't
  *  cross the store boundary (arch validator forbids utils → store). */
 const SYSTEM_LIBS = createTestStore().getState().libraries.system
+
+/** `findStructureVariables` with the signature the library-aware lookup declares. */
+const findStructure: (
+  typeName: string,
+  dataTypes: PLCDataType[],
+  systemLibraries: SystemLibrary[],
+) => PouVariable[] | null = findStructureVariables
+
+/** `isStructureType` with the signature the library-aware lookup declares. */
+const isStructure: (typeName: string, dataTypes: PLCDataType[], systemLibraries: SystemLibrary[]) => boolean =
+  isStructureType
 
 // ---------------------------------------------------------------------------
 // normalizeTypeString
@@ -288,17 +302,39 @@ describe('findStructureVariables', () => {
   ]
 
   it('returns variables for a matching structure (case-insensitive)', () => {
-    const vars = findStructureVariables('mystruct', dataTypes)
+    const vars = findStructure('mystruct', dataTypes, [])
     expect(vars).not.toBeNull()
     expect(vars!.length).toBe(2)
   })
 
   it('returns null for an enumerated data type', () => {
-    expect(findStructureVariables('MyEnum', dataTypes)).toBeNull()
+    expect(findStructure('MyEnum', dataTypes, [])).toBeNull()
   })
 
   it('returns null for unknown type name', () => {
-    expect(findStructureVariables('UnknownType', dataTypes)).toBeNull()
+    expect(findStructure('UnknownType', dataTypes, [])).toBeNull()
+  })
+})
+
+describe('findStructureVariables — library STRUCT types', () => {
+  it('finds a library struct in any case, after the project type of the same name', () => {
+    const projectStA: PLCDataType = {
+      name: 'St_A',
+      derivation: 'structure',
+      variable: [{ name: 'Z', type: { definition: 'base-type', value: 'BOOL' } }],
+    }
+
+    expect(findStructure('st_a', [], [STRUCT_LIBRARY])?.map((f) => f.name)).toEqual(['X', 'Y'])
+    expect(findStructure('ST_A', [projectStA], [STRUCT_LIBRARY])?.map((f) => f.name)).toEqual(['Z'])
+  })
+
+  it('reaches the leaves of a library struct nested in a project struct', () => {
+    const leaves = findLeafVariables('S_WRAP', [], [WRAPPER_STRUCT], [...SYSTEM_LIBS, STRUCT_LIBRARY], 'w')
+
+    expect(leaves).toEqual([
+      { relativePath: 'w.INNER.X', typeName: 'INT' },
+      { relativePath: 'w.INNER.Y', typeName: 'INT' },
+    ])
   })
 })
 
@@ -309,11 +345,11 @@ describe('findStructureVariables', () => {
 describe('isStructureType', () => {
   it('returns true for structures', () => {
     const dt: PLCDataType[] = [{ name: 'S', derivation: 'structure', variable: [] }]
-    expect(isStructureType('S', dt)).toBe(true)
+    expect(isStructure('S', dt, [])).toBe(true)
   })
 
   it('returns false for non-structures', () => {
-    expect(isStructureType('Unknown', [])).toBe(false)
+    expect(isStructure('Unknown', [], [])).toBe(false)
   })
 })
 

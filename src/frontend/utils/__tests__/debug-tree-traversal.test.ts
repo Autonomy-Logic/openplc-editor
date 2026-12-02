@@ -3,6 +3,7 @@ import { createTestStore } from '../../store/testing'
 import type { DebugVariableEntry } from '../debug-parser'
 import type { DebugNodeVisitor, TraversalContext } from '../debug-tree-traversal'
 import { lookupEnumValues, resolveLeafType, traverseNestedType, traverseVariable } from '../debug-tree-traversal'
+import { STRUCT_LIBRARY, WRAPPER_STRUCT } from './fixtures/library-structs'
 
 /** System libraries pre-loaded into the store by `jest-vi-shim.ts`. */
 const SYSTEM_LIBS = createTestStore().getState().libraries.system
@@ -576,6 +577,58 @@ describe('traverseVariable', () => {
 
       expect(result.kind).toBe('leaf')
       expect(result.typeName).toBe('UNKNOWN')
+    })
+  })
+
+  describe('library STRUCT types', () => {
+    const libraries = [...SYSTEM_LIBS, STRUCT_LIBRARY]
+
+    /** Each child of `node` as `<kind> <name>=<debug index>`. */
+    const fieldIndexes = (node: SimpleNode | undefined) =>
+      node?.children?.map((child) => `${child.kind} ${child.name}=${child.debugIndex}`)
+
+    type Shape = string | { [name: string]: Shape[] }
+
+    /** A leaf as `<name>:<type>`, a complex node as its name keyed to the shapes of its children. */
+    const shape = (node: SimpleNode): Shape =>
+      node.kind === 'leaf' ? `${node.name}:${node.typeName}` : { [node.name]: (node.children ?? []).map(shape) }
+
+    it('expands a library struct variable, a library FB struct output and a library struct in a project struct', () => {
+      const debugVariables = [
+        makeDebugVar('INSTANCE0.A.X', 'INT', 1),
+        makeDebugVar('INSTANCE0.A.Y', 'INT', 2),
+        makeDebugVar('INSTANCE0.FB.O.X', 'INT', 3),
+        makeDebugVar('INSTANCE0.FB.O.Y', 'INT', 4),
+        makeDebugVar('INSTANCE0.W.INNER.X', 'INT', 5),
+        makeDebugVar('INSTANCE0.W.INNER.Y', 'INT', 6),
+      ]
+      const ctx = makeContext({ debugVariables, dataTypes: [WRAPPER_STRUCT], systemLibraries: libraries })
+
+      const a = traverseVariable(makeUdtVariable('a', 'st_a'), ctx, simpleVisitor)
+      const fb = traverseVariable(makeDerivedVariable('fb', 'FB_A'), ctx, simpleVisitor)
+      const w = traverseVariable(makeUdtVariable('w', 'S_WRAP'), ctx, simpleVisitor)
+
+      expect(fieldIndexes(a)).toEqual(['leaf X=1', 'leaf Y=2'])
+      expect(fieldIndexes(fb.children?.find((c) => c.name === 'O'))).toEqual(['leaf X=3', 'leaf Y=4'])
+      expect(fieldIndexes(w.children?.find((c) => c.name === 'INNER'))).toEqual(['leaf X=5', 'leaf Y=6'])
+    })
+
+    it('shows a struct type already on the path as a leaf, directly or through another struct (AS1)', () => {
+      const ctx = makeContext({ systemLibraries: libraries })
+
+      const loop = traverseVariable(makeUdtVariable('loop', 'ST_LOOP'), ctx, simpleVisitor)
+      const p = traverseVariable(makeUdtVariable('p', 'ST_P'), ctx, simpleVisitor)
+
+      expect(shape(loop)).toEqual({ loop: ['V:INT', 'NEXT:ST_LOOP'] })
+      expect(shape(p)).toEqual({ p: [{ Q: ['P:ST_P'] }] })
+    })
+
+    it('expands two sibling fields of one struct type', () => {
+      const ctx = makeContext({ systemLibraries: libraries })
+
+      const pair = traverseVariable(makeUdtVariable('pair', 'ST_PAIR'), ctx, simpleVisitor)
+
+      expect(shape(pair)).toEqual({ pair: [{ LEFT: ['X:INT', 'Y:INT'] }, { RIGHT: ['X:INT', 'Y:INT'] }] })
     })
   })
 })
