@@ -178,7 +178,15 @@ const storedGroups = (): StoredGroup[] => {
   const parsed: { modbusTcpConfig: { ioGroups: StoredGroup[] } } = JSON.parse(readFileSync(REMOTE_FILE, 'utf-8'))
   return parsed.modbusTcpConfig.ioGroups
 }
-const storedNames = () => storedGroups().map((g) => g.name)
+/** The group names on disk, or null while the app is still rewriting the device file. */
+const storedNames = (): string[] | null => {
+  try {
+    return storedGroups().map((g) => g.name)
+  } catch (error) {
+    if (error instanceof SyntaxError) return null
+    throw error
+  }
+}
 
 /** Saves and waits until the device file on disk holds exactly @p names. */
 async function saveAndExpectNames(app: ElectronApplication, names: string[]) {
@@ -324,6 +332,7 @@ test('appends groups after the existing ones, with warnings and fresh IEC addres
 async function expectTooltipOn(cell: ReturnType<Page['getByTestId']>, full: string) {
   await expect(cell).toHaveText(full)
   expect(await cell.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true)
+  await cell.scrollIntoViewIfNeeded()
   const box = await cell.boundingBox()
   if (!box) throw new Error('cell has no box')
   await page.mouse.move(box.x - 20, box.y + box.height / 2)
@@ -348,6 +357,14 @@ test('long group and tag names are cut in the table and shown in full on hover',
   await expect(page.getByTestId(`io-point-name-${point.id}`)).toHaveCount(0)
 })
 
+/** Presses Escape until the open tooltip closes; Radix ignores Escape until the tooltip's dismiss layer has registered. */
+async function closeTooltipWithEscape() {
+  await expect(async () => {
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('tooltip')).toHaveCount(0, { timeout: 1000 })
+  }).toPass({ timeout: 10000 })
+}
+
 test('a cut tag name is reachable with Tab and shows in full on focus', async () => {
   const long = storedGroups().find((g) => g.name === LONG_NAME)
   if (!long) throw new Error('long group missing')
@@ -366,8 +383,7 @@ test('a cut tag name is reachable with Tab and shows in full on focus', async ()
   expect(reached).toBe(true)
   await expect(page.getByRole('tooltip')).toHaveText(`${LONG_NAME}_0`)
 
-  await page.keyboard.press('Escape')
-  await expect(page.getByRole('tooltip')).toHaveCount(0)
+  await closeTooltipWithEscape()
   await expand.click()
   await expect(cell).toHaveCount(0)
 })
