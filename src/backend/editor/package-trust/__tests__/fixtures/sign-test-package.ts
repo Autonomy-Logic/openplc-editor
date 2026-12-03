@@ -189,6 +189,8 @@ export interface RawZipEntry {
   name: string
   content: string
   mode?: number
+  versionMadeBy?: number
+  externalFileAttributes?: number
 }
 
 const CRC32_TABLE = (() => {
@@ -239,13 +241,13 @@ function centralHeader(entry: RawZipEntry, name: Uint8Array, data: Uint8Array, c
   const view = new DataView(header.buffer)
   const mode = entry.mode ?? 0o100644
   view.setUint32(0, 0x02014b50, true)
-  view.setUint16(4, (3 << 8) | 20, true)
+  view.setUint16(4, entry.versionMadeBy ?? (3 << 8) | 20, true)
   view.setUint16(6, 20, true)
   view.setUint32(16, crc, true)
   view.setUint32(20, data.length, true)
   view.setUint32(24, data.length, true)
   view.setUint16(28, name.length, true)
-  view.setUint32(38, (mode << 16) >>> 0, true)
+  view.setUint32(38, entry.externalFileAttributes ?? (mode << 16) >>> 0, true)
   view.setUint32(42, at, true)
   header.set(name, 46)
   return header

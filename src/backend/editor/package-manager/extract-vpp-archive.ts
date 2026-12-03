@@ -5,7 +5,7 @@ import { pipeline } from 'node:stream/promises'
 import type { Entry, ZipFile } from 'yauzl'
 import { open } from 'yauzl'
 
-import { isSafePackageEntryPath } from '../../shared/utils/vpp/package-verification-core'
+import { isSafePackageEntryPath, VPP_ARCHIVE_LIMITS } from '../../shared/utils/vpp/package-verification-core'
 import { assertPathContained } from '../utils/path-containment'
 
 const FILE_TYPE_MASK = 0o170000
@@ -15,6 +15,8 @@ const DIRECTORY = 0o040000
 const PERMISSION_MASK = 0o777
 const DEFAULT_FILE_PERMISSION = 0o644
 const DEFAULT_DIRECTORY_PERMISSION = 0o755
+const DOS_HOST = 0
+const DOS_DIRECTORY_ATTRIBUTE = 0x10
 
 function refusal(fileName: string, reason: string): Error {
   return new Error(`Refused package entry "${fileName}": ${reason}`)
@@ -29,8 +31,12 @@ function permission(entry: Entry, fallback: number): number {
   return perm === 0 ? fallback : perm
 }
 
+function isDosDirectory(entry: Entry): boolean {
+  return entry.versionMadeBy >>> 8 === DOS_HOST && entry.externalFileAttributes === DOS_DIRECTORY_ATTRIBUTE
+}
+
 function isDirectoryEntry(entry: Entry): boolean {
-  return entry.fileName.endsWith('/') || fileType(entry) === DIRECTORY
+  return entry.fileName.endsWith('/') || fileType(entry) === DIRECTORY || isDosDirectory(entry)
 }
 
 function entryName(entry: Entry): string {
@@ -39,7 +45,8 @@ function entryName(entry: Entry): string {
 
 function openArchive(archivePath: string): Promise<ZipFile> {
   return new Promise((resolveArchive, rejectArchive) => {
-    open(archivePath, { lazyEntries: true, autoClose: false }, (error: Error | null, zipFile?: ZipFile) => {
+    const options = { lazyEntries: true, autoClose: false, strictFileNames: true }
+    open(archivePath, options, (error: Error | null, zipFile?: ZipFile) => {
       if (error) {
         rejectArchive(error)
         return
@@ -56,6 +63,9 @@ function openArchive(archivePath: string): Promise<ZipFile> {
 async function readCentralDirectory(zipFile: ZipFile): Promise<Entry[]> {
   const entries: Entry[] = []
   for await (const entry of zipFile.eachEntry()) {
+    if (entries.length >= VPP_ARCHIVE_LIMITS.maxEntryCount) {
+      throw new Error(`Refused package archive: more than ${VPP_ARCHIVE_LIMITS.maxEntryCount} entries`)
+    }
     entries.push(entry)
   }
   return entries

@@ -19,6 +19,7 @@ import {
   signTestPackage,
   writeRawZip,
 } from '../../package-trust/__tests__/fixtures/sign-test-package'
+import { VPP_ARCHIVE_LIMITS } from '../../../shared/utils/vpp/package-verification-core'
 import { extractVppArchive } from '../extract-vpp-archive'
 
 interface TreeNode {
@@ -128,4 +129,42 @@ it('refuses an entry whose mode is neither a regular file nor a directory', asyn
   await expect(extractVppArchive(archive, destination('fifo-dest'))).rejects.toThrow(
     'Refused package entry "pipe": unsupported entry type',
   )
+})
+
+it('extracts a DOS directory entry as a directory, so a file under it can be written', async () => {
+  const archive = writeRawZip(join(work, 'dos-directory.vpp'), [
+    { name: 'plugin', content: '', versionMadeBy: 20, externalFileAttributes: 0x10 },
+    { name: 'plugin/main.c', content: 'int main(void) { return 0; }\n' },
+  ])
+  const dest = destination('dos-directory-dest')
+
+  await extractVppArchive(archive, dest)
+
+  expect(statSync(join(dest, 'plugin')).isDirectory()).toBe(true)
+  expect(readFileSync(join(dest, 'plugin', 'main.c'), 'utf-8')).toBe('int main(void) { return 0; }\n')
+})
+
+it('writes nothing when an entry name holds a backslash', async () => {
+  const archive = writeRawZip(join(work, 'backslash.vpp'), [
+    ...rawZipEntriesFromDir(packageDir),
+    { name: 'cfg\\settings.json', content: '{}' },
+  ])
+  const dest = destination('backslash-dest')
+
+  await expect(extractVppArchive(archive, dest)).rejects.toThrow('invalid characters in fileName: cfg\\settings.json')
+  expect(readdirSync(dest)).toEqual([])
+})
+
+it('writes nothing when the archive holds more entries than the limit', async () => {
+  const entries = Array.from({ length: VPP_ARCHIVE_LIMITS.maxEntryCount + 1 }, (_, index) => ({
+    name: `file-${index}.txt`,
+    content: '',
+  }))
+  const archive = writeRawZip(join(work, 'too-many-entries.vpp'), entries)
+  const dest = destination('too-many-entries-dest')
+
+  await expect(extractVppArchive(archive, dest)).rejects.toThrow(
+    `Refused package archive: more than ${VPP_ARCHIVE_LIMITS.maxEntryCount} entries`,
+  )
+  expect(readdirSync(dest)).toEqual([])
 })
