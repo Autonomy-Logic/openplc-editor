@@ -2,7 +2,11 @@
 import { describeMissingVppPackage, type VppPackagePin } from '@root/backend/shared/utils/vpp/vpp-package-pin'
 import type { RuntimeProvisioningOperation } from '@root/middleware/shared/ports/runtime-provisioning-port'
 import { useCapabilities, useDevice, usePackages } from '@root/middleware/shared/providers/platform-context'
-import { evaluateVppBackplaneGate, vppGateStateFor } from '@root/middleware/shared/utils/build-gate/vpp-backplane-gate'
+import {
+  evaluateVppBackplaneGate,
+  isVppPackageLoadRefusal,
+  vppGateStateFor,
+} from '@root/middleware/shared/utils/build-gate/vpp-backplane-gate'
 import {
   canHostModbusMaster,
   devicesBaremetalCannotRun,
@@ -22,6 +26,7 @@ import { useDeviceLicense } from '../../../../../../hooks/use-device-license'
 import { useRuntimeCommercialLicense } from '../../../../../../hooks/use-runtime-commercial-license'
 import { useRuntimeConnect } from '../../../../../../hooks/use-runtime-connect'
 import { boardSelectors, pinSelectors } from '../../../../../../hooks/use-store-selectors'
+import { useVppTargetLoadState } from '../../../../../../hooks/use-vpp-target-load-state'
 import { reopenProvisioningDialog } from '../../../../../../services/runtime-provisioning'
 import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../../../store'
 import type { ConnectionStatus, RuntimeConnection } from '../../../../../../store/slices/device/types'
@@ -83,6 +88,7 @@ const Board = memo(function () {
   const capabilities = useCapabilities()
   const device = useDevice()
   const packages = usePackages()
+  const targetLoadState = useVppTargetLoadState()
 
   const {
     deviceAvailableOptions: { availableBoards },
@@ -225,6 +231,15 @@ const Board = memo(function () {
   }, [])
 
   const boardIsUnavailable = deviceBoard !== '' && currentBoardInfo === undefined
+  const unavailableBoardGate = evaluateVppBackplaneGate(
+    vppGateStateFor({
+      board: undefined,
+      boardName: deviceBoard,
+      target: selectedDevice,
+      vplcProvidesVendorBoards: capabilities.hasOrchestratorDevices,
+      targetLoadStatus: targetLoadState.status,
+    }),
+  )
   useEffect(() => {
     if (boardIsUnavailable) setFormattedBoardState(deviceBoard)
   }, [boardIsUnavailable, deviceBoard])
@@ -508,16 +523,11 @@ const Board = memo(function () {
                         {deviceBoard}
                       </span>
                       <span className='font-caption text-[10px] leading-snug text-neutral-500 dark:text-neutral-400'>
-                        {evaluateVppBackplaneGate(
-                          vppGateStateFor({
-                            board: undefined,
-                            boardName: deviceBoard,
-                            target: selectedDevice,
-                            vplcProvidesVendorBoards: capabilities.hasOrchestratorDevices,
-                          }),
-                        ).kind === 'refuse'
-                          ? 'Not available on the selected vPLC. Select a vPLC created with the package this board comes from.'
-                          : 'Not available. The package this board comes from is not installed.'}
+                        {unavailableBoardGate.kind === 'allow'
+                          ? 'Not available. The package this board comes from is not installed.'
+                          : isVppPackageLoadRefusal(unavailableBoardGate.reason)
+                            ? `Not available: ${unavailableBoardGate.reason}`
+                            : 'Not available on the selected vPLC. Select a vPLC created with the package this board comes from.'}
                       </span>
                     </span>
                   </SelectItem>
@@ -540,6 +550,7 @@ const Board = memo(function () {
                             board: data,
                             target: selectedDevice,
                             vplcProvidesVendorBoards: capabilities.hasOrchestratorDevices,
+                            targetLoadStatus: targetLoadState.status,
                           }),
                         )
                         const refusal = gate.kind === 'refuse' ? gate.reason : null
