@@ -426,6 +426,13 @@ describe('oldEditorParsePousToXML', () => {
     const result = oldEditorParsePousToXML(xml, [pou])
     expect(result.project.types.pous.pou[0].body).toHaveProperty('ST')
     expect(result.project.types.pous.pou[0]['@pouType']).toBe('functionBlock')
+    expect(result.project.types.pous.pou[0].addData).toEqual({
+      data: {
+        '@name': 'openplc.org/pou-body-language',
+        '@handleUnknown': 'preserve',
+        bodyLanguage: { '@value': 'python' },
+      },
+    })
   })
 
   it('adds a C++ POU (uses ST body)', () => {
@@ -442,6 +449,23 @@ describe('oldEditorParsePousToXML', () => {
     }
     const result = oldEditorParsePousToXML(xml, [pou])
     expect(result.project.types.pous.pou[0].body).toHaveProperty('ST')
+    expect(result.project.types.pous.pou[0].addData?.data.bodyLanguage['@value']).toBe('cpp')
+  })
+
+  it('leaves an ST POU without addData', () => {
+    const xml = makeBaseXml()
+    const pou: PLCPou = {
+      type: 'program',
+      data: {
+        name: 'stProg',
+        language: 'st',
+        variables: [],
+        body: { language: 'st', value: 'x := 1;' },
+        documentation: '',
+      },
+    }
+    const result = oldEditorParsePousToXML(xml, [pou])
+    expect(result.project.types.pous.pou[0].addData).toBeUndefined()
   })
 
   it('maps function-block to functionBlock', () => {

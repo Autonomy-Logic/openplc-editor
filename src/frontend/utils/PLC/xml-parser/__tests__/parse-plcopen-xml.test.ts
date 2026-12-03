@@ -285,6 +285,26 @@ function makeFixture(): PLCProjectData {
         },
       },
       {
+        type: 'function-block',
+        data: {
+          name: 'mainPython',
+          language: 'python',
+          variables: [],
+          body: { language: 'python', value: 'print("hi")' },
+          documentation: '',
+        },
+      },
+      {
+        type: 'function-block',
+        data: {
+          name: 'mainCpp',
+          language: 'cpp',
+          variables: [],
+          body: { language: 'cpp', value: 'int x = 0;' },
+          documentation: '',
+        },
+      },
+      {
         type: 'program',
         data: {
           name: 'mainLd',
@@ -410,6 +430,16 @@ describe('parsePlcopenXml — round trip against PlcopenXmlGenerator', () => {
     const pou = result.projectData.pous.find((p) => p.name === 'mainIl')
     expect(pou?.pouType).toBe('function-block')
     expect(pou?.body).toEqual({ language: 'il', value: 'LD 1' })
+  })
+
+  it('recovers the Python function-block as Python, not as ST', () => {
+    const pou = result.projectData.pous.find((p) => p.name === 'mainPython')
+    expect(pou?.body).toEqual({ language: 'python', value: 'print("hi")' })
+  })
+
+  it('recovers the C++ function-block as C++, not as ST', () => {
+    const pou = result.projectData.pous.find((p) => p.name === 'mainCpp')
+    expect(pou?.body).toEqual({ language: 'cpp', value: 'int x = 0;' })
   })
 
   it('recovers the LD program rung: power rails, contact, coil, and their wiring', () => {
