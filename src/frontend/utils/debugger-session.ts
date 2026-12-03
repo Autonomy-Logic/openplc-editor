@@ -12,6 +12,7 @@ import type {
   FbInstanceInfo,
   LogObject,
   PLCDataType,
+  PLCGlobalVariableList,
   PLCInstance,
   PLCPou,
   PLCVariable,
@@ -20,7 +21,13 @@ import type {
 import type { DebugMap, DebugVariableEntry } from './debug-parser'
 import { packDebugAddr } from './debug-parser'
 import { buildDebugTree } from './debug-tree-builder'
-import { buildDebugPathPrefix, findInstanceName, type PLCInstanceMapping } from './debug-variable-finder'
+import {
+  buildDebugPathPrefix,
+  buildGlobalCompositeKey,
+  findInstanceName,
+  GLOBAL_CONFIG_NAME,
+  type PLCInstanceMapping,
+} from './debug-variable-finder'
 import { collapseCarriageReturns } from './terminal-output'
 
 // ---------------------------------------------------------------------------
@@ -190,7 +197,7 @@ export function buildDebugVariableTreeMap(
   pous: PLCPou[],
   instances: PLCInstance[],
   debugVariables: DebugVariableEntry[],
-  projectData: { dataTypes: PLCDataType[]; pous: PLCPou[] },
+  projectData: { dataTypes: PLCDataType[]; pous: PLCPou[]; globalVariableLists?: PLCGlobalVariableList[] },
   systemLibraries: SystemLibrary[],
 ): DebugVariableTreeMapResult {
   const trees: DebugTreeNode[] = []
@@ -261,6 +268,33 @@ export function buildDebugVariableTreeMap(
       addNodeAndChildrenToMap(node)
     }
   })
+
+  // Global variable list members are addressed as `<GVL>.<name>` from any POU
+  // body; the compiler injects the list as an external, so walk each member as
+  // one to get its global path and the canonical `Config0:<GVL>.<name>` key.
+  for (const gvl of projectData.globalVariableLists ?? []) {
+    for (const v of gvl.variables) {
+      const qualifiedName = `${gvl.name}.${v.name}`
+      if (treeMap.has(buildGlobalCompositeKey(qualifiedName))) continue
+      try {
+        const node = buildDebugTree(
+          { ...v, name: qualifiedName, class: 'external' },
+          GLOBAL_CONFIG_NAME,
+          '',
+          debugVariables,
+          projectData,
+          systemLibraries,
+        )
+        trees.push(node)
+        addNodeAndChildrenToMap(node)
+        if (node.isComplex) {
+          complexCount++
+        }
+      } catch {
+        warnings.push(`Could not build the debug tree for global '${qualifiedName}'.`)
+      }
+    }
+  }
 
   return { treeMap, trees, complexCount, warnings }
 }

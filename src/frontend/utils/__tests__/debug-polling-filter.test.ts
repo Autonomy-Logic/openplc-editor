@@ -70,11 +70,13 @@ function makeState(overrides: {
   editorLanguage?: string
   ladderFlows?: unknown[]
   fbdFlows?: unknown[]
+  globalVariableLists?: { name: string; variables: PLCVariable[] }[]
 }) {
   return {
     project: {
       data: {
         pous: overrides.pous ?? [],
+        globalVariableLists: overrides.globalVariableLists ?? [],
       },
     },
     workspace: {
@@ -962,6 +964,101 @@ describe('buildActiveIndexSet', () => {
 
       const { activeIndexes } = buildActiveIndexSet(state, allLeaves, null)
       expect(activeIndexes).toEqual([])
+    })
+
+    it('polls a VAR_EXTERNAL struct member on a contact or coil by its canonical global key', () => {
+      const pou = makePou('IO_matching', 'program', [makeVariable('Motor1', 'external')], 'ld')
+      const indexMap = new Map([
+        ['Config0:Motor1.Running', 7],
+        ['IO_matching:Motor1.Running', 99],
+      ])
+      const ldFlow = {
+        name: 'IO_matching',
+        rungs: [
+          { nodes: [{ type: 'contact', data: { variable: { name: 'Motor1.Running' } } }] },
+          { nodes: [{ type: 'coil', data: { variable: { name: 'motor1.Fault' } } }] },
+        ],
+      }
+      const state = makeState({
+        pous: [pou],
+        editorName: 'IO_matching',
+        editorLanguage: 'ld',
+        debugVariableIndexes: indexMap,
+        ladderFlows: [ldFlow],
+      })
+      const allLeaves = new Map([[8, [{ compositeKey: 'Config0:motor1.Fault', type: 'BOOL' }]]])
+
+      const { activeIndexes } = buildActiveIndexSet(state, allLeaves, null)
+      expect(activeIndexes).toEqual([7, 8])
+    })
+
+    it('polls a global variable list member referenced as <GVL>.<name> without a declaration', () => {
+      const pou = makePou('IO_matching', 'program', [], 'ld')
+      const indexMap = new Map([['Config0:Equipment.Motor2.Running', 12]])
+      const ldFlow = {
+        name: 'IO_matching',
+        rungs: [{ nodes: [{ type: 'contact', data: { variable: { name: 'Equipment.Motor2.Running' } } }] }],
+      }
+      const state = makeState({
+        pous: [pou],
+        editorName: 'IO_matching',
+        editorLanguage: 'ld',
+        debugVariableIndexes: indexMap,
+        ladderFlows: [ldFlow],
+        globalVariableLists: [{ name: 'Equipment', variables: [makeVariable('Motor2', 'global')] }],
+      })
+
+      const { activeIndexes } = buildActiveIndexSet(state, new Map(), null)
+      expect(activeIndexes).toEqual([12])
+    })
+
+    it('keeps the POU key when a local variable shadows a global variable list name', () => {
+      const pou = makePou('Main', 'program', [makeVariable('Equipment', 'local')], 'ld')
+      const indexMap = new Map([
+        ['Main:Equipment.Motor2.Running', 3],
+        ['Config0:Equipment.Motor2.Running', 12],
+      ])
+      const ldFlow = {
+        name: 'Main',
+        rungs: [{ nodes: [{ type: 'contact', data: { variable: { name: 'Equipment.Motor2.Running' } } }] }],
+      }
+      const state = makeState({
+        pous: [pou],
+        editorName: 'Main',
+        editorLanguage: 'ld',
+        debugVariableIndexes: indexMap,
+        ladderFlows: [ldFlow],
+        globalVariableLists: [{ name: 'Equipment', variables: [makeVariable('Motor2', 'global')] }],
+      })
+
+      const { activeIndexes } = buildActiveIndexSet(state, new Map(), null)
+      expect(activeIndexes).toEqual([3])
+    })
+
+    it('polls a global referenced from a function block body even with no instance selected', () => {
+      const fb = makePou('Motor_Control', 'function-block', [makeVariable('Motor1', 'external')], 'ld')
+      const indexMap = new Map([['Config0:Motor1.Running', 7]])
+      const ldFlow = {
+        name: 'Motor_Control',
+        rungs: [
+          {
+            nodes: [
+              { type: 'contact', data: { variable: { name: 'Motor1.Running' } } },
+              { type: 'coil', data: { variable: { name: 'LocalOut' } } },
+            ],
+          },
+        ],
+      }
+      const state = makeState({
+        pous: [fb],
+        editorName: 'Motor_Control',
+        editorLanguage: 'ld',
+        debugVariableIndexes: indexMap,
+        ladderFlows: [ldFlow],
+      })
+
+      const { activeIndexes } = buildActiveIndexSet(state, new Map(), null)
+      expect(activeIndexes).toEqual([7])
     })
   })
 

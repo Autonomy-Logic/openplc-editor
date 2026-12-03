@@ -598,6 +598,85 @@ describe('buildDebugVariableTreeMap', () => {
     expect(trees).toHaveLength(0)
   })
 
+  describe('globals', () => {
+    const motorType: PLCDataType = {
+      name: 'MOTOR',
+      derivation: 'structure',
+      variable: [
+        { name: 'Running', type: { definition: 'base-type', value: 'BOOL' } },
+        { name: 'Speed', type: { definition: 'base-type', value: 'REAL' } },
+      ],
+    }
+    const motorVariable = (name: string, cls: PLCVariable['class']): PLCVariable => ({
+      name,
+      class: cls,
+      type: { definition: 'user-data-type', value: 'MOTOR' },
+      location: '',
+      documentation: '',
+    })
+    const globalLeaves = [
+      makeDebugVar('MOTOR1.RUNNING', 'BOOL', 0),
+      makeDebugVar('MOTOR1.SPEED', 'REAL', 1),
+      makeDebugVar('EQUIPMENT.MOTOR2.RUNNING', 'BOOL', 2),
+      makeDebugVar('EQUIPMENT.MOTOR2.SPEED', 'REAL', 3),
+    ]
+
+    it('keys a VAR_EXTERNAL struct by the canonical global key and its bare global path', () => {
+      const pou = makePou('IO_matching', 'program', [motorVariable('Motor1', 'external')])
+      const projectData = { dataTypes: [motorType], pous: [pou] }
+
+      const { treeMap } = buildDebugVariableTreeMap(
+        [pou],
+        [makeInstance('INSTANCE1', 'IO_matching')],
+        globalLeaves,
+        projectData,
+        SYSTEM_LIBS,
+      )
+
+      expect(treeMap.get('Config0:Motor1.Running')?.debugIndex).toBe(0)
+      expect(treeMap.has('IO_matching:Motor1.Running')).toBe(false)
+    })
+
+    it('adds global variable list members as Config0:<GVL>.<name> with their global paths', () => {
+      const projectData = {
+        dataTypes: [motorType],
+        pous: [] as PLCPou[],
+        globalVariableLists: [{ name: 'Equipment', variables: [motorVariable('Motor2', 'global')] }],
+      }
+
+      const { treeMap, trees, complexCount } = buildDebugVariableTreeMap([], [], globalLeaves, projectData, SYSTEM_LIBS)
+
+      expect(trees).toHaveLength(1)
+      expect(complexCount).toBe(1)
+      expect(treeMap.get('Config0:Equipment.Motor2')?.fullPath).toBe('EQUIPMENT.MOTOR2')
+      expect(treeMap.get('Config0:Equipment.Motor2.Running')?.debugIndex).toBe(2)
+      expect(treeMap.get('Config0:Equipment.Motor2.Speed')?.debugIndex).toBe(3)
+    })
+
+    it('adds a global variable list member only once', () => {
+      const scalar = makeBaseVariable('Count', 'INT', 'global')
+      const projectData = {
+        dataTypes: [] as PLCDataType[],
+        pous: [] as PLCPou[],
+        globalVariableLists: [
+          { name: 'Equipment', variables: [scalar] },
+          { name: 'Equipment', variables: [scalar] },
+        ],
+      }
+
+      const { trees, treeMap } = buildDebugVariableTreeMap(
+        [],
+        [],
+        [makeDebugVar('EQUIPMENT.COUNT', 'INT', 4)],
+        projectData,
+        SYSTEM_LIBS,
+      )
+
+      expect(treeMap.get('Config0:Equipment.Count')?.debugIndex).toBe(4)
+      expect(trees).toHaveLength(1)
+    })
+  })
+
   it('skips debug vars that do not start with _TMP_ after the instance prefix', () => {
     const pou = makePou('Main', 'program', [])
     const instances = [makeInstance('INSTANCE0', 'Main')]

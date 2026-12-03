@@ -113,6 +113,56 @@ export function buildGlobalCompositeKey(variableName: string): string {
   return `${GLOBAL_CONFIG_NAME}:${variableName}`
 }
 
+/** Minimal view of a POU variable needed to tell a global reference from a local one. */
+export interface ScopeVariable {
+  name: string
+  class?: string
+}
+
+/** Leading identifier of a reference: `Motor1.Running` -> `Motor1`, `ARR[2].X` -> `ARR`. */
+function referenceRoot(reference: string): string {
+  const match = /^[^.[]+/.exec(reference.trim())
+  return match ? match[0] : ''
+}
+
+/**
+ * Whether a variable reference written in a POU body (LD/FBD element, ST/IL
+ * identifier) addresses a global rather than a POU-local variable.
+ *
+ * - Root declared in the POU: global only when it is VAR_EXTERNAL.
+ * - Root not declared in the POU: global when it names a global variable list
+ *   (`Equipment.Motor2.Running`), which the compiler injects as an external.
+ *
+ * Identifiers are compared case-insensitively, as in IEC 61131-3.
+ */
+export function isGlobalReference(
+  reference: string,
+  pouVariables: readonly ScopeVariable[],
+  globalVariableListNames: readonly string[],
+): boolean {
+  const root = referenceRoot(reference).toUpperCase()
+  if (!root) return false
+  const declared = pouVariables.find((v) => v.name.toUpperCase() === root)
+  if (declared) return declared.class === 'external'
+  return globalVariableListNames.some((name) => name.toUpperCase() === root)
+}
+
+/**
+ * Composite key for a variable reference made from a POU body: the canonical
+ * `Config0:<reference>` key when it addresses a global (see isGlobalReference),
+ * otherwise the POU-scoped key supplied by `localKey`.
+ */
+export function resolveReferenceCompositeKey<T extends string | null>(
+  reference: string,
+  pouVariables: readonly ScopeVariable[],
+  globalVariableListNames: readonly string[],
+  localKey: (reference: string) => T,
+): string | T {
+  return isGlobalReference(reference, pouVariables, globalVariableListNames)
+    ? buildGlobalCompositeKey(reference)
+    : localKey(reference)
+}
+
 /**
  * The single path rule for a program variable: a shared global (VAR_EXTERNAL →
  * CONFIGURATION VAR_GLOBAL) addresses by its bare name; everything else is
