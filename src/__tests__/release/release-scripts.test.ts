@@ -24,9 +24,9 @@ import { pathToFileURL } from 'node:url'
 
 import { createPackage, createPackageWithOptions, extractFile, getRawHeader, uncacheAll } from '@electron/asar'
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals'
+import { extractVppArchive } from '@root/backend/editor/package-manager/extract-vpp-archive'
 import { verifyPackageSignature } from '@root/backend/shared/utils/vpp/verify-package-signature'
 import { PackageManifestSchema } from '@root/middleware/shared/ports/package-manifest-schema'
-import extract from 'extract-zip'
 import JSZip from 'jszip'
 
 const repo = join(__dirname, '..', '..', '..')
@@ -1349,7 +1349,8 @@ describe('lib/vpp-fixture.mjs', () => {
 
   async function extracted(vpp: string, name = 'extracted'): Promise<string> {
     const dir = join(root, name)
-    await extract(vpp, { dir })
+    mkdirSync(dir, { recursive: true })
+    await extractVppArchive(vpp, dir)
     return dir
   }
 
@@ -1408,7 +1409,7 @@ describe('lib/vpp-fixture.mjs', () => {
     })
   })
 
-  it('writes a .vpp that extracts with extract-zip and verifies under the key it reports', async () => {
+  it('writes a .vpp that extracts and verifies under the key it reports', async () => {
     const vpp = join(root, 'untrusted.vpp')
     const written = writeVpp(vpp)
 
