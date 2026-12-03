@@ -195,10 +195,7 @@ export const DefaultWorkspaceActivityBar = ({ zoom }: DefaultWorkspaceActivityBa
     }
   }, [isSimulatorBoard, isDebuggerVisible, simulator, addLog, store])
 
-  /**
-   * True when a POU's declaration text does not parse, after logging and showing the refusal.
-   * Runs after the pre-build save, so the text the user typed is on disk before the build stops.
-   */
+  /** True when a POU's declaration text does not parse, after logging and showing the refusal. */
   const refusedForVariablesText = useCallback((): boolean => {
     const state = store.getState()
     const verdict = evaluateVariablesTextGate(
@@ -625,11 +622,6 @@ export const DefaultWorkspaceActivityBar = ({ zoom }: DefaultWorkspaceActivityBa
           if (event.level === 'error' || event.stage === 'error') streamedError = true
           logCompilerEvent(event, addLog)
           if (event.firmwarePath) {
-            // The compile succeeded — it produced firmware — so a failure to
-            // LOAD that firmware never reaches the `!result.success` branch
-            // below. Without this the harness would stay installed with no
-            // emulator behind it, and the watch list would keep showing a
-            // generated program that is not running.
             void simulatorRun
               .launch(event.firmwarePath, { attachDebugger: true, projectData: harness.projectData })
               .then((launched) => {
@@ -1194,9 +1186,7 @@ export const DefaultWorkspaceActivityBar = ({ zoom }: DefaultWorkspaceActivityBa
           />
         </TooltipSidebarWrapperButton>
       )}
-      <TooltipSidebarWrapperButton tooltipContent='AI Chat'>
-        <ChatButton />
-      </TooltipSidebarWrapperButton>
+      <ChatButton />
     </>
   )
 }

@@ -22,7 +22,7 @@ export interface ProjectResponse {
     devicePinMapping?: DevicePin[] | Record<string, DevicePin[]>
     /** Non-fatal parse warnings, surfaced in the in-app Console. */
     warnings?: string[]
-    /** Non-empty forces the project open empty and read-only, so a save can't overwrite the real content. */
+    /** Non-empty forces the project open empty and read-only. */
     fatalErrors?: string[]
     /** Kept raw so the save flow echoes unparseable `.dt` files back verbatim. */
     unparsedDataTypeFiles?: RawProjectFile[]
@@ -32,6 +32,8 @@ export interface ProjectResponse {
     canEdit?: boolean
     /** Save before a build. Only a partner session that asked for it off sends `false`; absent means `true`. */
     autoSaveOnBuild?: boolean
+    /** Offer the AI assistant. Only a partner session whose AI assistant is off sends `false`; absent means `true`. */
+    aiAssistantEnabled?: boolean
     /** `null` means none exists; absent means this adapter doesn't expose READMEs. */
     readme?: string | null
     /** Converted from a pending PLCopen import; the caller must save immediately to clear the marker. */
@@ -149,6 +151,8 @@ export interface RawProjectFiles {
     canEdit?: boolean
     /** See {@link ProjectResponse.data.autoSaveOnBuild}. */
     autoSaveOnBuild?: boolean
+    /** See {@link ProjectResponse.data.aiAssistantEnabled}. */
+    aiAssistantEnabled?: boolean
     /** See {@link ProjectResponse.data.readme}. */
     readme?: string | null
     /** Set only when the directory is a bare pending-import marker instead of a normal project. */
@@ -175,12 +179,7 @@ export interface CloudProjectSummary {
   language?: string | null
   /** ISO timestamp of the last change, which is what "recent" is ordered by. */
   updatedAt: string
-  /**
-   * The project sits beyond the plan's private-project limit, so Edge answers
-   * 403 to every write. Absent when the platform cannot tell, which reads as
-   * "not locked" — a project wrongly shown as open still fails safely at the
-   * API, whereas one wrongly shown as locked cannot be opened at all.
-   */
+  /** Whether the project is beyond the plan's private-project limit, where Edge refuses every write. Absent when unknown. */
   locked?: boolean
 }
 
@@ -367,9 +366,9 @@ export interface ProjectPort {
     bytes: Uint8Array,
   ): Promise<{ success: boolean; canceled?: boolean; error?: string }>
 
-  /** Rejects on failure. Editor renders on the main thread: `import.meta.url` workers don't compile under its CommonJS tsconfig. */
+  /** Rejects on failure. Editor renders on the main thread. */
   renderPdf(request: PrintRequest): Promise<Uint8Array>
 
-  /** Idempotent. Editor configures pdf.js in-process: Electron's CSP blocks a blob Worker, and its V8 lacks the `toHex()` the worker code needs. */
+  /** Idempotent. Editor configures pdf.js in-process. */
   preparePdfPreviewWorker(pdfjsLib: typeof PdfJsLib): Promise<void>
 }

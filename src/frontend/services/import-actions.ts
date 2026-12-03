@@ -1,11 +1,3 @@
-/**
- * Import a PLCopen XML file, overwriting the currently open project in-place.
- *
- * This is a content replacement, not a project switch: the existing
- * project's `path` (and file-storage identity) is preserved, only the
- * in-memory project data is replaced with what the XML parses to.
- */
-
 import type { ProjectPort } from '../../middleware/shared/ports/project-port'
 import type { OpenPLCStore } from '../store'
 import type { OpenProjectResponseData } from '../store/slices/shared/types'
@@ -24,8 +16,6 @@ export async function executeImportPlcopen(
 ): Promise<{ success: boolean }> {
   const picked = await projectPort.pickPlcopenImportFile()
   if (!picked.success || !picked.content) {
-    // User cancelled the picker (or the platform failed silently) — no
-    // error toast, this isn't a failure the user needs to be told about.
     return { success: false }
   }
 
@@ -35,7 +25,10 @@ export async function executeImportPlcopen(
     const parseResult = parsePlcopenXml(picked.content, { systemLibraries: state.libraries.system })
     const { warnings } = parseResult
 
-    const data: OpenProjectResponseData = buildProjectResponseFromPlcopenParse(parseResult, state.project.meta.path)
+    const data: OpenProjectResponseData = {
+      ...buildProjectResponseFromPlcopenParse(parseResult, state.project.meta.path),
+      aiAssistantEnabled: state.workspace.aiAssistantEnabled,
+    }
 
     state.sharedWorkspaceActions.handleOpenProjectResponse(data)
 

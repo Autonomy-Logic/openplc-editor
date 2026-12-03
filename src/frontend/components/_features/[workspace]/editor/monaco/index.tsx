@@ -132,6 +132,7 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
       isDebuggerVisible,
       fbSelectedInstance,
       fbDebugInstances,
+      aiAssistantEnabled,
     },
     project: {
       meta: { path: projectPath },
@@ -156,11 +157,8 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
   const debugBoolValues = useDebugBoolValuesMap()
   const debugNonBoolValues = useDebugNonBoolValuesMap()
 
-  // Create a unique Monaco path for editor (prevents model caching across projects)
   const uniqueMonacoPath = capabilities.hasLocalFilesystem && projectPath ? `${projectPath}${path}` : path
 
-  // ST POUs must use the STruC++ LSP's document URI (`inmemory://pou/<name>.st`), or
-  // completion/hover/definition queries arrive with a URI the worker doesn't know.
   const editorModelPath = language === 'st' ? pouUri(name) : uniqueMonacoPath
 
   const [isOpen, setIsOpen] = useState<boolean>(false)
@@ -172,7 +170,6 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
   })
   const watchedFilePathRef = useRef<string | null>(null)
 
-  /** Bumped on every editor remount so the diff-review effect re-attaches to the fresh instance. */
   const [editorInstanceId, setEditorInstanceId] = useState(0)
 
   const [templatesInjected, setTemplatesInjected] = useState<Set<string>>(new Set())
@@ -180,14 +177,12 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
   const pou = pous.find((p) => p.name === name)
   const pouVariables = pou?.interface?.variables ?? []
 
-  // Sync local text when POU identity changes
   useEffect(() => {
     const currentPou = store.getState().project.data.pous.find((p) => p.name === name)
     const newContent = typeof currentPou?.body.value === 'string' ? currentPou.body.value : ''
     setLocalText(newContent)
   }, [name, language, path, store])
 
-  // Also sync when pous changes in store (for external updates)
   useEffect(() => {
     const nextText = typeof pou?.body.value === 'string' ? pou.body.value : ''
     if (nextText !== localText) {
@@ -195,8 +190,6 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
     }
   }, [name, language, pous])
 
-  // editorInstanceId is a dep because <PrimitiveEditor key={path}> remounts on tab switch
-  // (web build); its onMount fires after this effect first runs, so this re-runs once ready.
   useEffect(() => {
     const editor = editorRef.current
     if (!editor) return
@@ -228,8 +221,6 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
       const current = state.ai.pendingDiffs[name]
       if (!current) return
 
-      // Rebuild body: every hunk except this one is treated as "kept" (new code),
-      // the rejected one reverts to the old text.
       const keptIds = new Set(current.hunks.filter((h) => h.id !== hunkId).map((h) => h.id))
       const newBody = applyAcceptedHunks(current.oldBody, current.newBody, current.hunks, keptIds)
 
@@ -269,7 +260,6 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
     store,
   ])
 
-  // Every multi-mounted MonacoEditor subscribes to `searchQuery`, but only the active tab reveals a match.
   useEffect(() => {
     if (!isActive) return
     if (editorRef.current && searchQuery) {
@@ -277,14 +267,11 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
     }
   }, [searchQuery, sensitiveCase, regularExpression, isActive])
 
-  // A hidden editor (`display: none`) captures stale (often zero) layout dimensions;
-  // re-measure on every `isActive` flip to avoid a blank frame when it becomes visible.
   useEffect(() => {
     if (!isActive) return
     editorRef.current?.layout()
   }, [isActive])
 
-  // Template injection when POU changes (for already mounted editors)
   useEffect(() => {
     if (language === 'python' && editorRef.current && pou) {
       injectPythonTemplateIfNeeded(editorRef.current, pou, name)
@@ -294,8 +281,6 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
     }
   }, [pou])
 
-  // Keeps the Python LSP's per-POU preamble (IEC variables -> Pyright globals) in sync with
-  // the variables table, so Pyright doesn't flag names just added/renamed/removed.
   useEffect(() => {
     if (!capabilities.hasPythonLSP) return
     if (language !== 'python') return
@@ -354,7 +339,6 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
 
         if (outcome.kind === 'apply') {
           setLocalText(outcome.body)
-          // The body came from disk, so this write must not mark the POU unsaved.
           runWithoutDirtying(isSyncingModelRef, () => updatePou({ name, content: { language, value: outcome.body } }))
         }
 
@@ -378,8 +362,6 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
     }
   }, [pou?.pouType, name, language, capabilities.hasFileWatcher, store])
 
-  // onMount only fires once, so onDidChangeModel detects later model switches (tab changes
-  // with keepCurrentModel) and bumps modelVersion to trigger debugVarPositions recomputation.
   useEffect(() => {
     const editor = editorRef.current
     if (!editor) return
@@ -389,14 +371,10 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
     return () => disposable.dispose()
   }, [editorMounted])
 
-  // Update readOnly when debugger visibility changes (editor-only)
   useEffect(() => {
     editorRef.current?.updateOptions({ readOnly: isDebuggerVisible })
   }, [isDebuggerVisible])
 
-  // Applies a programmatic cursor jump (e.g. a compile-error click) to a mounted editor;
-  // onMount only covers the initial position. The editor's own cursor moves are never
-  // written back to `editor.cursorPosition`, so there is no feedback loop.
   useEffect(() => {
     if (!editorMounted) return
     if (!isActive) return
@@ -404,16 +382,12 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
     const monacoInst = monacoRef.current
     const target = editor.cursorPosition
     if (!ed || !monacoInst || !target) return
-    // Jumps targeting the variables panel belong to the variables-code-editor, not the body.
     if (target.target === 'variables') return
     const current = ed.getPosition()
     if (current && current.lineNumber === target.lineNumber && current.column === target.column) {
       return
     }
-    // Select the whole line for visible feedback; lands at line start when strucpp gives no end-column.
     const model = ed.getModel()
-    // Clamp to the model's valid line range — Monaco throws for a line outside it, e.g. a
-    // freshly opened tab or a stale compiler line number for the current body.
     const safeLine = model ? Math.max(1, Math.min(model.getLineCount(), target.lineNumber)) : target.lineNumber
     if (model && safeLine !== target.lineNumber) {
       console.warn(
@@ -444,7 +418,6 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
   }, [debugBoolValues, debugNonBoolValues])
 
   const debugVarPositions = useMemo(() => {
-    // Active-tab-only: avoids every hidden multi-mounted editor re-scanning and decorating on each poll.
     if (!isActive) return null
     if (!isDebuggerVisible || !editorRef.current || !monacoRef.current || (language !== 'st' && language !== 'il'))
       return null
@@ -452,7 +425,6 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
     const model = editorRef.current.getModel()
     if (!model) return null
 
-    // Guard against a stale model during tab switches, before @monaco-editor/react swaps it.
     const expectedUri = language === 'st' ? editorModelPath : monacoRef.current.Uri.file(uniqueMonacoPath).toString()
     if (model.uri.toString() !== expectedUri) return null
 
@@ -570,8 +542,6 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
     return { suggestions: uniqueSuggestions, labels }
   }, [])
 
-  // ST is intentionally absent here — strucpp's own LSP supersedes this. IL keeps this
-  // hand-written completion because strucpp's LSP doesn't cover IL syntax.
   useEffect(() => {
     if (language !== 'il') return
 
@@ -642,8 +612,6 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
     }
 
     const completionDisposable = monaco.languages.registerCompletionItemProvider('cpp', {
-      // `.` re-triggers the provider: without it Monaco only asks while a word
-      // is being typed, so `motor.` alone would never open the member list.
       triggerCharacters: ['.'],
       provideCompletionItems: async (model, position) => {
         const word = model.getWordUntilPosition(position)
@@ -654,8 +622,6 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
           endColumn: word.endColumn,
         }
 
-        // After a `.` the only valid completions are that expression's members; offering
-        // the standard library, snippets, and every in-scope name too would bury the answer.
         const lineBeforeCursor = model.getValueInRange({
           startLineNumber: position.lineNumber,
           startColumn: 1,
@@ -664,9 +630,6 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
         })
         const { anchor } = splitExpression(memberChainBefore(lineBeforeCursor))
         if (anchor !== '') {
-          // Read the store at query time rather than closing over pous/dataTypes/libraries:
-          // they come from an unselected useOpenPLCStore() and change every keystroke, so as
-          // deps they would re-register this provider (and signature-help) that often.
           const {
             project: {
               data: { pous: currentPous, dataTypes: currentDataTypes },
@@ -684,14 +647,11 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
                 label: member.label,
                 insertText: member.label,
                 kind: monaco.languages.CompletionItemKind.Field,
-                // The IEC name isn't always recoverable from the C++ spelling, so show it too.
                 detail: member.type ? `${member.type} — ${member.iecName}` : member.iecName,
                 range,
               })),
             }
           }
-          // No members resolved (LSP not ready, or not a composite type): fall through
-          // rather than assert an empty list, which would read as "nothing here".
         }
 
         const stdLibSuggestions = cppStandardLibraryCompletion({ range }).suggestions
@@ -729,6 +689,7 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
 
   useEffect(() => {
     if (!capabilities.hasAIAssistant) return
+    if (!aiAssistantEnabled) return
     if (!aiState.isEnabled) return
     if (!aiState.hasConsented) return
     if (!aiState.preferences.inlineCompletionsEnabled) return
@@ -756,6 +717,7 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
     aiState.hasConsented,
     aiState.preferences.inlineCompletionsEnabled,
     capabilities.hasAIAssistant,
+    aiAssistantEnabled,
     aiPort,
     edgeAccount,
     store,
@@ -772,9 +734,6 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
     applyThemeNow(monacoInstance, shouldUseDarkMode)
   }, [shouldUseDarkMode])
 
-  // `setTheme` is global to every Monaco on the page, so one editor mounting with a
-  // different theme silently restyles this one. Re-assert ours when this editor is
-  // shown again: without it the only way back was toggling dark mode by hand.
   useEffect(() => {
     if (!isActive) return
     const monacoInstance = monacoRef.current
@@ -789,8 +748,6 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
     editorRef.current = editorInstance
     monacoRef.current = monacoInstance
     setEditorMounted(true)
-    // Bump on every mount (incl. remounts on tab switch) so diff-review re-attaches;
-    // `editorMounted` only ever flips false->true once, so it won't re-trigger on remount.
     setEditorInstanceId((id) => id + 1)
 
     if (!editorInstance || !monacoInstance) return
@@ -868,8 +825,6 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
     }
 
     if (editor.cursorPosition && editor.cursorPosition.target !== 'variables') {
-      // Applies a cursor jump that fired before mount completed; the reactive effect above
-      // handles subsequent jumps. Same clamp as there.
       const monacoInst = monacoInstance
       const model = editorInstance.getModel()
       const targetLine = editor.cursorPosition.lineNumber
@@ -887,7 +842,6 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
 
     if (capabilities.hasPythonLSP && language === 'python' && pou) {
       injectPythonTemplateIfNeeded(editorInstance, pou, name)
-      // Hands the LSP the POU's variables so Pyright doesn't flag every IEC I/O reference as undefined.
       initPythonLSP(store, monacoInstance)
         .then(() =>
           setupPythonLSPForEditor(editorInstance, {
@@ -930,7 +884,6 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
       )
     }
 
-    // Tab commits visible AI ghost text; inert while AI is off (context key, see the effect below).
     coexistenceRef.current = installAiLspCoexistenceKeybindings(editorInstance, monacoInstance.KeyCode.Tab)
     coexistenceRef.current.setActive(inlineCompletionsActive)
 
@@ -970,8 +923,6 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
       window.addEventListener('ai-insert-at-cursor', handleInsertAtCursor)
     }
 
-    // Syncs this editor's model for the POU it displays; tool-executor writes pendingDiffs
-    // even for unmounted POUs, and the render effect below attaches the overlay on switch-to.
     const handlePouUpdated = (e: Event) => {
       const { pouName: targetPou, body } = (e as CustomEvent<{ pouName: string; body: string; oldBody?: string }>)
         .detail
@@ -988,8 +939,6 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
     }
     window.addEventListener('ai-pou-updated', handlePouUpdated)
 
-    // Fire on the chat panel's Keep/Undo All buttons; the panel also calls
-    // clearAllPendingDiffs() to cover POUs that aren't currently active.
     const handleAcceptAllHunks = (e: Event) => {
       const { pouName: targetPou } = (e as CustomEvent<{ pouName: string }>).detail
       clearPendingDiff(targetPou)
@@ -1143,8 +1092,6 @@ void loop()
 
     setLocalText(value)
     if (isSyncingModelRef.current) return
-    // During debug the editor is read-only; any onChange here is a false positive from
-    // Monaco's internal sync, not a user edit.
     if (isDebuggerVisible) return
     handleFileAndWorkspaceSavedState(name)
     updatePou({ name, content: { language, value } })
@@ -1152,6 +1099,7 @@ void loop()
 
   const inlineCompletionsActive =
     capabilities.hasAIAssistant &&
+    aiAssistantEnabled &&
     aiState.isEnabled &&
     aiState.hasConsented &&
     aiState.preferences.inlineCompletionsEnabled
@@ -1160,47 +1108,27 @@ void loop()
     minimap: { enabled: false },
     dropIntoEditor: { enabled: true },
     readOnly: isDebuggerVisible,
-    // Forces Monaco's classic textarea input instead of EditContext: Safari's support is
-    // immature and its Tab keydown never reaches Monaco's keybinding service, silently
-    // breaking Tab-accept of AI suggestions.
     editContext: false,
-    // Locks indentation to 4 spaces across all languages; without `detectIndentation: false`
-    // Monaco can settle on 2 spaces for a Python body that mixes indent widths.
     tabSize: 4,
     insertSpaces: true,
     detectIndentation: false,
-    // Let the LSP dropdown auto-open in both modes; the user accepts it with Enter/arrows.
     quickSuggestions: undefined,
-    // Pinned for cross-platform parity with the variables-code-editor; Monaco's default
-    // font size is platform-dependent (12 on macOS, 14 elsewhere).
     fontSize: 12,
-    // Monaco's standalone themes default this to false, silently dropping the STruC++ LSP's
-    // semantic-tokens response; forcing it on unblocks ST variable/type coloring.
     'semanticHighlighting.enabled': true,
-    // The variables table above this panel clips hover/suggest overlays anchored on the first
-    // few lines; `fixedOverflowWidgets` re-parents them to `document.body` so they escape it.
     fixedOverflowWidgets: true,
     ...(inlineCompletionsActive && {
       inlineSuggest: {
         enabled: true,
-        // Keep the LSP dropdown visible alongside the AI ghost text — coexistence is the point.
         suppressSuggestions: false,
-        // 'always' keeps the AI ghost visible even while the LSP dropdown auto-selects an
-        // entry, which Monaco's default ('never') would hide right when Tab is reached for.
-        // `experimental` isn't in the public type but is read at runtime, hence the cast.
         experimental: { showOnSuggestConflict: 'always' },
       } as monacoEditorOptionsType['inlineSuggest'],
     }),
   }
 
-  // Syncs the coexistence Tab action without remounting the editor; `editorInstanceId`
-  // re-asserts it after a remount.
   useEffect(() => {
     coexistenceRef.current?.setActive(inlineCompletionsActive)
   }, [inlineCompletionsActive, editorInstanceId])
 
-  // Monaco only auto-triggers inline completions on content change, so a late/superseded
-  // result can be dropped with nothing re-requesting it. Re-trigger once after 2s idle.
   useEffect(() => {
     if (!inlineCompletionsActive) return
     const editor = editorRef.current
@@ -1215,7 +1143,6 @@ void loop()
         if (!editor.hasTextFocus()) return
         const model = editor.getModel()
         if (!model || model.getValueLength() === 0) return
-        // Skip if a ghost is already showing (avoid a redundant request).
         const dom = editor.getDomNode()
         if (dom?.querySelector('.ghost-text-decoration, .ghost-text, [class*="ghost-text"]')) return
         editor.trigger('openplc-ai-idle', 'editor.action.inlineSuggest.trigger', {})
@@ -1347,7 +1274,6 @@ void loop()
 
   return (
     <>
-      {/* `nokey` opts out of xyflow's Space-pan listener, which doesn't see Monaco's div as an input. */}
       <div id='editor drop handler' className='oplc-monaco-wrapper nokey relative h-full w-full' onDrop={handleDrop}>
         <PrimitiveEditor
           key={capabilities.hasLocalFilesystem ? undefined : editorModelPath}
