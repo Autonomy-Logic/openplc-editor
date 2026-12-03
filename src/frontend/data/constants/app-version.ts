@@ -1,2 +1,2 @@
 /** OpenPLC application version shown in the About modal of the editor and the web app. */
-export const APP_VERSION = '4.4.0'
+export const APP_VERSION = '4.5.0'
