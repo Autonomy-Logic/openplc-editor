@@ -2,9 +2,9 @@ import { createHash, createPrivateKey, createPublicKey, type KeyObject, sign } f
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, sep } from 'node:path'
 
-import extract from 'extract-zip'
 import JSZip from 'jszip'
 
+import { extractVppArchive } from '../../../package-manager/extract-vpp-archive'
 import {
   canonicalize,
   encodeUtf8,
@@ -154,9 +154,10 @@ export async function zipPackage(dir: string, vppPath: string): Promise<string> 
   return vppPath
 }
 
-/** Extracts the fx3u fixture with the real extract-zip into @p dest, an absolute path. */
+/** Extracts the fx3u fixture into @p dest, an absolute path. */
 export async function extractFx3u(dest: string): Promise<string> {
-  await extract(FX3U_VPP, { dir: dest })
+  mkdirSync(dest, { recursive: true })
+  await extractVppArchive(FX3U_VPP, dest)
   return dest
 }
 
@@ -182,4 +183,101 @@ export function installByHand(packagesDir: string, packageId: string, sourceDir:
   }
   writeFile(join(packagesDir, 'registry.json'), JSON.stringify({ formatVersion: '1.0', packages }, null, 2))
   return target
+}
+
+export interface RawZipEntry {
+  name: string
+  content: string
+  mode?: number
+  versionMadeBy?: number
+  externalFileAttributes?: number
+}
+
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256)
+  for (let index = 0; index < 256; index += 1) {
+    let value = index
+    for (let bit = 0; bit < 8; bit += 1) {
+      value = (value & 1) === 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1
+    }
+    table[index] = value >>> 0
+  }
+  return table
+})()
+
+function crc32(bytes: Uint8Array): number {
+  let value = 0xffffffff
+  for (const byte of bytes) {
+    value = CRC32_TABLE[(value ^ byte) & 0xff] ^ (value >>> 8)
+  }
+  return (value ^ 0xffffffff) >>> 0
+}
+
+function concatBytes(chunks: Uint8Array[]): Uint8Array {
+  const out = new Uint8Array(chunks.reduce((total, chunk) => total + chunk.length, 0))
+  let at = 0
+  for (const chunk of chunks) {
+    out.set(chunk, at)
+    at += chunk.length
+  }
+  return out
+}
+
+function localHeader(name: Uint8Array, data: Uint8Array, crc: number): Uint8Array {
+  const header = new Uint8Array(30 + name.length)
+  const view = new DataView(header.buffer)
+  view.setUint32(0, 0x04034b50, true)
+  view.setUint16(4, 20, true)
+  view.setUint32(14, crc, true)
+  view.setUint32(18, data.length, true)
+  view.setUint32(22, data.length, true)
+  view.setUint16(26, name.length, true)
+  header.set(name, 30)
+  return header
+}
+
+function centralHeader(entry: RawZipEntry, name: Uint8Array, data: Uint8Array, crc: number, at: number): Uint8Array {
+  const header = new Uint8Array(46 + name.length)
+  const view = new DataView(header.buffer)
+  const mode = entry.mode ?? 0o100644
+  view.setUint32(0, 0x02014b50, true)
+  view.setUint16(4, entry.versionMadeBy ?? (3 << 8) | 20, true)
+  view.setUint16(6, 20, true)
+  view.setUint32(16, crc, true)
+  view.setUint32(20, data.length, true)
+  view.setUint32(24, data.length, true)
+  view.setUint16(28, name.length, true)
+  view.setUint32(38, entry.externalFileAttributes ?? (mode << 16) >>> 0, true)
+  view.setUint32(42, at, true)
+  header.set(name, 46)
+  return header
+}
+
+export function writeRawZip(zipPath: string, entries: RawZipEntry[]): string {
+  const locals: Uint8Array[] = []
+  const centrals: Uint8Array[] = []
+  let at = 0
+  for (const entry of entries) {
+    const name = encodeUtf8(entry.name)
+    const data = encodeUtf8(entry.content)
+    const crc = crc32(data)
+    const local = localHeader(name, data, crc)
+    locals.push(local, data)
+    centrals.push(centralHeader(entry, name, data, crc, at))
+    at += local.length + data.length
+  }
+  const centralDirectory = concatBytes(centrals)
+  const end = new Uint8Array(22)
+  const endView = new DataView(end.buffer)
+  endView.setUint32(0, 0x06054b50, true)
+  endView.setUint16(8, entries.length, true)
+  endView.setUint16(10, entries.length, true)
+  endView.setUint32(12, centralDirectory.length, true)
+  endView.setUint32(16, at, true)
+  writeFile(zipPath, concatBytes([...locals, centralDirectory, end]))
+  return zipPath
+}
+
+export function rawZipEntriesFromDir(dir: string): RawZipEntry[] {
+  return listFiles(dir).map((rel) => ({ name: rel, content: readFileSync(join(dir, rel), 'utf-8') }))
 }

@@ -6,7 +6,6 @@ import { app } from 'electron'
 
 // Same transitive-dependency stubs as the sibling integrity-gate suite.
 jest.mock('electron', () => ({ app: { getPath: jest.fn(() => '/mock/path') } }))
-jest.mock('extract-zip', () => ({ __esModule: true, default: jest.fn() }))
 jest.mock('../../services/logger-service', () => ({
   logger: { warn: jest.fn(), info: jest.fn(), error: jest.fn() },
 }))

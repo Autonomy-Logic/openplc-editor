@@ -26,6 +26,15 @@ const pousSchema = z.object({
           }),
         })
         .optional(),
+      addData: z
+        .object({
+          data: z.object({
+            '@name': z.string(),
+            '@handleUnknown': z.string(),
+            bodyLanguage: z.object({ '@value': z.string() }),
+          }),
+        })
+        .optional(),
     }),
   ),
 })

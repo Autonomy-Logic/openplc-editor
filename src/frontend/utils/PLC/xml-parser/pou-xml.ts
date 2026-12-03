@@ -1,4 +1,10 @@
-import type { PLCPou, PLCVariable, PouType, VariableClass } from '../../../../middleware/shared/ports/types'
+import type {
+  PLCPou,
+  PLCVariable,
+  PouLanguage,
+  PouType,
+  VariableClass,
+} from '../../../../middleware/shared/ports/types'
 import { lookupBaseTypeByXmlElement } from '../../iec-types-registry'
 import { parseFbdXml } from './language/fbd-xml'
 import { LadderParseContext, parseLadderXml } from './language/ladder-xml'
@@ -12,6 +18,22 @@ const VAR_GROUP_TO_CLASS: Record<string, VariableClass> = {
   externalVars: 'external',
   localVars: 'local',
   tempVars: 'temp',
+}
+
+// Written by the generator for a Python or C++ body, which travels as plain <ST>.
+const POU_BODY_LANGUAGE_DATA_NAME = 'openplc.org/pou-body-language'
+
+const TEXT_BODY_LANGUAGES: readonly PouLanguage[] = ['st', 'python', 'cpp']
+
+function parseTextBodyLanguage(pouName: string, addDataXml: unknown): { language: PouLanguage; warnings: string[] } {
+  const entry = asArray(asRecord(addDataXml).data)
+    .map(asRecord)
+    .find((item) => item['@name'] === POU_BODY_LANGUAGE_DATA_NAME)
+  if (!entry) return { language: 'st', warnings: [] }
+  const value = asString(asRecord(entry.bodyLanguage)['@value'])
+  const language = TEXT_BODY_LANGUAGES.find((candidate) => candidate === value)
+  if (language) return { language, warnings: [] }
+  return { language: 'st', warnings: [`POU "${pouName}": unknown body language "${value}", imported as ST`] }
 }
 
 const POU_TYPE_FROM_XML: Record<string, PouType> = {
@@ -89,11 +111,13 @@ export function parsePousXml(
     const pouInterface = { variables, ...(returnType !== undefined ? { returnType } : {}) }
 
     if (body.ST !== undefined) {
+      const { language, warnings: bodyLanguageWarnings } = parseTextBodyLanguage(name, entry.addData)
+      warnings.push(...bodyLanguageWarnings)
       pous.push({
         name,
         pouType: type,
         interface: pouInterface,
-        body: { language: 'st', value: extractXhtmlText(body.ST) },
+        body: { language, value: extractXhtmlText(body.ST) },
         documentation,
       })
       continue
