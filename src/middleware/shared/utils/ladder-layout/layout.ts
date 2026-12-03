@@ -55,6 +55,12 @@ const TYPE_PAD = 10
 const PIN_NAME_LINE = T.nameSizePx * 1.2
 /** Extra height a pin row takes when its pin variable shows a location. */
 const LOCATED_ROW_PAD = 3
+/** Height of the debug value line above a pin variable name, reserved only by a debug layout. */
+export const LADDER_DEBUG_VALUE_LINE = 16
+/** Distance from the top of a pin row (its wire minus P/2) up to the debug value's baseline. */
+const DEBUG_VALUE_BASELINE_RISE = 3.5
+/** Narrowest pin variable column of a debug layout: a 12 digit value and its badge padding. */
+const DEBUG_VALUE_MIN_WIDTH = textWidthPx('0'.repeat(12), T.locationSizePx) + 12
 /** Rise of a contact or coil name's baseline above the bottom of its name line. */
 const NAME_BASELINE_RISE = NAME_LINE * 0.24
 /** Rise of a contact or coil location's baseline above the label gap. */
@@ -113,6 +119,16 @@ interface PlacedSeries extends Placed {
 const pinRowPitch = (s: LadderStyle, located: boolean): number =>
   located ? Math.ceil(PIN_NAME_LINE + LOCATION_LINE + LOCATED_ROW_PAD) : s.P
 
+/** True when either side of the row holds a pin variable. */
+const rowHasVariable = (left: readonly SideContent[], right: readonly SideContent[], row: number): boolean =>
+  [left[row], right[row]].some((content) => content?.kind === 'variable')
+
+/** Options of `layoutRung`. */
+export interface LadderLayoutOptions {
+  /** Reserves a value line above every block pin variable, for the debug values. Display only: never stored. */
+  debugValues?: boolean
+}
+
 /** True when a pin variable on either side of the row shows a location. */
 const rowLocated = (left: readonly SideContent[], right: readonly SideContent[], row: number): boolean =>
   [left[row], right[row]].some((content) => content?.kind === 'variable' && content.location !== '')
@@ -170,10 +186,15 @@ class RungLayoutBuilder {
   private readonly cellBottom: number
   private readonly firstRow: number
 
+  /** Height reserved above every pin variable: the debug value line, or 0. */
+  private readonly valueLine: number
+
   constructor(
     private readonly src: LadderLabelSource,
     private readonly s: LadderStyle,
+    options: LadderLayoutOptions = {},
   ) {
+    this.valueLine = options.debugValues === true ? LADDER_DEBUG_VALUE_LINE : 0
     this.cellTop = s.symH / 2 + s.labGap + LOCATION_LINE + NAME_LINE
     this.cellBottom = s.symH / 2 + CELL_BELOW
     this.firstRow = s.blkHead + s.P / 2
@@ -376,6 +397,7 @@ class RungLayoutBuilder {
       textWidthPx(name, T.nameSizePx),
       textWidthPx(location, T.locationSizePx),
       textWidthPx(EMPTY_NAME_PLACEHOLDER, T.nameSizePx),
+      this.valueLine > 0 ? DEBUG_VALUE_MIN_WIDTH : 0,
     )
     return { kind: 'variable', node: pin.variable, name, location, width }
   }
@@ -386,7 +408,10 @@ class RungLayoutBuilder {
       case 'none':
         return { top: 0, bot: 0 }
       case 'variable':
-        return { top: this.s.P / 2, bot: pinRowPitch(this.s, content.location !== '') - this.s.P / 2 }
+        return {
+          top: this.s.P / 2 + this.valueLine,
+          bot: pinRowPitch(this.s, content.location !== '') - this.s.P / 2,
+        }
       case 'network':
         return { top: content.extent.top, bot: content.extent.bot }
       default: {
@@ -422,7 +447,10 @@ class RungLayoutBuilder {
     }
     record(0)
     for (let row = 1; row < left.length; row++) {
-      let y = rowY[row - 1] + pinRowPitch(this.s, rowLocated(left, right, row - 1))
+      let y =
+        rowY[row - 1] +
+        pinRowPitch(this.s, rowLocated(left, right, row - 1)) +
+        (rowHasVariable(left, right, row) ? this.valueLine : 0)
       ;[left[row], right[row]].forEach((content, side) => {
         if (content === undefined) return
         const { top } = this.contentExtent(content)
@@ -674,16 +702,16 @@ class RungLayoutBuilder {
       }
       case 'variable': {
         const width = sideWidth - s.stub
-        const height = pinRowPitch(s, content.location !== '')
+        const height = pinRowPitch(s, content.location !== '') + this.valueLine
         const boxX = side === 'left' ? edgeX - sideWidth : edgeX + s.stub
         this.nodes.set(content.node.id, {
-          position: { x: boxX, y: pinY - s.P / 2 },
+          position: { x: boxX, y: pinY - s.P / 2 - this.valueLine },
           width,
           height,
           handles: storedHandles(content.node).map((handle) => ({
             id: handle.id,
             x: side === 'left' ? width : 0,
-            y: s.P / 2,
+            y: s.P / 2 + this.valueLine,
           })),
         })
         const textX = side === 'left' ? edgeX - s.stub - SIDE_LABEL_GAP : edgeX + s.stub + SIDE_LABEL_GAP
@@ -706,6 +734,17 @@ class RungLayoutBuilder {
             weight: 400,
             anchor,
             role: 'location',
+          })
+        }
+        if (this.valueLine > 0) {
+          this.label(content.node.id, {
+            text: '',
+            x: textX,
+            y: pinY - s.P / 2 - DEBUG_VALUE_BASELINE_RISE,
+            sizePx: T.locationSizePx,
+            weight: 400,
+            anchor,
+            role: 'debugValue',
           })
         }
         return [content.node.id]
@@ -839,9 +878,10 @@ export function layoutRung(
   rung: RungLadderState,
   src: LadderLabelSource,
   style: LadderStyle = LADDER_STYLE,
+  options: LadderLayoutOptions = {},
 ): RungLayout {
   const structure = readRungStructure(rung)
-  const builder = new RungLayoutBuilder(src, style)
+  const builder = new RungLayoutBuilder(src, style, options)
   const { main } = structure
   let trailingFrom = main.length
   while (trailingFrom > 0 && isTrailingOutput(main[trailingFrom - 1])) trailingFrom--
@@ -1037,9 +1077,13 @@ function storedRungLayout(rung: RungLadderState): RungLayout {
  * `layoutRung`, or, for a rung the engine cannot read (a node without a handle list, as an import may leave), the rung
  * where it is stored, so drawing and printing never fail on it.
  */
-export function layoutRungOrStored(rung: RungLadderState, src: LadderLabelSource): RungLayout {
+export function layoutRungOrStored(
+  rung: RungLadderState,
+  src: LadderLabelSource,
+  options: LadderLayoutOptions = {},
+): RungLayout {
   try {
-    return layoutRung(rung, src)
+    return layoutRung(rung, src, LADDER_STYLE, options)
   } catch {
     return storedRungLayout(rung)
   }

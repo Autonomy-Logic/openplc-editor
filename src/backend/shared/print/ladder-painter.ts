@@ -98,6 +98,7 @@ const LABEL_COLOUR: Readonly<Record<LabelBox['role'], string>> = {
   instance: PAPER.text,
   pinFormal: PAPER.muted,
   pinVariable: PAPER.text,
+  debugValue: PAPER.text,
 }
 
 /** The paper colour of a label. */

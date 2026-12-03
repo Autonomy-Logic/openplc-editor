@@ -6,11 +6,15 @@ import {
 } from '@root/middleware/shared/utils/ladder-layout'
 import type { ReactNode } from 'react'
 
+import type { DebugValueBadgePosition } from '../debug-value-badge'
 import { LadderLocationText, LadderText } from './ladder-text'
 import { labelOfRole, useLadderNodeView } from './rung-view'
 
 /** Which side of its block a pin variable sits on: `input` on the left, `output` on the right. */
 export type PinVariableSide = 'input' | 'output'
+
+/** Distance from the debug value's baseline down to its badge's bottom edge. */
+const DEBUG_VALUE_DESCENT_PX = 3
 
 /** The name label of a pin variable, or where it goes when the layout has none. */
 function pinNameLabel(labels: readonly LabelBox[], side: PinVariableSide, width: number): LabelBox {
@@ -37,8 +41,11 @@ export interface LadderPinVariableVisualProps {
   fill?: string
   fontWeight?: number
   nameSlot?: (label: LabelBox) => ReactNode
-  /** Drawn at the outer end of the name, on the pin wire, such as the debug value badge. */
-  badge?: ReactNode
+  /**
+   * The debug value badge for `position`: above the name, aligned on its pin side, when the layout reserves a value
+   * line; otherwise beside the outer end of the name, on the pin wire.
+   */
+  badge?: (position: DebugValueBadgePosition) => ReactNode
 }
 
 /** A block pin variable: its name on the pin wire and its location line below, from the rung layout. */
@@ -56,6 +63,7 @@ export function LadderPinVariableVisual({
   const { labels, palette, labelSource } = useLadderNodeView(nodeId)
   const nameLabel = pinNameLabel(labels, side, width)
   const locationLabel = labelOfRole(labels, 'location')
+  const valueLabel = labelOfRole(labels, 'debugValue')
   const shownWidth = textWidthPx(variableName === '' ? placeholder : variableName, nameLabel.sizePx)
   const outerX = side === 'input' ? nameLabel.x - shownWidth : nameLabel.x + shownWidth
 
@@ -82,11 +90,19 @@ export function LadderPinVariableVisual({
           testId={`ld-location-${nodeId}`}
         />
       )}
-      {badge !== undefined && (
-        <div className='pointer-events-none absolute h-0 w-0' style={{ left: outerX, top: LADDER_STYLE.P / 2 }}>
-          {badge}
-        </div>
-      )}
+      {badge !== undefined &&
+        (valueLabel ? (
+          <div
+            className='pointer-events-none absolute h-0 w-0'
+            style={{ left: valueLabel.x, top: valueLabel.y + DEBUG_VALUE_DESCENT_PX }}
+          >
+            {badge(valueLabel.anchor === 'end' ? 'above-end' : 'above-start')}
+          </div>
+        ) : (
+          <div className='pointer-events-none absolute h-0 w-0' style={{ left: outerX, top: LADDER_STYLE.P / 2 }}>
+            {badge(side === 'output' ? 'right' : 'left')}
+          </div>
+        ))}
     </>
   )
 }

@@ -157,7 +157,7 @@ describe('block borders in a debug session (BDD-23, AC07)', () => {
 })
 
 describe('value badges in a debug session (BDD-23, AC07)', () => {
-  it('Preset is 5: a badge "5" shows beside Preset, and no value is drawn inside the CTU', async () => {
+  it('Preset is 5: a badge "5" shows above Preset, and no value is drawn inside the CTU', async () => {
     const { container } = await openDebug({ Preset: '5', Count_Up: 'TRUE' })
     expect({
       preset: nodeElement(container, 'c:PV').textContent?.includes('5'),
@@ -168,5 +168,26 @@ describe('value badges in a debug session (BDD-23, AC07)', () => {
   it('Start is TRUE (BOOL): no badge shows for Start', async () => {
     const { container } = await openDebug({ Start: 'TRUE' })
     expect(nodeElement(container, 'start').textContent ?? '').not.toMatch(/TRUE|\b1\b/)
+  })
+
+  it('an input value sits above its name, right-aligned on the pin; an output value left-aligned', async () => {
+    const { container } = await openDebug({ Preset: '42.2872944', Count: '3', Count_Up: 'TRUE' })
+    const positionOf = (id: string): string | undefined =>
+      nodeElement(container, id).querySelector<HTMLElement>('[data-testid="debug-value-badge"]')?.dataset.position
+    expect({ preset: positionOf('c:PV'), count: positionOf('c:CV') }).toEqual({
+      preset: 'above-end',
+      count: 'above-start',
+    })
+  })
+
+  it('a debug session leaves the stored rung geometry as it was', async () => {
+    const store = ladderStore([{ name: POU, variables: VARIABLES, rungs: RUNGS }])
+    answerScopeQueriesFrom(store)
+    await renderLadder(store, POU)
+    await settle()
+    const before = JSON.stringify(storedRungs(store, POU))
+    debugSession(store, POU, { Preset: '5', Count: '3' }, {})
+    await settle()
+    expect(JSON.stringify(storedRungs(store, POU))).toBe(before)
   })
 })
