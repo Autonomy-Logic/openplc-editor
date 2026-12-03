@@ -59,7 +59,7 @@ describe('parsePousXml', () => {
   })
 
   it('reads the body language from the POU addData when the ST body is Python', () => {
-    const { pous } = parsePousXml({
+    const { pous, warnings } = parsePousXml({
       '@name': 'pyFb',
       '@pouType': 'functionBlock',
       interface: {},
@@ -74,10 +74,11 @@ describe('parsePousXml', () => {
       },
     })
     expect(pous[0].body).toEqual({ language: 'python', value: 'print("hi")' })
+    expect(warnings).toEqual([])
   })
 
   it('keeps ST for an ST body whose addData carries another vendor extension', () => {
-    const { pous } = parsePousXml({
+    const { pous, warnings } = parsePousXml({
       '@name': 'stProg',
       '@pouType': 'program',
       interface: {},
@@ -86,10 +87,11 @@ describe('parsePousXml', () => {
       addData: { data: { '@name': 'other.org/thing', '@handleUnknown': 'discard' } },
     })
     expect(pous[0].body.language).toBe('st')
+    expect(warnings).toEqual([])
   })
 
-  it('falls back to ST when the addData language is not a text body language', () => {
-    const { pous } = parsePousXml({
+  it('warns and falls back to ST when the addData language is not a text body language', () => {
+    const { pous, warnings } = parsePousXml({
       '@name': 'weird',
       '@pouType': 'program',
       interface: {},
@@ -104,6 +106,7 @@ describe('parsePousXml', () => {
       },
     })
     expect(pous[0].body.language).toBe('st')
+    expect(warnings).toEqual(['POU "weird": unknown body language "ld", imported as ST'])
   })
 
   it('parses an IL function-block', () => {
