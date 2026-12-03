@@ -352,7 +352,9 @@ test('a global variable list of 3,000 variables scrolls in order with the mouse 
 
   await saveProject(app)
   const saved = savedProjectSchema.parse(
-    JSON.parse(await savedText(join(opened, 'project.json'), /"plant_2500"[^}]*"initialValue":\s*"42"/)),
+    JSON.parse(
+      await savedText(join(opened, 'project.json'), /"plant_2500",[^{}]*{[^{}]*}[^{}]*"initialValue":\s*"42"/),
+    ),
   )
   const list = saved.data.globalVariableLists?.find((entry) => entry.name === 'Plant')
   expect(set42(list?.variables ?? [])).toEqual([listNames[2500]])
