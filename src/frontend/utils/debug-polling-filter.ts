@@ -4,20 +4,20 @@
  * Builds the set of debug indexes that should be polled each tick,
  * filtering to only variables that are actively needed:
  *
- * 1. Watched variables (debug === true in POU declaration)
+ * 1. Debugger panel rows on screen (watched and forced roots, expanded children)
  * 2. Forced variables (currently forced, must stay polled)
  * 3. Graph-listed variables (being plotted in real-time charts)
- * 4. Diagram-visible variables (LD/FBD contacts, coils, variable nodes, block outputs)
- * 5. Source-visible variables (ST/IL — regex-matched against source text)
- * 6. Expanded nested children (only when parent hierarchy is expanded)
+ * 4. Diagram-visible variables (contacts, coils, variables and block outputs of the LD rungs
+ *    or FBD nodes on screen)
+ * 5. Source-visible variables (ST/IL — regex-matched against the lines on screen)
  *
- * Diagram/source scan results are cached per {pouName, language, fbContext}
+ * Diagram/source scan results are cached per {pouName, language, fbContext, viewKey}
  * since the editor is read-only during debug — no recomputation needed
- * unless the user switches tabs or FB instance selection.
+ * unless the user switches tabs, FB instance selection or scrolls/resizes the editor.
  */
 
 import type { FbInstanceInfo, PLCPou } from '../../middleware/shared/ports/types'
-import { buildGlobalCompositeKey } from './debug-variable-finder'
+import { pouDebugKey, pouExternalNames } from './debug-pou-key'
 import { edgeTriggerInstanceName, edgeTriggerTypeForVariant } from './PLC/edge-trigger-instance'
 
 /**
@@ -29,7 +29,8 @@ export interface DebugPollingState {
   workspace: {
     debugVariableIndexes: Map<string, number>
     debugForcedVariables: Map<string, unknown>
-    debugExpandedNodes: Map<string, boolean>
+    debugPanelVisibleKeys: string[]
+    debugEditorViewport: DebugViewport | null
     debugGraphList: string[]
     fbSelectedInstance: Map<string, string>
     fbDebugInstances: Map<string, FbInstanceInfo[]>
@@ -40,11 +41,11 @@ export interface DebugPollingState {
   editor: { meta: { name: string; [key: string]: unknown } }
   ladderFlows: Array<{
     name: string
-    rungs: Array<{ nodes: Array<{ type?: string; data: unknown }> }>
+    rungs: Array<{ id: string; nodes: Array<{ type?: string; data: unknown }> }>
   }>
   fbdFlows: Array<{
     name: string
-    rung: { nodes: Array<{ type?: string; data: unknown }> }
+    rung: { nodes: Array<{ id: string; type?: string; data: unknown }> }
   }>
 }
 
@@ -52,10 +53,14 @@ export interface DebugPollingState {
 // Types
 // ---------------------------------------------------------------------------
 
+/** Part of the active POU editor on screen: line ranges (ST/IL) or element ids (LD rungs, FBD nodes). */
+export type DebugViewport = { pouName: string; lines?: Array<[number, number]>; elementIds?: string[] }
+
 export type VisibleVarsCache = {
   pouName: string
   language: string
   fbContextKey: string
+  viewKey: string
   keys: Set<string>
 } | null
 
@@ -79,96 +84,24 @@ export function buildActiveIndexSet(
 ): { activeIndexes: number[]; cacheResult: VisibleVarsCache } {
   const activeKeys = new Set<string>()
 
-  const {
-    debugVariableIndexes,
-    debugForcedVariables,
-    debugExpandedNodes,
-    debugGraphList,
-    fbSelectedInstance,
-    fbDebugInstances,
-    debugHarness,
-  } = state.workspace
-  // A library-debug session runs a generated harness program that is not
-  // part of the project.  Its variables (one instance per library block,
-  // all flagged for debug) have to be polled like any other watch, so it
-  // joins the project's own POUs here rather than replacing them — a flag
-  // the author ticks mid-session must still take effect.
+  const { debugVariableIndexes, debugForcedVariables, debugPanelVisibleKeys, debugGraphList, debugHarness } =
+    state.workspace
   const pous = debugHarness ? [...state.project.data.pous, debugHarness.programPou] : state.project.data.pous
   const { editor } = state
+  const { fbSelectedInstance } = state.workspace
 
-  // -----------------------------------------------------------------------
-  // 1. Watched variables (debug === true)
-  // -----------------------------------------------------------------------
-  for (const pou of pous) {
-    const variables = pou.interface?.variables ?? []
-    const watched = variables.filter((v) => v.debug === true)
-    if (watched.length === 0) continue
-
-    // VAR_EXTERNAL watches resolve to a shared global by its canonical,
-    // POU-independent key (Config0:<name>) — matching the debug tree — so a
-    // global watched from a program body, a function block, or any nesting polls
-    // the one global address regardless of POU kind or selected FB instance.
-    for (const v of watched) {
-      if (v.class === 'external') activeKeys.add(buildGlobalCompositeKey(v.name))
-    }
-
-    const localWatched = watched.filter((v) => v.class !== 'external')
-    if (localWatched.length === 0) continue
-
-    if (pou.pouType === 'function-block') {
-      const resolved = resolveFbInstance(pou.name, fbSelectedInstance, fbDebugInstances)
-      if (!resolved) continue
-      for (const v of localWatched) {
-        activeKeys.add(`${resolved.programName}:${resolved.fbVariableName}.${v.name}`)
-      }
-    } else {
-      for (const v of localWatched) {
-        activeKeys.add(`${pou.name}:${v.name}`)
-      }
-    }
+  for (const compositeKey of debugPanelVisibleKeys) {
+    activeKeys.add(compositeKey)
   }
 
-  // -----------------------------------------------------------------------
-  // 2. Forced variables
-  // -----------------------------------------------------------------------
   for (const compositeKey of debugForcedVariables.keys()) {
     activeKeys.add(compositeKey)
   }
 
-  // -----------------------------------------------------------------------
-  // 3. Graph-listed variables
-  // -----------------------------------------------------------------------
   for (const compositeKey of debugGraphList) {
     activeKeys.add(compositeKey)
   }
 
-  // -----------------------------------------------------------------------
-  // 4. Expanded nested children
-  //    Walk all leaves whose compositeKey is a child of some other variable
-  //    — either a struct/FB field (`.field`) or an array element (`[idx]`)
-  //    — and include them if they have a watched/forced/graphed ancestor
-  //    AND every node in the hierarchy from that ancestor down is expanded.
-  // -----------------------------------------------------------------------
-  for (const [, metas] of allLeaves) {
-    for (const meta of metas) {
-      const key = meta.compositeKey
-      const colonIdx = key.indexOf(':')
-      if (colonIdx === -1) continue
-      const pouName = key.slice(0, colonIdx)
-      const varName = key.slice(colonIdx + 1)
-      // Only nested leaves (struct fields, FB fields, array elements) need
-      // ancestor-resolution; flat leaves are handled by the watched-key path.
-      if (!varName.includes('.') && !varName.includes('[')) continue
-
-      if (shouldPollNestedVariable(varName, pouName, activeKeys, debugExpandedNodes, debugGraphList)) {
-        activeKeys.add(key)
-      }
-    }
-  }
-
-  // -----------------------------------------------------------------------
-  // 5 & 6. Diagram-visible / Source-visible variables (cached)
-  // -----------------------------------------------------------------------
   const editorName = editor.meta.name
   const editorLanguage = 'language' in editor.meta ? (editor.meta.language as string) : ''
   const currentPou = pous.find((p) => p.name === editorName)
@@ -177,17 +110,27 @@ export function buildActiveIndexSet(
     const fbCtxKey =
       currentPou.pouType === 'function-block' ? (fbSelectedInstance.get(currentPou.name.toUpperCase()) ?? '') : ''
 
+    const viewport = viewportFor(state, currentPou)
+    const viewKey = viewport ? debugViewportKey(viewport) : ''
+
     // Check if cache is still valid
     if (
       cachedResult &&
       cachedResult.pouName === editorName &&
       cachedResult.language === editorLanguage &&
-      cachedResult.fbContextKey === fbCtxKey
+      cachedResult.fbContextKey === fbCtxKey &&
+      cachedResult.viewKey === viewKey
     ) {
       for (const k of cachedResult.keys) activeKeys.add(k)
     } else {
-      const visibleKeys = computeVisibleVariableKeys(state, currentPou, allLeaves)
-      cachedResult = { pouName: editorName, language: editorLanguage, fbContextKey: fbCtxKey, keys: visibleKeys }
+      const visibleKeys = computeVisibleVariableKeys(state, currentPou, allLeaves, viewport)
+      cachedResult = {
+        pouName: editorName,
+        language: editorLanguage,
+        fbContextKey: fbCtxKey,
+        viewKey,
+        keys: visibleKeys,
+      }
       for (const k of visibleKeys) activeKeys.add(k)
     }
   }
@@ -196,20 +139,11 @@ export function buildActiveIndexSet(
   // Resolve composite keys → debug indexes
   // -----------------------------------------------------------------------
   const indexSet = new Set<number>()
+  const leafIndexes = leafIndexByKey(allLeaves)
   for (const key of activeKeys) {
     const idx = debugVariableIndexes.get(key)
-    if (idx !== undefined) {
-      indexSet.add(idx)
-    }
-  }
-
-  // Also include by scanning allLeaves (handles cases where debugVariableIndexes
-  // doesn't have the key but the tree does, e.g. deeply nested fields). One
-  // index can carry several keys (shared globals) — active if ANY is active.
-  for (const [index, metas] of allLeaves) {
-    if (metas.some((m) => activeKeys.has(m.compositeKey))) {
-      indexSet.add(index)
-    }
+    if (idx !== undefined) indexSet.add(idx)
+    for (const leafIdx of leafIndexes.get(key) ?? []) indexSet.add(leafIdx)
   }
 
   const activeIndexes = Array.from(indexSet).sort((a, b) => a - b)
@@ -235,72 +169,38 @@ function resolveFbInstance(
   return instances.find((inst) => inst.key === selectedKey) ?? null
 }
 
-/**
- * Determine if a nested variable (contains '.') should be polled.
- *
- * A nested variable is polled if:
- * - It's in the graph list (for real-time plotting), OR
- * - It has a watched/forced/graphed ancestor AND all nodes from that
- *   ancestor to this variable are expanded in the debugger panel
- */
-/**
- * Yield the proper-prefix ancestor paths of a variable, treating both
- * `.` (struct/FB field) and `[` (array element) as ancestor boundaries.
- *
- *   "MY_ARRAY[1]"      → ["MY_ARRAY"]
- *   "FB.NESTED[2]"     → ["FB", "FB.NESTED"]
- *   "FB.STRUCT.FIELD"  → ["FB", "FB.STRUCT"]
- *
- * The shallowest ancestor comes first; the variable itself is not yielded.
- */
-function ancestorPaths(varName: string): string[] {
-  const result: string[] = []
-  for (let i = 1; i < varName.length; i++) {
-    if (varName[i] === '.' || varName[i] === '[') {
-      result.push(varName.slice(0, i))
-    }
-  }
-  return result
+/** Viewport the active editor reports for this POU in the form its language uses; null scans the whole POU. */
+function viewportFor(state: DebugPollingState, currentPou: PLCPou): DebugViewport | null {
+  const viewport = state.workspace.debugEditorViewport
+  if (!viewport || viewport.pouName !== currentPou.name) return null
+  const language = currentPou.body.language
+  if (language === 'st' || language === 'il') return viewport.lines ? viewport : null
+  if (language === 'ld' || language === 'fbd') return viewport.elementIds ? viewport : null
+  return null
 }
 
-function shouldPollNestedVariable(
-  varName: string,
-  pouName: string,
-  watchedKeys: Set<string>,
-  debugExpandedNodes: Map<string, boolean>,
-  debugGraphList: string[],
-): boolean {
-  const compositeKey = `${pouName}:${varName}`
+/** Identity of a viewport's content; equal keys poll the same variables. */
+export function debugViewportKey(viewport: DebugViewport): string {
+  const lines = viewport.lines?.map(([from, to]) => `${from}-${to}`).join(',') ?? ''
+  return `${viewport.pouName}|${lines}|${viewport.elementIds?.join(',') ?? ''}`
+}
 
-  // Graph-listed → always poll
-  if (debugGraphList.includes(compositeKey)) return true
+/** Composite key → debug indexes of the leaves carrying it, built once per leaf map. */
+const leafIndexCache = new WeakMap<Map<number, { compositeKey: string }[]>, Map<string, number[]>>()
 
-  const ancestors = ancestorPaths(varName)
-  /* istanbul ignore next -- defensive: caller already checks for '.' or '[' */
-  if (ancestors.length === 0) return true
-
-  // Find the deepest watched ancestor
-  let watchedAncestorIndex = -1
-  for (let i = ancestors.length - 1; i >= 0; i--) {
-    if (watchedKeys.has(`${pouName}:${ancestors[i]}`)) {
-      watchedAncestorIndex = i
-      break
+function leafIndexByKey(allLeaves: Map<number, { compositeKey: string }[]>): Map<string, number[]> {
+  const cached = leafIndexCache.get(allLeaves)
+  if (cached) return cached
+  const byKey = new Map<string, number[]>()
+  for (const [index, metas] of allLeaves) {
+    for (const meta of metas) {
+      const indexes = byKey.get(meta.compositeKey)
+      if (indexes) indexes.push(index)
+      else byKey.set(meta.compositeKey, [index])
     }
   }
-
-  if (watchedAncestorIndex === -1) return false
-
-  // Check that every node from the watched ancestor down to (but not
-  // including) the leaf is expanded. For arrays, the array root is the
-  // only intermediate node; for struct/FB fields, every parent in the
-  // chain must be expanded.
-  for (let i = watchedAncestorIndex; i < ancestors.length; i++) {
-    if (!(debugExpandedNodes.get(`${pouName}:${ancestors[i]}`) ?? false)) {
-      return false
-    }
-  }
-
-  return true
+  leafIndexCache.set(allLeaves, byKey)
+  return byKey
 }
 
 /**
@@ -311,6 +211,7 @@ function computeVisibleVariableKeys(
   state: DebugPollingState,
   currentPou: PLCPou,
   allLeaves: Map<number, { compositeKey: string; type: string }[]>,
+  viewport: DebugViewport | null,
 ): Set<string> {
   const keys = new Set<string>()
   const language = currentPou.body.language
@@ -319,13 +220,14 @@ function computeVisibleVariableKeys(
   } = state
 
   // Helper to make composite key respecting FB instance context
+  const externals = pouExternalNames(currentPou.interface?.variables ?? [])
   const makeKey = (variableName: string): string | null => {
     if (currentPou.pouType === 'function-block') {
       const resolved = resolveFbInstance(currentPou.name, fbSelectedInstance, fbDebugInstances)
       if (!resolved) return null
-      return `${resolved.programName}:${resolved.fbVariableName}.${variableName}`
+      return pouDebugKey(variableName, `${resolved.programName}:${resolved.fbVariableName}.`, externals)
     }
-    return `${currentPou.name}:${variableName}`
+    return pouDebugKey(variableName, `${currentPou.name}:`, externals)
   }
 
   // Helper to find all leaf keys matching a prefix in the debug tree
@@ -339,22 +241,25 @@ function computeVisibleVariableKeys(
     }
   }
 
+  const elementIds = viewport?.elementIds ? new Set(viewport.elementIds) : null
   if (language === 'ld') {
-    collectLdVisibleKeys(state, makeKey, addLeavesWithPrefix, keys)
+    collectLdVisibleKeys(state, elementIds, makeKey, addLeavesWithPrefix, keys)
   } else if (language === 'fbd') {
-    collectFbdVisibleKeys(state, makeKey, addLeavesWithPrefix, keys)
+    collectFbdVisibleKeys(state, elementIds, makeKey, addLeavesWithPrefix, keys)
   } else if (language === 'st' || language === 'il') {
-    collectStIlVisibleKeys(currentPou, makeKey, addLeavesWithPrefix, keys)
+    collectStIlVisibleKeys(currentPou, viewport?.lines ?? null, makeKey, addLeavesWithPrefix, keys)
   }
 
   return keys
 }
 
 /**
- * Collect composite keys for variables visible on a Ladder Diagram.
+ * Collect composite keys for variables on the rungs on screen of a Ladder Diagram,
+ * or on every rung when `rungIds` is null.
  */
 function collectLdVisibleKeys(
   state: DebugPollingState,
+  rungIds: Set<string> | null,
   makeKey: (name: string) => string | null,
   addLeavesWithPrefix: (prefix: string) => void,
   keys: Set<string>,
@@ -364,6 +269,7 @@ function collectLdVisibleKeys(
   if (!currentFlow) return
 
   for (const rung of currentFlow.rungs) {
+    if (rungIds && !rungIds.has(rung.id)) continue
     for (const node of rung.nodes) {
       if (node.type === 'contact' || node.type === 'coil') {
         const nodeData = node.data as { variable?: { name?: string }; variant?: string; numericId?: string }
@@ -393,10 +299,12 @@ function collectLdVisibleKeys(
 }
 
 /**
- * Collect composite keys for variables visible on a Function Block Diagram.
+ * Collect composite keys for variables of the given nodes of a Function Block Diagram,
+ * or of every node when `nodeIds` is null.
  */
 function collectFbdVisibleKeys(
   state: DebugPollingState,
+  nodeIds: Set<string> | null,
   makeKey: (name: string) => string | null,
   addLeavesWithPrefix: (prefix: string) => void,
   keys: Set<string>,
@@ -406,6 +314,7 @@ function collectFbdVisibleKeys(
   if (!currentFlow) return
 
   for (const node of currentFlow.rung.nodes) {
+    if (nodeIds && !nodeIds.has(node.id)) continue
     if (node.type === 'input-variable' || node.type === 'output-variable' || node.type === 'inout-variable') {
       const nodeData = node.data as { variable?: { name?: string } }
       const varName = nodeData.variable?.name
@@ -457,27 +366,27 @@ function collectBlockOutputKeys(
 /**
  * Collect composite keys for variables referenced in ST/IL source text.
  *
- * Regex-matches each declared variable name against the source body.
+ * Regex-matches each declared variable name against the visible lines of the
+ * source body, or the whole body when no line ranges are given.
  * Also includes FB instance sub-variables when the instance name appears
  * in the source text.
  */
 function collectStIlVisibleKeys(
   currentPou: PLCPou,
+  visibleLines: Array<[number, number]> | null,
   makeKey: (name: string) => string | null,
   addLeavesWithPrefix: (prefix: string) => void,
   keys: Set<string>,
 ): void {
-  const sourceText = typeof currentPou.body.value === 'string' ? currentPou.body.value : ''
+  const body = typeof currentPou.body.value === 'string' ? currentPou.body.value : ''
+  const sourceText = visibleLines ? sliceLines(body, visibleLines) : body
   if (!sourceText) return
 
   const variables = currentPou.interface?.variables ?? []
+  const words = new Set((sourceText.match(/\w+/g) ?? []).map((word) => word.toLowerCase()))
 
   for (const v of variables) {
-    // Escape regex special characters in variable name
-    const escaped = v.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    const pattern = new RegExp(`\\b${escaped}\\b`, 'i')
-
-    if (pattern.test(sourceText)) {
+    if (words.has(v.name.toLowerCase())) {
       const key = makeKey(v.name)
       if (key) {
         keys.add(key)
@@ -491,4 +400,14 @@ function collectStIlVisibleKeys(
       }
     }
   }
+}
+
+/** Text of the given 1-based inclusive line ranges, one line per row. */
+function sliceLines(text: string, ranges: Array<[number, number]>): string {
+  const lines = text.split(/\r\n|\r|\n/)
+  const picked: string[] = []
+  for (const [from, to] of ranges) {
+    for (let line = Math.max(1, from); line <= Math.min(lines.length, to); line++) picked.push(lines[line - 1])
+  }
+  return picked.join('\n')
 }

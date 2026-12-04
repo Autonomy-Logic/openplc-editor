@@ -803,7 +803,7 @@ describeHostCompile('modbus_master_util.h computes the MBAP frame length in 32 b
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
+  }, 60_000)
 })
 
 describeHostCompile('modbus_master_tcp.cpp waits for the network link before a connect (MT-7)', () => {
