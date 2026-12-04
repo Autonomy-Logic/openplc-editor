@@ -1,6 +1,11 @@
 import type { StlibArchiveDTO } from '../../../middleware/shared/ports/library-port'
 import { libraryPouRequirements } from '../../../middleware/shared/utils/library/pou-requirements'
-import { projectPlcLibraries, stlibsToSystemLibraries, stlibToSystemLibrary } from '../stlib-to-system-library'
+import {
+  projectPlcLibraries,
+  projectSystemLibraries,
+  stlibsToSystemLibraries,
+  stlibToSystemLibrary,
+} from '../stlib-to-system-library'
 import { manifestEnum, manifestMember } from './fixtures/library-enums'
 import { manifestField, manifestStruct } from './fixtures/library-structs'
 
@@ -322,6 +327,32 @@ describe('stlibToSystemLibrary — STRUCT types', () => {
     )
     expect(lib.pous.map((p) => p.name)).toEqual(['FB_OK'])
   })
+
+  it('drops pointer and reference fields, arrays of them included, and keeps the value fields', () => {
+    const lib = stlibToSystemLibrary(
+      makeArchive({
+        types: [
+          manifestStruct('ST_NODE', [
+            manifestField('V', 'INT'),
+            { name: 'P', type: 'INT', referenceKind: 'ref_to' },
+            { name: 'NEXT', type: 'ST_NODE', referenceKind: 'pointer_to' },
+            { name: 'RR', type: 'INT', referenceChain: ['ref_to', 'ref_to'] },
+            {
+              name: 'PA',
+              type: '__INLINE_ARRAY_INT',
+              arrayDimensions: [{ start: 0, end: 1 }],
+              elementTypeName: 'INT',
+              elementReferenceChain: ['pointer_to'],
+            },
+          ]),
+        ],
+      }),
+    )
+
+    expect(lib.structs).toEqual([
+      { name: 'ST_NODE', fields: [{ name: 'V', type: { definition: 'base-type', value: 'INT' } }] },
+    ])
+  })
 })
 
 describe('stlibToSystemLibrary — enumerated types', () => {
@@ -451,5 +482,14 @@ describe('stlibsToSystemLibraries — what a PLC build can use', () => {
   it('keeps every POU of an archive without chunk requirements', () => {
     const [library] = stlibsToSystemLibraries([makeArchive({ name: 'a' })])
     expect(library.pous).toEqual(stlibToSystemLibrary(makeArchive({ name: 'a' })).pous)
+  })
+})
+
+describe('projectSystemLibraries', () => {
+  it('keeps only the libraries the project uses, in installed order', () => {
+    const lib = (name: string) => stlibToSystemLibrary(makeArchive({ name }))
+    const installed = [lib('bundled'), lib('other'), lib('listed')]
+
+    expect(projectSystemLibraries(installed, ['listed', 'bundled']).map((l) => l.name)).toEqual(['bundled', 'listed'])
   })
 })

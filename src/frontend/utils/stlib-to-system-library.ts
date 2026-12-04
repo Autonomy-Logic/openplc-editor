@@ -131,12 +131,24 @@ function arrayDimensionRanges(dimensions: unknown): string[] | null {
   return ranges
 }
 
+/** True when a manifest field holds a pointer or a reference, itself or as its array elements. */
+function isReferenceField(field: object): boolean {
+  const kind: unknown = 'referenceKind' in field ? field.referenceKind : undefined
+  const chain: unknown = 'referenceChain' in field ? field.referenceChain : undefined
+  const elementChain: unknown = 'elementReferenceChain' in field ? field.elementReferenceChain : undefined
+  return (
+    kind !== undefined ||
+    (Array.isArray(chain) && chain.length > 0) ||
+    (Array.isArray(elementChain) && elementChain.length > 0)
+  )
+}
+
 /**
- * A manifest struct field as a `SystemLibraryStructField`, or null when it is not an object, its name is not an IEC
- * identifier, its type is not a non-empty string, or its array shape is incomplete.
+ * A manifest struct field as a `SystemLibraryStructField`, or null when it is not an object, holds a pointer or a
+ * reference, its name is not an IEC identifier, its type is not a non-empty string, or its array shape is incomplete.
  */
 function structField(field: unknown): SystemLibraryStructField | null {
-  if (typeof field !== 'object' || field === null) return null
+  if (typeof field !== 'object' || field === null || isReferenceField(field)) return null
   const name: unknown = 'name' in field ? field.name : undefined
   const type: unknown = 'type' in field ? field.type : undefined
   if (typeof name !== 'string' || !isValidIecIdentifier(name)) return null
@@ -340,17 +352,23 @@ export function stlibsToSystemLibraries(
  * The system libraries a project uses (`libraryNames`, from `projectLibraryNames`) as its PLC library tree shows them:
  * without the POUs a PLC build of the project cannot use, such as a POU of a library the project does not list.
  */
+/** The libraries among `system` named in `libraryNames` (the project's libraries), in `system` order. */
+export function projectSystemLibraries(
+  system: readonly SystemLibrary[],
+  libraryNames: readonly string[],
+): SystemLibrary[] {
+  const names = new Set(libraryNames)
+  return system.filter((library) => names.has(library.name))
+}
+
 export function projectPlcLibraries(
   system: readonly SystemLibrary[],
   requirements: readonly LibraryPouRequirements[],
   libraryNames: readonly string[],
 ): SystemLibrary[] {
-  const names = new Set(libraryNames)
   const unusable = plcUnusablePous(requirements, libraryNames)
-  return system
-    .filter((library) => names.has(library.name))
-    .map((library) => {
-      const pous = library.pous.filter((pou) => !isUnusablePou(unusable, library.name, pou.name))
-      return pous.length === library.pous.length ? library : { ...library, pous }
-    })
+  return projectSystemLibraries(system, libraryNames).map((library) => {
+    const pous = library.pous.filter((pou) => !isUnusablePou(unusable, library.name, pou.name))
+    return pous.length === library.pous.length ? library : { ...library, pous }
+  })
 }
