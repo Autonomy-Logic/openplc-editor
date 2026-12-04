@@ -3,7 +3,7 @@ import {
   readCorpusProject,
 } from '@root/backend/shared/transpilers/st-transpiler/__tests__/ld-relayout-corpus/corpus'
 import { savedRungs } from '@root/backend/shared/transpilers/st-transpiler/__tests__/ld-relayout-corpus/relayout'
-import type { PLCPou, RungLadderState } from '@root/middleware/shared/ports/types'
+import type { PLCPou } from '@root/middleware/shared/ports/types'
 import { migrateLadderRungs, pouLabelSource } from '@root/middleware/shared/utils/ladder-layout'
 
 import type { EditorLike } from '../save-project'
@@ -335,9 +335,8 @@ describe('graphical node sanitization', () => {
     for (const name of ldPouNames(projectData)) {
       const src = pouLabelSource(projectData, name)
       const laidOut = migrateLadderRungs(name, savedRungs(projectData, name), src).rungs
-      const pou: PLCPou = { ...makeLdPou([]), body: { language: 'ld', value: { name, rungs: laidOut } } }
-      const sanitized = sanitizePou(pou, undefined)
-      const rungs = (sanitized.body.value as { rungs: RungLadderState[] }).rungs
+      const pou: PLCPou = { ...makeLdPou([]), name, body: { language: 'ld', value: { name, rungs: laidOut } } }
+      const rungs = savedRungs({ ...projectData, pous: [sanitizePou(pou, undefined)] }, name)
       expect({ name, changed: migrateLadderRungs(name, rungs, src).changed }).toEqual({ name, changed: false })
     }
   })
