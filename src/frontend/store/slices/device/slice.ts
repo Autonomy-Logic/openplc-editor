@@ -166,6 +166,7 @@ const createDeviceSlice: StateCreator<DeviceSliceRoot, [], [], DeviceSlice> = (s
       // address at compile time) or a literal address — neither changes when
       // the board list lands. Producer address recompaction on an actual
       // target change is handled by `setDeviceBoard → recalculateIecAddresses`.
+      if (availableBoards) getState().projectActions.resumeDeferredAddressRepair()
     },
     setDeviceDefinitions: ({ configuration, pinMapping }): void => {
       setState(
