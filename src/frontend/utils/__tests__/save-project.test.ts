@@ -319,6 +319,17 @@ describe('graphical node sanitization', () => {
     expect(value.rungs[0].reactFlowViewport).toEqual([92, 69])
   })
 
+  it('keeps the stored viewport when defaultBounds is not two finite numbers', () => {
+    for (const defaultBounds of [['not-a-number', null], [Number.NaN, 10], [10]]) {
+      const pou = makeLdPou([], { defaultBounds, reactFlowViewport: [111, 222] })
+      const value = sanitizePou(pou, undefined).body.value as { rungs: { reactFlowViewport: number[] }[] }
+      expect({ defaultBounds, viewport: value.rungs[0].reactFlowViewport }).toEqual({
+        defaultBounds,
+        viewport: [111, 222],
+      })
+    }
+  })
+
   it('saves laid-out LD rungs so that opening them re-lays nothing out', () => {
     const { projectData } = readCorpusProject('ld-corpus-basic')
     for (const name of ldPouNames(projectData)) {

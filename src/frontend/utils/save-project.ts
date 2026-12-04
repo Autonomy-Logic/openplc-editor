@@ -169,12 +169,17 @@ function sanitizeGraphicalNode(node: Record<string, unknown>): Record<string, un
 
 /**
  * `reactFlowViewport` of an LD rung as the layout engine stores it: its natural size, equal to `defaultBounds`, so a
- * saved rung opens with no re-layout. Returns the existing value when the rung has no `defaultBounds`.
+ * saved rung opens with no re-layout. Returns the existing value when `defaultBounds` is not two finite numbers.
  */
 function canonicalRungViewport(rung: Record<string, unknown>): unknown {
-  const bounds = rung.defaultBounds
+  const bounds: unknown = rung.defaultBounds
   if (!Array.isArray(bounds) || bounds.length !== 2) return rung.reactFlowViewport
-  return [Number(bounds[0]) || 0, Number(bounds[1]) || 0]
+  const entries: readonly unknown[] = bounds
+  const width = entries[0]
+  const height = entries[1]
+  if (typeof width !== 'number' || typeof height !== 'number') return rung.reactFlowViewport
+  if (!Number.isFinite(width) || !Number.isFinite(height)) return rung.reactFlowViewport
+  return [width, height]
 }
 
 function stripGraphicalSelections(pou: PLCPou): PLCPou {
