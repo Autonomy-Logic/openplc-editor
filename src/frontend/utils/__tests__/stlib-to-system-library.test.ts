@@ -1,6 +1,13 @@
 import type { StlibArchiveDTO } from '../../../middleware/shared/ports/library-port'
 import { libraryPouRequirements } from '../../../middleware/shared/utils/library/pou-requirements'
-import { projectPlcLibraries, stlibsToSystemLibraries, stlibToSystemLibrary } from '../stlib-to-system-library'
+import {
+  projectPlcLibraries,
+  projectSystemLibraries,
+  stlibsToSystemLibraries,
+  stlibToSystemLibrary,
+} from '../stlib-to-system-library'
+import { manifestEnum, manifestMember } from './fixtures/library-enums'
+import { manifestField, manifestStruct } from './fixtures/library-structs'
 
 function makeArchive(overrides: Partial<StlibArchiveDTO['manifest']> = {}): StlibArchiveDTO {
   return {
@@ -231,6 +238,216 @@ describe('stlibToSystemLibrary — manifest passthrough', () => {
   })
 })
 
+describe('stlibToSystemLibrary — STRUCT types', () => {
+  it('converts each STRUCT with its base, user-data and array fields', () => {
+    const lib = stlibToSystemLibrary(
+      makeArchive({
+        types: [
+          manifestStruct('ST_MIX', [
+            manifestField('X', 'INT'),
+            manifestField('INNER', 'ST_A'),
+            {
+              name: 'BUF',
+              type: '__INLINE_ARRAY_INT',
+              arrayDimensions: [
+                { start: 0, end: 9 },
+                { start: 1, end: 2 },
+              ],
+              elementTypeName: 'INT',
+            },
+          ]),
+          { name: 'E_MODE', kind: 'enum' },
+        ],
+      }),
+    )
+
+    expect(lib).toEqual(
+      expect.objectContaining({
+        structs: [
+          {
+            name: 'ST_MIX',
+            fields: [
+              { name: 'X', type: { definition: 'base-type', value: 'INT' } },
+              { name: 'INNER', type: { definition: 'user-data-type', value: 'ST_A' } },
+              {
+                name: 'BUF',
+                type: {
+                  definition: 'array',
+                  value: 'ARRAY[0..9, 1..2] OF INT',
+                  data: {
+                    baseType: { definition: 'base-type', value: 'INT' },
+                    dimensions: [{ dimension: '0..9' }, { dimension: '1..2' }],
+                  },
+                },
+              },
+            ],
+          },
+        ],
+      }),
+    )
+  })
+
+  it('drops a field with a bad name, type or array shape and still loads the rest (AS2)', () => {
+    const lib = stlibToSystemLibrary(
+      makeArchive({
+        functionBlocks: [{ name: 'FB_OK', inputs: [], outputs: [], inouts: [] }],
+        types: [
+          manifestStruct('ST_BAD', [
+            manifestField('x\r#include', 'INT'),
+            manifestField('Y', 'INT'),
+            manifestField('EMPTY', ''),
+            { name: 'NUMBER', type: 42 },
+            'NOT_AN_OBJECT',
+            null,
+            {
+              name: 'HALF',
+              type: '__INLINE_ARRAY_INT',
+              arrayDimensions: [{ start: 0.5, end: 3 }],
+              elementTypeName: 'INT',
+            },
+            {
+              name: 'NO_ELEMENT',
+              type: '__INLINE_ARRAY_INT',
+              arrayDimensions: [{ start: 0, end: 3 }],
+              elementTypeName: '',
+            },
+          ]),
+          manifestStruct('ST_OK', [manifestField('Z', 'BOOL')]),
+        ],
+      }),
+    )
+
+    expect(lib).toEqual(
+      expect.objectContaining({
+        structs: [
+          { name: 'ST_BAD', fields: [{ name: 'Y', type: { definition: 'base-type', value: 'INT' } }] },
+          { name: 'ST_OK', fields: [{ name: 'Z', type: { definition: 'base-type', value: 'BOOL' } }] },
+        ],
+      }),
+    )
+    expect(lib.pous.map((p) => p.name)).toEqual(['FB_OK'])
+  })
+
+  it('reads a non-array fields or members value as empty and still loads every library', () => {
+    const broken = makeArchive({
+      name: 'broken',
+      types: [
+        JSON.parse('{"name":"ST_X","kind":"struct","fields":{}}'),
+        JSON.parse('{"name":"E_X","kind":"enum","members":7}'),
+      ],
+    })
+    const libs = stlibsToSystemLibraries([broken, makeArchive({ name: 'fine' })])
+
+    expect(libs.map((l) => [l.name, l.structs, l.enums])).toEqual([
+      ['broken', [{ name: 'ST_X', fields: [] }], [{ name: 'E_X', members: [] }]],
+      ['fine', undefined, undefined],
+    ])
+  })
+
+  it('drops pointer and reference fields, arrays of them included, and keeps the value fields', () => {
+    const lib = stlibToSystemLibrary(
+      makeArchive({
+        types: [
+          manifestStruct('ST_NODE', [
+            manifestField('V', 'INT'),
+            { name: 'P', type: 'INT', referenceKind: 'ref_to' },
+            { name: 'NEXT', type: 'ST_NODE', referenceKind: 'pointer_to' },
+            { name: 'RR', type: 'INT', referenceChain: ['ref_to', 'ref_to'] },
+            {
+              name: 'PA',
+              type: '__INLINE_ARRAY_INT',
+              arrayDimensions: [{ start: 0, end: 1 }],
+              elementTypeName: 'INT',
+              elementReferenceChain: ['pointer_to'],
+            },
+          ]),
+        ],
+      }),
+    )
+
+    expect(lib.structs).toEqual([
+      { name: 'ST_NODE', fields: [{ name: 'V', type: { definition: 'base-type', value: 'INT' } }] },
+    ])
+  })
+})
+
+describe('stlibToSystemLibrary — enumerated types', () => {
+  it('gives each member its declared value, or the previous value plus one, 0 for the first (AS3, T13)', () => {
+    const lib = stlibToSystemLibrary(
+      makeArchive({
+        types: [
+          manifestEnum('E_MODE', [manifestMember('STOP', '1'), manifestMember('RUN', '0')]),
+          manifestEnum('E_SPARSE', [
+            manifestMember('NEG', '-1'),
+            manifestMember('NEXT'),
+            manifestMember('HEX', '16#23'),
+          ]),
+          manifestEnum('E_IMPLICIT', [manifestMember('FIRST'), manifestMember('SECOND')]),
+        ],
+      }),
+    )
+
+    expect(lib).toEqual(
+      expect.objectContaining({
+        enums: [
+          {
+            name: 'E_MODE',
+            members: [
+              { name: 'STOP', value: 1 },
+              { name: 'RUN', value: 0 },
+            ],
+          },
+          {
+            name: 'E_SPARSE',
+            members: [
+              { name: 'NEG', value: -1 },
+              { name: 'NEXT', value: 0 },
+              { name: 'HEX', value: 35 },
+            ],
+          },
+          {
+            name: 'E_IMPLICIT',
+            members: [
+              { name: 'FIRST', value: 0 },
+              { name: 'SECOND', value: 1 },
+            ],
+          },
+        ],
+      }),
+    )
+  })
+
+  it('drops a badly named member, keeps the plain integer for an unreadable member and loads the rest (T14)', () => {
+    const lib = stlibToSystemLibrary(
+      makeArchive({
+        functionBlocks: [{ name: 'FB_OK', inputs: [], outputs: [], inouts: [] }],
+        types: [
+          manifestEnum('E_NAMES', [manifestMember('A'), manifestMember('B\r#x'), manifestMember('C')]),
+          manifestEnum('E_TEXT', [manifestMember('ON', '1'), manifestMember('OFF', 'abc')]),
+          manifestEnum('E_ENTRY', [manifestMember('X'), 'NOT_AN_OBJECT']),
+        ],
+      }),
+    )
+
+    expect(lib).toEqual(
+      expect.objectContaining({
+        enums: [
+          {
+            name: 'E_NAMES',
+            members: [
+              { name: 'A', value: 0 },
+              { name: 'C', value: 2 },
+            ],
+          },
+          { name: 'E_TEXT', members: [] },
+          { name: 'E_ENTRY', members: [] },
+        ],
+      }),
+    )
+    expect(lib.pous.map((p) => p.name)).toEqual(['FB_OK'])
+  })
+})
+
 describe('stlibsToSystemLibraries', () => {
   it('maps each archive in the input list', () => {
     const libs = stlibsToSystemLibraries([makeArchive({ name: 'a' }), makeArchive({ name: 'b' })])
@@ -281,5 +498,14 @@ describe('stlibsToSystemLibraries — what a PLC build can use', () => {
   it('keeps every POU of an archive without chunk requirements', () => {
     const [library] = stlibsToSystemLibraries([makeArchive({ name: 'a' })])
     expect(library.pous).toEqual(stlibToSystemLibrary(makeArchive({ name: 'a' })).pous)
+  })
+})
+
+describe('projectSystemLibraries', () => {
+  it('keeps only the libraries the project uses, in installed order', () => {
+    const lib = (name: string) => stlibToSystemLibrary(makeArchive({ name }))
+    const installed = [lib('bundled'), lib('other'), lib('listed')]
+
+    expect(projectSystemLibraries(installed, ['listed', 'bundled']).map((l) => l.name)).toEqual(['bundled', 'listed'])
   })
 })

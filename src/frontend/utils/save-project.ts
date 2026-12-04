@@ -168,44 +168,18 @@ function sanitizeGraphicalNode(node: Record<string, unknown>): Record<string, un
 }
 
 /**
- * Deterministic `reactFlowViewport` from content, mirroring the formula in
- * RungBody.updateReactFlowPanelExtent: bounds over all nodes plus the
- * synthetic 150×40 origin node, floored at `defaultBounds`, +20px height
- * padding. The runtime writes measured, timing-dependent values into
- * `reactFlowViewport` (window size, drag history), so persisting the raw
- * value makes byte stability depend on UI state. Serializing a pure function
- * of content keeps unchanged rungs byte-identical. Returns the existing value
- * when the rung lacks the inputs (e.g. FBD rungs have no defaultBounds).
+ * `reactFlowViewport` of an LD rung as the layout engine stores it: its natural size, equal to `defaultBounds`, so a
+ * saved rung opens with no re-layout. Returns the existing value when `defaultBounds` is not two finite numbers.
  */
 function canonicalRungViewport(rung: Record<string, unknown>): unknown {
-  const nodes = rung.nodes
-  const defaultBounds = rung.defaultBounds
-  if (!Array.isArray(nodes) || !Array.isArray(defaultBounds)) return rung.reactFlowViewport
-
-  let minX = 0
-  let minY = 0
-  let maxX = 150
-  let maxY = 40
-  for (const n of nodes as Array<Record<string, unknown>>) {
-    const pos = n.position as { x?: number; y?: number } | undefined
-    const measured = n.measured as { width?: number; height?: number } | undefined
-    const x = pos?.x ?? 0
-    const y = pos?.y ?? 0
-    const w = measured?.width ?? (n.width as number | undefined) ?? 0
-    const h = measured?.height ?? (n.height as number | undefined) ?? 0
-    if (x < minX) minX = x
-    if (y < minY) minY = y
-    if (x + w > maxX) maxX = x + w
-    if (y + h > maxY) maxY = y + h
-  }
-
-  let width = maxX - minX
-  let height = maxY - minY
-  const defaultWidth = Number(defaultBounds[0]) || 0
-  const defaultHeight = Number(defaultBounds[1]) || 0
-  if (width < defaultWidth) width = defaultWidth
-  if (height < defaultHeight) height = defaultHeight
-  return [width, height + 20]
+  const bounds: unknown = rung.defaultBounds
+  if (!Array.isArray(bounds) || bounds.length !== 2) return rung.reactFlowViewport
+  const entries: readonly unknown[] = bounds
+  const width = entries[0]
+  const height = entries[1]
+  if (typeof width !== 'number' || typeof height !== 'number') return rung.reactFlowViewport
+  if (!Number.isFinite(width) || !Number.isFinite(height)) return rung.reactFlowViewport
+  return [width, height]
 }
 
 function stripGraphicalSelections(pou: PLCPou): PLCPou {

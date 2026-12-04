@@ -183,7 +183,7 @@ export function buildHmiPreviewRequest(
           ownFlags: true,
         }
       : { source: LIVE_SOURCE, language: 'c++' },
-    ...libraries.flatMap((library) => [library.unit, library.factory.unit]),
+    ...libraries.flatMap((library) => (library.factory ? [library.unit, library.factory.unit] : [library.unit])),
   ]
   return {
     files,
@@ -218,7 +218,7 @@ export async function buildHmiPreview(
   const generated = generateHmiUnit({
     ...input,
     projectLibraries: resources.projectLibraries,
-    libraryFactories: libraryUnits.units.map((u) => u.factory.table),
+    libraryFactories: libraryUnits.units.flatMap((u) => (u.factory ? [u.factory.table] : [])),
     preview: true,
     resolve: undefined,
     plcMd5: undefined,

@@ -36,6 +36,7 @@
  *   parameters become class `'inOut'` (camel-case the editor uses).
  */
 
+import { isValidIecIdentifier } from '@root/middleware/shared/utils/ethercat/softmotion-axis-naming'
 import {
   isUnusablePou,
   type LibraryPouRequirements,
@@ -46,7 +47,11 @@ import {
 import type { StlibArchiveDTO } from '../../middleware/shared/ports/library-port'
 import type {
   SystemLibrary,
+  SystemLibraryEnum,
+  SystemLibraryEnumMember,
   SystemLibraryPou,
+  SystemLibraryStruct,
+  SystemLibraryStructField,
   SystemLibraryVariable,
 } from '../../middleware/shared/ports/library-types'
 
@@ -100,6 +105,144 @@ function typeRef(typeName: string): SystemLibraryVariable['type'] {
     return { definition: 'base-type', value: typeName }
   }
   return { definition: 'derived-type', value: typeName }
+}
+
+type StructElementType = { definition: 'base-type' | 'user-data-type'; value: string }
+
+/** A struct field or array element type: an IEC base type, else a user data type. */
+function structElementType(typeName: string): StructElementType {
+  return BASE_TYPE_NAMES.has(typeName.toUpperCase())
+    ? { definition: 'base-type', value: typeName }
+    : { definition: 'user-data-type', value: typeName }
+}
+
+/** The `start..end` text of each manifest array dimension, or null when any bound is not an integer. */
+function arrayDimensionRanges(dimensions: unknown): string[] | null {
+  if (!Array.isArray(dimensions) || dimensions.length === 0) return null
+  const entries: readonly unknown[] = dimensions
+  const ranges: string[] = []
+  for (const dimension of entries) {
+    if (typeof dimension !== 'object' || dimension === null) return null
+    const start: unknown = 'start' in dimension ? dimension.start : undefined
+    const end: unknown = 'end' in dimension ? dimension.end : undefined
+    if (!Number.isInteger(start) || !Number.isInteger(end)) return null
+    ranges.push(`${String(start)}..${String(end)}`)
+  }
+  return ranges
+}
+
+/** True when a manifest field holds a pointer or a reference, itself or as its array elements. */
+function isReferenceField(field: object): boolean {
+  const kind: unknown = 'referenceKind' in field ? field.referenceKind : undefined
+  const chain: unknown = 'referenceChain' in field ? field.referenceChain : undefined
+  const elementChain: unknown = 'elementReferenceChain' in field ? field.elementReferenceChain : undefined
+  return (
+    kind !== undefined ||
+    (Array.isArray(chain) && chain.length > 0) ||
+    (Array.isArray(elementChain) && elementChain.length > 0)
+  )
+}
+
+/**
+ * A manifest struct field as a `SystemLibraryStructField`, or null when it is not an object, holds a pointer or a
+ * reference, its name is not an IEC identifier, its type is not a non-empty string, or its array shape is incomplete.
+ */
+function structField(field: unknown): SystemLibraryStructField | null {
+  if (typeof field !== 'object' || field === null || isReferenceField(field)) return null
+  const name: unknown = 'name' in field ? field.name : undefined
+  const type: unknown = 'type' in field ? field.type : undefined
+  if (typeof name !== 'string' || !isValidIecIdentifier(name)) return null
+  if (typeof type !== 'string' || type === '') return null
+  const dimensions: unknown = 'arrayDimensions' in field ? field.arrayDimensions : undefined
+  if (dimensions === undefined) return { name, type: structElementType(type) }
+
+  const elementTypeName: unknown = 'elementTypeName' in field ? field.elementTypeName : undefined
+  const ranges = arrayDimensionRanges(dimensions)
+  if (typeof elementTypeName !== 'string' || elementTypeName === '' || ranges === null) return null
+  return {
+    name,
+    type: {
+      definition: 'array',
+      value: `ARRAY[${ranges.join(', ')}] OF ${elementTypeName}`,
+      data: {
+        baseType: structElementType(elementTypeName),
+        dimensions: ranges.map((dimension) => ({ dimension })),
+      },
+    },
+  }
+}
+
+/** `value` when it is an array, else an empty list: a manifest container read from disk may hold anything. */
+function arrayOrEmpty(value: unknown): readonly unknown[] {
+  return Array.isArray(value) ? value : []
+}
+
+/** The manifest's STRUCT types, each with only the fields `structField` accepts. */
+function libraryStructs(types: StlibArchiveDTO['manifest']['types']): SystemLibraryStruct[] {
+  return types
+    .filter((type) => type.kind === 'struct')
+    .map((type) => ({
+      name: type.name,
+      fields: arrayOrEmpty(type.fields)
+        .map(structField)
+        .filter((field): field is SystemLibraryStructField => field !== null),
+    }))
+}
+
+/** The digits pattern and the `BigInt` prefix of each IEC integer literal base, keyed by the base as written. */
+const IEC_INTEGER_BASES = new Map<string, { digits: RegExp; prefix: string }>([
+  ['2', { digits: /^[01](?:_?[01])*$/, prefix: '0b' }],
+  ['8', { digits: /^[0-7](?:_?[0-7])*$/, prefix: '0o' }],
+  ['10', { digits: /^[0-9](?:_?[0-9])*$/, prefix: '' }],
+  ['16', { digits: /^[0-9A-Fa-f](?:_?[0-9A-Fa-f])*$/, prefix: '0x' }],
+])
+
+/**
+ * An IEC integer literal (optional sign, decimal or `2#`, `8#`, `16#` digits, single underscores between digits) as a
+ * safe integer, or null when the text is not one.
+ */
+function iecIntegerValue(text: string): number | null {
+  const match = /^([+-]?)(?:(2|8|16)#)?(.+)$/.exec(text)
+  if (match === null) return null
+  const [, sign, radix = '10', digits] = match
+  const base = IEC_INTEGER_BASES.get(radix)
+  if (base === undefined || !base.digits.test(digits)) return null
+  const magnitude = BigInt(`${base.prefix}${digits.replace(/_/g, '')}`)
+  const value = sign === '-' ? -magnitude : magnitude
+  if (value > BigInt(Number.MAX_SAFE_INTEGER) || value < BigInt(Number.MIN_SAFE_INTEGER)) return null
+  return Number(value)
+}
+
+/**
+ * A manifest enumeration's members, each valued as declared or as the previous value plus one (0 first); empty when an
+ * entry or a value cannot be read. Members not named by an IEC identifier are dropped after valuing.
+ */
+function enumMembers(members: readonly unknown[]): SystemLibraryEnumMember[] {
+  const valued: Array<{ name: unknown; value: number }> = []
+  let previous = -1
+  for (const member of members) {
+    if (typeof member !== 'object' || member === null) return []
+    const declared: unknown = 'value' in member ? member.value : undefined
+    let value = previous + 1
+    if (declared !== undefined) {
+      const read = typeof declared === 'string' ? iecIntegerValue(declared) : null
+      if (read === null) return []
+      value = read
+    }
+    if (!Number.isSafeInteger(value)) return []
+    valued.push({ name: 'name' in member ? member.name : undefined, value })
+    previous = value
+  }
+  return valued.filter(
+    (member): member is SystemLibraryEnumMember => typeof member.name === 'string' && isValidIecIdentifier(member.name),
+  )
+}
+
+/** The manifest's enumerated types, each with the members `enumMembers` gives. */
+function libraryEnums(types: StlibArchiveDTO['manifest']['types']): SystemLibraryEnum[] {
+  return types
+    .filter((type) => type.kind === 'enum')
+    .map((type) => ({ name: type.name, members: enumMembers(arrayOrEmpty(type.members)) }))
 }
 
 function classFromDirection(d: 'input' | 'output' | 'inout'): SystemLibraryVariable['class'] {
@@ -185,6 +328,10 @@ export function stlibToSystemLibrary(archive: StlibArchiveDTO): SystemLibrary {
     pous,
   }
   if (m.displayName) result.displayName = m.displayName
+  const structs = libraryStructs(m.types)
+  if (structs.length > 0) result.structs = structs
+  const enums = libraryEnums(m.types)
+  if (enums.length > 0) result.enums = enums
   return result
 }
 
@@ -212,17 +359,23 @@ export function stlibsToSystemLibraries(
  * The system libraries a project uses (`libraryNames`, from `projectLibraryNames`) as its PLC library tree shows them:
  * without the POUs a PLC build of the project cannot use, such as a POU of a library the project does not list.
  */
+/** The libraries among `system` named in `libraryNames` (the project's libraries), in `system` order. */
+export function projectSystemLibraries(
+  system: readonly SystemLibrary[],
+  libraryNames: readonly string[],
+): SystemLibrary[] {
+  const names = new Set(libraryNames)
+  return system.filter((library) => names.has(library.name))
+}
+
 export function projectPlcLibraries(
   system: readonly SystemLibrary[],
   requirements: readonly LibraryPouRequirements[],
   libraryNames: readonly string[],
 ): SystemLibrary[] {
-  const names = new Set(libraryNames)
   const unusable = plcUnusablePous(requirements, libraryNames)
-  return system
-    .filter((library) => names.has(library.name))
-    .map((library) => {
-      const pous = library.pous.filter((pou) => !isUnusablePou(unusable, library.name, pou.name))
-      return pous.length === library.pous.length ? library : { ...library, pous }
-    })
+  return projectSystemLibraries(system, libraryNames).map((library) => {
+    const pous = library.pous.filter((pou) => !isUnusablePou(unusable, library.name, pou.name))
+    return pous.length === library.pous.length ? library : { ...library, pous }
+  })
 }

@@ -95,6 +95,10 @@ export interface StlibArchiveDTO {
       baseType?: string
       documentation?: string
       category?: string
+      /** A struct's fields as the archive records them, checked where the archive becomes a `SystemLibrary`. */
+      fields?: readonly unknown[]
+      /** An enumeration's members as the archive records them, checked where the archive becomes a `SystemLibrary`. */
+      members?: readonly unknown[]
     }>
   }
   globalConstants?: Record<string, number>

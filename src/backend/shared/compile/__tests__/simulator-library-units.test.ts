@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path'
 
 import type { WasmCompileRequest } from '../../../../middleware/shared/ports/wasm-toolchain-types'
 import { libraryArchiveName } from '../../../../middleware/shared/utils/hmi/widget-libraries'
+import { compileUserLibrary, declaring } from '../../library/__tests__/fixtures/user-library'
 import { runProgramBuildPipeline } from '../../library/program-build-pipeline'
 import { loadStrucpp } from '../../library/strucpp-runtime'
 import { compileToWasm } from '../../wasm-toolchain/compile-to-wasm'
@@ -231,6 +232,44 @@ END_FUNCTION_BLOCK
       .replace('  t(IN := x', '  d(IN := x);\n  t(IN := x')
     const request = await simulatorRequest(source, all)
     expect(request.units.flatMap((u) => (u.library ? [u.library.name] : []))).toEqual(['iec-standard-fb', 'user-delay'])
+    expect(Object.keys(request.files).filter((p) => /^src\/lib_/.test(p))).toEqual([])
+  })
+
+  it('builds only the libraries the code references: a user library using TON gets its unit and iec-standard-fb', async () => {
+    const libraries = bundled()
+    const user = declaring(
+      compileUserLibrary(
+        'user-timers',
+        `FUNCTION_BLOCK HoldOn
+  VAR_INPUT IN : BOOL; PT : TIME; END_VAR
+  VAR_OUTPUT Q : BOOL; ET : TIME; END_VAR
+  VAR t : TON; END_VAR
+  t(IN := IN, PT := PT);
+  Q := t.Q;
+  ET := PT;
+END_FUNCTION_BLOCK
+`,
+        libraries,
+      ),
+      libraries,
+    )
+    const source = `PROGRAM main
+  VAR h : HoldOn; x : BOOL; END_VAR
+  h(IN := x, PT := T#1s);
+END_PROGRAM
+
+CONFIGURATION Config0
+  RESOURCE Res0 ON PLC
+    TASK task0(INTERVAL := T#20ms, PRIORITY := 0);
+    PROGRAM instance0 WITH task0 : main;
+  END_RESOURCE
+END_CONFIGURATION
+`
+    const request = await simulatorRequest(source, [...libraries, user])
+    expect(request.units.flatMap((u) => (u.library ? [u.library.name] : []))).toEqual([
+      'iec-standard-fb',
+      'user-timers',
+    ])
     expect(Object.keys(request.files).filter((p) => /^src\/lib_/.test(p))).toEqual([])
   })
 

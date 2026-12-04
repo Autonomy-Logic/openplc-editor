@@ -1,6 +1,7 @@
 import type { VppPackagePin } from '../../../backend/shared/types/PLC/devices/configuration'
 import type { ProjectHmi } from '../utils/hmi/project-files'
 import type { ConfiguredEtherCATDevice } from './esi-types'
+import type { SystemLibraryEnumMember } from './library-types'
 
 /** Default `T` is `unknown`, not `void`: TS 5.5+ collapses `{ success: true } & void` to `never`. */
 export type Result<T = unknown> = ({ success: true } & T) | { success: false; error: string }
@@ -1175,6 +1176,9 @@ export interface FbInstanceInfo {
   key: string
 }
 
+/** A member of an enumerated type as the debugger shows and forces it: its name and the integer the wire carries. */
+export type DebugEnumMember = SystemLibraryEnumMember
+
 /** Debug Tree Node — represents a node in the hierarchical debugger variable tree */
 export interface DebugTreeNode {
   name: string
@@ -1186,8 +1190,8 @@ export interface DebugTreeNode {
   children?: DebugTreeNode[]
   debugIndex?: number
   arrayIndices?: number[]
-  /** Member names of an enumerated type, indexed by the underlying integer value; the wire still carries an INT. */
-  enumValues?: string[]
+  /** Members of an enumerated type with their values; the wire still carries the integer. */
+  enumValues?: DebugEnumMember[]
 }
 
 /** Union type representing logs from either v3 (string) or v4 (array) runtime */

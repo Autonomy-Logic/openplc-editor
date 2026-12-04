@@ -664,9 +664,12 @@ The desktop writes the module to `<build>/OpenPLC Simulator/simulator.wasm`. The
 from Play; `e2e/wasm-simulator-build.spec.ts` builds through `openplc-cli compile`.
 Only this branch asks STruC++ for separate library files (`runProgramBuildPipeline({ separateLibraryFiles })`, giving
 `lib_<library>.cpp` and `generated_libraries.hpp`); every other target keeps its output. `steps/simulator-library-units.ts`
-takes those `lib_*.cpp` out and compiles each reached library, and the libraries it depends on, from a whole unit
-generated from its archive alone (`library/library-unit.ts`, under `simlib/<library>/`, dependencies passed to STruC++
-first), so a library's object is the same in every project and a program edit compiles no library unit. A rebuild
+compiles each reached library, and every library their code references through chunk references (`chunk.deps`,
+transitively; `libraryUnitPlan`), from a whole unit generated from its archive alone (`library/library-unit.ts`, under
+`simlib/<library>/`, its declared dependencies passed to STruC++ first as the compile context), and takes the
+`lib_*.cpp` of each library that got a unit out; a declared library no reached code references is never compiled, and
+a library with no code (`iec-std-functions`) gives no unit. A library's object is the same in every project and a
+program edit compiles no library unit. A rebuild
 after a body edit still compiles the program's units and every runtime unit that includes `defines.h`, which carries
 the program's MD5.
 
@@ -785,9 +788,11 @@ load does not. A run keeps at most as many interpreters as fit in half of the co
   CI job) does it with the real toolchain, checks rebuild times and that every live step, undone and redone, has the
   rebuilt module's frame and bounds, and prints each build's breakdown. The port also draws the palette's thumbnails from a generated gallery screen
   (`hmi-thumbnails.ts`). Units include their headers directly; there is no precompiled header.
-- **Widget library units:** the preview and the Runtime v4 build compile each widget library from its archive alone
-  (`hmi/lib-object/library-unit.ts`: STruC++ on the archive and its dependencies, whole, in namespace `hmi`, with
-  `HMI_LIBRARY_CXX_FLAGS` in both builds) and take STruC++'s `lib_<name>.cpp` out of the generated unit, whose
+- **Widget library units:** the preview and the Runtime v4 build compile each widget library, and every library their
+  code references (`libraryUnitPlan`; a PLC library such as `iec-standard-fb` for a widget's TON gets a unit with no
+  factory table), from its archive alone (`hmi/lib-object/library-unit.ts`: STruC++ on the archive, whole, against its
+  declared dependencies, in namespace `hmi`, with `HMI_LIBRARY_CXX_FLAGS` in both builds; a library with no code gives
+  no unit) and take STruC++'s `lib_<name>.cpp` out of the generated unit, whose
   libraries header would make it depend on the project's PLC libraries and widget blocks. One library is one object
   in every project, preview or `hmi.wasm`. For the preview each library also gets its own factory table
   (`hmilib/<library>/<library>_factory.cpp`, `unit/preview-factory.ts`), generated from the library alone; the
