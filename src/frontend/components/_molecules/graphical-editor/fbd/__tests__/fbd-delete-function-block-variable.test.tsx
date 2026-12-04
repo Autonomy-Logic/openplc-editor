@@ -123,6 +123,8 @@ describe('FBD: deleting a function block removes its unreferenced instance varia
   beforeEach(() => {
     mockReactFlow.viewport = {}
     store = createTestStore()
+    const { libraries, libraryActions } = store.getState()
+    libraryActions.setBundledLibraryNames(libraries.system.map((library) => library.name))
     createProgram()
   })
 

@@ -153,6 +153,8 @@ describe('Ladder rung: deleting a function block removes its unreferenced instan
   beforeEach(() => {
     mockReactFlow.viewport = {}
     store = createTestStore()
+    const { libraries, libraryActions } = store.getState()
+    libraryActions.setBundledLibraryNames(libraries.system.map((library) => library.name))
     expect(store.getState().pouActions.create({ type: 'program', name: POU, language: 'ld' }).ok).toBe(true)
   })
 
