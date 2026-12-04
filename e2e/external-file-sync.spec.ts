@@ -192,7 +192,9 @@ test.beforeEach(async ({}, testInfo) => {
 })
 
 test.afterEach(async () => {
-  if (app !== undefined) await quitApp(app, page)
+  // A launch that failed before the window opened leaves no page to answer a prompt on.
+  if (app !== undefined && page === undefined) app.process().kill('SIGKILL')
+  else if (app !== undefined) await quitApp(app, page)
 })
 
 test('ST: consecutive external edits all reach the editor', async () => {
