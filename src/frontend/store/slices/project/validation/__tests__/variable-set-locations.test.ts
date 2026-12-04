@@ -103,6 +103,15 @@ describe('validateVariableSet: located variable collisions', () => {
     ])
   })
 
+  it('refuses an array whose last slot is past the largest safe integer, and keeps a scalar there', () => {
+    const top = `%MW${Number.MAX_SAFE_INTEGER}`
+    const arrayResult = validateVariableSet([array('pair', top, 1, 'INT')])
+    expect({
+      array: arrayResult.ok ? [] : arrayResult.errors.map((error) => [error.index, error.title]),
+      scalar: validateVariableSet([scalar('one', top, 'INT')]).ok,
+    }).toEqual({ array: [[0, 'Location is invalid.']], scalar: true })
+  })
+
   it('agrees with the pairwise rule on random sets of scalars and arrays', () => {
     const next = random(7)
     const prefixes = ['%IX', '%QX', '%IW', '%QW', '%MW']

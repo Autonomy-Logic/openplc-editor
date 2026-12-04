@@ -130,7 +130,7 @@ const classKey = (parsed: ParsedAddress): string => `${parsed.cls.direction}${pa
 
 /** Slots `slots` claims from `parsed`, or null when the last slot is past `Number.MAX_SAFE_INTEGER`. */
 const claimedRange = (parsed: ParsedAddress, slots: number): ClaimedRange | null => {
-  const last = parsed.linear + Math.max(1, slots) - 1
+  const last = parsed.linear + (Math.max(1, slots) - 1)
   return Number.isSafeInteger(parsed.linear) && Number.isSafeInteger(last) ? { first: parsed.linear, last } : null
 }
 

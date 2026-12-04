@@ -327,6 +327,46 @@ describe('saving one file: what is recorded and what stays pending', () => {
     })
   })
 
+  it('keeps the Configuration tab unsaved when it holds an edit outside the VPP mapping that was written', async () => {
+    seedWeidmullerBoard(false)
+    store.getState().fileActions.addFile({ name: 'Configuration', type: 'device', filePath: '', cleanState: '{}' })
+    addSlave('Slave1')
+    applyConfiguratorSnapshot(store, TARGET, { archive: 'a', deviceSetup: UR20_16DI_16DO.deviceSetup })
+    markAllSaved()
+    const mapping = store.getState().deviceDefinitions.configuration.vendorScreenData?.['io-mapping'] as {
+      entries: IoMappingEntry[]
+    }
+    store.getState().deviceActions.setVendorScreenData('io-mapping', {
+      ...mapping,
+      entries: mapping.entries.map((entry) =>
+        entry.iecAddress.startsWith('%IX')
+          ? {
+              ...entry,
+              iecAddress: entry.iecAddress.replace(/^%IX(\d+)/, (_, byte: string) => `%IX${Number(byte) + 20}`),
+            }
+          : entry,
+      ),
+    })
+    store.getState().projectActions.recalculateIecAddresses()
+    const markedBeforeSave = isSaved('Configuration')
+    store.getState().deviceActions.setCommunicationPort('/dev/ttyUSB7')
+    await executeSaveFile(store, 'Slave1', port, capabilities)
+
+    expect({
+      markedBeforeSave,
+      paths: writtenPaths().sort(),
+      recorded: recorded(),
+      configurationSaved: isSaved('Configuration'),
+      pending: store.getState().movedAddressFiles,
+    }).toEqual({
+      markedBeforeSave: false,
+      paths: ['devices/configuration.json', 'devices/remote/Slave1.json'],
+      recorded: ['devices/configuration.json', 'devices/remote/Slave1.json'],
+      configurationSaved: false,
+      pending: { remoteDevices: [], vendorIoMapping: false, markedUnsaved: [] },
+    })
+  })
+
   it('marks the EtherCAT bus saved when its moved file is written through one of its slaves', async () => {
     seedRuntimeBoard()
     addSlave('Slave1')

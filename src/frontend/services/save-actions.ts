@@ -33,7 +33,12 @@ import { collectDebugVariables, sanitizePou } from '../utils/save-project'
 import { toast } from '../utils/toast'
 import { pickContentForSave } from '../utils/version-control-content'
 import { serializeOwnedSlice } from '../utils/vpp/owned-slice'
-import { collectLinkedScreenKeys, IO_MAPPING_KEY, linkedScreenNames } from '../utils/vpp/persistence-keys'
+import {
+  collectLinkedScreenKeys,
+  IO_MAPPING_KEY,
+  linkedScreenNames,
+  serializeOutsideIoMapping,
+} from '../utils/vpp/persistence-keys'
 import { isSaveBlockedByEndedSession, resumeSaveAfterEdgeSignIn } from './resume-save-after-sign-in'
 import { executeSaveProjectAs } from './save-project-as'
 
@@ -642,7 +647,7 @@ async function saveMovedAddressFiles(
   file: { type: string | null; filePath: string },
 ): Promise<SaveResult & { written: ProjectFileSpec[] }> {
   const state = store.getState()
-  const { remoteDevices, vendorIoMapping, markedUnsaved = [] } = state.movedAddressFiles
+  const { remoteDevices, vendorIoMapping, markedUnsaved = [], configurationBeforeMove } = state.movedAddressFiles
   const projectPath = state.project.meta.path
   const written: ProjectFileSpec[] = []
   const justWritten = file.type === 'ethercat-device' ? file.filePath : file.type === 'remote-device' ? fileName : null
@@ -694,8 +699,12 @@ async function saveMovedAddressFiles(
         cleanState: serializeVendorScreenSlice(state, vendorScreenOwnedKeysFor(state, name)),
       })
     }
+    const { configuration, pinMapping } = state.deviceDefinitions
+    const unchangedOutsideMapping =
+      configurationBeforeMove === serializeOutsideIoMapping(configuration, pinMapping.pinsByBoard)
     for (const name of markedUnsaved) {
-      if (!ioScreens.includes(name) && getFile({ name }).file) updateFile({ name, saved: true, isNew: false })
+      if (unchangedOutsideMapping && !ioScreens.includes(name) && getFile({ name }).file)
+        updateFile({ name, saved: true, isNew: false })
     }
   }
   if (vendorIoMapping) state.projectActions.clearMovedAddressFiles({ vendorIoMapping: true })

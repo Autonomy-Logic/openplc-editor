@@ -63,7 +63,11 @@ import { parseGlobalVariableListFromText } from '../../../utils/PLC/global-varia
 import { getExtensionFromLanguage, getFolderFromPouType } from '../../../utils/PLC/pou-file-extensions'
 import { parseVariableDeclarations } from '../../../utils/PLC/variable-declarations'
 import { applyVariablesToText } from '../../../utils/variable-text-edits'
-import { collectScreenPersistenceKeys, IO_MAPPING_KEY } from '../../../utils/vpp/persistence-keys'
+import {
+  collectScreenPersistenceKeys,
+  IO_MAPPING_KEY,
+  serializeOutsideIoMapping,
+} from '../../../utils/vpp/persistence-keys'
 import { elementNameCollision } from '../shared/name-collision'
 import type { ProjectResponse, ProjectSlice, ProjectSliceRoot, VariableScope } from './types'
 import { getVariableBasedOnRowIdOrVariableId } from './utils'
@@ -2762,10 +2766,15 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
           if (!remoteDevices.includes(name)) flipped.push(name)
         }
         if (flipped.length > 0) {
+          const { configuration, pinMapping } = getState().deviceDefinitions
+          const configurationOutsideMapping = serializeOutsideIoMapping(configuration, pinMapping.pinsByBoard)
           setState(
             produce((slice: ProjectSlice) => {
               const marked = slice.movedAddressFiles.markedUnsaved ?? []
               slice.movedAddressFiles.markedUnsaved = [...marked, ...flipped.filter((name) => !marked.includes(name))]
+              if (flipped.includes('Configuration') && slice.movedAddressFiles.configurationBeforeMove === undefined) {
+                slice.movedAddressFiles.configurationBeforeMove = configurationOutsideMapping
+              }
             }),
           )
         }
@@ -2832,6 +2841,7 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
             if (written.vendorIoMapping) {
               slice.movedAddressFiles.vendorIoMapping = false
               slice.movedAddressFiles.markedUnsaved = []
+              delete slice.movedAddressFiles.configurationBeforeMove
             }
             return
           }

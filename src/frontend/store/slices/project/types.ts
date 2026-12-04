@@ -476,9 +476,16 @@ export type ProjectSlice = {
   projectActions: ProjectActions
 }
 
-/** Files holding producer addresses: remote device files by name, and the VPP I/O mapping of the device configuration. */
-/** Files a recompute moved addresses in; `markedUnsaved` holds the VPP mapping tabs it flipped from saved. */
-export type MovedAddressFiles = { remoteDevices: string[]; vendorIoMapping: boolean; markedUnsaved?: string[] }
+/**
+ * Files a recompute moved addresses in. `markedUnsaved` holds the VPP mapping tabs it flipped from saved;
+ * `configurationBeforeMove` is the device configuration outside the I/O mapping when the Configuration tab flipped.
+ */
+export type MovedAddressFiles = {
+  remoteDevices: string[]
+  vendorIoMapping: boolean
+  markedUnsaved?: string[]
+  configurationBeforeMove?: string
+}
 
 /**
  * Cross-slice root-state view the project slice needs at runtime —
