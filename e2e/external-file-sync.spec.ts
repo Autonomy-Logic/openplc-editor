@@ -55,6 +55,8 @@ END_PROGRAM
 
 let app: ElectronApplication
 let page: Page
+/** The current test's launch: each handle is set only once that step succeeded. */
+let launched: { app?: ElectronApplication; page?: Page } = {}
 
 /** Write the minimal on-disk project this suite drives, at its initial state. */
 function writeFixture(): void {
@@ -172,6 +174,7 @@ async function openPou(pouName: string): Promise<void> {
 }
 
 test.beforeEach(async ({}, testInfo) => {
+  launched = {}
   const slug = testInfo.title.replace(/[^a-z0-9]+/gi, '-').toLowerCase()
   FIXTURE = join(ROOT, slug, 'project')
   USER_DATA = join(ROOT, slug, 'userdata')
@@ -187,14 +190,17 @@ test.beforeEach(async ({}, testInfo) => {
     // server on localhost:1212, which is not running against a production build.
     env: { ...process.env, NODE_ENV: 'production' },
   })
+  launched.app = app
   page = await mainWindow()
+  launched.page = page
   await page.waitForLoadState('domcontentloaded')
 })
 
 test.afterEach(async () => {
   // A launch that failed before the window opened leaves no page to answer a prompt on.
-  if (app !== undefined && page === undefined) app.process().kill('SIGKILL')
-  else if (app !== undefined) await quitApp(app, page)
+  const { app: current, page: window } = launched
+  if (current !== undefined && window === undefined) current.process().kill('SIGKILL')
+  else if (current !== undefined && window !== undefined) await quitApp(current, window)
 })
 
 test('ST: consecutive external edits all reach the editor', async () => {
