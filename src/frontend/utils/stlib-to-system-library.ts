@@ -172,13 +172,20 @@ function structField(field: unknown): SystemLibraryStructField | null {
   }
 }
 
+/** `value` when it is an array, else an empty list: a manifest container read from disk may hold anything. */
+function arrayOrEmpty(value: unknown): readonly unknown[] {
+  return Array.isArray(value) ? value : []
+}
+
 /** The manifest's STRUCT types, each with only the fields `structField` accepts. */
 function libraryStructs(types: StlibArchiveDTO['manifest']['types']): SystemLibraryStruct[] {
   return types
     .filter((type) => type.kind === 'struct')
     .map((type) => ({
       name: type.name,
-      fields: (type.fields ?? []).map(structField).filter((field): field is SystemLibraryStructField => field !== null),
+      fields: arrayOrEmpty(type.fields)
+        .map(structField)
+        .filter((field): field is SystemLibraryStructField => field !== null),
     }))
 }
 
@@ -235,7 +242,7 @@ function enumMembers(members: readonly unknown[]): SystemLibraryEnumMember[] {
 function libraryEnums(types: StlibArchiveDTO['manifest']['types']): SystemLibraryEnum[] {
   return types
     .filter((type) => type.kind === 'enum')
-    .map((type) => ({ name: type.name, members: enumMembers(type.members ?? []) }))
+    .map((type) => ({ name: type.name, members: enumMembers(arrayOrEmpty(type.members)) }))
 }
 
 function classFromDirection(d: 'input' | 'output' | 'inout'): SystemLibraryVariable['class'] {

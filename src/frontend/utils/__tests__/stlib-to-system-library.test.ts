@@ -328,6 +328,22 @@ describe('stlibToSystemLibrary — STRUCT types', () => {
     expect(lib.pous.map((p) => p.name)).toEqual(['FB_OK'])
   })
 
+  it('reads a non-array fields or members value as empty and still loads every library', () => {
+    const broken = makeArchive({
+      name: 'broken',
+      types: [
+        JSON.parse('{"name":"ST_X","kind":"struct","fields":{}}'),
+        JSON.parse('{"name":"E_X","kind":"enum","members":7}'),
+      ],
+    })
+    const libs = stlibsToSystemLibraries([broken, makeArchive({ name: 'fine' })])
+
+    expect(libs.map((l) => [l.name, l.structs, l.enums])).toEqual([
+      ['broken', [{ name: 'ST_X', fields: [] }], [{ name: 'E_X', members: [] }]],
+      ['fine', undefined, undefined],
+    ])
+  })
+
   it('drops pointer and reference fields, arrays of them included, and keeps the value fields', () => {
     const lib = stlibToSystemLibrary(
       makeArchive({
