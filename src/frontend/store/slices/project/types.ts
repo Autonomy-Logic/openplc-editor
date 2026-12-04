@@ -214,8 +214,10 @@ export type ProjectActions = {
   recalculateIecAddresses: () => ProjectResponse
   /** Reassigns the producers when two of them claim the same address; returns the claims it found doubled. */
   repairIecAddressConflicts: () => { conflicts: readonly ConflictReport[] }
-  /** Forgets the files `movedAddressFiles` lists, once they are written. */
-  clearMovedAddressFiles: () => void
+  /** Runs the address repair that waited for the board catalogue, if any. */
+  resumeDeferredAddressRepair: () => void
+  /** Forgets the given written entries of `movedAddressFiles`, or all of them when called with none. */
+  clearMovedAddressFiles: (written?: Partial<MovedAddressFiles>) => void
 
   /**
    * Record (or clear, when `alias` is empty) an alias in the session memory
@@ -469,11 +471,14 @@ export type ProjectSlice = {
   iecAliasMemory: Record<string, string>
   /** Files whose IEC addresses a recompute moved since they were last written. */
   movedAddressFiles: MovedAddressFiles
+  /** Set when the load-time address repair waits for the board catalogue to resolve the target. */
+  addressRepairDeferred: boolean
   projectActions: ProjectActions
 }
 
 /** Files holding producer addresses: remote device files by name, and the VPP I/O mapping of the device configuration. */
-export type MovedAddressFiles = { remoteDevices: string[]; vendorIoMapping: boolean }
+/** Files a recompute moved addresses in; `markedUnsaved` holds the VPP mapping tabs it flipped from saved. */
+export type MovedAddressFiles = { remoteDevices: string[]; vendorIoMapping: boolean; markedUnsaved?: string[] }
 
 /**
  * Cross-slice root-state view the project slice needs at runtime —

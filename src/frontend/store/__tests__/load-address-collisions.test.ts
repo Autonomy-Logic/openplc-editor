@@ -1,7 +1,7 @@
 /** Opening a project whose saved devices claim the same IEC address twice reassigns them before anything else runs. */
 
 import { parseProjectFiles } from '../../../backend/shared/utils/parse-project-files'
-import type { ModbusIOGroup, PLCRemoteDevice } from '../../../middleware/shared/ports/types'
+import type { BoardInfo, ModbusIOGroup, PLCRemoteDevice } from '../../../middleware/shared/ports/types'
 import { buildAddressPool } from '../../../middleware/shared/utils/iec-address'
 import { ALL_ADDRESS_PRODUCERS_ACTIVE } from '../../../middleware/shared/utils/target-capabilities'
 import { buildAllProjectFileContentsPure } from '../../services/save-actions'
@@ -49,8 +49,23 @@ function movedTo(device: PLCRemoteDevice, byte: number): PLCRemoteDevice {
 
 let store: OpenPLCStore
 
-function open(devices: PLCRemoteDevice[]) {
+const RUNTIME_BOARDS = new Map([
+  [
+    'OpenPLC Runtime v4',
+    {
+      compiler: 'openplc-compiler',
+      core: 'rt-v4',
+      preview: '',
+      specs: {},
+      capabilities: { pinMapping: false, vppIo: false, modbusTcpRemote: true, ethercat: true },
+    } as BoardInfo,
+  ],
+])
+
+/** Opens the project; with `catalogueLoaded` false the board list has not arrived yet. */
+function open(devices: PLCRemoteDevice[], catalogueLoaded = true) {
   store = createTestStore()
+  if (catalogueLoaded) store.getState().deviceActions.setAvailableOptions({ availableBoards: RUNTIME_BOARDS })
   store.getState().sharedWorkspaceActions.handleOpenProjectResponse(
     parseProjectFiles(
       '/p',
@@ -91,7 +106,7 @@ const warnings = () =>
 const saved = (name: string) => store.getState().fileActions.getFile({ name }).file?.saved
 
 describe('opening a project with colliding device addresses', () => {
-  it('reassigns the second device and keeps the first where it was', () => {
+  it('reassigns the second device and keeps an already packed first device where it was', () => {
     const { Slave1, Slave2 } = savedSlaves(['Slave1', 'Slave2'])
     open([movedTo(Slave1, 0), movedTo(Slave2, 0)])
 
@@ -102,6 +117,52 @@ describe('opening a project with colliding device addresses', () => {
       firstSaved: saved('Slave1'),
       secondSaved: saved('Slave2'),
     }).toEqual({ first: '%IX0.0', second: '%IX1.0', conflicts: 0, firstSaved: true, secondSaved: false })
+  })
+
+  it('re-packs every address, so a first device that was not packed moves too', () => {
+    const { Slave1, Slave2 } = savedSlaves(['Slave1', 'Slave2'])
+    open([movedTo(Slave1, 4), movedTo(Slave2, 4)])
+
+    expect({
+      first: addresses('Slave1')[0],
+      second: addresses('Slave2')[0],
+      conflicts: conflicts().length,
+      firstSaved: saved('Slave1'),
+      secondSaved: saved('Slave2'),
+    }).toEqual({ first: '%IX0.0', second: '%IX1.0', conflicts: 0, firstSaved: false, secondSaved: false })
+  })
+
+  it('names a device once when two of its own groups collide', () => {
+    const [Slave1] = Object.values(savedSlaves(['Slave1']))
+    const doubled = movedTo(Slave1, 0)
+    const [first] = doubled.modbusTcpConfig!.ioGroups
+    doubled.modbusTcpConfig!.ioGroups.push({
+      ...first,
+      id: 'g2',
+      name: 'more',
+      ioPoints: first.ioPoints!.map((point) => ({ ...point, id: `${point.id}-2` })),
+    })
+    open([doubled])
+
+    const [warning] = warnings()
+    expect([warning?.includes('Slave1 was saved with the same I/O address twice'), conflicts().length]).toEqual([
+      true,
+      0,
+    ])
+  })
+
+  it('waits for the board catalogue before repairing, then repairs once it loads', () => {
+    const { Slave1, Slave2 } = savedSlaves(['Slave1', 'Slave2'])
+    open([movedTo(Slave1, 0), movedTo(Slave2, 0)], false)
+    const beforeCatalogue = { second: addresses('Slave2')[0], warnings: warnings().length }
+
+    store.getState().deviceActions.setAvailableOptions({ availableBoards: RUNTIME_BOARDS })
+
+    expect({ beforeCatalogue, second: addresses('Slave2')[0], conflicts: conflicts().length }).toEqual({
+      beforeCatalogue: { second: '%IX0.0', warnings: 0 },
+      second: '%IX1.0',
+      conflicts: 0,
+    })
   })
 
   it('names the address and both devices in a console warning', () => {

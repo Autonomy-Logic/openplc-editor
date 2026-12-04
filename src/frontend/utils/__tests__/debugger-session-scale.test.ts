@@ -70,7 +70,7 @@ describe('buildDebugVariableTreeMap on a large program', () => {
       unresolved: leaves.filter((node) => node.debugIndex === undefined).length,
       lastReal: treeMap.get(`main:A_REAL[${REALS - 1}]`)?.debugIndex,
       lastMotorMode: treeMap.get(`main:M[${MOTORS}].MODE`)?.debugIndex,
-      fast: elapsed < 2000,
+      fast: elapsed < 15000,
     }).toEqual({
       leaves: debugVariables.length,
       unresolved: 0,

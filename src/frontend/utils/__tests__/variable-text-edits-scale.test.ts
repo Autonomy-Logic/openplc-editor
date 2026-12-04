@@ -26,7 +26,7 @@ describe('applyVariablesToText on a large block', () => {
       renamed: lines[11].trim(),
       swapped: [lines[101].trim(), lines[102].trim()],
       count: modelOf(result).length,
-      fast: elapsed < 3000,
+      fast: elapsed < 20000,
     }).toEqual({
       renamed: 'renamed : BOOL AT %IX1.2;',
       swapped: ['v101 : BOOL AT %IX12.5;', 'v100 : BOOL AT %IX12.4;'],

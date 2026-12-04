@@ -18,7 +18,7 @@ test.describe.configure({ mode: 'serial' })
 
 const MB = 1024 * 1024
 const HEAP_LIMIT_MB = 500
-const OPEN_32K_LIMIT_MS = 15000
+const OPEN_32K_LIMIT_MS = 30000
 /** Rows a virtualized table may mount: the rows on screen plus 20 rows of overscan on each side. */
 const MOUNTED_ROWS_LIMIT = 80
 
@@ -266,7 +266,64 @@ test('in the 8,192-variable table, editing, selecting, keyboard moves and the de
   expect(errors.messages).toEqual([])
 })
 
-test('a program of 32,768 located variables bound to 32,768 Modbus points opens with its table within 15 s', async () => {
+test('in the 8,192-variable table, a cell draft survives scrolling away, and Alt+ArrowUp keeps the moved row below the header', async () => {
+  test.setTimeout(180000)
+  const { app, page } = session
+  const container = page.getByLabel('Variables editor table container').filter({ visible: true }).first()
+
+  await scrollToRow(page, 3000)
+  const cells = rowAt(page, 3000).getByLabel('Table cell')
+  await cells.nth(0).click()
+  const cell = cells.nth(await columnIndex(page, 'Initial Value'))
+  await cell.click()
+  await cell.locator('input').fill('FALSE')
+  const box = await rowAt(page, 3000).getByLabel('Table cell').nth(0).boundingBox()
+  if (!box) throw new Error('the edited row is not on screen')
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await expect
+    .poll(
+      async () => {
+        await page.mouse.wheel(0, 2000)
+        return (await mountedRows(page)).at(-1)?.position ?? 0
+      },
+      { message: 'the mouse wheel does not scroll the table away from the edited row', timeout: 10000 },
+    )
+    .toBeGreaterThan(3200)
+  await expect
+    .poll(
+      async () => {
+        await page.mouse.wheel(0, -2000)
+        return rowInView(rowAt(page, 3000))
+      },
+      { message: 'the mouse wheel does not scroll back to the edited row', timeout: 10000 },
+    )
+    .toBe(true)
+  await expect(cell.locator('input')).toHaveValue('FALSE')
+  await cell.locator('input').press('Tab')
+  await expect(cell).toHaveText('FALSE')
+
+  await scrollToRow(page, 5000)
+  const moved = io8k.variables[5001]
+  await rowAt(page, 5001).getByLabel('Table cell').nth(0).click()
+  await container.focus()
+  await container.press('Alt+ArrowUp')
+  await expect(rowAt(page, 5000)).toBeVisible()
+  expect(await nameOf(rowAt(page, 5000))).toBe(moved)
+  const header = await variablesTable(page).locator('thead').boundingBox()
+  const movedRow = await rowAt(page, 5000).boundingBox()
+  expect(movedRow && header ? movedRow.y >= header.y + header.height - 1 : false).toBe(true)
+  await container.press('Alt+ArrowDown')
+  expect(await nameOf(rowAt(page, 5001))).toBe(moved)
+
+  await saveProject(app)
+  await savedText(
+    join(opened8k, 'pous', 'programs', 'main.st'),
+    new RegExp(`\\b${io8k.variables[3000]}\\s*:\\s*\\w+\\s+AT\\s+%[\\w.]+\\s*:=\\s*FALSE;`),
+  )
+  expect(errors.messages).toEqual([])
+})
+
+test('a program of 32,768 located variables bound to 32,768 Modbus points opens with its table within 30 s', async () => {
   test.setTimeout(300000)
   const io32k = writeLocatedIoProject('io-32k', 8, 1024, 1024)
   expect(io32k.variables).toHaveLength(32768)

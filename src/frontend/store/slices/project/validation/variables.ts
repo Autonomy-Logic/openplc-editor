@@ -128,14 +128,21 @@ const createLocationClaims = (): LocationClaims => ({ aliases: new Set(), slots:
 
 const classKey = (parsed: ParsedAddress): string => `${parsed.cls.direction}${parsed.cls.size}`
 
+/** Slots `slots` claims from `parsed`, or null when the last slot is past `Number.MAX_SAFE_INTEGER`. */
+const claimedRange = (parsed: ParsedAddress, slots: number): ClaimedRange | null => {
+  const last = parsed.linear + Math.max(1, slots) - 1
+  return Number.isSafeInteger(parsed.linear) && Number.isSafeInteger(last) ? { first: parsed.linear, last } : null
+}
+
 /** Same verdict as `checkIfLocationExists` against every variable already claimed. */
 const collidesWithClaims = (claims: LocationClaims, location: string, slots: number): boolean => {
   const parsed = parseAddress(location)
   if (parsed === null) return claims.aliases.has(location)
 
+  const range = claimedRange(parsed, slots)
+  if (range === null) return false
   const key = classKey(parsed)
-  const first = parsed.linear
-  const last = parsed.linear + Math.max(1, slots) - 1
+  const { first, last } = range
   if ((claims.wide.get(key) ?? []).some((range) => first <= range.last && range.first <= last)) return true
 
   const claimed = claims.slots.get(key)
@@ -155,9 +162,10 @@ const claimLocation = (claims: LocationClaims, variable: PLCVariable): void => {
   const parsed = parseAddress(variable.location)
   if (parsed === null) return
 
+  const range = claimedRange(parsed, slotsClaimedBy(variable))
+  if (range === null) return
   const key = classKey(parsed)
-  const first = parsed.linear
-  const last = parsed.linear + Math.max(1, slotsClaimedBy(variable)) - 1
+  const { first, last } = range
   if (last - first >= WIDE_RANGE_SLOTS) {
     claims.wide.set(key, [...(claims.wide.get(key) ?? []), { first, last }])
     return
@@ -706,6 +714,12 @@ const validateVariableSet = (variables: PLCVariable[]): VariableSetValidation =>
         'Location is invalid.',
         `Please make sure that the location is valid.\n${variableLocationValidationErrorMessage(addressClass, variable.location)}`,
       )
+      return
+    }
+
+    const parsed = parseAddress(variable.location)
+    if (parsed !== null && claimedRange(parsed, slotsClaimedBy(variable)) === null) {
+      fail('Location is invalid.', `The address ${variable.location} is out of range.`)
       return
     }
 

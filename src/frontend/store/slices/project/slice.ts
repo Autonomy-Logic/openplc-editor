@@ -1055,6 +1055,7 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
   dataTypesNeedMigration: false,
   iecAliasMemory: {},
   movedAddressFiles: { remoteDevices: [], vendorIoMapping: false },
+  addressRepairDeferred: false,
 
   projectActions: {
     // -----------------------------------------------------------------------
@@ -1095,6 +1096,7 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
           // one project's remembered aliases can't leak into the next.
           slice.iecAliasMemory = {}
           slice.movedAddressFiles = { remoteDevices: [], vendorIoMapping: false }
+          slice.addressRepairDeferred = false
         }),
       )
     },
@@ -2560,6 +2562,8 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
           slice.pendingDeletions.push(`devices/remote/${name}.json`)
 
           device.name = newName
+          const moved = slice.movedAddressFiles.remoteDevices.indexOf(name)
+          if (moved >= 0) slice.movedAddressFiles.remoteDevices[moved] = newName
         }),
       )
       return ok()
@@ -2751,15 +2755,36 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
           ...remoteDevices,
           ...(vendorIoMapping ? (openScreens.length > 0 ? openScreens : ['Configuration']) : []),
         ]
+        const flipped: string[] = []
         for (const name of unsaved) {
-          if (fileActions.getFile({ name }).file?.saved) fileActions.updateFile({ name, saved: false })
+          if (!fileActions.getFile({ name }).file?.saved) continue
+          fileActions.updateFile({ name, saved: false })
+          if (!remoteDevices.includes(name)) flipped.push(name)
+        }
+        if (flipped.length > 0) {
+          setState(
+            produce((slice: ProjectSlice) => {
+              const marked = slice.movedAddressFiles.markedUnsaved ?? []
+              slice.movedAddressFiles.markedUnsaved = [...marked, ...flipped.filter((name) => !marked.includes(name))]
+            }),
+          )
         }
         workspaceActions.setEditingState('unsaved')
       }
       return ok()
     },
     repairIecAddressConflicts: () => {
-      const { conflicts } = buildModbusProducerPool(getState())
+      const live = getState()
+      const catalogueLoaded = live.deviceAvailableOptions.availableBoards.size > 0
+      if (!resolveBoardInfo(live) && !catalogueLoaded) {
+        setState(
+          produce((slice: ProjectSlice) => {
+            slice.addressRepairDeferred = true
+          }),
+        )
+        return { conflicts: [] }
+      }
+      const { conflicts } = buildModbusProducerPool(live)
       if (conflicts.length === 0) return { conflicts: [] }
 
       const byOwners = new Map<string, string[]>()
@@ -2773,18 +2798,43 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
       getState().projectActions.recalculateIecAddresses()
       for (const [key, addresses] of byOwners) {
         const [first, other] = JSON.parse(key) as [string, string]
+        const owners =
+          other === first
+            ? `${first} was saved with the same I/O address twice`
+            : `${other} and ${first} were saved on the same I/O address`
         getState().consoleActions.addLog({
           level: 'warning',
           message:
-            `${other} and ${first} were saved on the same I/O address (${addresses.join(', ')}). ` +
-            'The I/O addresses were reassigned so each is used once; save the project to keep them.',
+            `${owners} (${addresses.join(', ')}). ` +
+            'All I/O addresses were re-packed so each is used once, which can move other devices too; ' +
+            'the moved files are marked unsaved, save the project to keep them.',
         })
       }
       return { conflicts }
     },
-    clearMovedAddressFiles: () => {
+    resumeDeferredAddressRepair: () => {
+      if (!getState().addressRepairDeferred) return
       setState(
         produce((slice: ProjectSlice) => {
+          slice.addressRepairDeferred = false
+        }),
+      )
+      getState().projectActions.repairIecAddressConflicts()
+    },
+    clearMovedAddressFiles: (written) => {
+      setState(
+        produce((slice: ProjectSlice) => {
+          if (written) {
+            const devices = written.remoteDevices ?? []
+            slice.movedAddressFiles.remoteDevices = slice.movedAddressFiles.remoteDevices.filter(
+              (name) => !devices.includes(name),
+            )
+            if (written.vendorIoMapping) {
+              slice.movedAddressFiles.vendorIoMapping = false
+              slice.movedAddressFiles.markedUnsaved = []
+            }
+            return
+          }
           slice.movedAddressFiles = { remoteDevices: [], vendorIoMapping: false }
         }),
       )

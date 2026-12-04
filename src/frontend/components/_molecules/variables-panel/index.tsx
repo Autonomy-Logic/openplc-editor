@@ -44,6 +44,8 @@ type VariablePanelProps = {
 
 /** Height of one debugger panel row, in pixels; matches the `h-5` row of TreeNode. */
 const PANEL_ROW_HEIGHT = 20
+/** Height of one flat-list row, in pixels: the `h-6` row of the flat view. */
+const FLAT_ROW_HEIGHT = 24
 /** Rows mounted beyond each edge of the visible panel area. */
 const PANEL_OVERSCAN = 10
 const NO_EXPANDED_NODES = new Map<string, boolean>()
@@ -54,18 +56,19 @@ type PanelRow = { rowKey: string; node: DebugTreeNode; level: number; isExpanded
 /** Debug tree rows in display order, descending only into expanded nodes. */
 const flattenDebugTree = (roots: Iterable<DebugTreeNode>, expandedNodes: Map<string, boolean>): PanelRow[] => {
   const rows: PanelRow[] = []
-  const stack: Array<{ node: DebugTreeNode; level: number; rootKey: string }> = Array.from(roots, (node) => ({
+  const stack: Array<{ node: DebugTreeNode; level: number; parentKey: string | null }> = Array.from(roots, (node) => ({
     node,
     level: 0,
-    rootKey: node.compositeKey,
+    parentKey: null,
   })).reverse()
   while (stack.length > 0) {
-    const { node, level, rootKey } = stack.pop()!
+    const { node, level, parentKey } = stack.pop()!
     const isExpanded = expandedNodes.get(node.compositeKey) ?? false
-    rows.push({ rowKey: level === 0 ? rootKey : `${rootKey}>${node.compositeKey}`, node, level, isExpanded })
+    const rowKey = parentKey === null ? node.compositeKey : `${parentKey}>${node.compositeKey}`
+    rows.push({ rowKey, node, level, isExpanded })
     if (node.isComplex && isExpanded && node.children) {
       for (let i = node.children.length - 1; i >= 0; i--)
-        stack.push({ node: node.children[i], level: level + 1, rootKey })
+        stack.push({ node: node.children[i], level: level + 1, parentKey: rowKey })
     }
   }
   return rows
@@ -138,10 +141,14 @@ const VariablesPanel = ({
   onForceVariable,
 }: VariablePanelProps) => {
   const expandedNodes = debugExpandedNodes ?? NO_EXPANDED_NODES
-  const scrollRef = useRef<HTMLDivElement>(null)
+  const scrollRef = useRef<HTMLDivElement | null>(null)
+  const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null)
+  const attachScrollElement = useCallback((element: HTMLDivElement | null) => {
+    scrollRef.current = element
+    setScrollElement(element)
+  }, [])
   const [viewportHeight, setViewportHeight] = useState(0)
   const hasTree = !!variableTree && variableTree.size > 0
-  const hasRows = hasTree || (variables?.length ?? 0) > 0
   const treeRows = useMemo(
     () => (variableTree ? flattenDebugTree(variableTree.values(), expandedNodes) : []),
     [variableTree, expandedNodes],
@@ -154,6 +161,15 @@ const VariablesPanel = ({
     scrollElement: scrollRef,
     getOffsetTop,
     enabled: hasTree,
+  })
+  const flatCount = hasTree ? 0 : (variables?.length ?? 0)
+  const flatWindow = useVirtualRows({
+    count: flatCount,
+    rowHeight: FLAT_ROW_HEIGHT,
+    overscan: PANEL_OVERSCAN,
+    scrollElement: scrollRef,
+    getOffsetTop,
+    enabled: flatCount > 0,
   })
   const [contextMenuState, setContextMenuState] = useState<{
     isOpen: boolean
@@ -359,20 +375,23 @@ const VariablesPanel = ({
   }, [])
 
   useEffect(() => {
-    const element = scrollRef.current
-    if (!element) return undefined
+    const element = scrollElement
+    if (!element) {
+      setViewportHeight(0)
+      return undefined
+    }
     setViewportHeight(element.clientHeight)
     if (typeof ResizeObserver === 'undefined') return undefined
     const observer = new ResizeObserver(() => setViewportHeight(element.clientHeight))
     observer.observe(element)
     return () => observer.disconnect()
-  }, [hasRows])
+  }, [scrollElement])
 
   const visibleKeys = useMemo(() => {
     if (viewportHeight <= 0) return []
     if (hasTree) return treeRows.slice(start, end).map((row) => row.node.compositeKey)
-    return (variables ?? []).map((variable) => variable.compositeKey)
-  }, [viewportHeight, hasTree, treeRows, start, end, variables])
+    return (variables ?? []).slice(flatWindow.start, flatWindow.end).map((variable) => variable.compositeKey)
+  }, [viewportHeight, hasTree, treeRows, start, end, variables, flatWindow.start, flatWindow.end])
 
   useEffect(() => {
     onVisibleKeysChange?.(visibleKeys)
@@ -386,7 +405,7 @@ const VariablesPanel = ({
     if (!hasTree) return null
 
     return (
-      <div ref={scrollRef} className='flex h-full flex-col overflow-auto whitespace-nowrap'>
+      <div ref={attachScrollElement} className='flex h-full flex-col overflow-auto whitespace-nowrap'>
         <div style={{ height: paddingTop, flexShrink: 0 }} />
         {treeRows.slice(start, end).map(({ rowKey, node, level, isExpanded }) => (
           <TreeNode
@@ -412,8 +431,9 @@ const VariablesPanel = ({
     if (!variables || variables.length === 0) return null
 
     return (
-      <div ref={scrollRef} className='flex h-full flex-col gap-2 overflow-auto whitespace-nowrap'>
-        {variables.map((variable) => {
+      <div ref={attachScrollElement} className='flex h-full flex-col overflow-auto whitespace-nowrap'>
+        <div style={{ height: flatWindow.paddingTop, flexShrink: 0 }} />
+        {variables.slice(flatWindow.start, flatWindow.end).map((variable) => {
           const isForced = isForcedPredicate(variable.compositeKey)
           const forcedVal = getForcedValue(variable.compositeKey)
 
@@ -431,7 +451,7 @@ const VariablesPanel = ({
           const textColor = isForced ? (forcedVal ? '#80C000' : '#4080FF') : undefined
 
           return (
-            <div key={variable.compositeKey} className='flex h-auto w-full items-center gap-2'>
+            <div key={variable.compositeKey} className='flex h-6 w-full flex-shrink-0 items-center gap-2'>
               <div className='flex h-4 w-4 flex-shrink-0 items-center justify-center'>
                 <ViewIcon
                   type='button'
@@ -478,6 +498,7 @@ const VariablesPanel = ({
             </div>
           )
         })}
+        <div style={{ height: flatWindow.paddingBottom, flexShrink: 0 }} />
       </div>
     )
   }

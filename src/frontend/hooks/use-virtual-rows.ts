@@ -13,6 +13,8 @@ type VirtualRowsOptions = {
   getOffsetTop: () => number
   /** When false, every row is in the window. */
   enabled: boolean
+  /** Height in pixels of a sticky header covering the top of the scroll element. */
+  getTopInset?: () => number
 }
 
 type VirtualRowsWindow = {
@@ -52,10 +54,13 @@ const useVirtualRows = ({
   scrollElement,
   getOffsetTop,
   enabled,
+  getTopInset,
 }: VirtualRowsOptions): VirtualRowsWindow => {
   const [range, setRange] = useState(() => ({ start: 0, end: enabled ? Math.min(count, overscan * 2) : count }))
   const getOffsetTopRef = useRef(getOffsetTop)
   getOffsetTopRef.current = getOffsetTop
+  const getTopInsetRef = useRef(getTopInset)
+  getTopInsetRef.current = getTopInset
 
   const measure = useCallback((): VirtualRowsViewport | null => {
     const element = scrollElement.current
@@ -64,10 +69,7 @@ const useVirtualRows = ({
   }, [scrollElement])
 
   const update = useCallback(() => {
-    if (!enabled) {
-      setRange((previous) => (previous.start === 0 && previous.end === count ? previous : { start: 0, end: count }))
-      return
-    }
+    if (!enabled) return
     const viewport = measure()
     if (!viewport) return
     const next = computeRowRange(viewport, count, rowHeight, overscan)
@@ -94,7 +96,8 @@ const useVirtualRows = ({
       const viewport = measure()
       if (!element || !viewport || index < 0 || index >= count) return
       const rowTop = viewport.offsetTop + index * rowHeight
-      if (rowTop < viewport.scrollTop) element.scrollTop = rowTop
+      const inset = getTopInsetRef.current?.() ?? 0
+      if (rowTop < viewport.scrollTop + inset) element.scrollTop = rowTop - inset
       else if (rowTop + rowHeight > viewport.scrollTop + viewport.clientHeight)
         element.scrollTop = rowTop + rowHeight - viewport.clientHeight
       else return

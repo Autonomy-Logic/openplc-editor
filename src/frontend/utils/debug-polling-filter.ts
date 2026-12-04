@@ -17,6 +17,7 @@
  */
 
 import type { FbInstanceInfo, PLCPou } from '../../middleware/shared/ports/types'
+import type { DebugEditorViewport } from '../store/slices/workspace/types'
 import { pouDebugKey, pouExternalNames } from './debug-pou-key'
 import { edgeTriggerInstanceName, edgeTriggerTypeForVariant } from './PLC/edge-trigger-instance'
 
@@ -53,8 +54,8 @@ export interface DebugPollingState {
 // Types
 // ---------------------------------------------------------------------------
 
-/** Part of the active POU editor on screen: line ranges (ST/IL) or element ids (LD rungs, FBD nodes). */
-export type DebugViewport = { pouName: string; lines?: Array<[number, number]>; elementIds?: string[] }
+/** Part of the active POU editor on screen; the workspace's `DebugEditorViewport`. */
+export type DebugViewport = DebugEditorViewport
 
 export type VisibleVarsCache = {
   pouName: string
@@ -383,13 +384,10 @@ function collectStIlVisibleKeys(
   if (!sourceText) return
 
   const variables = currentPou.interface?.variables ?? []
+  const words = new Set((sourceText.match(/\w+/g) ?? []).map((word) => word.toLowerCase()))
 
   for (const v of variables) {
-    // Escape regex special characters in variable name
-    const escaped = v.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    const pattern = new RegExp(`\\b${escaped}\\b`, 'i')
-
-    if (pattern.test(sourceText)) {
+    if (words.has(v.name.toLowerCase())) {
       const key = makeKey(v.name)
       if (key) {
         keys.add(key)

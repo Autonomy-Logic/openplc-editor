@@ -8,13 +8,13 @@
  * (IPC to main process, HTTP, WebRTC, simulator virtual serial port, etc.).
  *
  * Polling behavior:
- * - Polls ONLY variables that are actively needed (watched, forced, graphed,
- *   visible on the active diagram, or referenced in ST/IL source text)
+ * - Polls ONLY variables that are actively needed (forced, graphed, in a debugger panel row on screen, or
+ *   on the LD rungs, FBD nodes or ST/IL lines the active editor shows)
  * - Single-batch-per-cycle with round-robin offset
  * - Dynamic batch sizing (halves on ERROR_OUT_OF_MEMORY)
  * - lastIndex-aware advancement (runtime may return partial data)
  * - isPolling guard to skip tick if previous poll is in progress
- * - Diagram/source scan results are cached per {pouName, language, fbContext}
+ * - Diagram/source scan results are cached per {pouName, language, fbContext, viewport}
  *   since the editor is read-only during debug
  *
  * Batch size and poll interval both come from the session's medium — see

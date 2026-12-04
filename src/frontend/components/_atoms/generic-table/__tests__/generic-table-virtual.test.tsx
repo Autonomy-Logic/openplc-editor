@@ -140,6 +140,51 @@ describe('GenericTable virtualization', () => {
     }).toEqual({ inView: true, mounted: true })
   })
 
+  it('keeps the selected row mounted in place while it is scrolled out of the window', () => {
+    const { container } = render(<Table count={1000} selectedRow={10} />)
+    const scroller = layout()
+    scrollTo(scroller, 0)
+    const selected = container.querySelector('tr[id="10"]')
+    const placements = [600, 0].map((row) => {
+      scrollTo(scroller, HEADER + row * ROW)
+      const positions = dataRows().map((element) => Number(element.dataset.rowPosition))
+      return {
+        sameElement: container.querySelector('tr[id="10"]') === selected,
+        ordered: positions.every((position, index) => index === 0 || positions[index - 1] < position),
+        heightKept: positions.length * ROW + hiddenRowsHeight(container),
+      }
+    })
+    expect(placements).toEqual([
+      { sameElement: true, ordered: true, heightKept: 1000 * ROW },
+      { sameElement: true, ordered: true, heightKept: 1000 * ROW },
+    ])
+  })
+
+  it('keeps the selected row mounted below the window too', () => {
+    const { container } = render(<Table count={1000} selectedRow={900} />)
+    const scroller = layout()
+    scrollTo(scroller, HEADER + 900 * ROW)
+    const selected = container.querySelector('tr[id="900"]')
+    scrollTo(scroller, 0)
+    const positions = dataRows().map((element) => Number(element.dataset.rowPosition))
+    expect({
+      sameElement: container.querySelector('tr[id="900"]') === selected,
+      last: positions.at(-1),
+      heightKept: positions.length * ROW + hiddenRowsHeight(container),
+    }).toEqual({ sameElement: true, last: 900, heightKept: 1000 * ROW })
+  })
+
+  it('scrolls a row selected under the sticky header down below it', () => {
+    const { rerender } = render(<Table count={1000} selectedRow={0} />)
+    const scroller = layout()
+    const rowTop = HEADER + 500 * ROW
+    scrollTo(scroller, rowTop - 10)
+    act(() => {
+      rerender(<Table count={1000} selectedRow={500} />)
+    })
+    expect(scroller.scrollTop).toBe(rowTop - HEADER)
+  })
+
   it('passes a clicked row of the window to the row click handler', () => {
     const clicked: string[] = []
     render(<Table count={1000} onRowClick={(row) => clicked.push(row.id)} />)

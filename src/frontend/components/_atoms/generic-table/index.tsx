@@ -159,13 +159,16 @@ function GenericTable<T>({
     )
   }, [rowHeight, scrollElement])
 
-  const { start, end, paddingTop, paddingBottom, scrollToIndex } = useVirtualRows({
+  const getTopInset = useCallback(() => tableHeaderRef.current?.getBoundingClientRect().height ?? 0, [])
+
+  const { start, end, scrollToIndex } = useVirtualRows({
     count: rows.length,
     rowHeight,
     overscan: VIRTUAL_OVERSCAN,
     scrollElement,
     getOffsetTop,
     enabled: virtualized,
+    getTopInset,
   })
 
   useLayoutEffect(() => {
@@ -195,6 +198,68 @@ function GenericTable<T>({
     }
   }, [filterValue])
 
+  const renderRow = (row: (typeof rows)[number], position: number) => (
+    <TableRow
+      id={row.id}
+      key={row.id}
+      data-row-position={position}
+      className='h-8 cursor-pointer'
+      onClick={(e) => handleRowClick(e.currentTarget)}
+      onContextMenu={onRowContextMenu ? (e) => onRowContextMenu(parseInt(row.id), e) : undefined}
+      selected={selectedRow === parseInt(row.id)}
+      ref={selectedRow === parseInt(row.id) ? tableBodyRowRef : null}
+    >
+      {row.getVisibleCells().map((cell) => (
+        <TableCell
+          style={{
+            width: cell.column.getSize(),
+            maxWidth: cell.column.columnDef.maxSize,
+            minWidth: cell.column.columnDef.minSize,
+          }}
+          key={cell.id}
+        >
+          {flexRender(cell.column.columnDef.cell, {
+            ...cell.getContext(),
+            editable: selectedRow === parseInt(row.id),
+            selected: selectedRow === parseInt(row.id),
+            scope: 'local',
+          })}
+        </TableCell>
+      ))}
+    </TableRow>
+  )
+
+  // The selected row holds the only editable cells and their uncommitted drafts, so it stays mounted off-window.
+  const selectedPosition = virtualized ? rows.findIndex((row) => parseInt(row.id) === selectedRow) : -1
+  const pinned = selectedPosition >= 0 && (selectedPosition < start || selectedPosition >= end) ? selectedPosition : -1
+  type Segment =
+    | { kind: 'spacer'; key: string; height: number }
+    | { kind: 'row'; row: (typeof rows)[number]; position: number }
+  const spacer = (key: string, count: number): Segment[] =>
+    count > 0 ? [{ kind: 'spacer', key, height: count * rowHeight }] : []
+  const windowRows: Segment[] = rows
+    .slice(start, end)
+    .map((row, offset) => ({ kind: 'row', row, position: start + offset }))
+  const pinnedRow: Segment[] = pinned >= 0 ? [{ kind: 'row', row: rows[pinned], position: pinned }] : []
+  const segments: Segment[] =
+    pinned < 0
+      ? [...spacer('before', start), ...windowRows, ...spacer('after', rows.length - end)]
+      : pinned < start
+        ? [
+            ...spacer('before', pinned),
+            ...pinnedRow,
+            ...spacer('between', start - pinned - 1),
+            ...windowRows,
+            ...spacer('after', rows.length - end),
+          ]
+        : [
+            ...spacer('before', start),
+            ...windowRows,
+            ...spacer('between', pinned - end),
+            ...pinnedRow,
+            ...spacer('after', rows.length - pinned - 1),
+          ]
+
   return (
     <Table context={tableContext} className='mr-1 w-full'>
       <TableHeader ref={tableHeaderRef}>
@@ -220,38 +285,13 @@ function GenericTable<T>({
       </TableHeader>
       <TableBody ref={tableBodyRef}>
         {leadingRow?.(table.getVisibleLeafColumns().map((column) => column.id))}
-        {paddingTop > 0 && <tr aria-hidden='true' style={{ height: paddingTop }} />}
-        {rows.slice(start, end).map((row, offset) => (
-          <TableRow
-            id={row.id}
-            key={row.id}
-            data-row-position={start + offset}
-            className='h-8 cursor-pointer'
-            onClick={(e) => handleRowClick(e.currentTarget)}
-            onContextMenu={onRowContextMenu ? (e) => onRowContextMenu(parseInt(row.id), e) : undefined}
-            selected={selectedRow === parseInt(row.id)}
-            ref={selectedRow === parseInt(row.id) ? tableBodyRowRef : null}
-          >
-            {row.getVisibleCells().map((cell) => (
-              <TableCell
-                style={{
-                  width: cell.column.getSize(),
-                  maxWidth: cell.column.columnDef.maxSize,
-                  minWidth: cell.column.columnDef.minSize,
-                }}
-                key={cell.id}
-              >
-                {flexRender(cell.column.columnDef.cell, {
-                  ...cell.getContext(),
-                  editable: selectedRow === parseInt(row.id),
-                  selected: selectedRow === parseInt(row.id),
-                  scope: 'local',
-                })}
-              </TableCell>
-            ))}
-          </TableRow>
-        ))}
-        {paddingBottom > 0 && <tr aria-hidden='true' style={{ height: paddingBottom }} />}
+        {segments.map((segment) =>
+          segment.kind === 'spacer' ? (
+            <tr key={segment.key} aria-hidden='true' style={{ height: segment.height }} />
+          ) : (
+            renderRow(segment.row, segment.position)
+          ),
+        )}
         {trailingRow?.(table.getVisibleLeafColumns().length)}
       </TableBody>
     </Table>

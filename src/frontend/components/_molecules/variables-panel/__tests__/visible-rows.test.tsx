@@ -25,8 +25,14 @@ const arrayTree = (): Map<string, DebugTreeNode> => {
   return new Map([[root.compositeKey, root]])
 }
 
+/** Lays out every connected element `height` pixels tall; a removed element measures 0, as in a browser. */
 const setViewportHeight = (height: number) =>
-  Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get: () => height })
+  Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+    configurable: true,
+    get(this: HTMLElement) {
+      return this.isConnected ? height : 0
+    },
+  })
 
 const renderPanel = (onVisibleKeysChange: (keys: string[]) => void) =>
   render(
@@ -129,5 +135,135 @@ describe('debugger panel rows on screen', () => {
     unmount()
 
     expect(lastKeys(onVisibleKeysChange)).toEqual([])
+  })
+
+  it('gives the same VAR_EXTERNAL shown under two instances of one root distinct rows', () => {
+    setViewportHeight(200)
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined)
+    const external = (instance: number): DebugTreeNode => ({
+      name: 'g',
+      fullPath: `CONFIG0.G`,
+      compositeKey: 'Config0:g',
+      type: 'INT',
+      isComplex: false,
+      debugIndex: 7 + instance,
+    })
+    const instance = (index: number): DebugTreeNode => ({
+      name: `[${index}]`,
+      fullPath: `INSTANCE0.ARR[${index}]`,
+      compositeKey: `main:arr[${index}]`,
+      type: 'FB',
+      isComplex: true,
+      children: [external(index)],
+    })
+    const root: DebugTreeNode = {
+      name: 'arr',
+      fullPath: 'INSTANCE0.ARR',
+      compositeKey: 'main:arr',
+      type: 'ARRAY',
+      isComplex: true,
+      children: [instance(1), instance(2)],
+    }
+    render(
+      <VariablesPanel
+        variableTree={new Map([[root.compositeKey, root]])}
+        setGraphList={() => undefined}
+        debugExpandedNodes={
+          new Map([
+            ['main:arr', true],
+            ['main:arr[1]', true],
+            ['main:arr[2]', true],
+          ])
+        }
+        isDebuggerVisible
+      />,
+    )
+
+    expect({
+      rows: screen.getAllByText('g').length,
+      duplicateKeys: consoleError.mock.calls.filter(([message]) => String(message).includes('same key')).length,
+    }).toEqual({ rows: 2, duplicateKeys: 0 })
+  })
+
+  it('keeps reporting rows after the panel switches from the flat list to the tree', () => {
+    setViewportHeight(200)
+    const observers = new Set<() => void>()
+    const original = globalThis.ResizeObserver
+    globalThis.ResizeObserver = class {
+      private readonly notify: () => void
+      constructor(callback: ResizeObserverCallback) {
+        this.notify = () => callback([], this as unknown as ResizeObserver)
+      }
+      observe() {
+        observers.add(this.notify)
+      }
+      unobserve() {}
+      disconnect() {
+        observers.delete(this.notify)
+      }
+    } as unknown as typeof ResizeObserver
+    const onVisibleKeysChange = jest.fn<void, [string[]]>()
+    const flat = [{ name: 'flag', type: 'BOOL', compositeKey: 'main:flag', value: '' }]
+    const { rerender } = render(
+      <VariablesPanel
+        variables={flat}
+        setGraphList={() => undefined}
+        isDebuggerVisible
+        onVisibleKeysChange={onVisibleKeysChange}
+      />,
+    )
+    const flatKeys = lastKeys(onVisibleKeysChange)
+
+    rerender(
+      <VariablesPanel
+        variables={flat}
+        variableTree={arrayTree()}
+        setGraphList={() => undefined}
+        debugExpandedNodes={new Map([['main:ARR', true]])}
+        isDebuggerVisible
+        onVisibleKeysChange={onVisibleKeysChange}
+      />,
+    )
+
+    act(() => observers.forEach((notify) => notify()))
+    globalThis.ResizeObserver = original
+
+    const treeKeys = lastKeys(onVisibleKeysChange)
+    expect({ flatKeys, treeFirst: treeKeys[0], treeReported: treeKeys.length > 1 }).toEqual({
+      flatKeys: ['main:flag'],
+      treeFirst: 'main:ARR',
+      treeReported: true,
+    })
+  })
+
+  it('reports only the flat-list rows on screen', () => {
+    setViewportHeight(200)
+    const onVisibleKeysChange = jest.fn<void, [string[]]>()
+    const variables = Array.from({ length: 1000 }, (_, i) => ({
+      name: `v${i}`,
+      type: 'INT',
+      compositeKey: `main:v${i}`,
+      value: '',
+    }))
+    render(
+      <VariablesPanel
+        variables={variables}
+        setGraphList={() => undefined}
+        isDebuggerVisible
+        onVisibleKeysChange={onVisibleKeysChange}
+      />,
+    )
+    const scroller = screen.getByText('v0').closest('.overflow-auto') as HTMLElement
+    act(() => {
+      scroller.scrollTop = 24 * 600
+      fireEvent.scroll(scroller)
+    })
+
+    const keys = lastKeys(onVisibleKeysChange)
+    expect({
+      few: keys.length <= 30,
+      hasScrolledRow: keys.includes('main:v600'),
+      hasFirst: keys.includes('main:v0'),
+    }).toEqual({ few: true, hasScrolledRow: true, hasFirst: false })
   })
 })

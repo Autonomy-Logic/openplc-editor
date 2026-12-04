@@ -58,7 +58,7 @@ function written(): Map<string, string> {
 
 const writtenPaths = () => [...written().keys()].map((path) => path.replace(/^\/p\//, ''))
 
-function seedWeidmullerBoard() {
+function seedWeidmullerBoard(withTabs = true) {
   const board = {
     compiler: 'openplc-compiler',
     core: 'openplc',
@@ -75,7 +75,7 @@ function seedWeidmullerBoard() {
   } as BoardInfo
   store.getState().deviceActions.setAvailableOptions({ availableBoards: new Map([[BOARD, board]]) })
   store.getState().deviceActions.setDeviceBoard(BOARD)
-  for (const name of [CONFIGURATOR, MAPPING]) {
+  for (const name of withTabs ? [CONFIGURATOR, MAPPING] : []) {
     store.getState().fileActions.addFile({ name, type: 'vendor-screen', filePath: '', cleanState: '{}' })
   }
 }
@@ -282,6 +282,147 @@ describe('saving one file after a recompute moved other devices', () => {
     await executeSaveFile(store, 'Slave2', port, capabilities)
 
     expect(writtenPaths()).toEqual(['devices/remote/Slave2.json'])
+  })
+})
+
+describe('saving one file: what is recorded and what stays pending', () => {
+  const recorded = () => Object.keys(store.getState().versionControl.rawLoadedContent).sort()
+
+  it('writes, records and marks saved the VPP mapping a recompute moved with no I/O mapping tab open', async () => {
+    seedWeidmullerBoard(false)
+    store.getState().fileActions.addFile({ name: 'Configuration', type: 'device', filePath: '', cleanState: '{}' })
+    addSlave('Slave1')
+    applyConfiguratorSnapshot(store, TARGET, { archive: 'a', deviceSetup: UR20_16DI_16DO.deviceSetup })
+    markAllSaved()
+    const mapping = store.getState().deviceDefinitions.configuration.vendorScreenData?.['io-mapping'] as {
+      entries: IoMappingEntry[]
+    }
+    store.getState().deviceActions.setVendorScreenData('io-mapping', {
+      ...mapping,
+      entries: mapping.entries.map((entry) =>
+        entry.iecAddress.startsWith('%IX')
+          ? {
+              ...entry,
+              iecAddress: entry.iecAddress.replace(/^%IX(\d+)/, (_, byte: string) => `%IX${Number(byte) + 20}`),
+            }
+          : entry,
+      ),
+    })
+    store.getState().projectActions.recalculateIecAddresses()
+    const markedBeforeSave = isSaved('Configuration')
+    await executeSaveFile(store, 'Slave1', port, capabilities)
+
+    expect({
+      markedBeforeSave,
+      paths: writtenPaths().sort(),
+      recorded: recorded(),
+      configurationSaved: isSaved('Configuration'),
+      pending: store.getState().movedAddressFiles,
+    }).toEqual({
+      markedBeforeSave: false,
+      paths: ['devices/configuration.json', 'devices/remote/Slave1.json'],
+      recorded: ['devices/configuration.json', 'devices/remote/Slave1.json'],
+      configurationSaved: true,
+      pending: { remoteDevices: [], vendorIoMapping: false, markedUnsaved: [] },
+    })
+  })
+
+  it('marks the EtherCAT bus saved when its moved file is written through one of its slaves', async () => {
+    seedRuntimeBoard()
+    addSlave('Slave1')
+    store.getState().remoteDeviceActions.create({ name: 'Bus', protocol: 'ethercat' })
+    store.getState().projectActions.updateEthercatConfig('Bus', {
+      devices: [
+        {
+          id: 'c',
+          name: 'Coupler',
+          esiDeviceRef: { repositoryItemId: 'r', deviceIndex: 0 },
+          vendorId: '0x2',
+          productCode: '0x1',
+          revisionNo: '0x1',
+          addedFrom: 'repository',
+          config: createDefaultSlaveConfig(),
+          channelMappings: [{ channelId: 'in1', iecLocation: '%IX1.0' }],
+        },
+      ],
+    } as unknown as NonNullable<PLCRemoteDevice['ethercatConfig']>)
+    store.getState().fileActions.addFile({ name: 'Coupler', type: 'ethercat-device', filePath: 'Bus' })
+    markAllSaved()
+
+    store.getState().projectActions.updateIOGroup('Slave1', 'g1', { length: 16 })
+    await executeSaveFile(store, 'Coupler', port, capabilities)
+
+    expect({
+      busSaved: isSaved('Bus'),
+      paths: writtenPaths().sort(),
+      pending: store.getState().movedAddressFiles.remoteDevices,
+    }).toEqual({
+      busSaved: true,
+      paths: ['devices/remote/Bus.json', 'devices/remote/Slave1.json'],
+      pending: [],
+    })
+  })
+
+  it('writes a moved device renamed after the recompute under its new name', async () => {
+    seedRuntimeBoard()
+    addSlave('Slave1')
+    addSlave('Slave2')
+
+    store.getState().projectActions.updateIOGroup('Slave1', 'g1', { length: 16 })
+    store.getState().projectActions.updateRemoteDeviceName('Slave2', 'Pump')
+    await executeSaveFile(store, 'Slave1', port, capabilities)
+
+    expect({ paths: writtenPaths().sort(), pending: store.getState().movedAddressFiles.remoteDevices }).toEqual({
+      paths: ['devices/remote/Pump.json', 'devices/remote/Slave1.json'],
+      pending: [],
+    })
+  })
+
+  it('records the writes that completed and keeps the unwritten device pending when a coupled write fails', async () => {
+    seedRuntimeBoard()
+    addSlave('Slave1')
+    addSlave('Slave2')
+    addSlave('Slave3')
+    jest
+      .mocked(port.saveFile)
+      .mockImplementation(async (path: string) => ({ success: !path.endsWith('Slave3.json'), error: 'disk full' }))
+
+    store.getState().projectActions.updateIOGroup('Slave1', 'g1', { length: 16 })
+    const result = await executeSaveFile(store, 'Slave1', port, capabilities)
+
+    expect({
+      success: result.success,
+      recorded: recorded(),
+      pending: store.getState().movedAddressFiles.remoteDevices,
+      slave2Saved: isSaved('Slave2'),
+      slave3Saved: isSaved('Slave3'),
+    }).toEqual({
+      success: false,
+      recorded: ['devices/remote/Slave1.json', 'devices/remote/Slave2.json'],
+      pending: ['Slave3'],
+      slave2Saved: true,
+      slave3Saved: false,
+    })
+  })
+
+  it('keeps a move recorded while the whole project was being written', async () => {
+    seedRuntimeBoard()
+    addSlave('Slave1')
+    addSlave('Slave2')
+    addSlave('Slave3')
+    const projectPort = makePort()
+    jest.mocked(projectPort.saveProject).mockImplementation(async () => {
+      store.getState().projectActions.updateIOGroup('Slave2', 'g1', { length: 16 })
+      return { success: true }
+    })
+
+    await executeSaveProject(store, projectPort, capabilities)
+
+    expect({
+      pending: store.getState().movedAddressFiles.remoteDevices,
+      slave3Saved: isSaved('Slave3'),
+      editing: store.getState().workspace.editingState,
+    }).toEqual({ pending: ['Slave2', 'Slave3'], slave3Saved: false, editing: 'unsaved' })
   })
 })
 

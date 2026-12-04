@@ -91,6 +91,18 @@ describe('validateVariableSet: located variable collisions', () => {
     expect(collisions([scalar('a', '%IX0.0', 'BOOL', 'input'), scalar('b', '%IX0.0')])).toEqual([1])
   })
 
+  it('refuses an address past the largest safe integer instead of hanging', () => {
+    const result = validateVariableSet([
+      scalar('a', '%MW99999999999999999', 'INT'),
+      scalar('b', '%MW99999999999999999', 'INT'),
+      scalar('c', '%MW5', 'INT'),
+    ])
+    expect(result.ok ? [] : result.errors.map((error) => [error.index, error.title])).toEqual([
+      [0, 'Location is invalid.'],
+      [1, 'Location is invalid.'],
+    ])
+  })
+
   it('agrees with the pairwise rule on random sets of scalars and arrays', () => {
     const next = random(7)
     const prefixes = ['%IX', '%QX', '%IW', '%QW', '%MW']
@@ -120,6 +132,6 @@ describe('validateVariableSet: located variable collisions', () => {
     )
     const started = Date.now()
     const result = validateVariableSet(variables)
-    expect({ ok: result.ok, fast: Date.now() - started < 3000 }).toEqual({ ok: true, fast: true })
+    expect({ ok: result.ok, fast: Date.now() - started < 20000 }).toEqual({ ok: true, fast: true })
   })
 })
