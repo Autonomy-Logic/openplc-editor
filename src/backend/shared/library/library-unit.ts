@@ -64,7 +64,7 @@ export function libraryUnit(
   dependencies: readonly StlibArchive[],
   options: LibraryUnitOptions,
 ): LibraryUnitResult {
-  if (archive.chunks.length === 0) return { ok: true, unit: null }
+  if ((archive.chunks ?? []).length === 0) return { ok: true, unit: null }
   const key = optionsKey(options)
   const known = kept.get(archive) ?? []
   const hit = known.find((k) => k.key === key && sameArchives(k.dependencies, dependencies))
@@ -168,7 +168,7 @@ function libraryReach<T extends NamedArchive>(
       .map((pou) => pou.name),
   )
   const references = new Set<string>()
-  for (const chunk of library.archive.chunks)
+  for (const chunk of library.archive.chunks ?? [])
     if (usable.has(chunk.name))
       for (const dep of chunk.deps) if (dep.library !== library.name) references.add(dep.library)
   const reach = { context: declared.map((l) => l.name), references: [...references] }
