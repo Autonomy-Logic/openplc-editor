@@ -14,6 +14,7 @@ import { useCallback, useRef } from 'react'
 
 import type { DebugEnumMember, DebugTreeNode, FbInstanceInfo } from '../../middleware/shared/ports/types'
 import { useDebugger } from '../../middleware/shared/providers'
+import { projectLibraryNames } from '../../middleware/shared/utils/library/project-libraries'
 import { useOpenPLCStore, useOpenPLCStoreApi } from '../store'
 import { parseDebugMap } from '../utils/debug-parser'
 import {
@@ -22,6 +23,7 @@ import {
   debugMapToEntries,
   deriveVariableIndexMap,
 } from '../utils/debugger-session'
+import { projectSystemLibraries } from '../utils/stlib-to-system-library'
 import { encodeForceValue } from '../utils/variable-sizes'
 
 export interface UseDebugSessionReturn {
@@ -112,7 +114,10 @@ export function useDebugSession(): UseDebugSessionReturn {
           instances,
           entriesForTree,
           { ...project.data, pous: debugPous },
-          store.getState().libraries.system,
+          projectSystemLibraries(
+            store.getState().libraries.system,
+            projectLibraryNames(store.getState().bundledLibraryNames, store.getState().enabledLibraries),
+          ),
         )
         treeMap = treeResult.treeMap
 

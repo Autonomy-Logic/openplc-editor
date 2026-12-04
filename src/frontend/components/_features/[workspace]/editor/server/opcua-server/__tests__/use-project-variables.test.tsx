@@ -16,7 +16,7 @@ const variable = (name: string, type: PLCVariable['type'], cls: PLCVariable['cla
   documentation: '',
 })
 
-/** The picker tree of a project with program `main` holding `variables`, the given globals, and `STRUCT_LIBRARY`. */
+/** The picker tree of a project with program `main` holding `variables`, the given globals, and listing `STRUCT_LIBRARY`. */
 const pickerTree = (variables: PLCVariable[], globalVariables: PLCVariable[] = []): VariableTreeNode[] => {
   const store = createTestStore()
   store.getState().projectActions.setProject({
@@ -45,6 +45,7 @@ const pickerTree = (variables: PLCVariable[], globalVariables: PLCVariable[] = [
     },
   })
   store.getState().libraryActions.setSystemLibraries([...store.getState().libraries.system, STRUCT_LIBRARY])
+  store.getState().libraryActions.enableLibrary(STRUCT_LIBRARY.name)
 
   const { result } = renderHook(() => useProjectVariables(), { wrapper: createStoreWrapper(store) })
   return result.current
@@ -102,5 +103,40 @@ describe('the OPC-UA variable picker with library STRUCT types', () => {
         isSelectable: false,
       },
     ])
+  })
+})
+
+describe('the OPC-UA variable picker and installed libraries', () => {
+  it('does not expand a struct of an installed library the project does not list', () => {
+    const store = createTestStore()
+    store.getState().projectActions.setProject({
+      meta: { name: 'test', type: 'plc-project', path: '/test' },
+      data: {
+        dataTypes: [],
+        pous: [
+          {
+            name: 'main',
+            pouType: 'program',
+            interface: { variables: [variable('a', { definition: 'user-data-type', value: 'ST_A' })] },
+            body: { language: 'st', value: '' },
+            documentation: '',
+          },
+        ],
+        globalVariableLists: [],
+        servers: [],
+        remoteDevices: [],
+        configurations: {
+          resource: {
+            tasks: [{ name: 'task0', triggering: 'Cyclic', interval: 'T#20ms', priority: 1 }],
+            instances: [{ name: 'instance0', task: 'task0', program: 'main' }],
+            globalVariables: [],
+          },
+        },
+      },
+    })
+    store.getState().libraryActions.setSystemLibraries([...store.getState().libraries.system, STRUCT_LIBRARY])
+
+    const { result } = renderHook(() => useProjectVariables(), { wrapper: createStoreWrapper(store) })
+    expect(findTreeNodeById(result.current, 'main-a')?.children).toBeUndefined()
   })
 })

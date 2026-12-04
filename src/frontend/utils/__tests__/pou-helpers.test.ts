@@ -14,8 +14,15 @@ import {
   normalizeTypeString,
   type PouVariable,
 } from '../pou-helpers'
-import { ENUM_LIBRARY } from './fixtures/library-enums'
-import { STRUCT_LIBRARY, WRAPPER_STRUCT } from './fixtures/library-structs'
+import { stlibToSystemLibrary } from '../stlib-to-system-library'
+import { ENUM_LIBRARY, manifestEnum, manifestMember } from './fixtures/library-enums'
+import {
+  manifestField,
+  manifestStruct,
+  STRUCT_LIBRARY,
+  structArchive,
+  WRAPPER_STRUCT,
+} from './fixtures/library-structs'
 
 /** Bundled system libraries — pre-populated by `jest-vi-shim.ts`
  *  reading the same `node_modules/strucpp/libs/*.stlib` archives the
@@ -396,6 +403,20 @@ describe('isEnumerationType — library enumerated types', () => {
 
     expect(isEnumeration('e_mode', [], [ENUM_LIBRARY])).toBe(true)
     expect(isEnumeration('E_MODE', [projectMode], [ENUM_LIBRARY])).toBe(false)
+  })
+
+  it('takes the first library type of a name whatever its kind, for both lookups', () => {
+    const enumX = stlibToSystemLibrary(structArchive('lib-a', [manifestEnum('X', [manifestMember('ON')])]))
+    const structX = stlibToSystemLibrary(structArchive('lib-b', [manifestStruct('X', [manifestField('V', 'INT')])]))
+
+    expect([isEnumeration('X', [], [enumX, structX]), isStructureType('X', [], [enumX, structX])]).toEqual([
+      true,
+      false,
+    ])
+    expect([isEnumeration('X', [], [structX, enumX]), isStructureType('X', [], [structX, enumX])]).toEqual([
+      false,
+      true,
+    ])
   })
 })
 

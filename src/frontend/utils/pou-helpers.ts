@@ -174,6 +174,19 @@ export const isFunctionBlockType = (
   return findFunctionBlockVariables(typeName, projectPous, systemLibraries) !== null
 }
 
+type LibraryType = { kind: 'struct'; fields: PouVariable[] } | { kind: 'enum'; members: DebugEnumMember[] }
+
+/** The first STRUCT or enumerated type named `typeNameLower` (lower case) across `systemLibraries`, in order. */
+function findLibraryType(typeNameLower: string, systemLibraries: SystemLibrary[]): LibraryType | null {
+  for (const lib of systemLibraries) {
+    const struct = lib.structs?.find((s) => s.name.toLowerCase() === typeNameLower)
+    if (struct) return { kind: 'struct', fields: struct.fields }
+    const enumeration = lib.enums?.find((e) => e.name.toLowerCase() === typeNameLower)
+    if (enumeration) return { kind: 'enum', members: enumeration.members }
+  }
+  return null
+}
+
 /**
  * Find a structure definition by name, case-insensitively: the project's data types first, then each library's STRUCT
  * types in order; the first type of that name wins. Returns the structure's fields, or null if that type is not a
@@ -189,11 +202,8 @@ export const findStructureVariables = (
   if (dataType) {
     return dataType.derivation === 'structure' ? (dataType.variable as PouVariable[]) : null
   }
-  for (const lib of systemLibraries) {
-    const struct = lib.structs?.find((s) => s.name.toLowerCase() === typeNameLower)
-    if (struct) return struct.fields
-  }
-  return null
+  const libraryType = findLibraryType(typeNameLower, systemLibraries)
+  return libraryType?.kind === 'struct' ? libraryType.fields : null
 }
 
 /**
@@ -223,12 +233,8 @@ export const findEnumerationMembers = (
       ? dataType.values.map((member, index) => ({ name: member.description, value: index }))
       : null
   }
-  for (const lib of systemLibraries) {
-    if (lib.structs?.some((s) => s.name.toLowerCase() === typeNameLower)) return null
-    const enumeration = lib.enums?.find((e) => e.name.toLowerCase() === typeNameLower)
-    if (enumeration) return enumeration.members
-  }
-  return null
+  const libraryType = findLibraryType(typeNameLower, systemLibraries)
+  return libraryType?.kind === 'enum' ? libraryType.members : null
 }
 
 /**

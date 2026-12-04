@@ -1,3 +1,4 @@
+import { useProjectLibraryNames } from '@root/frontend/hooks/use-project-libraries'
 import { useOpenPLCStore } from '@root/frontend/store'
 import { GLOBAL_SCOPE_POU } from '@root/frontend/utils/opcua/resolve-indices'
 import type { VariableTreeNode } from '@root/frontend/utils/opcua/types'
@@ -9,6 +10,7 @@ import {
   isFunctionBlockType,
   type PouVariable,
 } from '@root/frontend/utils/pou-helpers'
+import { projectSystemLibraries } from '@root/frontend/utils/stlib-to-system-library'
 import type { SystemLibrary } from '@root/middleware/shared/ports/library-types'
 import type { PLCDataType, PLCPou, PLCVariable } from '@root/middleware/shared/ports/types'
 import { useMemo } from 'react'
@@ -473,9 +475,10 @@ export const useProjectVariables = (): VariableTreeNode[] => {
     project: { data: projectData },
     libraries,
   } = useOpenPLCStore()
+  const libraryNames = useProjectLibraryNames()
 
   return useMemo(() => {
-    const systemLibraries = libraries.system
+    const systemLibraries = projectSystemLibraries(libraries.system, libraryNames)
     const nodes: VariableTreeNode[] = []
 
     for (const pou of projectData.pous) {
@@ -497,7 +500,13 @@ export const useProjectVariables = (): VariableTreeNode[] => {
     }
 
     return nodes
-  }, [projectData.pous, projectData.dataTypes, projectData.configurations.resource.globalVariables, libraries.system])
+  }, [
+    projectData.pous,
+    projectData.dataTypes,
+    projectData.configurations.resource.globalVariables,
+    libraries.system,
+    libraryNames,
+  ])
 }
 
 // Helper exports for tree manipulation
