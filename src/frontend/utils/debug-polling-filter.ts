@@ -17,7 +17,6 @@
  */
 
 import type { FbInstanceInfo, PLCPou } from '../../middleware/shared/ports/types'
-import type { DebugEditorViewport } from '../store/slices/workspace/types'
 import { pouDebugKey, pouExternalNames } from './debug-pou-key'
 import { edgeTriggerInstanceName, edgeTriggerTypeForVariant } from './PLC/edge-trigger-instance'
 
@@ -54,8 +53,8 @@ export interface DebugPollingState {
 // Types
 // ---------------------------------------------------------------------------
 
-/** Part of the active POU editor on screen; the workspace's `DebugEditorViewport`. */
-export type DebugViewport = DebugEditorViewport
+/** Part of the active POU editor on screen: line ranges (ST/IL) or element ids (LD rungs, FBD nodes). */
+export type DebugViewport = { pouName: string; lines?: Array<[number, number]>; elementIds?: string[] }
 
 export type VisibleVarsCache = {
   pouName: string
