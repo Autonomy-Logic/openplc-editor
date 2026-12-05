@@ -7,6 +7,9 @@
 /** The archive field holding the embedded library object files. */
 export const EMBEDDED_OBJECTS_FIELD = 'wasmObjects'
 
+/** The largest library object file an embedded entry may expand to; a larger one is not read. */
+export const EMBEDDED_OBJECT_MAX_BYTES = 32 * 1024 * 1024
+
 /** Embedded library object files by store kind, each gzip-compressed and base64-encoded. */
 export type EmbeddedLibraryObjects = Record<string, string>
 
@@ -30,7 +33,12 @@ function fromBase64(text: string): Uint8Array {
   return bytes
 }
 
-async function through(bytes: Uint8Array, stream: CompressionStream | DecompressionStream): Promise<Uint8Array> {
+/** `bytes` through `stream`; null once the output passes `limit` bytes, without reading the rest. */
+async function through(
+  bytes: Uint8Array,
+  stream: CompressionStream | DecompressionStream,
+  limit = Infinity,
+): Promise<Uint8Array | null> {
   const writer = stream.writable.getWriter()
   const written = writer.write(bytes).then(() => writer.close())
   written.catch(() => undefined)
@@ -40,6 +48,10 @@ async function through(bytes: Uint8Array, stream: CompressionStream | Decompress
   for (let next = await reader.read(); !next.done; next = await reader.read()) {
     chunks.push(next.value)
     length += next.value.length
+    if (length > limit) {
+      await reader.cancel().catch(() => undefined)
+      return null
+    }
   }
   await written
   const out = new Uint8Array(length)
@@ -56,16 +68,21 @@ export async function encodeEmbeddedObjects(
   files: Readonly<Record<string, Uint8Array>>,
 ): Promise<EmbeddedLibraryObjects> {
   const encoded: EmbeddedLibraryObjects = {}
-  for (const [kind, bytes] of Object.entries(files))
-    encoded[kind] = toBase64(await through(bytes, new CompressionStream('gzip')))
+  for (const [kind, bytes] of Object.entries(files)) {
+    const compressed = await through(bytes, new CompressionStream('gzip'))
+    if (compressed) encoded[kind] = toBase64(compressed)
+  }
   return encoded
 }
 
-/** The library object file of one embedded entry; null when it is not gzip data in base64. */
+/**
+ * The library object file of one embedded entry; null when it is not gzip data in base64 or expands past
+ * `EMBEDDED_OBJECT_MAX_BYTES`.
+ */
 export async function decodeEmbeddedObject(text: string): Promise<Uint8Array | null> {
   if (!BASE64.test(text)) return null
   try {
-    return await through(fromBase64(text), new DecompressionStream('gzip'))
+    return await through(fromBase64(text), new DecompressionStream('gzip'), EMBEDDED_OBJECT_MAX_BYTES)
   } catch {
     return null
   }

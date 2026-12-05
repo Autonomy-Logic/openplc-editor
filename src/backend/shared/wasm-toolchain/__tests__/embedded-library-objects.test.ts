@@ -3,6 +3,7 @@ import { describe, expect, it } from '@jest/globals'
 
 import {
   decodeEmbeddedObject,
+  EMBEDDED_OBJECT_MAX_BYTES,
   EMBEDDED_OBJECTS_FIELD,
   encodeEmbeddedObjects,
   splitEmbeddedObjects,
@@ -24,6 +25,14 @@ describe('embedded library objects', () => {
   it('reads nothing from text that is not gzip data in base64', async () => {
     expect(await decodeEmbeddedObject('not base64!')).toBeNull()
     expect(await decodeEmbeddedObject('bm90IGd6aXA=')).toBeNull()
+  })
+
+  it('reads nothing from an entry that expands past the object size limit', async () => {
+    const { hmi } = await encodeEmbeddedObjects({ hmi: new Uint8Array(EMBEDDED_OBJECT_MAX_BYTES + 1) })
+    expect(hmi.length).toBeLessThan(100_000)
+    expect(await decodeEmbeddedObject(hmi)).toBeNull()
+    const { hmi: fits } = await encodeEmbeddedObjects({ hmi: new Uint8Array(EMBEDDED_OBJECT_MAX_BYTES) })
+    expect((await decodeEmbeddedObject(fits))?.length).toBe(EMBEDDED_OBJECT_MAX_BYTES)
   })
 
   it('splits the field off an archive, keeping well-formed entries only', () => {
