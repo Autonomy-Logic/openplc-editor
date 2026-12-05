@@ -84,3 +84,16 @@ export function splitEmbeddedObjects(raw: object): { archive: object; embedded: 
     if (KIND.test(kind) && typeof text === 'string') embedded[kind] = text
   return { archive, embedded: Object.keys(embedded).length > 0 ? embedded : null }
 }
+
+/**
+ * `raw` (parsed JSON) with its embedded objects replaced by `objects`, everything else kept; null when `objects` is
+ * empty or holds an entry whose kind or text is not well formed.
+ */
+export function withEmbeddedObjects(raw: object, objects: unknown): object | null {
+  if (!isRecord(objects)) return null
+  const entries = Object.entries(objects)
+  if (entries.length === 0) return null
+  for (const [kind, text] of entries)
+    if (!KIND.test(kind) || typeof text !== 'string' || !BASE64.test(text)) return null
+  return { ...splitEmbeddedObjects(raw).archive, [EMBEDDED_OBJECTS_FIELD]: { ...objects } }
+}

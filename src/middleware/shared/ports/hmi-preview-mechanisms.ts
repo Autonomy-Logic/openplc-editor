@@ -3,7 +3,8 @@
  * toolchain and a Worker to run modules in. Everything else is shared.
  */
 import type { HmiPreviewReply, HmiPreviewRequestMessage } from './hmi-preview-types'
-import type { WasmCompileRequest, WasmCompileResult } from './wasm-toolchain-types'
+import type { Result } from './types'
+import type { WasmCompileRequest, WasmCompileResult, WasmLibraryObjectsResult } from './wasm-toolchain-types'
 
 /** A Worker running the preview's worker script (`serveHmiPreview`): the part of a DOM Worker a session uses. */
 export interface HmiPreviewWorkerHandle {
@@ -33,6 +34,13 @@ export interface HmiPreviewMechanisms {
   /** One file shipped with the compiled objects, by name and verbatim, or null when there is no such file. */
   readShippedFile(name: string): Promise<Uint8Array | null>
   compileToWasm(request: WasmCompileRequest): Promise<WasmCompileResult>
+  /** Compiles a library's own units and gives their library object files (`WasmCompileService.compileLibraryObjects`). */
+  compileLibraryObjects?(request: WasmCompileRequest): Promise<WasmLibraryObjectsResult>
+  /**
+   * Replaces the embedded objects (`EMBEDDED_OBJECTS_FIELD`) of the installed library `name`, leaving the rest of its
+   * archive as it is; fails for a library the platform cannot rewrite, such as a bundled one.
+   */
+  replaceEmbeddedObjects?(name: string, objects: Readonly<Record<string, string>>): Promise<Result>
   /** Holds the platform's WebAssembly toolchain for `holder`, or lets it go (`WasmCompileService.setHeld`). */
   holdToolchain(holder: string, held: boolean): Promise<void>
   /** Every installed library archive, verbatim, as the library port loads them; widget libraries are among them. */

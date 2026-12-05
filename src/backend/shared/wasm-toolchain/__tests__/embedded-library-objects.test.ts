@@ -6,6 +6,7 @@ import {
   EMBEDDED_OBJECTS_FIELD,
   encodeEmbeddedObjects,
   splitEmbeddedObjects,
+  withEmbeddedObjects,
 } from '../embedded-library-objects'
 import { createWasmCompileService } from '../wasm-compile-service'
 import { FakeRunner } from './fixtures/fake-runner'
@@ -36,6 +37,21 @@ describe('embedded library objects', () => {
     expect(embedded).toEqual({ hmi: 'AAAA' })
     expect(splitEmbeddedObjects({ manifest: {} })).toEqual({ archive: { manifest: {} }, embedded: null })
     expect(splitEmbeddedObjects({ [EMBEDDED_OBJECTS_FIELD]: [] }).embedded).toBeNull()
+  })
+
+  it('replaces the field of an archive and keeps the rest, refusing objects that are not well formed', () => {
+    const raw = { manifest: { name: 'w' }, chunks: [1], [EMBEDDED_OBJECTS_FIELD]: { old: 'AAAA' } }
+    expect(withEmbeddedObjects(raw, { hmi: 'QUJD', 'hmi-part1': 'REVG' })).toEqual({
+      manifest: { name: 'w' },
+      chunks: [1],
+      [EMBEDDED_OBJECTS_FIELD]: { hmi: 'QUJD', 'hmi-part1': 'REVG' },
+    })
+    expect(withEmbeddedObjects({ manifest: {} }, { hmi: 'QUJD' })).toEqual({
+      manifest: {},
+      [EMBEDDED_OBJECTS_FIELD]: { hmi: 'QUJD' },
+    })
+    for (const bad of [{}, null, [], 'x', { 'Bad Kind': 'QUJD' }, { hmi: 1 }, { hmi: 'not base64!' }])
+      expect(withEmbeddedObjects(raw, bad)).toBeNull()
   })
 })
 
@@ -69,6 +85,14 @@ describe('createWasmCompileService with embedded library objects', () => {
     expect(result.ok).toBe(true)
     expect(result.stats.cached).toBe(0)
     expect(result.ok && result.staleLibraryObjects).toEqual(['widgets'])
+  })
+
+  it('checks a library objects request that crossed a process boundary before compiling it', async () => {
+    const service = createWasmCompileService(new FakeRunner(), { identity: 'clang@1' })
+    expect(Object.keys((await service.compileLibraryObjectsRequest(request)).objects)).toEqual(['hmi'])
+    const refused = await service.compileLibraryObjectsRequest({ files: 'nope', units: [] })
+    expect(refused.result.ok).toBe(false)
+    expect(refused.objects).toEqual({})
   })
 
   it('names the library when its embedded object is not gzip data', async () => {

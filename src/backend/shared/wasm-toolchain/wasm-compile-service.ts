@@ -53,6 +53,8 @@ export interface WasmCompileService {
    * unit's object by store kind, for a library build to embed in its archive; given even when the link fails.
    */
   compileLibraryObjects(request: WasmCompileRequest, log?: PlatformLog): Promise<WasmLibraryObjectsResult>
+  /** Checks a request that crossed a process boundary, then compiles it as `compileLibraryObjects` does. */
+  compileLibraryObjectsRequest(value: unknown, log?: PlatformLog): Promise<WasmLibraryObjectsResult>
 }
 
 /** A library object store that keeps nothing. */
@@ -227,6 +229,13 @@ export function createWasmCompileService(
     releaseOwner,
     compile: (request, compileLog) => build(() => compileWith(request, compileLog)),
     compileLibraryObjects: (request, compileLog) => build(() => compileLibraryObjects(request, compileLog)),
+    compileLibraryObjectsRequest: (value, compileLog) =>
+      build(() => {
+        const parsed = parseWasmCompileRequest(value)
+        return parsed.ok
+          ? compileLibraryObjects(parsed.request, compileLog)
+          : Promise.resolve({ result: rejected(parsed.error), objects: {} })
+      }),
     compileRequest: (value, compileLog) =>
       build(() => {
         const parsed = parseWasmCompileRequest(value)

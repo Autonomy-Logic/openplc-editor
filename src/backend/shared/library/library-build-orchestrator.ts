@@ -46,10 +46,9 @@
 
 import type { HmiLibraryObjectsPort, LibraryBuildPort } from '../../../middleware/shared/ports/library-build-port'
 import type { CompileLibraryResult } from '../../../middleware/shared/ports/types'
-import { hmiLibraryObjectsRequest } from '../hmi/lib-object/library-objects-request'
+import { compileEmbeddedHmiObjects } from '../hmi/lib-object/embedded-hmi-objects'
 import type { PLCProject, PLCProjectData } from '../types/PLC/open-plc'
-import { EMBEDDED_OBJECTS_FIELD, encodeEmbeddedObjects } from '../wasm-toolchain/embedded-library-objects'
-import { libraryObjectStoreKind } from '../wasm-toolchain/library-objects'
+import { EMBEDDED_OBJECTS_FIELD } from '../wasm-toolchain/embedded-library-objects'
 import { libraryBuildFromTranspiledSt, type LibraryNativeSource, prepareXmlForLibraryBuild } from './build-pipeline'
 import type { NativePouRef } from './native-pou-list'
 
@@ -330,19 +329,12 @@ async function embedHmiObjects(
       level: 'warning',
     })
   try {
-    const [hmiSources, runtimeHeaders] = await Promise.all([hmi.readHmiSources(), hmi.readRuntimeHeaders()])
-    const planned = await hmiLibraryObjectsRequest(archive, dependencies, { hmiSources, runtimeHeaders })
-    if (!planned.ok) return skipped(planned.error)
-    if (!planned.request) return
-    emit({ message: 'Precompiling the HMI widgets for the screen preview...', level: 'info' })
-    const { result, objects } = await hmi.compileLibraryObjects(planned.request, (message, level) =>
+    const compiled = await compileEmbeddedHmiObjects(archive, dependencies, hmi, (message, level) =>
       emit({ message, level: level === 'error' ? 'warning' : level }),
     )
-    const missing = planned.request.units.filter(
-      (unit) => unit.library && objects[libraryObjectStoreKind(unit.library)] === undefined,
-    )
-    if (missing.length > 0) return skipped(result.ok ? 'some units gave no object' : result.error)
-    const embedded = await encodeEmbeddedObjects(objects)
+    if (!compiled.ok) return skipped(compiled.error)
+    const embedded = compiled.embedded
+    if (!embedded) return
     archive[EMBEDDED_OBJECTS_FIELD] = embedded
     const bytes = Object.values(embedded).reduce((sum, text) => sum + text.length, 0)
     emit({
