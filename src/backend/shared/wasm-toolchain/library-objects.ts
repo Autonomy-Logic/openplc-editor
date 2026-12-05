@@ -174,7 +174,8 @@ export async function offerLibraryObjects(
 
 /**
  * The names of the libraries with an embedded object the build could not use: built by another toolchain, under
- * another library key, or from files that differ from the build's. `used` gives each unit's object by source.
+ * another library key, or from files that differ from the build's. `used` gives each unit's object by source; a unit
+ * absent from it (the module came from the cache) counts only when its embedded object could not be read.
  */
 export function staleEmbeddedLibraries(
   offered: OfferedLibraryObjects,
@@ -184,7 +185,8 @@ export function staleEmbeddedLibraries(
   for (const unit of offered.tagged) {
     if (!offered.embedded.has(unit.source)) continue
     const digest = offered.embedded.get(unit.source)
-    if (digest === null || used.get(unit.source)?.entry.digest !== digest) stale.add(unit.library.name)
+    const object = used.get(unit.source)
+    if (digest === null || (object !== undefined && object.entry.digest !== digest)) stale.add(unit.library.name)
   }
   return [...stale]
 }

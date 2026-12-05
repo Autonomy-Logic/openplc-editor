@@ -87,6 +87,17 @@ describe('createWasmCompileService with embedded library objects', () => {
     expect(result.ok && result.staleLibraryObjects).toEqual(['widgets'])
   })
 
+  it('names no library when the whole module comes from the cache, and still names one it cannot read', async () => {
+    const service = createWasmCompileService(new FakeRunner(), { identity: 'clang@1' })
+    const embedded = await embeddedOf('clang@1')
+    expect((await service.compile({ ...request, libraryObjects: embedded })).ok).toBe(true)
+    const again = await service.compile({ ...request, libraryObjects: embedded })
+    expect(again.ok && again.stats.cached).toBe(2)
+    expect(again.ok && again.staleLibraryObjects).toBeUndefined()
+    const unreadable = await service.compile({ ...request, libraryObjects: { 'lib.cpp': 'bm90IGd6aXA=' } })
+    expect(unreadable.ok && unreadable.staleLibraryObjects).toEqual(['widgets'])
+  })
+
   it('checks a library objects request that crossed a process boundary before compiling it', async () => {
     const service = createWasmCompileService(new FakeRunner(), { identity: 'clang@1' })
     expect(Object.keys((await service.compileLibraryObjectsRequest(request)).objects)).toEqual(['hmi'])
