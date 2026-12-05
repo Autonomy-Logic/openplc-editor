@@ -683,6 +683,7 @@ describe('LibraryManagerModule embedded objects', () => {
     const mod = makeModule()
     expect(mod.replaceEmbeddedObjects('bundled-lib', { hmi: 'TkVX' }).success).toBe(false)
     expect(mod.replaceEmbeddedObjects('nobody', { hmi: 'TkVX' }).success).toBe(false)
+    expect(mod.replaceEmbeddedObjects('../../outside', { hmi: 'TkVX' }).success).toBe(false)
     const stlib = join(testRoot, 'alpha.stlib')
     writeFileSync(stlib, JSON.stringify(makeArchive('alpha-lib')), 'utf-8')
     await mod.installFromFile(stlib)
