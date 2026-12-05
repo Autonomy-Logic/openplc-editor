@@ -13,6 +13,7 @@ import type {
 
 import type { CachedWasmObject } from './compile-to-wasm'
 import { digestParts } from './content-digest'
+import { decodeEmbeddedObject } from './embedded-library-objects'
 import { decodeObjectRecord, encodeObjectRecord, type StoredWasmObject } from './persistent-object-cache'
 
 const FORMAT = 1
@@ -127,20 +128,24 @@ export interface OfferedLibraryObjects {
   /** Digest of the object read for each tagged unit's source; absent when none matched. */
   read: Map<string, string>
   tagged: TaggedUnit[]
+  /** Digest of the embedded object of each tagged unit's source that has one; null when it does not match. */
+  embedded: Map<string, string | null>
 }
 
 /**
- * Reads the object next to each tagged unit's library and, when its key matches, hands it to `offer` (the session
- * cache). A store that fails to read counts as having no object.
+ * Reads the object next to each tagged unit's library and the one its archive embeds (`embedded`, by unit source) and
+ * hands each whose key matches to `offer` (the session cache). A store that fails to read counts as having no object.
  */
 export async function offerLibraryObjects(
   units: readonly WasmCompileUnit[],
   store: WasmLibraryObjectStore,
   toolchain: string,
   offer: (stored: StoredWasmObject) => void,
+  embedded: Readonly<Record<string, string>> = {},
 ): Promise<OfferedLibraryObjects> {
   const tagged = units.filter(isTagged)
   const read = new Map<string, string>()
+  const embeddedDigests = new Map<string, string | null>()
   await Promise.all(
     tagged.map(async (unit) => {
       let bytes: Uint8Array | null
@@ -150,12 +155,38 @@ export async function offerLibraryObjects(
         bytes = null
       }
       const stored = bytes === null ? null : await decodeLibraryObject(toolchain, unit.library.key, bytes)
-      if (!stored) return
-      offer(stored)
-      read.set(unit.source, stored.entry.digest)
+      if (stored) {
+        offer(stored)
+        read.set(unit.source, stored.entry.digest)
+      }
+      const text = embedded[unit.source]
+      if (text === undefined) return
+      const file = await decodeEmbeddedObject(text)
+      const carried = file === null ? null : await decodeLibraryObject(toolchain, unit.library.key, file)
+      embeddedDigests.set(unit.source, carried ? carried.entry.digest : null)
+      if (!carried) return
+      offer(carried)
+      if (!stored) read.set(unit.source, carried.entry.digest)
     }),
   )
-  return { read, tagged }
+  return { read, tagged, embedded: embeddedDigests }
+}
+
+/**
+ * The names of the libraries with an embedded object the build could not use: built by another toolchain, under
+ * another library key, or from files that differ from the build's. `used` gives each unit's object by source.
+ */
+export function staleEmbeddedLibraries(
+  offered: OfferedLibraryObjects,
+  used: ReadonlyMap<string, StoredWasmObject>,
+): string[] {
+  const stale = new Set<string>()
+  for (const unit of offered.tagged) {
+    if (!offered.embedded.has(unit.source)) continue
+    const digest = offered.embedded.get(unit.source)
+    if (digest === null || used.get(unit.source)?.entry.digest !== digest) stale.add(unit.library.name)
+  }
+  return [...stale]
 }
 
 /**

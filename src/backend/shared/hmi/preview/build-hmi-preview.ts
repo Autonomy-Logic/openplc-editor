@@ -188,9 +188,11 @@ export function buildHmiPreviewRequest(
       : { source: LIVE_SOURCE, language: 'c++' },
     ...libraries.flatMap((library) => (library.factory ? [...library.units, library.factory.unit] : library.units)),
   ]
+  const embedded = Object.assign({}, ...libraries.map((library) => library.embedded)) as Record<string, string>
   return {
     files,
     units,
+    ...(Object.keys(embedded).length > 0 ? { libraryObjects: embedded } : {}),
     cFlags: HMI_PREVIEW_C_FLAGS,
     cxxFlags: HMI_PREVIEW_CXX_FLAGS,
     linkFlags: HMI_PREVIEW_LINK_FLAGS,
@@ -281,7 +283,15 @@ export async function buildHmiPreview(
     setters: generated.preview.setters,
     elementIds: generated.elementIds,
     factory: generated.preview.factory,
-    warnings: generated.warnings,
+    warnings: [
+      ...generated.warnings,
+      ...(result.staleLibraryObjects ?? []).map((name) => ({ file: UNIT, message: staleLibraryObjectsMessage(name) })),
+    ],
     stats: result.stats,
   }
 }
+
+/** Why a library's widgets compiled although its archive carries their precompiled code. */
+export const staleLibraryObjectsMessage = (library: string): string =>
+  `The precompiled code in the library "${library}" was made with another version of the editor, so its widgets ` +
+  'were compiled now. Ask its maintainer to build it again with this version to speed up the screen preview.'

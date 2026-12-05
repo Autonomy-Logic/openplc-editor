@@ -17,13 +17,17 @@ import type {
   HmiWidgetInfo,
 } from '../../../../middleware/shared/ports/hmi-preview-types'
 import { loadStrucpp, type StrucppRuntime } from '../../library/strucpp-runtime'
+import { type EmbeddedLibraryObjects, splitEmbeddedObjects } from '../../wasm-toolchain/embedded-library-objects'
 import { buildWidgetCatalog } from './widget-catalog'
 
 /** A library ready for STruC++, with its archive as JSON. */
 export interface HmiWidgetLibraryArchive {
   name: string
   archive: StlibArchive
+  /** The archive as text, without its embedded objects. */
   archiveJson: string
+  /** The library object files its archive embeds (`EMBEDDED_OBJECTS_FIELD`); null when it embeds none. */
+  embeddedObjects?: EmbeddedLibraryObjects | null
 }
 
 /** A library HMI builds leave out, built for another HMI core API, with the names (upper case) it declares. */
@@ -52,8 +56,14 @@ function loadOne(raw: object, strucpp: Pick<StrucppRuntime, 'loadStlibFromString
   const cached = loadedCache.get(raw)
   if (cached) return cached
   const name = libraryArchiveName(raw)
-  const archiveJson = JSON.stringify(raw)
-  const loaded = { name, archive: strucpp.loadStlibFromString(archiveJson, name), archiveJson }
+  const { archive, embedded } = splitEmbeddedObjects(raw)
+  const archiveJson = JSON.stringify(archive)
+  const loaded = {
+    name,
+    archive: strucpp.loadStlibFromString(archiveJson, name),
+    archiveJson,
+    embeddedObjects: embedded,
+  }
   loadedCache.set(raw, loaded)
   return loaded
 }

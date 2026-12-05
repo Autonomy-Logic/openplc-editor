@@ -304,6 +304,22 @@ function Diagnostics(props: { errors: readonly HmiDiagnostic[] }) {
   )
 }
 
+function Notices(props: { warnings: readonly HmiDiagnostic[] }) {
+  if (props.warnings.length === 0) return null
+  return (
+    <ul
+      className='max-h-20 overflow-y-auto border-t border-amber-200 bg-amber-50 px-3 py-1 dark:border-amber-900 dark:bg-amber-950'
+      data-testid='hmi-warnings'
+    >
+      {props.warnings.map((w, i) => (
+        <li key={i} className='font-caption text-xs text-amber-800 dark:text-amber-300'>
+          {w.message}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 export function HmiScreenDesigner({ name }: { name: string }) {
   const kind = 'screen'
   const source = useOpenPLCStore((s) => s.project.data.hmi?.screens.find((f) => same(f.name, name))?.source ?? '')
@@ -829,6 +845,7 @@ export function HmiScreenDesigner({ name }: { name: string }) {
         </p>
       )}
       {entry.view === 'design' && <Diagnostics errors={errors} />}
+      {entry.view === 'design' && <Notices warnings={distinctDiagnostics(preview.warnings)} />}
     </div>
   )
 }
@@ -955,6 +972,7 @@ export function HmiWidgetEditor({ name }: { name: string }) {
           )}
         </div>
       </div>
+      <Notices warnings={distinctDiagnostics(preview.warnings)} />
     </div>
   )
 }

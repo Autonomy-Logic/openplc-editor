@@ -190,6 +190,7 @@ import { parseHmiBuildSources } from '../../../middleware/shared/utils/hmi/build
 import { BoardInfoResolver } from '../../shared/hardware/board-info-resolver'
 import { findVppDeviceByBoardName } from '../../shared/hardware/find-vpp-device'
 import { persistentStorageSchema } from '../../shared/types/PLC/devices/configuration'
+import { readFolderBytes } from '../hmi/hmi-preview-files'
 import { formatPackageIntegrityError, PackageManagerModule } from '../package-manager'
 import { readPackageFile } from '../package-manager/read-package-file'
 import { getDesktopWasmCompileService } from '../wasm-toolchain/desktop-wasm-toolchain'
@@ -2935,6 +2936,11 @@ class CompilerModule {
     // the shared orchestrator from here on.
     const libraryPort = createDesktopLibraryBuildPort({
       loadEnabledArchives: (names) => mainProcessBridge.loadEnabledArchives(names),
+      hmiLibraryObjects: {
+        readHmiSources: () => readFolderBytes(join(this.sourceDirectoryPath, 'hmi')),
+        readRuntimeHeaders: () => this.loadStrucppRuntimeHeaders(),
+        compileLibraryObjects: (request, log) => getDesktopWasmCompileService().compileLibraryObjects(request, log),
+      },
     })
 
     const result = await runLibraryBuildPipeline(

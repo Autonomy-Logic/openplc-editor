@@ -15,7 +15,7 @@ import {
   type PlannedLibraryUnit,
   withoutLibraryFiles,
 } from '../../library/library-unit'
-import { libraryObjectKey } from '../../wasm-toolchain/library-objects'
+import { libraryObjectKey, libraryObjectStoreKind } from '../../wasm-toolchain/library-objects'
 import { buildWidgetCatalog } from '../lib/widget-catalog'
 import { type HmiWidgetLibraryArchive, loadHmiWidgetLibraries, widgetLibraryNames } from '../lib/widget-libraries'
 import { factorySymbol, type PreviewFactoryPart, previewFactoryTable } from '../unit/preview-factory'
@@ -54,6 +54,8 @@ export interface HmiLibraryUnit {
   units: WasmCompileUnit[]
   /** The preview's factory table of the library's widgets, and its unit; null when the library declares none. */
   factory: { unit: WasmCompileUnit; table: PreviewFactoryPart & { library: string } } | null
+  /** The library object files its archive embeds for these units, by unit source (`WasmCompileRequest.libraryObjects`). */
+  embedded: Record<string, string>
   /**
    * When the library declares the screen base, the folder holding `hmi_preview_widgets.hpp`, its declarations, which
    * the preview's live elements compile against; null otherwise.
@@ -118,11 +120,30 @@ async function hmiLibraryUnit({
     })
   }
   const screenBase = declaresScreenBase ? { dir } : null
+  const embeddedFor = (units: readonly WasmCompileUnit[]): Record<string, string> => {
+    const embedded: Record<string, string> = {}
+    for (const u of units) {
+      const text = u.library ? library.embeddedObjects?.[libraryObjectStoreKind(u.library)] : undefined
+      if (text !== undefined) embedded[u.source] = text
+    }
+    return embedded
+  }
   if (widgets.length === 0)
-    return { ok: true, unit: { name: library.name, files, screenBase, units: codeUnits, factory: null } }
+    return {
+      ok: true,
+      unit: {
+        name: library.name,
+        files,
+        screenBase,
+        units: codeUnits,
+        factory: null,
+        embedded: embeddedFor(codeUnits),
+      },
+    }
   const table = previewFactoryTable(widgets, factorySymbol(library.name), fileOf(unit.header), HMI_UNIT_NAMESPACE)
   const factorySource = unit.source.replace(/\.cpp$/, '_factory.cpp')
   const factoryKey = await libraryObjectKey({ ...keyInput, kind: 'hmi-factory' })
+  const factoryUnit = ownFlags(factorySource, 'hmi-factory', factoryKey)
   return {
     ok: true,
     unit: {
@@ -131,9 +152,10 @@ async function hmiLibraryUnit({
       screenBase,
       units: codeUnits,
       factory: {
-        unit: ownFlags(factorySource, 'hmi-factory', factoryKey),
+        unit: factoryUnit,
         table: { symbol: table.symbol, types: table.types, library: library.name },
       },
+      embedded: embeddedFor([...codeUnits, factoryUnit]),
     },
   }
 }

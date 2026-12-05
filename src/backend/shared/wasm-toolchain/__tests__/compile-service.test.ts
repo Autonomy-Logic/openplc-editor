@@ -152,6 +152,20 @@ describe('parseWasmCompileRequest', () => {
     })
   })
 
+  it('accepts embedded library objects of library units only', () => {
+    const units = [
+      { source: 'lib.cpp', language: 'c++', library: { name: 'w', kind: 'hmi', key: 'k' } },
+      { source: 'main.c', language: 'c' },
+    ]
+    const parsed = parseWasmCompileRequest({ files: {}, units, libraryObjects: { 'lib.cpp': 'AAAA' } })
+    expect(parsed.ok && parsed.request.libraryObjects).toEqual({ 'lib.cpp': 'AAAA' })
+    expect(parseWasmCompileRequest({ files: {}, units, libraryObjects: { 'main.c': 'AAAA' } })).toMatchObject({
+      ok: false,
+      error: "'libraryObjects' names 'main.c', which is not a library unit.",
+    })
+    expect(parseWasmCompileRequest({ files: {}, units, libraryObjects: { 'lib.cpp': 1 } }).ok).toBe(false)
+  })
+
   it('leaves optional fields out when absent', () => {
     const parsed = parseWasmCompileRequest({ files: {}, units: [{ source: 'a.c', language: 'c++' }] })
     expect(parsed).toMatchObject({ ok: true, request: { units: [{ source: 'a.c', language: 'c++' }] } })
