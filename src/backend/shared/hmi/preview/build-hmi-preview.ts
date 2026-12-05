@@ -92,6 +92,7 @@ export const HMI_PREVIEW_CXX_FLAGS = [
   '-fno-exceptions',
   '-fno-rtti',
   '-ffp-contract=off',
+  '-DSTRUCPP_NO_FORCING',
   ...INCLUDES,
 ]
 /** The exact clang flags of the preview units that start from the prelude, which the prelude must be built with. */

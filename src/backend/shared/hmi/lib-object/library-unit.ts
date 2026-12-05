@@ -38,6 +38,7 @@ export const HMI_LIBRARY_CXX_FLAGS: readonly string[] = [
   '-fno-exceptions',
   '-fno-rtti',
   '-ffp-contract=off',
+  '-DSTRUCPP_NO_FORCING',
   ...INCLUDES,
 ]
 

@@ -72,6 +72,7 @@ export const HMI_CLIENT_CXX_FLAGS = [
   '-fno-exceptions',
   '-fno-rtti',
   '-ffp-contract=off',
+  '-DSTRUCPP_NO_FORCING',
   ...INCLUDES,
 ]
 export const HMI_CLIENT_LINK_FLAGS = [
