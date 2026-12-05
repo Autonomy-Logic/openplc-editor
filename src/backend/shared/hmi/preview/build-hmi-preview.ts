@@ -102,11 +102,14 @@ export const HMI_PREVIEW_LINK_FLAGS = [
   `-Wl,-z,stack-size=${STACK_SIZE}`,
 ]
 
-/** Wrapper sources compiling each group of unit files as one translation unit, keyed by their path. */
+/**
+ * Wrapper sources compiling each group of unit files as one translation unit, keyed by their path; each part of the
+ * project's widget code is a group of its own, named after its file so its cached object survives other parts' edits.
+ */
 function groupUnits(groups: HmiPreview['units']): Record<string, string> {
   const named: Array<[string, readonly string[]]> = [
     ['library', groups.library],
-    ['widgets', groups.widgets],
+    ...groups.widgets.map((file): [string, readonly string[]] => [`widgets_${file.replace(/\.cpp$/, '')}`, [file]]),
     ...Object.entries(groups.screens).map(([screen, files]): [string, readonly string[]] => [
       `screen_${screen}`,
       files,
@@ -183,7 +186,7 @@ export function buildHmiPreviewRequest(
           ownFlags: true,
         }
       : { source: LIVE_SOURCE, language: 'c++' },
-    ...libraries.flatMap((library) => (library.factory ? [library.unit, library.factory.unit] : [library.unit])),
+    ...libraries.flatMap((library) => (library.factory ? [...library.units, library.factory.unit] : library.units)),
   ]
   return {
     files,

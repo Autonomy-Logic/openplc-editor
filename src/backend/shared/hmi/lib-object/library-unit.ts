@@ -7,6 +7,7 @@
 import { HMI_PROVIDED_HEADERS, type ProvidedHeader } from '@root/middleware/shared/utils/hmi/widget-libraries'
 
 import type { WasmCompileUnit } from '../../../../middleware/shared/ports/wasm-toolchain-types'
+import { libraryCodeParts, libraryPartIndex } from '../../library/library-code-parts'
 import {
   librariesInFiles,
   libraryUnit,
@@ -49,8 +50,8 @@ export interface HmiLibraryUnit {
   name: string
   /** Its files by request path: the source, the header of its declarations and, with widgets, the factory table. */
   files: Record<string, string>
-  /** The library's code, with the library flags only. */
-  unit: WasmCompileUnit
+  /** The library's code, with the library flags only: one unit, or one per part (`libraryCodeParts`). */
+  units: WasmCompileUnit[]
   /** The preview's factory table of the library's widgets, and its unit; null when the library declares none. */
   factory: { unit: WasmCompileUnit; table: PreviewFactoryPart & { library: string } } | null
   /**
@@ -93,23 +94,32 @@ async function hmiLibraryUnit({
     flags: HMI_LIBRARY_CXX_FLAGS,
     providedHeaders: providedHeaderNames(HMI_PROVIDED_HEADERS),
   }
-  const ownFlags = (source: string, kind: 'hmi' | 'hmi-factory', key: string): WasmCompileUnit => ({
+  const ownFlags = (source: string, kind: 'hmi' | 'hmi-factory', key: string, part?: number): WasmCompileUnit => ({
     source,
     language: 'c++',
     flags: [...HMI_LIBRARY_CXX_FLAGS],
     ownFlags: true,
-    library: { name: library.name, kind, key },
+    library: { name: library.name, kind, key, ...(part === undefined ? {} : { part }) },
   })
   const dir = unit.header.slice(0, unit.header.lastIndexOf('/'))
   const declaresScreenBase = library.archive.manifest.functionBlocks.some((fb) => fb.name.toUpperCase() === SCREEN_BASE)
+  const parts = libraryCodeParts(fileOf(unit.source), unit.files[unit.source], library.archive)
   const files: Record<string, string> = {
     ...unit.files,
     ...(declaresScreenBase ? { [`${dir}/${LIVE_WIDGETS}`]: `#include "${fileOf(unit.header)}"\n` } : {}),
   }
-  const codeUnit = ownFlags(unit.source, 'hmi', await libraryObjectKey({ ...keyInput, kind: 'hmi' }))
+  const codeKey = await libraryObjectKey({ ...keyInput, kind: 'hmi' })
+  let codeUnits = [ownFlags(unit.source, 'hmi', codeKey)]
+  if (parts) {
+    delete files[unit.source]
+    codeUnits = Object.entries(parts).map(([name, text]) => {
+      files[`${dir}/${name}`] = text
+      return ownFlags(`${dir}/${name}`, 'hmi', codeKey, libraryPartIndex(name))
+    })
+  }
   const screenBase = declaresScreenBase ? { dir } : null
   if (widgets.length === 0)
-    return { ok: true, unit: { name: library.name, files, screenBase, unit: codeUnit, factory: null } }
+    return { ok: true, unit: { name: library.name, files, screenBase, units: codeUnits, factory: null } }
   const table = previewFactoryTable(widgets, factorySymbol(library.name), fileOf(unit.header), HMI_UNIT_NAMESPACE)
   const factorySource = unit.source.replace(/\.cpp$/, '_factory.cpp')
   const factoryKey = await libraryObjectKey({ ...keyInput, kind: 'hmi-factory' })
@@ -119,7 +129,7 @@ async function hmiLibraryUnit({
       name: library.name,
       files: { ...files, [factorySource]: table.source },
       screenBase,
-      unit: codeUnit,
+      units: codeUnits,
       factory: {
         unit: ownFlags(factorySource, 'hmi-factory', factoryKey),
         table: { symbol: table.symbol, types: table.types, library: library.name },

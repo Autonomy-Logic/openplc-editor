@@ -49,13 +49,13 @@ export async function libraryObjectKey(input: LibraryObjectKeyInput): Promise<st
 }
 
 const ARCHIVE_EXTENSION = '.stlib'
-const KIND = /^[a-z][a-z-]*$/
+const KIND = /^[a-z][a-z0-9-]*$/
 const FILE_NAME_PART = /^[^/\\\0]+$/
 
 /**
  * The file name of a library's compiled object of `kind`, kept next to its archive `<base>.stlib`:
- * `<base>.<kind>.wasm-object`. Null when `kind` is not lowercase letters and dashes, or the archive's file name is
- * not a plain file name.
+ * `<base>.<kind>.wasm-object`. Null when `kind` is not lowercase letters, digits and dashes starting with a letter, or
+ * the archive's file name is not a plain file name.
  */
 export function libraryObjectFileName(archiveFileName: string, kind: string): string | null {
   if (!KIND.test(kind) || !FILE_NAME_PART.test(archiveFileName)) return null
@@ -113,6 +113,10 @@ export async function decodeLibraryObject(
   return decodeObjectRecord(toolchain, bytes.subarray(HEADER_BYTES + length))
 }
 
+/** The kind a tagged unit's object is stored under: its kind, with `-part<n>` for a part of the library's code. */
+export const libraryObjectStoreKind = (tag: WasmLibraryObjectTag): string =>
+  tag.part === undefined ? tag.kind : `${tag.kind}-part${tag.part}`
+
 /** A unit with its library tag. */
 type TaggedUnit = WasmCompileUnit & { library: WasmLibraryObjectTag }
 
@@ -141,7 +145,7 @@ export async function offerLibraryObjects(
     tagged.map(async (unit) => {
       let bytes: Uint8Array | null
       try {
-        bytes = await store.read(unit.library.name, unit.library.kind)
+        bytes = await store.read(unit.library.name, libraryObjectStoreKind(unit.library))
       } catch {
         bytes = null
       }
@@ -171,7 +175,7 @@ export async function keepLibraryObjects(
       if (!object || offered.read.get(unit.source) === object.entry.digest) return
       try {
         const bytes = await encodeLibraryObject(toolchain, unit.library.key, object.key, object.entry)
-        await store.write(unit.library.name, unit.library.kind, bytes)
+        await store.write(unit.library.name, libraryObjectStoreKind(unit.library), bytes)
       } catch (error) {
         warn(
           `The compiled object of the library "${unit.library.name}" could not be kept: ${

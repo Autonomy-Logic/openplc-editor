@@ -259,6 +259,44 @@ describe('buildHmiPreview', () => {
     expect(String(files['unit/hmi_unit_glue.cpp'])).toContain('#include "hmi_unit.hpp"')
   })
 
+  it('compiles a large set of widget blocks as several parts, and an edit of one block changes only its part', async () => {
+    const block = (name: string, extra = '') => {
+      const calls = Array.from(
+        { length: 60 },
+        (_, i) =>
+          `    HMI_FillRect(Left + ${i} * Width / 100, Top + ${i} * Height / 100, Width / 10, Height / 10, 2, 16#1E293B);`,
+      )
+      return `FUNCTION_BLOCK ${name} EXTENDS HmiElement\n  METHOD PROTECTED OVERRIDE Draw : BOOL\n${calls.join('\n')}\n${extra}    Draw := TRUE;\n  END_METHOD\nEND_FUNCTION_BLOCK\n`
+    }
+    const names = Array.from({ length: 16 }, (_, i) => `Block${i}`)
+    const project = (edited?: string) => ({
+      ...sampleProject(),
+      widgets: [
+        ...sampleProject().widgets,
+        ...names.map((name) => ({ name, source: block(name, name === edited ? '    Draw := FALSE;\n' : '') })),
+      ],
+    })
+    const before = capture()
+    const after = capture()
+    expect((await buildHmiPreview(project(), resources, before.compile)).ok).toBe(true)
+    expect((await buildHmiPreview(project('Block7'), resources, after.compile)).ok).toBe(true)
+    const groups = (r: WasmCompileRequest) =>
+      Object.keys(r.files).filter((path) => /^groups\/widgets_lib_project_widgets__part\d+\.cpp$/.test(path))
+    const [request] = before.requests
+    expect(groups(request).length).toBeGreaterThan(1)
+    expect(request.files).not.toHaveProperty(['unit/lib_project_widgets.cpp'])
+    for (const group of groups(request)) expect(request.units.map((u) => u.source)).toContain(group)
+    const parts = (r: WasmCompileRequest) =>
+      Object.fromEntries(
+        Object.entries(r.files).filter(([path]) => /^unit\/lib_project_widgets__part\d+\.cpp$/.test(path)),
+      )
+    const changed = Object.keys(parts(request)).filter(
+      (path) => parts(request)[path] !== parts(after.requests[0])[path],
+    )
+    expect(changed).toHaveLength(1)
+    expect(String(parts(after.requests[0])[changed[0]])).toContain('BLOCK7::DRAW()')
+  }, 30_000)
+
   it('returns the widget types the module adds without a build', async () => {
     const { compile } = capture()
     const build = await buildHmiPreview(sampleProject(), resources, compile)

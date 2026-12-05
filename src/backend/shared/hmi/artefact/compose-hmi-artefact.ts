@@ -110,7 +110,7 @@ export function hmiClientModuleRequest(
       .sort()
       .map((name): WasmCompileUnit => ({ source: `${MODULE_UNIT}/${name}`, language: 'c++' })),
     { source: `${MODULE_HMI}/${BROWSER_HOST}`, language: 'c++' },
-    ...libraries.map((library) => library.unit),
+    ...libraries.flatMap((library) => library.units),
   ]
   return {
     files,

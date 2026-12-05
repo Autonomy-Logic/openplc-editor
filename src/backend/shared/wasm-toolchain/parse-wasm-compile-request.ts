@@ -37,6 +37,9 @@ function parseFiles(value: unknown): WasmToolchainFiles | string {
   return files
 }
 
+/** Highest part index a library tag may carry. */
+const MAX_PART = 4095
+
 const isKind = (value: unknown): value is WasmLibraryObjectTag['kind'] =>
   WASM_LIBRARY_OBJECT_KINDS.some((kind) => kind === value)
 
@@ -45,7 +48,10 @@ function parseLibraryTag(value: unknown, source: string): WasmLibraryObjectTag |
   if (value === undefined) return undefined
   if (!isRecord(value) || typeof value.name !== 'string' || typeof value.key !== 'string' || !isKind(value.kind))
     return `Unit '${source}' has an invalid 'library'.`
-  return { name: value.name, kind: value.kind, key: value.key }
+  if (value.part === undefined) return { name: value.name, kind: value.kind, key: value.key }
+  if (typeof value.part !== 'number' || !Number.isInteger(value.part) || value.part < 0 || value.part > MAX_PART)
+    return `Unit '${source}' has an invalid 'library'.`
+  return { name: value.name, kind: value.kind, key: value.key, part: value.part }
 }
 
 function parseUnits(value: unknown): WasmCompileUnit[] | string {

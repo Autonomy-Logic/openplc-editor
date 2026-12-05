@@ -47,6 +47,7 @@ import {
   WIDGET_PREVIEW_MARGIN,
   WIDGET_PREVIEW_SCREEN,
 } from '../../../../middleware/shared/ports/hmi-preview-types'
+import { libraryCodeParts } from '../../library/library-code-parts'
 import { loadStrucpp } from '../../library/strucpp-runtime'
 import { HMI_ALL_FACES, hmiUsedFontFaces } from '../fonts/used-faces'
 import { buildWidgetCatalog, type HmiWidgetCatalog, type HmiWidgetInfo } from '../lib/widget-catalog'
@@ -1243,7 +1244,7 @@ function previewUnits(
     const screen = screens.get(f)
     if (f === FACTORY_FILE) units.factory.push(f)
     else if (libraryFiles.has(f)) units.library.push(f)
-    else if (f === 'lib_project_widgets.cpp') units.widgets.push(f)
+    else if (PROJECT_WIDGET_FILE.test(f)) units.widgets.push(f)
     else if (screen !== undefined) units.screens[screen] = [...(units.screens[screen] ?? []), f]
     else units.glue.push(f)
   }
@@ -1288,6 +1289,21 @@ export interface HmiWidgetLibrary {
 
 /** Name of the library a project's widget blocks compile into. */
 const PROJECT_WIDGETS = 'project-widgets'
+/** The file STruC++ writes the project's widget blocks to. */
+const PROJECT_WIDGETS_CPP = 'lib_project_widgets.cpp'
+/** That file or one of its parts (`libraryPartFileName`). */
+const PROJECT_WIDGET_FILE = /^lib_project_widgets(__part\d+)?\.cpp$/
+
+/** Replaces the project's widget code in `files` by its parts, so each part compiles and is cached on its own. */
+function splitProjectWidgets(files: Record<string, string>, archives: readonly StlibArchive[]): void {
+  const content = files[PROJECT_WIDGETS_CPP]
+  const archive = archives.find((a) => a.manifest.name === PROJECT_WIDGETS)
+  if (content === undefined || !archive) return
+  const parts = libraryCodeParts(PROJECT_WIDGETS_CPP, content, archive)
+  if (!parts) return
+  delete files[PROJECT_WIDGETS_CPP]
+  Object.assign(files, parts)
+}
 
 /**
  * Compiles a project's widget blocks against the project's libraries and builds the catalogue of all of them: the
@@ -1765,6 +1781,7 @@ export function generateHmiUnit(input: HmiUnitInput): HmiUnitResult {
     )
     return result
   }
+  if (input.preview) splitProjectWidgets(result.files, archives)
   const setters = previewSetters(plans, catalog, classes)
   const factory = input.preview
     ? projectFactory(catalog, input.libraryFactories ?? [])

@@ -18,6 +18,8 @@ export interface WasmLibraryObjectTag {
   kind: WasmLibraryObjectKind
   /** Digest of what the object is built from besides its sources (`libraryObjectKey`). */
   key: string
+  /** The part of the library's code the unit holds, when its code is split in parts; each part keeps its own object. */
+  part?: number
 }
 
 /** One translation unit: a file in `files` compiled to one object. */
