@@ -47,7 +47,7 @@ import {
   WIDGET_PREVIEW_MARGIN,
   WIDGET_PREVIEW_SCREEN,
 } from '../../../../middleware/shared/ports/hmi-preview-types'
-import { libraryCodeParts } from '../../library/library-code-parts'
+import { libraryCodeSplit, libraryHeaderForChunks } from '../../library/library-code-parts'
 import { loadStrucpp } from '../../library/strucpp-runtime'
 import { HMI_ALL_FACES, hmiUsedFontFaces } from '../fonts/used-faces'
 import { buildWidgetCatalog, type HmiWidgetCatalog, type HmiWidgetInfo } from '../lib/widget-catalog'
@@ -1294,15 +1294,29 @@ const PROJECT_WIDGETS_CPP = 'lib_project_widgets.cpp'
 /** That file or one of its parts (`libraryPartFileName`). */
 const PROJECT_WIDGET_FILE = /^lib_project_widgets(__part\d+)?\.cpp$/
 
-/** Replaces the project's widget code in `files` by its parts, so each part compiles and is cached on its own. */
+/**
+ * Replaces the project's widget code in `files` by its parts, each including a copy of the libraries header with
+ * only the project declarations its blocks reach.
+ */
 function splitProjectWidgets(files: Record<string, string>, archives: readonly StlibArchive[]): void {
   const content = files[PROJECT_WIDGETS_CPP]
   const archive = archives.find((a) => a.manifest.name === PROJECT_WIDGETS)
   if (content === undefined || !archive) return
-  const parts = libraryCodeParts(PROJECT_WIDGETS_CPP, content, archive)
+  const parts = libraryCodeSplit(PROJECT_WIDGETS_CPP, content, archive)
   if (!parts) return
   delete files[PROJECT_WIDGETS_CPP]
-  Object.assign(files, parts)
+  const include = `#include "${LIBRARIES_HEADER}"`
+  const librariesHeader = files[LIBRARIES_HEADER]
+  for (const [name, part] of Object.entries(parts)) {
+    const header = librariesHeader === undefined ? null : libraryHeaderForChunks(librariesHeader, archive, part.chunks)
+    if (header === null || !part.content.includes(include)) {
+      files[name] = part.content
+      continue
+    }
+    const own = name.replace(/^lib_project_widgets/, 'hmi_unit_libraries').replace(/\.cpp$/, '.hpp')
+    files[own] = header
+    files[name] = part.content.replace(include, `#include "${own}"`)
+  }
 }
 
 /**
@@ -1310,6 +1324,39 @@ function splitProjectWidgets(files: Record<string, string>, archives: readonly S
  * libraries' widgets, then the project's blocks. Errors leave the catalogue with the library widgets only.
  */
 export function compileHmiWidgets(
+  widgets: readonly HmiSourceFile[],
+  libraries: readonly HmiWidgetLibraryArchive[],
+  libraryCatalog: HmiWidgetCatalog,
+): HmiWidgetLibrary {
+  const last = widgetsCache
+  if (
+    last !== null &&
+    last.catalog === libraryCatalog &&
+    last.libraries.length === libraries.length &&
+    last.libraries.every((l, i) => l === libraries[i]) &&
+    last.widgets.length === widgets.length &&
+    last.widgets.every((w, i) => w.name === widgets[i].name && w.source === widgets[i].source)
+  )
+    return last.result
+  const result = compileHmiWidgetsUncached(widgets, libraries, libraryCatalog)
+  widgetsCache = {
+    widgets: widgets.map((w) => ({ name: w.name, source: w.source })),
+    libraries: [...libraries],
+    catalog: libraryCatalog,
+    result,
+  }
+  return result
+}
+
+/** The last `compileHmiWidgets` inputs and result: widget sources by value, libraries and catalogue by identity. */
+let widgetsCache: {
+  widgets: HmiSourceFile[]
+  libraries: HmiWidgetLibraryArchive[]
+  catalog: HmiWidgetCatalog
+  result: HmiWidgetLibrary
+} | null = null
+
+function compileHmiWidgetsUncached(
   widgets: readonly HmiSourceFile[],
   libraries: readonly HmiWidgetLibraryArchive[],
   libraryCatalog: HmiWidgetCatalog,

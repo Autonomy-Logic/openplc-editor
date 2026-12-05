@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import type { StlibArchive } from 'strucpp'
 
 import { PLC_PROVIDED_HEADERS } from '../../../../middleware/shared/utils/hmi/widget-libraries'
-import { libraryCodeParts, libraryPartFileName, libraryPartIndex } from '../library-code-parts'
+import { libraryCodeParts, libraryHeaderForChunks, libraryPartFileName, libraryPartIndex } from '../library-code-parts'
 import { libraryUnit } from '../library-unit'
 import { loadStrucpp } from '../strucpp-runtime'
 
@@ -82,5 +82,49 @@ describe('libraryCodeParts', () => {
     expect(libraryPartFileName('lib_oscat_basic.cpp', 3)).toBe('lib_oscat_basic__part3.cpp')
     expect(libraryPartIndex('lib_oscat_basic__part3.cpp')).toBe(3)
     expect(libraryPartIndex('lib_oscat_basic.cpp')).toBeUndefined()
+  })
+})
+
+describe('libraryHeaderForChunks', () => {
+  const chunk = (name: string, deps: string[] = [], library = 'mine') => ({
+    name,
+    kind: 'functionBlock',
+    header: `class ${name} {\n  int v;\n};`,
+    cpp: `void ${name}::run() {}`,
+    deps: deps.map((dep) => ({ library, name: dep })),
+  })
+  const archive = {
+    manifest: { name: 'mine' },
+    chunks: [chunk('A'), chunk('B', ['A']), chunk('C'), chunk('D', ['X'], 'other')],
+  } as unknown as StlibArchive
+  const section = (names: string[]) =>
+    `// Library: mine\n${names.map((n) => `class ${n};`).join('\n')}\n\n${names
+      .map((n) => `class ${n} {\n  int v;\n};`)
+      .join('\n\n')}\n`
+  const header = (names: string[]) =>
+    `#pragma once\nnamespace strucpp {\n\n// Library: other\nclass X {};\n\n${section(names)}\n// Library: last\nclass Y {};\n\n}  // namespace strucpp\n`
+
+  it('keeps the declarations the chunks reach and drops the rest of their library only', () => {
+    const pruned = libraryHeaderForChunks(header(['A', 'B', 'C', 'D']), archive, ['B'])
+    if (pruned === null) throw new Error('no header')
+    expect(pruned).toContain('class A {')
+    expect(pruned).toContain('class B {')
+    expect(pruned).not.toContain('class C')
+    expect(pruned).not.toContain('class D')
+    expect(pruned).toContain('class X {};')
+    expect(pruned).toContain('class Y {};')
+  })
+
+  it('gives the same header to a part whose chunks did not change when another chunk is added', () => {
+    const withE = { ...archive, chunks: [...(archive.chunks ?? []), chunk('E')] } as StlibArchive
+    expect(libraryHeaderForChunks(header(['A', 'B', 'C', 'D', 'E']), withE, ['B'])).toBe(
+      libraryHeaderForChunks(header(['A', 'B', 'C', 'D']), archive, ['B']),
+    )
+  })
+
+  it('gives no header when the library section is missing, repeated or lacks a declaration', () => {
+    expect(libraryHeaderForChunks('namespace strucpp {\n}  // namespace strucpp\n', archive, ['A'])).toBeNull()
+    expect(libraryHeaderForChunks(`${header(['A', 'B', 'C', 'D'])}\n// Library: mine\n`, archive, ['A'])).toBeNull()
+    expect(libraryHeaderForChunks(header(['A', 'B', 'D']), archive, ['A'])).toBeNull()
   })
 })

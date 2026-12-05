@@ -36,4 +36,12 @@ describe('fixed coordinates in widget drawing', () => {
     )
     expect(hmiFixedDrawCalls(source)).toEqual([])
   })
+
+  it('checks a source once and gives the same findings for it again', () => {
+    const source = widget('    HMI_FILLRECT(20, 20, 100, 100, 23, COLOR.RED);')
+    const first = hmiFixedDrawCalls(source)
+    expect(first).toHaveLength(1)
+    expect(hmiFixedDrawCalls(`${source}`)).toBe(first)
+    expect(hmiFixedDrawCalls(widget('    HMI_FILLRECT(Left, Top, Width, Height, 23, COLOR.RED);'))).toEqual([])
+  })
 })

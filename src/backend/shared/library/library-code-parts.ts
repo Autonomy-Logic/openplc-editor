@@ -61,28 +61,92 @@ function emittedChunks(
   return { chunks, opening: content.slice(0, start), closing }
 }
 
+/** One part of a library's code: its text and the names of the chunks it holds. */
+export interface LibraryCodePart {
+  content: string
+  chunks: string[]
+}
+
 /**
- * The parts of `content`, a `lib_*.cpp` file STruC++ emitted for `archive`, by file name; null when its code fits one
- * part or the file is not the archive's code chunks between its opening and the namespace's close, in which case the
- * caller keeps the file as it is.
+ * The parts of `content`, a `lib_*.cpp` file STruC++ emitted for `archive`, by file name, with the chunks each holds;
+ * null when its code fits one part or the file is not the archive's code chunks between its opening and the
+ * namespace's close, in which case the caller keeps the file as it is.
  */
+export function libraryCodeSplit(
+  fileName: string,
+  content: string,
+  archive: StlibArchive,
+  partBytes: number = LIBRARY_PART_BYTES,
+): Record<string, LibraryCodePart> | null {
+  const emitted = emittedChunks(content, archive)
+  if (!emitted) return null
+  const bytes = emitted.chunks.reduce((sum, chunk) => sum + chunk.cpp.length, 0)
+  const count = partCount(bytes, partBytes)
+  if (count < 2) return null
+  const buckets: Array<Array<{ name: string; cpp: string }>> = Array.from({ length: count }, () => [])
+  for (const chunk of emitted.chunks) buckets[nameHash(chunk.name) % count].push(chunk)
+  const parts: Record<string, LibraryCodePart> = {}
+  buckets.forEach((chunks, index) => {
+    if (chunks.length === 0) return
+    parts[libraryPartFileName(fileName, index)] = {
+      content: `${emitted.opening}${chunks.map((chunk) => chunk.cpp).join('\n')}${emitted.closing}`,
+      chunks: chunks.map((chunk) => chunk.name),
+    }
+  })
+  return parts
+}
+
+/** `libraryCodeSplit` without the chunk names: each part's text by file name. */
 export function libraryCodeParts(
   fileName: string,
   content: string,
   archive: StlibArchive,
   partBytes: number = LIBRARY_PART_BYTES,
 ): Record<string, string> | null {
-  const emitted = emittedChunks(content, archive)
-  if (!emitted) return null
-  const bytes = emitted.chunks.reduce((sum, chunk) => sum + chunk.cpp.length, 0)
-  const count = partCount(bytes, partBytes)
-  if (count < 2) return null
-  const buckets: string[][] = Array.from({ length: count }, () => [])
-  for (const chunk of emitted.chunks) buckets[nameHash(chunk.name) % count].push(chunk.cpp)
-  const parts: Record<string, string> = {}
-  buckets.forEach((texts, index) => {
-    if (texts.length > 0)
-      parts[libraryPartFileName(fileName, index)] = `${emitted.opening}${texts.join('\n')}${emitted.closing}`
-  })
-  return parts
+  const parts = libraryCodeSplit(fileName, content, archive, partBytes)
+  return parts && Object.fromEntries(Object.entries(parts).map(([name, part]) => [name, part.content]))
+}
+
+/** `names` and every chunk of `archive` they reach through the archive's own dependencies. */
+function chunkClosure(archive: StlibArchive, names: readonly string[]): Set<string> {
+  const byName = new Map((archive.chunks ?? []).map((chunk) => [chunk.name, chunk]))
+  const reached = new Set<string>()
+  const pending = [...names]
+  for (let name = pending.pop(); name !== undefined; name = pending.pop()) {
+    if (reached.has(name)) continue
+    reached.add(name)
+    for (const dep of byName.get(name)?.deps ?? [])
+      if (dep.library === archive.manifest.name && !reached.has(dep.name)) pending.push(dep.name)
+  }
+  return reached
+}
+
+/**
+ * The libraries header `header` with only the declarations of `archive` that the chunks `names` reach, so the part
+ * holding them does not change when another chunk's declaration does; null when the header does not hold the
+ * archive's declarations as STruC++ writes them, in which case the part keeps the whole header.
+ */
+export function libraryHeaderForChunks(header: string, archive: StlibArchive, names: readonly string[]): string | null {
+  const marker = `\n// Library: ${archive.manifest.name}\n`
+  const start = header.indexOf(marker)
+  if (start < 0 || header.indexOf(marker, start + 1) >= 0) return null
+  const next = header.indexOf('\n// Library: ', start + marker.length - 1)
+  const end = next >= 0 ? next : header.lastIndexOf('\n}  // namespace ')
+  if (end < start) return null
+  const keep = chunkClosure(archive, names)
+  let section = header.slice(start, end + 1)
+  for (const chunk of archive.chunks ?? []) {
+    if (keep.has(chunk.name)) continue
+    if (chunk.kind === 'functionBlock') {
+      const declaration = `\nclass ${chunk.name};\n`
+      if (!section.includes(declaration)) return null
+      section = section.replace(declaration, '\n')
+    }
+    if (chunk.header.length === 0) continue
+    const text = `\n${chunk.header}\n`
+    if (!section.includes(text)) return null
+    section = section.replace(text, '\n')
+  }
+  section = section.replace(/\n{3,}/g, '\n\n')
+  return `${header.slice(0, start)}${section}${header.slice(end + 1)}`
 }

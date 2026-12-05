@@ -295,6 +295,32 @@ describe('buildHmiPreview', () => {
     )
     expect(changed).toHaveLength(1)
     expect(String(parts(after.requests[0])[changed[0]])).toContain('BLOCK7::DRAW()')
+    const added = capture()
+    const more = { ...project(), widgets: [...project().widgets, { name: 'Block16', source: block('Block16') }] }
+    expect((await buildHmiPreview(more, resources, added.compile)).ok).toBe(true)
+    const unitFiles = (r: WasmCompileRequest) =>
+      Object.fromEntries(
+        Object.entries(r.files).filter(([path]) =>
+          /^unit\/(lib_project_widgets|hmi_unit_libraries)__part\d+\.[ch]pp$/.test(path),
+        ),
+      )
+    const withNew = unitFiles(added.requests[0])
+    expect(Object.keys(withNew).sort()).toEqual(Object.keys(unitFiles(request)).sort())
+    for (const path of Object.keys(parts(request)))
+      expect(String(withNew[path])).toContain(
+        `#include "${path.replace(/^unit\/lib_project_widgets/, 'hmi_unit_libraries').replace(/\.cpp$/, '.hpp')}"`,
+      )
+    const touched = Object.keys(withNew).filter((path) => withNew[path] !== unitFiles(request)[path])
+    const holder = Object.keys(parts(added.requests[0])).find((path) =>
+      String(withNew[path]).includes('BLOCK16::DRAW()'),
+    )
+    if (!holder) throw new Error('no part holds the new block')
+    expect(touched.sort()).toEqual(
+      [
+        holder,
+        holder.replace(/^unit\/lib_project_widgets/, 'unit/hmi_unit_libraries').replace(/\.cpp$/, '.hpp'),
+      ].sort(),
+    )
   }, 30_000)
 
   it('returns the widget types the module adds without a build', async () => {
