@@ -115,6 +115,16 @@ describe('createWasmCompileService with embedded library objects', () => {
     expect(refused.objects).toEqual({})
   })
 
+  it('gives every library object again for a request whose module is already linked', async () => {
+    const service = createWasmCompileService(new FakeRunner(), { identity: 'clang@1' })
+    const first = await service.compileLibraryObjects(request)
+    const second = await service.compileLibraryObjects(request)
+    expect(second.result.ok).toBe(true)
+    expect(second.result.stats.cached).toBe(2)
+    expect(Object.keys(second.objects)).toEqual(['hmi'])
+    expect(second.objects).toEqual(first.objects)
+  })
+
   it('names the library when its embedded object is not gzip data', async () => {
     const service = createWasmCompileService(new FakeRunner(), { identity: 'clang@1' })
     const result = await service.compile({ ...request, libraryObjects: { 'lib.cpp': 'bm90IGd6aXA=' } })

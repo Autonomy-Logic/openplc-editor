@@ -294,5 +294,5 @@ export async function buildHmiPreview(
 
 /** Why a library's widgets compiled although its archive carries their precompiled code. */
 export const staleLibraryObjectsMessage = (library: string): string =>
-  `The precompiled code in the library "${library}" was made with another version of the editor, so its widgets ` +
-  'were compiled now. The installed library is being updated with code for this version, so later previews start fast.'
+  `The precompiled code in the library "${library}" could not be used with this version of the editor, so its ` +
+  'widgets were compiled now. Previews will be slower until the library is rebuilt or updated.'

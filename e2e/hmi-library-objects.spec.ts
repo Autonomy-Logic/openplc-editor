@@ -24,7 +24,7 @@ import { type HmiFixture, hmiFixture, launchHmiApp, leaf, status, waitFor, write
 import { builtLibraryPath, LIBRARY_VERSION, writeLibraryProject } from './helpers/library-project'
 
 const FIELD = 'wasmObjects'
-const STALE_NOTICE = /was made with another version of the editor/
+const STALE_NOTICE = /could not be used with this version of the editor/
 /** Base64 of text that is not gzip data: an embedded object no toolchain can use. */
 const NOT_GZIP = 'bm90IGd6aXA='
 /** Base64 of the gzip header every object the editor embeds starts with. */

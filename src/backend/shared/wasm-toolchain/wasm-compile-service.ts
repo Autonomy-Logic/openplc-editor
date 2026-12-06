@@ -151,13 +151,14 @@ export function createWasmCompileService(
   const compileTracked = async (
     request: WasmCompileRequest,
     compileLog?: PlatformLog,
+    reuseLinked = true,
   ): Promise<{ result: WasmCompileResult; used: Map<string, StoredWasmObject> }> => {
     const used = new Map<string, StoredWasmObject>()
     const onObject: NonNullable<WasmCompileOptions['onObject']> = (unit, key, entry) => {
       if (unit.library) used.set(unit.source, { key, entry })
     }
     if (!request.units.some((unit) => unit.library !== undefined))
-      return { result: await compileToWasm(request, { runner, cache, log: compileLog, onObject }), used }
+      return { result: await compileToWasm(request, { runner, cache, log: compileLog, onObject, reuseLinked }), used }
     const objects = libraryObjects ?? NO_LIBRARY_OBJECTS
     const offered = await offerLibraryObjects(
       request.units,
@@ -166,7 +167,7 @@ export function createWasmCompileService(
       ({ key, entry }) => memory.set(key, entry),
       request.libraryObjects,
     )
-    const result = await compileToWasm(request, { runner, cache, log: compileLog, onObject })
+    const result = await compileToWasm(request, { runner, cache, log: compileLog, onObject, reuseLinked })
     if (!result.ok) return { result, used }
     await keepLibraryObjects(offered, used, objects, identity, (message) => log?.(message, 'warning'))
     const stale = staleEmbeddedLibraries(offered, used)
@@ -176,12 +177,15 @@ export function createWasmCompileService(
   const compileWith = async (request: WasmCompileRequest, compileLog?: PlatformLog): Promise<WasmCompileResult> =>
     (await compileTracked(request, compileLog)).result
 
-  /** Compiles and gives, for each tagged unit compiled, the library object file of its object by store kind. */
+  /**
+   * Compiles and gives, for each tagged unit, the library object file of its object by store kind. Never takes a kept
+   * linked module, so a request built before still reports the object of every unit.
+   */
   const compileLibraryObjects = async (
     request: WasmCompileRequest,
     compileLog?: PlatformLog,
   ): Promise<WasmLibraryObjectsResult> => {
-    const { result, used } = await compileTracked(request, compileLog)
+    const { result, used } = await compileTracked(request, compileLog, false)
     const objects: Record<string, Uint8Array> = {}
     for (const unit of request.units) {
       const object = unit.library ? used.get(unit.source) : undefined
