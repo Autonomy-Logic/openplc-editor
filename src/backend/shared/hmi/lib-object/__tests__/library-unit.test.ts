@@ -110,14 +110,25 @@ describe('widget library units', () => {
   it('generates the library from its archive alone, whole, with its own declarations only', async () => {
     const built = await hmiLibraryUnits(widgetLibraries())
     if (!built.ok) throw new Error(built.error)
-    const [{ unit, factory, files }] = built.units
-    expect(unit).toEqual({
-      source: 'hmilib/standard_widgets/standard_widgets.cpp',
-      language: 'c++',
-      flags: [...HMI_LIBRARY_CXX_FLAGS],
-      ownFlags: true,
-      library: { name: 'standard-widgets', kind: 'hmi', key: expect.stringMatching(/^[0-9a-f]{64}$/) },
-    })
+    const [{ units, factory, files }] = built.units
+    expect(units.length).toBeGreaterThan(1)
+    const [unit] = units
+    units.forEach((part) =>
+      expect(part).toEqual({
+        source: expect.stringMatching(/^hmilib\/standard_widgets\/standard_widgets__part\d+\.cpp$/),
+        language: 'c++',
+        flags: [...HMI_LIBRARY_CXX_FLAGS],
+        ownFlags: true,
+        library: {
+          name: 'standard-widgets',
+          kind: 'hmi',
+          key: unit.library?.key,
+          part: Number(/__part(\d+)\.cpp$/.exec(part.source)?.[1]),
+        },
+      }),
+    )
+    expect(unit.library?.key).toMatch(/^[0-9a-f]{64}$/)
+    expect(files).not.toHaveProperty(['hmilib/standard_widgets/standard_widgets.cpp'])
     expect(factory?.unit).toMatchObject({
       source: 'hmilib/standard_widgets/standard_widgets_factory.cpp',
       library: { name: 'standard-widgets', kind: 'hmi-factory' },
@@ -126,7 +137,8 @@ describe('widget library units', () => {
     const header = files['hmilib/standard_widgets/standard_widgets_libraries.hpp']
     expect(header).toContain('// Library: standard-widgets')
     expect(header).not.toMatch(/STRING_LENGTH|LIST_LENGTH|Library: project-widgets/)
-    expect(libraryOfFile('lib_standard_widgets.cpp', files[unit.source])).toBe('standard-widgets')
+    for (const part of units)
+      expect(libraryOfFile('lib_standard_widgets.cpp', files[part.source])).toBe('standard-widgets')
     const factorySource = files[factory?.unit.source ?? '']
     expect(factorySource).toContain('#include "standard_widgets_libraries.hpp"')
     expect(factorySource).toContain('void *hmi_factory_create__standard_widgets(int type)')
@@ -176,7 +188,8 @@ describe('widget library units', () => {
       { ...project, widgets: [...project.widgets, { name: 'Extra', source: EXTRA }] },
       ['iec-standard-fb', 'oscat-basic'].map(plcLibrary),
     )
-    expect(libraryPart(plain).units).toHaveLength(2)
+    expect(libraryPart(plain).units.filter((u) => u.library?.kind === 'hmi').length).toBeGreaterThan(1)
+    expect(libraryPart(plain).units.filter((u) => u.library?.kind === 'hmi-factory')).toHaveLength(1)
     expect(libraryPart(withLibraries)).toEqual(libraryPart(plain))
     expect(Object.values(plain.files).some((f) => typeof f === 'string' && f.includes('STRING_LENGTH'))).toBe(false)
     expect(Object.values(withLibraries.files).some((f) => typeof f === 'string' && f.includes('STRING_LENGTH'))).toBe(

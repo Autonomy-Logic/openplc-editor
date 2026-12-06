@@ -15,6 +15,8 @@ export function createEditorHmiPreviewAdapter(): HmiPreviewPort {
     readStrucppRuntimeHeaders: () => window.bridge.hmiPreviewReadRuntimeHeaders(),
     readShippedFile: (name) => window.bridge.hmiPreviewReadShipped(name),
     compileToWasm: (request) => window.bridge.wasmToolchainCompile(request),
+    compileLibraryObjects: (request) => window.bridge.wasmToolchainCompileLibraryObjects(request),
+    replaceEmbeddedObjects: (name, objects) => window.bridge.replaceLibraryEmbeddedObjects(name, objects),
     holdToolchain: (holder, held) => window.bridge.wasmToolchainHold(holder, held),
     loadLibraries: () => window.bridge.loadAllLibraries(),
     onLibrariesChanged: (listener) => window.bridge.onLibrariesChanged(listener),

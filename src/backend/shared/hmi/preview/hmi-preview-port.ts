@@ -12,9 +12,13 @@ import type {
   HmiSourceFile,
   HmiThumbnailResult,
 } from '../../../../middleware/shared/ports/hmi-preview-types'
+import type { WasmCompileResult } from '../../../../middleware/shared/ports/wasm-toolchain-types'
+import { libraryArchiveName } from '../../../../middleware/shared/utils/hmi/widget-libraries'
 import { selectProjectLibraryArchives } from '../../../../middleware/shared/utils/library/project-libraries'
+import { splitEmbeddedObjects } from '../../wasm-toolchain/embedded-library-objects'
 import { WASM_TOOLCHAIN_IDENTITY } from '../../wasm-toolchain/toolchain-identity'
 import { loadHmiWidgetLibraries } from '../lib/widget-libraries'
+import { compileEmbeddedHmiObjects } from '../lib-object/embedded-hmi-objects'
 import {
   buildHmiWidgetCatalog,
   hmiGlueSource,
@@ -133,6 +137,45 @@ export function createHmiPreviewPort(
     })
     return resources
   }
+  /** Libraries whose embedded objects this session rebuilt or is rebuilding: each is rebuilt at most once. */
+  const refreshed = new Set<string>()
+  /** Rebuilds the embedded objects of the installed library `name` with this toolchain and stores them in its archive. */
+  const refreshLibrary = async (name: string): Promise<void> => {
+    const compileLibraryObjects = mechanisms.compileLibraryObjects?.bind(mechanisms)
+    const replaceEmbeddedObjects = mechanisms.replaceEmbeddedObjects?.bind(mechanisms)
+    if (!compileLibraryObjects || !replaceEmbeddedObjects) return
+    const installed = await loadInstalled()
+    const raw = installed.find((archive) => libraryArchiveName(archive) === name)
+    if (typeof raw !== 'object' || raw === null) return
+    const files = await loadResources()
+    const compiled = await compileEmbeddedHmiObjects(
+      splitEmbeddedObjects(raw).archive,
+      installed.filter((archive) => archive !== raw),
+      {
+        readHmiSources: () => Promise.resolve(files.hmiSources),
+        readRuntimeHeaders: () => Promise.resolve(files.runtimeHeaders),
+        compileLibraryObjects: (request) => compileLibraryObjects(request),
+      },
+      () => undefined,
+    )
+    if (!compiled.ok) throw new Error(compiled.error)
+    if (!compiled.embedded) return
+    const replaced = await replaceEmbeddedObjects(name, compiled.embedded)
+    if (!replaced.success) throw new Error(replaced.error)
+  }
+  const refreshStale = (result: WasmCompileResult): void => {
+    if (!result.ok) return
+    for (const name of result.staleLibraryObjects ?? []) {
+      if (refreshed.has(name)) continue
+      refreshed.add(name)
+      refreshLibrary(name).catch((error: unknown) =>
+        console.warn(
+          `[hmi-preview] The precompiled code of the library "${name}" could not be updated:`,
+          error instanceof Error ? error.message : error,
+        ),
+      )
+    }
+  }
   const build = (request: HmiPreviewRequest) => port.build(request)
   const openSession = () => port.openSession()
   const port: HmiPreviewPort = {
@@ -150,7 +193,16 @@ export function createHmiPreviewPort(
           warnings: [],
         }
       }
-      return buildHmiPreview(request, loaded, (compileRequest) => mechanisms.compileToWasm(compileRequest), onStep)
+      return buildHmiPreview(
+        request,
+        loaded,
+        async (compileRequest) => {
+          const result = await mechanisms.compileToWasm(compileRequest)
+          refreshStale(result)
+          return result
+        },
+        onStep,
+      )
     },
     async codeContext(sources) {
       const { libraries: loaded } = loadHmiWidgetLibraries(await loadLibraries(sources.libraries))
