@@ -6,6 +6,7 @@ import type { PlatformPorts } from '@root/middleware/shared/providers/types'
 import { fireEvent, render, waitFor } from '@testing-library/react'
 
 import { ESIUpload } from '../esi-upload'
+import { xmlFile } from './fixtures/esi-files'
 
 /** A port whose every method answers `undefined`, except the ones handed in. */
 function stubPort<T extends object>(overrides: Partial<T> = {}): T {
@@ -56,22 +57,12 @@ const SAMPLE_ITEM: ESIRepositoryItemLight = {
   loadedAt: '2026-01-01T00:00:00.000Z',
 }
 
-/** Build an XML File whose `.text()` and `.arrayBuffer()` resolve regardless of jsdom version. */
-function xmlFile(name = 'Beckhoff.xml', content = '<xml />'): File {
-  const file = new File([content], name, { type: 'text/xml' })
-  Object.defineProperty(file, 'text', { value: () => Promise.resolve(content) })
-  Object.defineProperty(file, 'arrayBuffer', {
-    value: () => Promise.resolve(new TextEncoder().encode(content).buffer),
-  })
-  return file
-}
-
 /** Render the component and drive a single-file upload through the input. */
 function uploadFile(repository: ESIRepositoryItemLight[] = []) {
   const onFilesLoaded = vi.fn()
   const { container } = renderUpload(onFilesLoaded, repository)
   const input = container.querySelector('input[type="file"]') as HTMLInputElement
-  fireEvent.change(input, { target: { files: [xmlFile()] } })
+  fireEvent.change(input, { target: { files: [xmlFile('Beckhoff.xml')] } })
   return { onFilesLoaded }
 }
 
@@ -111,7 +102,7 @@ describe('ESIUpload — dedupAfterRetry handling', () => {
     const onFilesLoaded = vi.fn()
     const { container } = renderUpload(onFilesLoaded, existing)
     const input = container.querySelector('input[type="file"]') as HTMLInputElement
-    fireEvent.change(input, { target: { files: [xmlFile()] } })
+    fireEvent.change(input, { target: { files: [xmlFile('Beckhoff.xml')] } })
 
     await waitFor(() => expect(onFilesLoaded).toHaveBeenCalled())
     expect(mockEsi.loadRepositoryLight).toHaveBeenCalledTimes(1)
@@ -240,7 +231,7 @@ describe('ESIUpload — ZIP import', () => {
     const onFilesLoaded = vi.fn()
     const { container } = renderUpload(onFilesLoaded, [])
     const input = container.querySelector('input[type="file"]') as HTMLInputElement
-    fireEvent.change(input, { target: { files: [xmlFile(), zip] } })
+    fireEvent.change(input, { target: { files: [xmlFile('Beckhoff.xml'), zip] } })
 
     await waitFor(() => expect(mockEsi.parseAndSaveFile).toHaveBeenCalledTimes(2))
     // XML inputs are processed first in the work queue, then ZIP-expanded entries.
