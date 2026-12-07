@@ -66,6 +66,8 @@ export interface WasmCompileOptions {
   log?: PlatformLog
   /** Called with each unit's object the build uses, from the cache or compiled, with its cache key. */
   onObject?: (unit: WasmCompileUnit, key: string, entry: CachedWasmObject) => void
+  /** When false, a request equal to one already linked is built again from its objects, so `onObject` sees each unit. */
+  reuseLinked?: boolean
 }
 
 interface PlannedUnit {
@@ -348,7 +350,7 @@ async function moduleKey(request: WasmCompileRequest, digests: Map<string, strin
 
 /**
  * Compiles C and C++ translation units to objects with clang running as WebAssembly, then links them into one
- * WebAssembly module. A request equal to one already linked returns the kept module. An object comes from `cache`
+ * WebAssembly module. A request equal to one already linked returns the kept module, unless `reuseLinked` is false. An object comes from `cache`
  * while every file it was built from is unchanged. Units are compiled largest first. A toolchain that cannot be
  * loaded fails the build with its own message, and nothing is linked. Diagnostics go to `log` and to the result.
  */
@@ -356,7 +358,7 @@ export async function compileToWasm(
   request: WasmCompileRequest,
   options: WasmCompileOptions,
 ): Promise<WasmCompileResult> {
-  const { runner, cache, log, onObject } = options
+  const { runner, cache, log, onObject, reuseLinked = true } = options
   const stats: WasmCompileStats = {
     units: request.units.length,
     cached: 0,
@@ -376,7 +378,7 @@ export async function compileToWasm(
 
   const digests = await digestFiles(request.files)
   const linkKey = cache ? await moduleKey(request, digests) : ''
-  const linked = cache?.variants(linkKey)[0]
+  const linked = reuseLinked ? cache?.variants(linkKey)[0] : undefined
   if (linked) {
     cache?.touch?.(linked.digest)
     stats.cached = stats.units

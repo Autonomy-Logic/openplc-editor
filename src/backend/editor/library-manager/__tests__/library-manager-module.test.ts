@@ -660,3 +660,36 @@ describe('LibraryManagerModule library objects', () => {
     expect(mod.readLibraryObject('../alpha-lib', 'hmi')).toBeNull()
   })
 })
+
+describe('LibraryManagerModule embedded objects', () => {
+  it("replaces a user library's embedded objects and keeps the rest of its archive and its registry entry", async () => {
+    const mod = makeModule()
+    const stlib = join(testRoot, 'alpha.stlib')
+    const archive = { ...makeArchive('alpha-lib'), wasmObjects: { hmi: 'T0xE' } }
+    writeFileSync(stlib, JSON.stringify(archive), 'utf-8')
+    expect((await mod.installFromFile(stlib)).success).toBe(true)
+    const before = mod.listInstalled().find((row) => row.name === 'alpha-lib')
+
+    expect(mod.replaceEmbeddedObjects('alpha-lib', { hmi: 'TkVX', 'hmi-part1': 'QUJD' })).toEqual({ success: true })
+
+    const text = mod.readArchiveText('alpha-lib')
+    expect(JSON.parse(text ?? 'null')).toEqual({ ...archive, wasmObjects: { hmi: 'TkVX', 'hmi-part1': 'QUJD' } })
+    expect(mod.listInstalled().find((row) => row.name === 'alpha-lib')).toEqual(before)
+    expect(existsSync(join(librariesDir, 'alpha-lib', 'alpha-lib.stlib.tmp'))).toBe(false)
+  })
+
+  it('refuses a bundled or unknown library and objects that are not well formed, leaving the archive as it was', async () => {
+    writeBundled(makeArchive('bundled-lib'))
+    const mod = makeModule()
+    expect(mod.replaceEmbeddedObjects('bundled-lib', { hmi: 'TkVX' }).success).toBe(false)
+    expect(mod.replaceEmbeddedObjects('nobody', { hmi: 'TkVX' }).success).toBe(false)
+    expect(mod.replaceEmbeddedObjects('../../outside', { hmi: 'TkVX' }).success).toBe(false)
+    const stlib = join(testRoot, 'alpha.stlib')
+    writeFileSync(stlib, JSON.stringify(makeArchive('alpha-lib')), 'utf-8')
+    await mod.installFromFile(stlib)
+    const text = mod.readArchiveText('alpha-lib')
+    for (const bad of [{}, { 'Bad Kind': 'TkVX' }, { hmi: 7 }, 'x'])
+      expect(mod.replaceEmbeddedObjects('alpha-lib', bad).success).toBe(false)
+    expect(mod.readArchiveText('alpha-lib')).toBe(text)
+  })
+})

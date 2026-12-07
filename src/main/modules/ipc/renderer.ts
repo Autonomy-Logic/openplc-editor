@@ -58,7 +58,7 @@ import type {
   UsersInfoResult,
   WhoAmIResult,
 } from '@root/middleware/shared/ports/runtime-port'
-import type { DebugConnectionConfig } from '@root/middleware/shared/ports/types'
+import type { DebugConnectionConfig, Result } from '@root/middleware/shared/ports/types'
 import type { PackageInstallProgress, PLCProjectData, StartupNotice } from '@root/middleware/shared/ports/types'
 import type {
   Branch,
@@ -71,7 +71,11 @@ import type {
   Stash,
   VersionControlResult,
 } from '@root/middleware/shared/ports/version-control-port'
-import type { WasmCompileRequest, WasmCompileResult } from '@root/middleware/shared/ports/wasm-toolchain-types'
+import type {
+  WasmCompileRequest,
+  WasmCompileResult,
+  WasmLibraryObjectsResult,
+} from '@root/middleware/shared/ports/wasm-toolchain-types'
 import { CreatePouFileProps, PouServiceResponse } from '@root/types/IPC/pou-service'
 import { CreateProjectFileProps, IProjectServiceResponse } from '@root/types/IPC/project-service'
 import { ipcRenderer, IpcRendererEvent } from 'electron'
@@ -191,6 +195,8 @@ const rendererProcessBridge = {
     isWindowMaximized: boolean
   }> => ipcRenderer.invoke('system:get-system-info'),
   loadAllLibraries: (): Promise<unknown[]> => ipcRenderer.invoke('libraries:load-all'),
+  replaceLibraryEmbeddedObjects: (name: string, objects: Readonly<Record<string, string>>): Promise<Result> =>
+    ipcRenderer.invoke('libraries:replace-embedded-objects', name, objects),
   loadBuildLibraries: (listedNames: string[]): Promise<{ archives: unknown[]; missing: string[] }> =>
     ipcRenderer.invoke('libraries:load-build', listedNames),
   listInstalledLibraries: (): Promise<
@@ -574,6 +580,8 @@ const rendererProcessBridge = {
 
   wasmToolchainCompile: (request: WasmCompileRequest): Promise<WasmCompileResult> =>
     ipcRenderer.invoke('wasm-toolchain:compile', request),
+  wasmToolchainCompileLibraryObjects: (request: WasmCompileRequest): Promise<WasmLibraryObjectsResult> =>
+    ipcRenderer.invoke('wasm-toolchain:compile-library-objects', request),
   wasmToolchainHold: (holder: string, held: boolean): Promise<void> =>
     ipcRenderer.invoke('wasm-toolchain:hold', holder, held),
 

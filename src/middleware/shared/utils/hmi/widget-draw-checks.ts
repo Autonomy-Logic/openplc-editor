@@ -97,6 +97,21 @@ function constantsOf(block: FunctionBlockDeclaration): Set<string> {
  * does not parse gives none: the compiler reports it.
  */
 export function hmiFixedDrawCalls(source: string): HmiDrawFinding[] {
+  const cached = findingsCache.get(source)
+  if (cached) return cached
+  const findings = fixedDrawCalls(source)
+  if (findingsCache.size >= FINDINGS_CACHE_SIZE) findingsCache.delete(findingsCache.keys().next().value as string)
+  findingsCache.set(source, findings)
+  return findings
+}
+
+/** Sources the findings cache holds, the oldest dropped first. */
+const FINDINGS_CACHE_SIZE = 1024
+
+/** `hmiFixedDrawCalls` findings by source. */
+const findingsCache = new Map<string, HmiDrawFinding[]>()
+
+function fixedDrawCalls(source: string): HmiDrawFinding[] {
   const parsed = parse(source)
   if (parsed.errors.length > 0 || !parsed.ast) return []
   const text = new SourceText(source)

@@ -4,6 +4,8 @@ import { join } from 'node:path'
 
 import type { HmiPreviewMechanisms } from '../../../../../middleware/shared/ports/hmi-preview-mechanisms'
 import { sha256Hex } from '../../../wasm-toolchain/content-digest'
+import { decodeEmbeddedObject } from '../../../wasm-toolchain/embedded-library-objects'
+import { libraryObjectStoreKind } from '../../../wasm-toolchain/library-objects'
 import { WASM_TOOLCHAIN_IDENTITY } from '../../../wasm-toolchain/toolchain-identity'
 import type { WasmCompileRequest, WasmCompileResult } from '../../../../../middleware/shared/ports/wasm-toolchain-types'
 import { sampleProject } from '../../unit/__tests__/fixtures/sample-project'
@@ -16,6 +18,7 @@ import {
   HMI_PREVIEW_LINK_FLAGS,
   HMI_PREVIEW_PRELUDE_FLAGS,
   type HmiPreviewResources,
+  staleLibraryObjectsMessage,
 } from '../build-hmi-preview'
 import { encodeHmiPrelude, HMI_PRELUDE_PCH, HMI_PRELUDE_SOURCE, type HmiPrelude, hmiPreludeText } from '../hmi-prelude'
 import { createHmiPreviewPort, HMI_TOOLCHAIN_HOLDER, hmiPreviewResources } from '../hmi-preview-port'
@@ -259,6 +262,70 @@ describe('buildHmiPreview', () => {
     expect(String(files['unit/hmi_unit_glue.cpp'])).toContain('#include "hmi_unit.hpp"')
   })
 
+  it('compiles a large set of widget blocks as several parts, and an edit of one block changes only its part', async () => {
+    const block = (name: string, extra = '') => {
+      const calls = Array.from(
+        { length: 60 },
+        (_, i) =>
+          `    HMI_FillRect(Left + ${i} * Width / 100, Top + ${i} * Height / 100, Width / 10, Height / 10, 2, 16#1E293B);`,
+      )
+      return `FUNCTION_BLOCK ${name} EXTENDS HmiElement\n  METHOD PROTECTED OVERRIDE Draw : BOOL\n${calls.join('\n')}\n${extra}    Draw := TRUE;\n  END_METHOD\nEND_FUNCTION_BLOCK\n`
+    }
+    const names = Array.from({ length: 16 }, (_, i) => `Block${i}`)
+    const project = (edited?: string) => ({
+      ...sampleProject(),
+      widgets: [
+        ...sampleProject().widgets,
+        ...names.map((name) => ({ name, source: block(name, name === edited ? '    Draw := FALSE;\n' : '') })),
+      ],
+    })
+    const before = capture()
+    const after = capture()
+    expect((await buildHmiPreview(project(), resources, before.compile)).ok).toBe(true)
+    expect((await buildHmiPreview(project('Block7'), resources, after.compile)).ok).toBe(true)
+    const groups = (r: WasmCompileRequest) =>
+      Object.keys(r.files).filter((path) => /^groups\/widgets_lib_project_widgets__part\d+\.cpp$/.test(path))
+    const [request] = before.requests
+    expect(groups(request).length).toBeGreaterThan(1)
+    expect(request.files).not.toHaveProperty(['unit/lib_project_widgets.cpp'])
+    for (const group of groups(request)) expect(request.units.map((u) => u.source)).toContain(group)
+    const parts = (r: WasmCompileRequest) =>
+      Object.fromEntries(
+        Object.entries(r.files).filter(([path]) => /^unit\/lib_project_widgets__part\d+\.cpp$/.test(path)),
+      )
+    const changed = Object.keys(parts(request)).filter(
+      (path) => parts(request)[path] !== parts(after.requests[0])[path],
+    )
+    expect(changed).toHaveLength(1)
+    expect(String(parts(after.requests[0])[changed[0]])).toContain('BLOCK7::DRAW()')
+    const added = capture()
+    const more = { ...project(), widgets: [...project().widgets, { name: 'Block16', source: block('Block16') }] }
+    expect((await buildHmiPreview(more, resources, added.compile)).ok).toBe(true)
+    const unitFiles = (r: WasmCompileRequest) =>
+      Object.fromEntries(
+        Object.entries(r.files).filter(([path]) =>
+          /^unit\/(lib_project_widgets|hmi_unit_libraries)__part\d+\.[ch]pp$/.test(path),
+        ),
+      )
+    const withNew = unitFiles(added.requests[0])
+    expect(Object.keys(withNew).sort()).toEqual(Object.keys(unitFiles(request)).sort())
+    for (const path of Object.keys(parts(request)))
+      expect(String(withNew[path])).toContain(
+        `#include "${path.replace(/^unit\/lib_project_widgets/, 'hmi_unit_libraries').replace(/\.cpp$/, '.hpp')}"`,
+      )
+    const touched = Object.keys(withNew).filter((path) => withNew[path] !== unitFiles(request)[path])
+    const holder = Object.keys(parts(added.requests[0])).find((path) =>
+      String(withNew[path]).includes('BLOCK16::DRAW()'),
+    )
+    if (!holder) throw new Error('no part holds the new block')
+    expect(touched.sort()).toEqual(
+      [
+        holder,
+        holder.replace(/^unit\/lib_project_widgets/, 'unit/hmi_unit_libraries').replace(/\.cpp$/, '.hpp'),
+      ].sort(),
+    )
+  }, 30_000)
+
   it('returns the widget types the module adds without a build', async () => {
     const { compile } = capture()
     const build = await buildHmiPreview(sampleProject(), resources, compile)
@@ -400,6 +467,81 @@ describe('createHmiPreviewPort', () => {
       [HMI_TOOLCHAIN_HOLDER, true],
       [HMI_TOOLCHAIN_HOLDER, false],
     ])
+  })
+})
+
+describe('the preview port and stale embedded library objects', () => {
+  function stalePort(replace: HmiPreviewMechanisms['replaceEmbeddedObjects']) {
+    const fonts: Record<string, Uint8Array> = {}
+    for (const file of ['OpenPLCSans-Regular.ttf', 'OpenPLCSans-Bold.ttf'])
+      fonts[`fonts/${file}`] = new Uint8Array(readFileSync(join(FONTS, file)))
+    const planned: WasmCompileRequest[] = []
+    const port = createHmiPreviewPort({
+      readHmiSources: () => Promise.resolve({ root: '', files: { 'core/hmi_core.h': '// h', ...fonts } }),
+      readStrucppRuntimeHeaders: () => Promise.resolve({ 'include/iec_types.hpp': '// t' }),
+      readShippedFile: () => Promise.resolve(null),
+      compileToWasm: () => Promise.resolve({ ...built, staleLibraryObjects: ['standard-widgets'] }),
+      compileLibraryObjects: (request) => {
+        planned.push(request)
+        const objects: Record<string, Uint8Array> = {}
+        for (const unit of request.units)
+          if (unit.library) objects[libraryObjectStoreKind(unit.library)] = new TextEncoder().encode(unit.source)
+        return Promise.resolve({ result: built, objects })
+      },
+      replaceEmbeddedObjects: replace,
+      startWorker: () => testWorker(),
+      holdToolchain: () => Promise.resolve(),
+      loadLibraries: () => Promise.resolve(installedWidgetArchives()),
+      onLibrariesChanged: () => () => undefined,
+    })
+    return { port, planned }
+  }
+
+  it('rebuilds the objects of a library whose embedded ones went unused, once a session, and stores them', async () => {
+    const replaced: Array<[string, Readonly<Record<string, string>>]> = []
+    let stored: () => void = () => undefined
+    const done = new Promise<void>((resolve) => {
+      stored = resolve
+    })
+    const { port, planned } = stalePort((name, objects) => {
+      replaced.push([name, objects])
+      stored()
+      return Promise.resolve({ success: true })
+    })
+    const first = await port.build(sampleProject())
+    expect(first.ok && first.warnings.map((w) => w.message)).toEqual([staleLibraryObjectsMessage('standard-widgets')])
+    await done
+    await port.build(sampleProject())
+    expect(planned).toHaveLength(1)
+    expect(planned[0].units.every((unit) => unit.library?.name === 'standard-widgets')).toBe(true)
+    expect(replaced).toHaveLength(1)
+    const [name, objects] = replaced[0]
+    expect(name).toBe('standard-widgets')
+    const kinds = planned[0].units.flatMap((unit) => (unit.library ? [libraryObjectStoreKind(unit.library)] : []))
+    expect(Object.keys(objects).sort()).toEqual([...kinds].sort())
+    for (const [kind, text] of Object.entries(objects)) {
+      const unit = planned[0].units.find((u) => u.library && libraryObjectStoreKind(u.library) === kind)
+      expect(new TextDecoder().decode((await decodeEmbeddedObject(text)) ?? new Uint8Array())).toBe(unit?.source)
+    }
+  })
+
+  it('reports a library the platform cannot rewrite on the console and keeps building', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined)
+    let refused: () => void = () => undefined
+    const done = new Promise<void>((resolve) => {
+      refused = resolve
+    })
+    const { port } = stalePort(() => {
+      setTimeout(refused, 0)
+      return Promise.resolve({ success: false, error: 'bundled' })
+    })
+    expect((await port.build(sampleProject())).ok).toBe(true)
+    await done
+    expect(warn).toHaveBeenCalledWith(
+      '[hmi-preview] The precompiled code of the library "standard-widgets" could not be updated:',
+      'bundled',
+    )
+    warn.mockRestore()
   })
 })
 

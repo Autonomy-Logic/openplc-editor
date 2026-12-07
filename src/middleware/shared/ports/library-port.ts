@@ -154,6 +154,13 @@ export interface LibraryPort {
   onLibrariesChanged(callback: () => void): Unsubscribe
 
   /**
+   * Replace the embedded objects (the archive's `wasmObjects` field, store kind to object file) of a user-installed
+   * library, keeping the rest of its archive and its install metadata, then fire `onLibrariesChanged`.  Refuses for
+   * bundled libraries.  Optional: platforms that cannot rewrite an installed archive leave it undefined.
+   */
+  replaceEmbeddedObjects?(name: string, objects: Readonly<Record<string, string>>): Promise<Result>
+
+  /**
    * Page through the public library catalog hosted on autonomy-edge.
    * Optional — platforms that don't reach the catalog endpoint
    * (offline builds, unconfigured environments) leave it undefined

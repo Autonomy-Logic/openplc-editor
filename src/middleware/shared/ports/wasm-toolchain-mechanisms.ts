@@ -1,5 +1,3 @@
-import type { WasmLibraryObjectKind } from './wasm-toolchain-types'
-
 /** A file tree as clang sees it: directories are nested objects, files are text or bytes. */
 export type WasmToolchainTree = { [name: string]: string | Uint8Array | WasmToolchainTree }
 
@@ -78,10 +76,13 @@ export interface WasmShippedObjectSource {
  * toolchain. A platform with no writable place for a library keeps nothing for it.
  */
 export interface WasmLibraryObjectStore {
-  /** The file of `library` for `kind`, or null when there is none. */
-  read(library: string, kind: WasmLibraryObjectKind): Promise<Uint8Array | null>
+  /**
+   * The file of `library` for `kind`, or null when there is none. `kind` is a `WasmLibraryObjectKind`, followed by
+   * `-part<n>` for one part of a library's code (`libraryObjectStoreKind`).
+   */
+  read(library: string, kind: string): Promise<Uint8Array | null>
   /** Replaces the file of `library` for `kind`; does nothing for a library the platform keeps no files next to. */
-  write(library: string, kind: WasmLibraryObjectKind, bytes: Uint8Array): Promise<void>
+  write(library: string, kind: string, bytes: Uint8Array): Promise<void>
 }
 
 /** A message the pool sends a clang worker: run one job. */
