@@ -726,3 +726,31 @@ describe('description repository: store scope change', () => {
     })
   })
 })
+
+describe('description repository: console', () => {
+  it('writes nothing to the console outside the re-read logs', async () => {
+    const spies = [
+      jest.spyOn(console, 'log').mockImplementation(() => undefined),
+      jest.spyOn(console, 'info').mockImplementation(() => undefined),
+      jest.spyOn(console, 'warn').mockImplementation(() => undefined),
+      jest.spyOn(console, 'error').mockImplementation(() => undefined),
+      jest.spyOn(console, 'debug').mockImplementation(() => undefined),
+    ]
+    const { store, changeScope } = createMemoryRowStore<TestSummary>()
+    const repository = repositoryOver(store)
+
+    const imported = await repository.importFile('a.xml', desc('Alpha'))
+    if (!imported.success || !imported.item) throw new Error('import failed')
+    await repository.importFile('copy.xml', desc('Alpha'))
+    await repository.importFile('notes.xml', '<other/>')
+    await repository.loadItems()
+    await repository.loadXml(imported.item.id)
+    await repository.loadXml(imported.item.id)
+    await expect(repository.loadXml('missing')).rejects.toThrow('XML file not found')
+    changeScope()
+    await repository.removeItem(imported.item.id)
+    await repository.clear()
+
+    expect(spies.flatMap((spy) => spy.mock.calls)).toEqual([])
+  })
+})

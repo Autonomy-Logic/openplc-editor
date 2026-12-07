@@ -206,18 +206,7 @@ describe('shared ESI repository port', () => {
   })
 
   it('drops its caches and listed rows when the scope changes, and after delete and clear', async () => {
-    const { store, lists } = createMemoryRowStore<ESIRepositorySummary>()
-    let reads = 0
-    const readXml = store.readXml
-    store.readXml = (id) => {
-      reads++
-      return readXml(id)
-    }
-    let scopeChanged = () => {}
-    store.onScopeChanged = (listener) => {
-      scopeChanged = listener
-      return () => {}
-    }
+    const { store, lists, xmlReads, changeScope } = createMemoryRowStore<ESIRepositorySummary>()
     const port = createEsiRepositoryPort({ parser, store })
     const upload = await port.parseAndSaveFile('m.xml', AXL_MODULES)
     if (!upload.success || !upload.item) throw new Error('upload failed')
@@ -225,11 +214,11 @@ describe('shared ESI repository port', () => {
 
     await port.loadModuleFull(upload.item.id, ident)
     await port.loadModuleFull(upload.item.id, ident)
-    expect(reads).toBe(1)
+    expect(xmlReads()).toBe(1)
 
-    scopeChanged()
+    changeScope()
     await port.loadModuleFull(upload.item.id, ident)
-    expect(reads).toBe(2)
+    expect(xmlReads()).toBe(2)
     const listsBefore = lists()
     expect(await port.parseAndSaveFile('again.xml', AXL_MODULES)).toEqual({ success: true, duplicate: true })
     expect(lists()).toBe(listsBefore + 1)
