@@ -1,23 +1,12 @@
-import { createStoreWrapper, createTestStore } from '@root/frontend/store/testing'
-import type { EsiPort } from '@root/middleware/shared/ports/esi-port'
+import { createStoreWrapper, createTestPorts, createTestStore } from '@root/frontend/store/testing'
 import type { ESIDeviceSummary, ESIRepositoryItemLight } from '@root/middleware/shared/ports/esi-types'
 import { WEB_CAPABILITIES } from '@root/middleware/shared/ports/platform-capabilities'
-import type { PlatformPorts } from '@root/middleware/shared/providers/types'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 
 import { ESIRepository } from '../esi-repository'
 import { ESIRepositoryTable } from '../esi-repository-table'
 import { ESIUpload } from '../esi-upload'
-
-/** A port whose every method answers `undefined`, except the ones handed in. */
-function stubPort<T extends object>(overrides: Partial<T> = {}): T {
-  return new Proxy(overrides as T, {
-    get(target, prop, receiver) {
-      if (prop in target) return Reflect.get(target, prop, receiver)
-      return typeof prop === 'string' ? () => undefined : undefined
-    },
-  })
-}
+import { xmlFile } from './fixtures/esi-files'
 
 /** The EsiPort methods the upload flow calls. */
 const mockEsi = {
@@ -25,24 +14,7 @@ const mockEsi = {
   loadRepositoryLight: vi.fn(),
 }
 
-const ports: PlatformPorts = {
-  compiler: stubPort(),
-  runtime: stubPort(),
-  debugger: stubPort(),
-  simulator: stubPort(),
-  project: stubPort(),
-  device: stubPort(),
-  orchestrator: stubPort(),
-  system: stubPort(),
-  window: stubPort(),
-  accelerator: stubPort(),
-  theme: stubPort(),
-  versionControl: stubPort(),
-  navigation: stubPort(),
-  library: stubPort(),
-  esi: stubPort<EsiPort>(mockEsi),
-  capabilities: WEB_CAPABILITIES,
-}
+const ports = createTestPorts({ capabilities: WEB_CAPABILITIES, esi: mockEsi })
 
 /** Build a device summary with an invented identity. */
 function device(name: string, productCode: string): ESIDeviceSummary {
@@ -86,16 +58,6 @@ function rowFor(filename: string): HTMLElement {
   const row = screen.getAllByTestId('esi-repository-row').find((r) => r.getAttribute('data-filename') === filename)
   if (row === undefined) throw new Error(`No esi-repository-row with data-filename "${filename}"`)
   return row
-}
-
-/** Build an XML File whose `.text()` and `.arrayBuffer()` resolve regardless of jsdom version. */
-function xmlFile(name: string, content = '<xml />'): File {
-  const file = new File([content], name, { type: 'text/xml' })
-  Object.defineProperty(file, 'text', { value: () => Promise.resolve(content) })
-  Object.defineProperty(file, 'arrayBuffer', {
-    value: () => Promise.resolve(new TextEncoder().encode(content).buffer),
-  })
-  return file
 }
 
 /** Locate the upload file input through the drop zone's accessible name, independent of test ids. */
