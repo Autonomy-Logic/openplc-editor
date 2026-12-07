@@ -1,10 +1,11 @@
-import type { EsiParserMechanism, EsiRowStore } from '@root/middleware/shared/ports/esi-repository-mechanisms'
+import type { ESIRepositorySummary, EsiParserMechanism } from '@root/middleware/shared/ports/esi-repository-mechanisms'
 
+import { createMemoryRowStore, failingRowStore } from '../../device-description/__tests__/fixtures/memory-row-store'
 import { hashText } from '../../project/project-snapshot-archive'
 import { runEsiParseOp } from '../esi-parse-ops'
 import { parseESILight } from '../esi-parser-main'
 import { createEsiRepositoryPort, ESI_SUMMARY_VERSION } from '../esi-repository-port'
-import { createMemoryEsiStore, readEsiFixture } from './fixtures/esi-repository-test-helpers'
+import { readEsiFixture } from './fixtures/esi-repository-test-helpers'
 
 const AXL_COUPLER = readEsiFixture('phoenix-axl-f-bk-ec.xml')
 const AXL_MODULES = readEsiFixture('phoenix-axl-f-io-modules.xml')
@@ -13,7 +14,7 @@ const parser: EsiParserMechanism = { run: (request) => Promise.resolve(runEsiPar
 
 describe('shared ESI repository port', () => {
   it('keeps the modules of a module ESI on the repository row', async () => {
-    const port = createEsiRepositoryPort({ parser, store: createMemoryEsiStore().store })
+    const port = createEsiRepositoryPort({ parser, store: createMemoryRowStore<ESIRepositorySummary>().store })
 
     const result = await port.parseAndSaveFile('AXL_F_BK_EC_IO_Modules_321.xml', AXL_MODULES)
 
@@ -22,7 +23,7 @@ describe('shared ESI repository port', () => {
   })
 
   it('stores every field the light parse returns, with the content hash and summary version', async () => {
-    const { store, rows } = createMemoryEsiStore()
+    const { store, rows } = createMemoryRowStore<ESIRepositorySummary>()
     const port = createEsiRepositoryPort({ parser, store })
 
     await port.parseAndSaveFile('AXL_F_BK_EC_321.xml', AXL_COUPLER)
@@ -45,7 +46,7 @@ describe('shared ESI repository port', () => {
   })
 
   it('treats identical content as a duplicate whatever the filename, without storing it again', async () => {
-    const { store, rows } = createMemoryEsiStore()
+    const { store, rows } = createMemoryRowStore<ESIRepositorySummary>()
     const port = createEsiRepositoryPort({ parser, store })
 
     await port.parseAndSaveFile('a.xml', AXL_COUPLER)
@@ -56,7 +57,7 @@ describe('shared ESI repository port', () => {
   })
 
   it('finds a duplicate among rows it has not listed yet', async () => {
-    const { store, rows } = createMemoryEsiStore()
+    const { store, rows } = createMemoryRowStore<ESIRepositorySummary>()
     await createEsiRepositoryPort({ parser, store }).parseAndSaveFile('a.xml', AXL_COUPLER)
 
     const fresh = createEsiRepositoryPort({ parser, store })
@@ -66,7 +67,7 @@ describe('shared ESI repository port', () => {
   })
 
   it('uses the row the store kept, whose id the store may have assigned', async () => {
-    const { store } = createMemoryEsiStore()
+    const { store } = createMemoryRowStore<ESIRepositorySummary>()
     const insert = store.insert
     store.insert = (row, text) => insert({ ...row, id: 'assigned-by-store' }, text)
     const port = createEsiRepositoryPort({ parser, store })
@@ -77,7 +78,7 @@ describe('shared ESI repository port', () => {
   })
 
   it('re-parses rows without a summary or from another parser version, and stores the result', async () => {
-    const { store, rows, xml, updated } = createMemoryEsiStore()
+    const { store, rows, xml, updated } = createMemoryRowStore<ESIRepositorySummary>()
     rows.push({ id: 'legacy', filename: 'm.xml', loadedAt: '2026-01-01T00:00:00.000Z' })
     rows.push({
       id: 'older',
@@ -97,14 +98,14 @@ describe('shared ESI repository port', () => {
     expect(listed.needsMigration).toBe(false)
     expect(listed.items[0].modules?.length ?? 0).toBeGreaterThan(0)
     expect(listed.items[1].devices.length).toBeGreaterThan(0)
-    expect(updated).toEqual(['legacy', 'older'])
+    expect(updated.map((row) => row.id)).toEqual(['legacy', 'older'])
     expect(rows[0]).toMatchObject({ contentHash: await hashText(AXL_MODULES), summaryVersion: ESI_SUMMARY_VERSION })
     await port.loadRepositoryLight()
     expect(updated).toHaveLength(2)
   })
 
   it('shows a re-parsed row even when the store cannot keep the update', async () => {
-    const { store, rows, xml } = createMemoryEsiStore()
+    const { store, rows, xml } = createMemoryRowStore<ESIRepositorySummary>()
     rows.push({ id: 'legacy', filename: 'c.xml', loadedAt: '2026-01-01T00:00:00.000Z' })
     xml.set('legacy', AXL_COUPLER)
     store.update = () => Promise.reject(new Error('read-only'))
@@ -117,7 +118,7 @@ describe('shared ESI repository port', () => {
   })
 
   it('skips a row whose XML is missing or no longer parses, and keeps the rest', async () => {
-    const { store, rows, xml } = createMemoryEsiStore()
+    const { store, rows, xml } = createMemoryRowStore<ESIRepositorySummary>()
     rows.push({ id: 'broken', filename: 'broken.xml', loadedAt: '2026-01-01T00:00:00.000Z' })
     rows.push({ id: 'gone', filename: 'gone.xml', loadedAt: '2026-01-01T00:00:00.000Z' })
     xml.set('broken', '<NotAnEsi/>')
@@ -130,7 +131,7 @@ describe('shared ESI repository port', () => {
   })
 
   it('rejects a file that is not an ESI without storing anything', async () => {
-    const { store, rows } = createMemoryEsiStore()
+    const { store, rows } = createMemoryRowStore<ESIRepositorySummary>()
 
     const result = await createEsiRepositoryPort({ parser, store }).parseAndSaveFile('notes.xml', '<NotAnEsi/>')
 
@@ -139,7 +140,7 @@ describe('shared ESI repository port', () => {
   })
 
   it('loads a module by ident, and names the ident it cannot find', async () => {
-    const port = createEsiRepositoryPort({ parser, store: createMemoryEsiStore().store })
+    const port = createEsiRepositoryPort({ parser, store: createMemoryRowStore<ESIRepositorySummary>().store })
     const upload = await port.parseAndSaveFile('modules.xml', AXL_MODULES)
     if (!upload.success || !upload.item?.modules?.length) throw new Error('upload failed')
     const ident = upload.item.modules[0].ident
@@ -152,7 +153,7 @@ describe('shared ESI repository port', () => {
   })
 
   it('hands each caller its own copy of a cached device, and reports a bad device index', async () => {
-    const port = createEsiRepositoryPort({ parser, store: createMemoryEsiStore().store })
+    const port = createEsiRepositoryPort({ parser, store: createMemoryRowStore<ESIRepositorySummary>().store })
     const upload = await port.parseAndSaveFile('coupler.xml', AXL_COUPLER)
     if (!upload.success || !upload.item) throw new Error('upload failed')
 
@@ -167,8 +168,7 @@ describe('shared ESI repository port', () => {
   })
 
   it('reports store failures as results, never as throws', async () => {
-    const fail = () => Promise.reject(new Error('disk is read-only'))
-    const store: EsiRowStore = { list: fail, insert: fail, update: fail, remove: fail, clear: fail, readXml: fail }
+    const store = failingRowStore<ESIRepositorySummary>('disk is read-only')
     const port = createEsiRepositoryPort({ parser, store })
 
     expect(await port.loadRepositoryLight()).toEqual({ success: false, error: 'disk is read-only' })
@@ -183,17 +183,20 @@ describe('shared ESI repository port', () => {
   it('reports a parser thread crash and an unparsable module file', async () => {
     const crashing: EsiParserMechanism = { run: () => Promise.reject(new Error('worker crashed')) }
     expect(
-      await createEsiRepositoryPort({ parser: crashing, store: createMemoryEsiStore().store }).parseAndSaveFile(
-        'a.xml',
-        AXL_COUPLER,
-      ),
+      await createEsiRepositoryPort({
+        parser: crashing,
+        store: createMemoryRowStore<ESIRepositorySummary>().store,
+      }).parseAndSaveFile('a.xml', AXL_COUPLER),
     ).toEqual({ success: false, error: 'worker crashed' })
 
     const failingModules = {
       run: (request: Parameters<EsiParserMechanism['run']>[0]) =>
         request.op === 'modules' ? Promise.resolve({ success: false }) : parser.run(request),
     } as EsiParserMechanism
-    const port = createEsiRepositoryPort({ parser: failingModules, store: createMemoryEsiStore().store })
+    const port = createEsiRepositoryPort({
+      parser: failingModules,
+      store: createMemoryRowStore<ESIRepositorySummary>().store,
+    })
     const upload = await port.parseAndSaveFile('m.xml', AXL_MODULES)
     if (!upload.success || !upload.item) throw new Error('upload failed')
     expect(await port.loadModuleFull(upload.item.id, '0x1')).toEqual({
@@ -203,7 +206,7 @@ describe('shared ESI repository port', () => {
   })
 
   it('drops its caches and listed rows when the scope changes, and after delete and clear', async () => {
-    const { store, lists } = createMemoryEsiStore()
+    const { store, lists } = createMemoryRowStore<ESIRepositorySummary>()
     let reads = 0
     const readXml = store.readXml
     store.readXml = (id) => {

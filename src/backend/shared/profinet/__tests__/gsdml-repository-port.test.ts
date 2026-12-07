@@ -1,13 +1,17 @@
-import { createHash } from 'node:crypto'
-
 import type { GsdmlPort, GsdmlRepositoryItem } from '@root/middleware/shared/ports/gsdml-port'
 import type {
   GsdmlParseRequest,
   GsdmlParserMechanism,
-  GsdmlRowStore,
+  GsdmlRepositorySummary,
   GsdmlStoredRow,
 } from '@root/middleware/shared/ports/gsdml-repository-mechanisms'
 
+import {
+  createMemoryRowStore,
+  failingRowStore,
+  loggedFirstArgs,
+  sha256,
+} from '../../device-description/__tests__/fixtures/memory-row-store'
 import { createGsdmlRepositoryPort, GSDML_SUMMARY_VERSION, parseGsdml, runGsdmlParseOp } from '../index'
 import { catalogOf, expectError, readGsdmlFixture } from './fixtures/gsdml-fixtures'
 
@@ -21,8 +25,6 @@ const XXE = readGsdmlFixture('attack', 'xxe-system.gsdml.xml')
 
 const OLD_TIME = '2026-01-01T00:00:00.000Z'
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
-
-const sha256 = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex')
 
 /** The summary the shared parser gives a text; throws when the parser rejects the text. */
 function summaryOf(xml: string) {
@@ -61,66 +63,6 @@ function crashingParser(message: string): GsdmlParserMechanism {
   return { run: () => Promise.reject(new Error(message)) }
 }
 
-/**
- * A store that only keeps what it is given. With `keepXml`, removing or clearing rows leaves their XML
- * readable, so a later catalog load shows whether the port parsed again or served its cache.
- */
-function memoryStore(options: { keepXml?: boolean } = {}) {
-  const rows: GsdmlStoredRow[] = []
-  const xml = new Map<string, string>()
-  const updated: GsdmlStoredRow[] = []
-  let scopeListener: (() => void) | null = null
-  const dropRow = (id: string): void => {
-    const index = rows.findIndex((row) => row.id === id)
-    if (index !== -1) rows.splice(index, 1)
-  }
-  const store: GsdmlRowStore = {
-    list: () => Promise.resolve(rows.map((row) => ({ ...row }))),
-    insert: (row, text) => {
-      rows.push({ ...row })
-      xml.set(row.id, text)
-      return Promise.resolve({ ...row })
-    },
-    update: (row) => {
-      updated.push({ ...row })
-      const index = rows.findIndex((r) => r.id === row.id)
-      if (index !== -1) rows.splice(index, 1, { ...row })
-      return Promise.resolve()
-    },
-    remove: (id) => {
-      dropRow(id)
-      if (!options.keepXml) xml.delete(id)
-      return Promise.resolve()
-    },
-    clear: () => {
-      rows.length = 0
-      if (!options.keepXml) xml.clear()
-      return Promise.resolve()
-    },
-    readXml: (id) => {
-      const text = xml.get(id)
-      return text === undefined ? Promise.reject(new Error('XML file not found')) : Promise.resolve(text)
-    },
-    onScopeChanged: (listener) => {
-      scopeListener = listener
-      return () => {
-        scopeListener = null
-      }
-    },
-  }
-  const seed = (row: GsdmlStoredRow, text?: string): void => {
-    rows.push({ ...row })
-    if (text !== undefined) xml.set(row.id, text)
-  }
-  return { store, rows, xml, updated, seed, changeScope: () => scopeListener?.() }
-}
-
-/** A store whose every operation fails with `message`. */
-function failingStore(message: string): GsdmlRowStore {
-  const fail = () => Promise.reject(new Error(message))
-  return { list: fail, insert: fail, update: fail, remove: fail, clear: fail, readXml: fail }
-}
-
 /** A row stored by the current summary version, carrying the summary of `summarized`. */
 function currentRow(id: string, summarized: string): GsdmlStoredRow {
   return {
@@ -148,11 +90,6 @@ async function loadedCatalog(port: GsdmlPort, itemId: string) {
   return result.catalog
 }
 
-/** The first argument of every call of a console spy, as text. */
-function loggedFirstArgs(spy: { mock: { calls: unknown[][] } }): string[] {
-  return spy.mock.calls.map((call) => String(call[0]))
-}
-
 afterEach(() => {
   jest.restoreAllMocks()
 })
@@ -165,7 +102,7 @@ describe('GSDML repository port: summary version', () => {
 
 describe('GSDML repository port: importFile', () => {
   it('returns an item made of the parser summary and the stored row identity', async () => {
-    const { store, rows } = memoryStore()
+    const { store, rows } = createMemoryRowStore<GsdmlRepositorySummary>()
     const port = createGsdmlRepositoryPort({ parser: threadParser().parser, store })
 
     const result = await port.importFile('modular-head.xml', MODULAR)
@@ -178,7 +115,10 @@ describe('GSDML repository port: importFile', () => {
   })
 
   it('carries the identity and the counts of the modular head device in the item', async () => {
-    const port = createGsdmlRepositoryPort({ parser: threadParser().parser, store: memoryStore().store })
+    const port = createGsdmlRepositoryPort({
+      parser: threadParser().parser,
+      store: createMemoryRowStore<GsdmlRepositorySummary>().store,
+    })
 
     const item = await importItem(port, 'modular-head.xml', MODULAR)
 
@@ -194,7 +134,7 @@ describe('GSDML repository port: importFile', () => {
   })
 
   it('stores the row with its content hash and summary version, and the XML verbatim', async () => {
-    const { store, rows, xml } = memoryStore()
+    const { store, rows, xml } = createMemoryRowStore<GsdmlRepositorySummary>()
     const port = createGsdmlRepositoryPort({ parser: threadParser().parser, store })
 
     const item = await importItem(port, 'modular-head.xml', MODULAR)
@@ -214,7 +154,10 @@ describe('GSDML repository port: importFile', () => {
 
   it('sends the file to the parser as one summary request with the text verbatim', async () => {
     const thread = threadParser()
-    const port = createGsdmlRepositoryPort({ parser: thread.parser, store: memoryStore().store })
+    const port = createGsdmlRepositoryPort({
+      parser: thread.parser,
+      store: createMemoryRowStore<GsdmlRepositorySummary>().store,
+    })
 
     await port.importFile('modular-head.xml', MODULAR)
 
@@ -222,7 +165,7 @@ describe('GSDML repository port: importFile', () => {
   })
 
   it('treats the same bytes under another name as a duplicate and stores nothing more', async () => {
-    const { store, rows } = memoryStore()
+    const { store, rows } = createMemoryRowStore<GsdmlRepositorySummary>()
     const port = createGsdmlRepositoryPort({ parser: threadParser().parser, store })
     await importItem(port, 'modular-head.xml', MODULAR)
 
@@ -233,7 +176,7 @@ describe('GSDML repository port: importFile', () => {
   })
 
   it('finds a duplicate among rows a fresh port has not listed yet', async () => {
-    const { store, rows } = memoryStore()
+    const { store, rows } = createMemoryRowStore<GsdmlRepositorySummary>()
     await importItem(createGsdmlRepositoryPort({ parser: threadParser().parser, store }), 'a.xml', MODULAR)
     const fresh = createGsdmlRepositoryPort({ parser: threadParser().parser, store })
 
@@ -242,7 +185,7 @@ describe('GSDML repository port: importFile', () => {
   })
 
   it('stores a file with other content as a new item', async () => {
-    const { store, rows } = memoryStore()
+    const { store, rows } = createMemoryRowStore<GsdmlRepositorySummary>()
     const port = createGsdmlRepositoryPort({ parser: threadParser().parser, store })
     await importItem(port, 'modular-head.xml', MODULAR)
 
@@ -253,7 +196,7 @@ describe('GSDML repository port: importFile', () => {
   })
 
   it('rejects a structurally invalid file with the parser reason and stores nothing', async () => {
-    const { store, rows, xml } = memoryStore()
+    const { store, rows, xml } = createMemoryRowStore<GsdmlRepositorySummary>()
     const port = createGsdmlRepositoryPort({ parser: threadParser().parser, store })
 
     const result = await port.importFile('wrong-root.xml', WRONG_ROOT)
@@ -264,7 +207,7 @@ describe('GSDML repository port: importFile', () => {
   })
 
   it('rejects a file declaring an external entity with the parser reason and stores nothing', async () => {
-    const { store, rows, xml } = memoryStore()
+    const { store, rows, xml } = createMemoryRowStore<GsdmlRepositorySummary>()
     const port = createGsdmlRepositoryPort({ parser: threadParser().parser, store })
 
     const result = await port.importFile('xxe.xml', XXE)
@@ -275,7 +218,7 @@ describe('GSDML repository port: importFile', () => {
   })
 
   it('rejects a parser response to another op as unexpected and stores nothing', async () => {
-    const { store, rows } = memoryStore()
+    const { store, rows } = createMemoryRowStore<GsdmlRepositorySummary>()
     const port = createGsdmlRepositoryPort({ parser: swappedParser(), store })
 
     const result = await port.importFile('modular-head.xml', MODULAR)
@@ -285,13 +228,19 @@ describe('GSDML repository port: importFile', () => {
   })
 
   it('reports a parser thread failure with its message', async () => {
-    const port = createGsdmlRepositoryPort({ parser: crashingParser('worker crashed'), store: memoryStore().store })
+    const port = createGsdmlRepositoryPort({
+      parser: crashingParser('worker crashed'),
+      store: createMemoryRowStore<GsdmlRepositorySummary>().store,
+    })
 
     expect(await port.importFile('modular-head.xml', MODULAR)).toEqual({ success: false, error: 'worker crashed' })
   })
 
   it('reports a parser thread failure without a message as Failed to parse GSDML file', async () => {
-    const port = createGsdmlRepositoryPort({ parser: crashingParser(''), store: memoryStore().store })
+    const port = createGsdmlRepositoryPort({
+      parser: crashingParser(''),
+      store: createMemoryRowStore<GsdmlRepositorySummary>().store,
+    })
 
     expect(await port.importFile('modular-head.xml', MODULAR)).toEqual({
       success: false,
@@ -302,7 +251,7 @@ describe('GSDML repository port: importFile', () => {
 
 describe('GSDML repository port: loadRepository', () => {
   it('lists the imported items to a fresh port without running the parser', async () => {
-    const { store } = memoryStore()
+    const { store } = createMemoryRowStore<GsdmlRepositorySummary>()
     const item = await importItem(
       createGsdmlRepositoryPort({ parser: threadParser().parser, store }),
       'modular-head.xml',
@@ -317,8 +266,9 @@ describe('GSDML repository port: loadRepository', () => {
   })
 
   it('lists a row of the current summary version as stored, without re-reading it', async () => {
-    const { store, seed } = memoryStore()
-    seed(currentRow('kept', COMPACT), MODULAR)
+    const { store } = createMemoryRowStore<GsdmlRepositorySummary>({
+      seed: [{ row: currentRow('kept', COMPACT), xml: MODULAR }],
+    })
     const thread = threadParser()
 
     const listed = await createGsdmlRepositoryPort({ parser: thread.parser, store }).loadRepository()
@@ -331,9 +281,15 @@ describe('GSDML repository port: loadRepository', () => {
   })
 
   it('re-parses a row from an older summary version and a row without a summary, and lists the new summaries', async () => {
-    const { store, seed } = memoryStore()
-    seed({ ...currentRow('older', COMPACT), contentHash: 'stale', summaryVersion: GSDML_SUMMARY_VERSION - 1 }, MODULAR)
-    seed({ id: 'legacy', filename: 'legacy.xml', loadedAt: OLD_TIME }, LOGBOOK)
+    const { store } = createMemoryRowStore<GsdmlRepositorySummary>({
+      seed: [
+        {
+          row: { ...currentRow('older', COMPACT), contentHash: 'stale', summaryVersion: GSDML_SUMMARY_VERSION - 1 },
+          xml: MODULAR,
+        },
+        { row: { id: 'legacy', filename: 'legacy.xml', loadedAt: OLD_TIME }, xml: LOGBOOK },
+      ],
+    })
 
     const listed = await createGsdmlRepositoryPort({ parser: threadParser().parser, store }).loadRepository()
 
@@ -347,9 +303,15 @@ describe('GSDML repository port: loadRepository', () => {
   })
 
   it('stores each re-parsed row with the current summary version and its content hash', async () => {
-    const { store, seed, updated } = memoryStore()
-    seed({ ...currentRow('older', COMPACT), contentHash: 'stale', summaryVersion: GSDML_SUMMARY_VERSION - 1 }, MODULAR)
-    seed({ id: 'legacy', filename: 'legacy.xml', loadedAt: OLD_TIME }, LOGBOOK)
+    const { store, updated } = createMemoryRowStore<GsdmlRepositorySummary>({
+      seed: [
+        {
+          row: { ...currentRow('older', COMPACT), contentHash: 'stale', summaryVersion: GSDML_SUMMARY_VERSION - 1 },
+          xml: MODULAR,
+        },
+        { row: { id: 'legacy', filename: 'legacy.xml', loadedAt: OLD_TIME }, xml: LOGBOOK },
+      ],
+    })
 
     await createGsdmlRepositoryPort({ parser: threadParser().parser, store }).loadRepository()
 
@@ -374,8 +336,9 @@ describe('GSDML repository port: loadRepository', () => {
   })
 
   it('re-parses an outdated row only once', async () => {
-    const { store, seed } = memoryStore()
-    seed({ ...currentRow('older', MODULAR), summaryVersion: GSDML_SUMMARY_VERSION - 1 }, MODULAR)
+    const { store } = createMemoryRowStore<GsdmlRepositorySummary>({
+      seed: [{ row: { ...currentRow('older', MODULAR), summaryVersion: GSDML_SUMMARY_VERSION - 1 }, xml: MODULAR }],
+    })
     const thread = threadParser()
     const port = createGsdmlRepositoryPort({ parser: thread.parser, store })
 
@@ -389,15 +352,19 @@ describe('GSDML repository port: loadRepository', () => {
 
 describe('GSDML repository port: loadCatalog', () => {
   it('returns the catalog the shared parser reads from the stored XML', async () => {
-    const port = createGsdmlRepositoryPort({ parser: threadParser().parser, store: memoryStore().store })
+    const port = createGsdmlRepositoryPort({
+      parser: threadParser().parser,
+      store: createMemoryRowStore<GsdmlRepositorySummary>().store,
+    })
     const item = await importItem(port, 'modular-head.xml', MODULAR)
 
     expect(await port.loadCatalog(item.id)).toEqual({ success: true, catalog: catalogOf(MODULAR) })
   })
 
   it('sends the stored XML to the parser as one catalog request, verbatim', async () => {
-    const { store, seed } = memoryStore()
-    seed(currentRow('stored', MODULAR), MODULAR)
+    const { store } = createMemoryRowStore<GsdmlRepositorySummary>({
+      seed: [{ row: currentRow('stored', MODULAR), xml: MODULAR }],
+    })
     const thread = threadParser()
 
     await createGsdmlRepositoryPort({ parser: thread.parser, store }).loadCatalog('stored')
@@ -407,7 +374,10 @@ describe('GSDML repository port: loadCatalog', () => {
 
   it('serves a second call for the same item from its cache, without running the parser again', async () => {
     const thread = threadParser()
-    const port = createGsdmlRepositoryPort({ parser: thread.parser, store: memoryStore().store })
+    const port = createGsdmlRepositoryPort({
+      parser: thread.parser,
+      store: createMemoryRowStore<GsdmlRepositorySummary>().store,
+    })
     const item = await importItem(port, 'modular-head.xml', MODULAR)
     await loadedCatalog(port, item.id)
 
@@ -418,7 +388,10 @@ describe('GSDML repository port: loadCatalog', () => {
   })
 
   it('returns the cached catalog itself, not a copy', async () => {
-    const port = createGsdmlRepositoryPort({ parser: threadParser().parser, store: memoryStore().store })
+    const port = createGsdmlRepositoryPort({
+      parser: threadParser().parser,
+      store: createMemoryRowStore<GsdmlRepositorySummary>().store,
+    })
     const item = await importItem(port, 'modular-head.xml', MODULAR)
 
     const first = await loadedCatalog(port, item.id)
@@ -429,7 +402,10 @@ describe('GSDML repository port: loadCatalog', () => {
 
   it('keeps the catalogs of the four most recently used items and parses an evicted one again', async () => {
     const thread = threadParser()
-    const port = createGsdmlRepositoryPort({ parser: thread.parser, store: memoryStore().store })
+    const port = createGsdmlRepositoryPort({
+      parser: thread.parser,
+      store: createMemoryRowStore<GsdmlRepositorySummary>().store,
+    })
     const [a, b, c, d, e] = [
       await importItem(port, 'a.xml', MODULAR),
       await importItem(port, 'b.xml', COMPACT),
@@ -448,8 +424,9 @@ describe('GSDML repository port: loadCatalog', () => {
   })
 
   it('returns the parse error of a stored file that no longer parses', async () => {
-    const { store, seed } = memoryStore()
-    seed(currentRow('broken', MODULAR), WRONG_ROOT)
+    const { store } = createMemoryRowStore<GsdmlRepositorySummary>({
+      seed: [{ row: currentRow('broken', MODULAR), xml: WRONG_ROOT }],
+    })
 
     const result = await createGsdmlRepositoryPort({ parser: threadParser().parser, store }).loadCatalog('broken')
 
@@ -457,20 +434,24 @@ describe('GSDML repository port: loadCatalog', () => {
   })
 
   it('returns the read error of the store for an item it cannot read', async () => {
-    const port = createGsdmlRepositoryPort({ parser: threadParser().parser, store: memoryStore().store })
+    const port = createGsdmlRepositoryPort({
+      parser: threadParser().parser,
+      store: createMemoryRowStore<GsdmlRepositorySummary>().store,
+    })
 
     expect(await port.loadCatalog('missing')).toEqual({ success: false, error: 'XML file not found' })
   })
 
   it('reports a read failure without a message as Failed to load GSDML catalog', async () => {
-    const port = createGsdmlRepositoryPort({ parser: threadParser().parser, store: failingStore('') })
+    const port = createGsdmlRepositoryPort({ parser: threadParser().parser, store: failingRowStore('') })
 
     expect(await port.loadCatalog('any')).toEqual({ success: false, error: 'Failed to load GSDML catalog' })
   })
 
   it('rejects a parser response to another op as unexpected', async () => {
-    const { store, seed } = memoryStore()
-    seed(currentRow('stored', MODULAR), MODULAR)
+    const { store } = createMemoryRowStore<GsdmlRepositorySummary>({
+      seed: [{ row: currentRow('stored', MODULAR), xml: MODULAR }],
+    })
 
     const result = await createGsdmlRepositoryPort({ parser: swappedParser(), store }).loadCatalog('stored')
 
@@ -478,8 +459,9 @@ describe('GSDML repository port: loadCatalog', () => {
   })
 
   it('reports a parser thread failure with its message', async () => {
-    const { store, seed } = memoryStore()
-    seed(currentRow('stored', MODULAR), MODULAR)
+    const { store } = createMemoryRowStore<GsdmlRepositorySummary>({
+      seed: [{ row: currentRow('stored', MODULAR), xml: MODULAR }],
+    })
 
     const result = await createGsdmlRepositoryPort({ parser: crashingParser('worker crashed'), store }).loadCatalog(
       'stored',
@@ -492,7 +474,12 @@ describe('GSDML repository port: loadCatalog', () => {
 describe('GSDML repository port: catalog cache invalidation', () => {
   it('drops the catalog of a removed item: the next load runs the parser', async () => {
     const thread = threadParser()
-    const port = createGsdmlRepositoryPort({ parser: thread.parser, store: memoryStore({ keepXml: true }).store })
+    const port = createGsdmlRepositoryPort({
+      parser: thread.parser,
+      store: createMemoryRowStore<GsdmlRepositorySummary>({
+        keepXml: true,
+      }).store,
+    })
     const item = await importItem(port, 'modular-head.xml', MODULAR)
     await loadedCatalog(port, item.id)
 
@@ -503,7 +490,10 @@ describe('GSDML repository port: catalog cache invalidation', () => {
   })
 
   it('no longer serves the catalog of a removed item once the store dropped its XML', async () => {
-    const port = createGsdmlRepositoryPort({ parser: threadParser().parser, store: memoryStore().store })
+    const port = createGsdmlRepositoryPort({
+      parser: threadParser().parser,
+      store: createMemoryRowStore<GsdmlRepositorySummary>().store,
+    })
     const item = await importItem(port, 'modular-head.xml', MODULAR)
     await loadedCatalog(port, item.id)
 
@@ -514,7 +504,10 @@ describe('GSDML repository port: catalog cache invalidation', () => {
 
   it('keeps the cached catalogs of the other items when one item is removed', async () => {
     const thread = threadParser()
-    const port = createGsdmlRepositoryPort({ parser: thread.parser, store: memoryStore().store })
+    const port = createGsdmlRepositoryPort({
+      parser: thread.parser,
+      store: createMemoryRowStore<GsdmlRepositorySummary>().store,
+    })
     const removed = await importItem(port, 'modular-head.xml', MODULAR)
     const kept = await importItem(port, 'compact-head.xml', COMPACT)
     await loadedCatalog(port, removed.id)
@@ -528,7 +521,12 @@ describe('GSDML repository port: catalog cache invalidation', () => {
 
   it('drops every cached catalog on clear: the next loads run the parser', async () => {
     const thread = threadParser()
-    const port = createGsdmlRepositoryPort({ parser: thread.parser, store: memoryStore({ keepXml: true }).store })
+    const port = createGsdmlRepositoryPort({
+      parser: thread.parser,
+      store: createMemoryRowStore<GsdmlRepositorySummary>({
+        keepXml: true,
+      }).store,
+    })
     const first = await importItem(port, 'modular-head.xml', MODULAR)
     const second = await importItem(port, 'compact-head.xml', COMPACT)
     await loadedCatalog(port, first.id)
@@ -543,7 +541,7 @@ describe('GSDML repository port: catalog cache invalidation', () => {
 
   it('drops every cached catalog on a scope change: the next loads run the parser', async () => {
     const thread = threadParser()
-    const { store, changeScope } = memoryStore()
+    const { store, changeScope } = createMemoryRowStore<GsdmlRepositorySummary>()
     const port = createGsdmlRepositoryPort({ parser: thread.parser, store })
     const first = await importItem(port, 'modular-head.xml', MODULAR)
     const second = await importItem(port, 'compact-head.xml', COMPACT)
@@ -558,7 +556,7 @@ describe('GSDML repository port: catalog cache invalidation', () => {
   })
 
   it('lists the rows of the new scope after a scope change', async () => {
-    const { store, rows, changeScope } = memoryStore()
+    const { store, rows, changeScope } = createMemoryRowStore<GsdmlRepositorySummary>()
     const port = createGsdmlRepositoryPort({ parser: threadParser().parser, store })
     await importItem(port, 'modular-head.xml', MODULAR)
     await port.loadRepository()
@@ -575,7 +573,10 @@ describe('GSDML repository port: catalog cache invalidation', () => {
 
 describe('GSDML repository port: store failures and error texts', () => {
   it('passes the message of a store failure through every operation', async () => {
-    const port = createGsdmlRepositoryPort({ parser: threadParser().parser, store: failingStore('disk is read-only') })
+    const port = createGsdmlRepositoryPort({
+      parser: threadParser().parser,
+      store: failingRowStore('disk is read-only'),
+    })
     const failure = { success: false, error: 'disk is read-only' }
 
     expect(await port.loadRepository()).toEqual(failure)
@@ -586,13 +587,13 @@ describe('GSDML repository port: store failures and error texts', () => {
   })
 
   it('reports a list failure without a message as Failed to load GSDML repository', async () => {
-    const port = createGsdmlRepositoryPort({ parser: threadParser().parser, store: failingStore('') })
+    const port = createGsdmlRepositoryPort({ parser: threadParser().parser, store: failingRowStore('') })
 
     expect(await port.loadRepository()).toEqual({ success: false, error: 'Failed to load GSDML repository' })
   })
 
   it('reports an insert failure without a message as Failed to upload GSDML file', async () => {
-    const { store } = memoryStore()
+    const { store } = createMemoryRowStore<GsdmlRepositorySummary>()
     store.insert = () => Promise.reject(new Error(''))
     const port = createGsdmlRepositoryPort({ parser: threadParser().parser, store })
 
@@ -603,22 +604,25 @@ describe('GSDML repository port: store failures and error texts', () => {
   })
 
   it('reports a remove failure without a message as Failed to delete GSDML item', async () => {
-    const port = createGsdmlRepositoryPort({ parser: threadParser().parser, store: failingStore('') })
+    const port = createGsdmlRepositoryPort({ parser: threadParser().parser, store: failingRowStore('') })
 
     expect(await port.removeItem('any')).toEqual({ success: false, error: 'Failed to delete GSDML item' })
   })
 
   it('reports a clear failure without a message as Failed to clear GSDML repository', async () => {
-    const port = createGsdmlRepositoryPort({ parser: threadParser().parser, store: failingStore('') })
+    const port = createGsdmlRepositoryPort({ parser: threadParser().parser, store: failingRowStore('') })
 
     expect(await port.clearRepository()).toEqual({ success: false, error: 'Failed to clear GSDML repository' })
   })
 
   it('logs GSDML file <name> could not be re-read for an outdated row it cannot re-read, and leaves it out', async () => {
     const errors = jest.spyOn(console, 'error').mockImplementation(() => undefined)
-    const { store, seed } = memoryStore()
-    seed({ id: 'broken', filename: 'broken.xml', loadedAt: OLD_TIME }, WRONG_ROOT)
-    seed({ id: 'gone', filename: 'gone.xml', loadedAt: OLD_TIME })
+    const { store } = createMemoryRowStore<GsdmlRepositorySummary>({
+      seed: [
+        { row: { id: 'broken', filename: 'broken.xml', loadedAt: OLD_TIME }, xml: WRONG_ROOT },
+        { row: { id: 'gone', filename: 'gone.xml', loadedAt: OLD_TIME } },
+      ],
+    })
 
     const listed = await createGsdmlRepositoryPort({ parser: threadParser().parser, store }).loadRepository()
 
@@ -631,8 +635,9 @@ describe('GSDML repository port: store failures and error texts', () => {
 
   it('logs GSDML file <name> not updated when the store cannot keep a re-parsed row, and still lists it', async () => {
     const errors = jest.spyOn(console, 'error').mockImplementation(() => undefined)
-    const { store, seed } = memoryStore()
-    seed({ id: 'legacy', filename: 'legacy.xml', loadedAt: OLD_TIME }, MODULAR)
+    const { store } = createMemoryRowStore<GsdmlRepositorySummary>({
+      seed: [{ row: { id: 'legacy', filename: 'legacy.xml', loadedAt: OLD_TIME }, xml: MODULAR }],
+    })
     store.update = () => Promise.reject(new Error('read-only'))
 
     const listed = await createGsdmlRepositoryPort({ parser: threadParser().parser, store }).loadRepository()
@@ -654,7 +659,7 @@ describe('GSDML repository port: console', () => {
       jest.spyOn(console, 'error').mockImplementation(() => undefined),
       jest.spyOn(console, 'debug').mockImplementation(() => undefined),
     ]
-    const { store, changeScope } = memoryStore()
+    const { store, changeScope } = createMemoryRowStore<GsdmlRepositorySummary>()
     const port = createGsdmlRepositoryPort({ parser: threadParser().parser, store })
 
     const item = await importItem(port, 'modular-head.xml', MODULAR)

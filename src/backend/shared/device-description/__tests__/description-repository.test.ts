@@ -4,14 +4,13 @@
  * and every error text. Runs a fake summarizer over an in-memory row store.
  */
 
-import { createHash } from 'node:crypto'
-
 import type {
   DescriptionRowStore,
   DescriptionStoredRow,
 } from '@root/middleware/shared/ports/device-description-repository'
 
 import { createDescriptionRepository, errorMessage, toRepositoryItem } from '../description-repository'
+import { createMemoryRowStore, loggedFirstArgs, sha256 } from './fixtures/memory-row-store'
 
 interface TestSummary {
   title: string
@@ -30,8 +29,6 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 /** A description document the fake summarizer accepts. */
 const desc = (title: string): string => `<desc title="${title}"/>`
-
-const sha256 = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex')
 
 /** A summarizer that accepts only `desc(...)` documents and records each call. */
 function fakeSummarizer() {
@@ -57,81 +54,8 @@ function currentRow(id: string, title: string): TestRow {
   }
 }
 
-/** A store that only keeps what it is given and records every call in `events`. */
-function memoryStore(seed: Array<{ row: TestRow; xml?: string }> = []) {
-  const rows: TestRow[] = seed.map(({ row }) => ({ ...row }))
-  const xml = new Map<string, string>()
-  for (const { row, xml: text } of seed) if (text !== undefined) xml.set(row.id, text)
-  const events: string[] = []
-  let lists = 0
-  let reads = 0
-  let scopeListener: (() => void) | null = null
-  const store: DescriptionRowStore<TestSummary> = {
-    list: () => {
-      lists++
-      events.push('list')
-      return Promise.resolve(rows.map((r) => ({ ...r })))
-    },
-    insert: (row, text) => {
-      events.push(`insert:${row.id}`)
-      rows.push({ ...row })
-      xml.set(row.id, text)
-      return Promise.resolve({ ...row })
-    },
-    update: (row) => {
-      events.push(`update:${row.id}`)
-      rows.splice(
-        rows.findIndex((r) => r.id === row.id),
-        1,
-        { ...row },
-      )
-      return Promise.resolve()
-    },
-    remove: (id) => {
-      events.push(`remove:${id}`)
-      rows.splice(
-        rows.findIndex((r) => r.id === id),
-        1,
-      )
-      xml.delete(id)
-      return Promise.resolve()
-    },
-    clear: () => {
-      events.push('clear')
-      rows.length = 0
-      xml.clear()
-      return Promise.resolve()
-    },
-    readXml: (id) => {
-      reads++
-      const text = xml.get(id)
-      return text === undefined ? Promise.reject(new Error('XML file not found')) : Promise.resolve(text)
-    },
-    onScopeChanged: (listener) => {
-      scopeListener = listener
-      return () => {
-        scopeListener = null
-      }
-    },
-  }
-  return {
-    store,
-    rows,
-    xml,
-    events,
-    lists: () => lists,
-    reads: () => reads,
-    changeScope: () => scopeListener?.(),
-  }
-}
-
 function repositoryOver(store: DescriptionRowStore<TestSummary>, summarize: Summarize = fakeSummarizer().summarize) {
   return createDescriptionRepository<TestSummary>({ store, summaryVersion: SUMMARY_VERSION, label: LABEL, summarize })
-}
-
-/** The first argument of every `console.error` call, as text. */
-function loggedErrors(spy: { mock: { calls: unknown[][] } }): string[] {
-  return spy.mock.calls.map((call) => String(call[0]))
 }
 
 afterEach(() => {
@@ -180,10 +104,12 @@ describe('errorMessage', () => {
 
 describe('description repository: loadItems', () => {
   it('lists current rows as stored, without re-reading their XML', async () => {
-    const { store, events, reads } = memoryStore([
-      { row: currentRow('a', 'Alpha'), xml: desc('Alpha') },
-      { row: currentRow('b', 'Beta'), xml: desc('Beta') },
-    ])
+    const { store, events, xmlReads } = createMemoryRowStore<TestSummary>({
+      seed: [
+        { row: currentRow('a', 'Alpha'), xml: desc('Alpha') },
+        { row: currentRow('b', 'Beta'), xml: desc('Beta') },
+      ],
+    })
     const summarizer = fakeSummarizer()
 
     const listed = await repositoryOver(store, summarizer.summarize).loadItems()
@@ -196,7 +122,7 @@ describe('description repository: loadItems', () => {
       ],
     })
     expect(summarizer.calls).toEqual([])
-    expect(reads()).toBe(0)
+    expect(xmlReads()).toBe(0)
     expect(events).toEqual(['list'])
   })
 
@@ -219,7 +145,9 @@ describe('description repository: loadItems', () => {
       summary: { title: 'Stale', source: 'old.xml' },
       ...fields,
     }
-    const { store, rows } = memoryStore([{ row: stale, xml: desc('New') }])
+    const { store, rows } = createMemoryRowStore<TestSummary>({
+      seed: [{ row: stale, xml: desc('New') }],
+    })
     const summarizer = fakeSummarizer()
 
     const listed = await repositoryOver(store, summarizer.summarize).loadItems()
@@ -242,10 +170,12 @@ describe('description repository: loadItems', () => {
   })
 
   it('re-reads a refreshed row only once, keeping the store order', async () => {
-    const { store, events } = memoryStore([
-      { row: { id: 'old', filename: 'old.xml', loadedAt: OLD_TIME }, xml: desc('Old') },
-      { row: currentRow('a', 'Alpha'), xml: desc('Alpha') },
-    ])
+    const { store, events } = createMemoryRowStore<TestSummary>({
+      seed: [
+        { row: { id: 'old', filename: 'old.xml', loadedAt: OLD_TIME }, xml: desc('Old') },
+        { row: currentRow('a', 'Alpha'), xml: desc('Alpha') },
+      ],
+    })
     const summarizer = fakeSummarizer()
     const repository = repositoryOver(store, summarizer.summarize)
 
@@ -260,10 +190,12 @@ describe('description repository: loadItems', () => {
   })
 
   it('leaves out a stale row that no longer parses, logs it, and lists the rest', async () => {
-    const { store, events } = memoryStore([
-      { row: { id: 'broken', filename: 'broken.xml', loadedAt: OLD_TIME }, xml: '<other/>' },
-      { row: currentRow('a', 'Alpha'), xml: desc('Alpha') },
-    ])
+    const { store, events } = createMemoryRowStore<TestSummary>({
+      seed: [
+        { row: { id: 'broken', filename: 'broken.xml', loadedAt: OLD_TIME }, xml: '<other/>' },
+        { row: currentRow('a', 'Alpha'), xml: desc('Alpha') },
+      ],
+    })
     const errors = jest.spyOn(console, 'error').mockImplementation(() => undefined)
 
     const listed = await repositoryOver(store).loadItems()
@@ -272,31 +204,37 @@ describe('description repository: loadItems', () => {
     if (!listed.success) throw new Error(listed.error)
     expect(listed.items).toHaveLength(1)
     expect(events).not.toContain('update:broken')
-    expect(loggedErrors(errors)).toEqual([expect.stringContaining('TEST file broken.xml could not be re-read')])
+    expect(loggedFirstArgs(errors)).toEqual([expect.stringContaining('TEST file broken.xml could not be re-read')])
   })
 
   it('leaves out a stale row whose XML cannot be read, and logs it', async () => {
-    const { store } = memoryStore([{ row: { id: 'gone', filename: 'gone.xml', loadedAt: OLD_TIME } }])
+    const { store } = createMemoryRowStore<TestSummary>({
+      seed: [{ row: { id: 'gone', filename: 'gone.xml', loadedAt: OLD_TIME } }],
+    })
     const errors = jest.spyOn(console, 'error').mockImplementation(() => undefined)
 
     const listed = await repositoryOver(store).loadItems()
 
     expect(listed).toEqual({ success: true, items: [] })
-    expect(loggedErrors(errors)).toEqual([expect.stringContaining('TEST file gone.xml could not be re-read')])
+    expect(loggedFirstArgs(errors)).toEqual([expect.stringContaining('TEST file gone.xml could not be re-read')])
   })
 
   it('leaves out a stale row when the summarizer rejects, and logs it', async () => {
-    const { store } = memoryStore([{ row: { id: 'old', filename: 'old.xml', loadedAt: OLD_TIME }, xml: desc('Old') }])
+    const { store } = createMemoryRowStore<TestSummary>({
+      seed: [{ row: { id: 'old', filename: 'old.xml', loadedAt: OLD_TIME }, xml: desc('Old') }],
+    })
     const errors = jest.spyOn(console, 'error').mockImplementation(() => undefined)
 
     const listed = await repositoryOver(store, () => Promise.reject(new Error('worker crashed'))).loadItems()
 
     expect(listed).toEqual({ success: true, items: [] })
-    expect(loggedErrors(errors)).toEqual([expect.stringContaining('TEST file old.xml could not be re-read')])
+    expect(loggedFirstArgs(errors)).toEqual([expect.stringContaining('TEST file old.xml could not be re-read')])
   })
 
   it('lists a refreshed row even when the store rejects its update, and logs it', async () => {
-    const { store } = memoryStore([{ row: { id: 'old', filename: 'old.xml', loadedAt: OLD_TIME }, xml: desc('Old') }])
+    const { store } = createMemoryRowStore<TestSummary>({
+      seed: [{ row: { id: 'old', filename: 'old.xml', loadedAt: OLD_TIME }, xml: desc('Old') }],
+    })
     store.update = () => Promise.reject(new Error('read-only'))
     const errors = jest.spyOn(console, 'error').mockImplementation(() => undefined)
 
@@ -306,11 +244,13 @@ describe('description repository: loadItems', () => {
       success: true,
       items: [{ title: 'Old', source: 'old.xml', id: 'old', filename: 'old.xml', loadedAt: OLD_TIME }],
     })
-    expect(loggedErrors(errors)).toEqual([expect.stringContaining('TEST file old.xml not updated:')])
+    expect(loggedFirstArgs(errors)).toEqual([expect.stringContaining('TEST file old.xml not updated:')])
   })
 
   it('keeps the listed rows to find a duplicate without listing again', async () => {
-    const { store, lists, rows } = memoryStore([{ row: currentRow('a', 'Alpha'), xml: desc('Alpha') }])
+    const { store, lists, rows } = createMemoryRowStore<TestSummary>({
+      seed: [{ row: currentRow('a', 'Alpha'), xml: desc('Alpha') }],
+    })
     const repository = repositoryOver(store)
 
     await repository.loadItems()
@@ -330,7 +270,9 @@ describe('description repository: loadItems', () => {
       summaryVersion: SUMMARY_VERSION - 1,
       summary: { title: 'Beta', source: 'gone.xml' },
     }
-    const { store, lists } = memoryStore([{ row: unreadable }])
+    const { store, lists } = createMemoryRowStore<TestSummary>({
+      seed: [{ row: unreadable }],
+    })
     jest.spyOn(console, 'error').mockImplementation(() => undefined)
     const repository = repositoryOver(store)
 
@@ -342,7 +284,7 @@ describe('description repository: loadItems', () => {
   })
 
   it('reports a failed listing with its message, or the TEST fallback', async () => {
-    const { store } = memoryStore()
+    const { store } = createMemoryRowStore<TestSummary>()
     store.list = () => Promise.reject(new Error('disk offline'))
     expect(await repositoryOver(store).loadItems()).toEqual({ success: false, error: 'disk offline' })
 
@@ -356,7 +298,7 @@ describe('description repository: loadItems', () => {
 
 describe('description repository: importFile', () => {
   it('stores a new description as a current row and returns its item', async () => {
-    const { store, rows, xml } = memoryStore()
+    const { store, rows, xml } = createMemoryRowStore<TestSummary>()
     const before = Date.now()
 
     const result = await repositoryOver(store).importFile('a.xml', desc('Alpha'))
@@ -383,7 +325,7 @@ describe('description repository: importFile', () => {
   })
 
   it('gives each new row its own id', async () => {
-    const { store, rows } = memoryStore()
+    const { store, rows } = createMemoryRowStore<TestSummary>()
     const repository = repositoryOver(store)
 
     await repository.importFile('a.xml', desc('Alpha'))
@@ -394,7 +336,7 @@ describe('description repository: importFile', () => {
   })
 
   it('returns a summarizer error as is, without touching the store', async () => {
-    const { store, events } = memoryStore()
+    const { store, events } = createMemoryRowStore<TestSummary>()
 
     const result = await repositoryOver(store).importFile('notes.xml', '<other/>')
 
@@ -403,7 +345,7 @@ describe('description repository: importFile', () => {
   })
 
   it('summarizes before the duplicate check, so known content that no longer parses is an error', async () => {
-    const { store, events } = memoryStore()
+    const { store, events } = createMemoryRowStore<TestSummary>()
     const summarizer = fakeSummarizer()
     let refuse = false
     const repository = repositoryOver(store, (xml, filename) =>
@@ -419,7 +361,9 @@ describe('description repository: importFile', () => {
   })
 
   it('summarizes before the duplicate check of stored rows it has not listed yet', async () => {
-    const { store, events } = memoryStore([{ row: currentRow('a', 'Alpha'), xml: desc('Alpha') }])
+    const { store, events } = createMemoryRowStore<TestSummary>({
+      seed: [{ row: currentRow('a', 'Alpha'), xml: desc('Alpha') }],
+    })
     const refusing: Summarize = () => Promise.resolve({ error: 'parser refuses' })
 
     const result = await repositoryOver(store, refusing).importFile('a-again.xml', desc('Alpha'))
@@ -429,7 +373,7 @@ describe('description repository: importFile', () => {
   })
 
   it('summarizes a duplicate before reporting it', async () => {
-    const { store } = memoryStore()
+    const { store } = createMemoryRowStore<TestSummary>()
     const summarizer = fakeSummarizer()
     const repository = repositoryOver(store, summarizer.summarize)
     await repository.importFile('a.xml', desc('Alpha'))
@@ -444,7 +388,7 @@ describe('description repository: importFile', () => {
   })
 
   it('turns a summarizer rejection into an error result with its message, or the TEST fallback', async () => {
-    const { store, events } = memoryStore()
+    const { store, events } = createMemoryRowStore<TestSummary>()
 
     expect(
       await repositoryOver(store, () => Promise.reject(new Error('worker crashed'))).importFile('a.xml', desc('A')),
@@ -457,7 +401,7 @@ describe('description repository: importFile', () => {
   })
 
   it('treats identical content as a duplicate whatever the filename, without storing it again', async () => {
-    const { store, rows } = memoryStore()
+    const { store, rows } = createMemoryRowStore<TestSummary>()
     const repository = repositoryOver(store)
 
     await repository.importFile('a.xml', desc('Alpha'))
@@ -468,7 +412,7 @@ describe('description repository: importFile', () => {
   })
 
   it('stores different content under the same filename as a new row', async () => {
-    const { store, rows } = memoryStore()
+    const { store, rows } = createMemoryRowStore<TestSummary>()
     const repository = repositoryOver(store)
 
     await repository.importFile('same.xml', desc('Alpha'))
@@ -479,10 +423,12 @@ describe('description repository: importFile', () => {
   })
 
   it('finds a duplicate among stored rows it has not listed yet, listing them only once', async () => {
-    const { store, lists, rows } = memoryStore([
-      { row: currentRow('a', 'Alpha'), xml: desc('Alpha') },
-      { row: currentRow('b', 'Beta'), xml: desc('Beta') },
-    ])
+    const { store, lists, rows } = createMemoryRowStore<TestSummary>({
+      seed: [
+        { row: currentRow('a', 'Alpha'), xml: desc('Alpha') },
+        { row: currentRow('b', 'Beta'), xml: desc('Beta') },
+      ],
+    })
     const repository = repositoryOver(store)
 
     expect(await repository.importFile('x.xml', desc('Alpha'))).toEqual({ success: true, duplicate: true })
@@ -492,7 +438,7 @@ describe('description repository: importFile', () => {
   })
 
   it('uses the identity of the row the store kept, with its own hash and summary', async () => {
-    const { store, lists } = memoryStore()
+    const { store, lists } = createMemoryRowStore<TestSummary>()
     const insert = store.insert
     store.insert = async (row, text) => {
       const kept = await insert(row, text)
@@ -525,7 +471,7 @@ describe('description repository: importFile', () => {
   })
 
   it('replaces the remembered row that has the id the store returned', async () => {
-    const { store, lists } = memoryStore()
+    const { store, lists } = createMemoryRowStore<TestSummary>()
     const insert = store.insert
     store.insert = async (row, text) => ({ ...(await insert(row, text)), id: 'only-id' })
     const repository = repositoryOver(store)
@@ -539,7 +485,7 @@ describe('description repository: importFile', () => {
   })
 
   it('reports a failed insert with its message, or the TEST fallback', async () => {
-    const { store, rows } = memoryStore()
+    const { store, rows } = createMemoryRowStore<TestSummary>()
     store.insert = () => Promise.reject(new Error('quota exceeded'))
     expect(await repositoryOver(store).importFile('a.xml', desc('Alpha'))).toEqual({
       success: false,
@@ -555,7 +501,7 @@ describe('description repository: importFile', () => {
   })
 
   it('reports a failed listing for the duplicate check as an upload error', async () => {
-    const { store } = memoryStore()
+    const { store } = createMemoryRowStore<TestSummary>()
     store.list = () => Promise.reject(new Error(''))
 
     expect(await repositoryOver(store).importFile('a.xml', desc('Alpha'))).toEqual({
@@ -567,7 +513,9 @@ describe('description repository: importFile', () => {
 
 describe('description repository: removeItem', () => {
   it('notifies every listener with the id before the store removes the item', async () => {
-    const { store, events } = memoryStore([{ row: currentRow('a', 'Alpha'), xml: desc('Alpha') }])
+    const { store, events } = createMemoryRowStore<TestSummary>({
+      seed: [{ row: currentRow('a', 'Alpha'), xml: desc('Alpha') }],
+    })
     const repository = repositoryOver(store)
     repository.onInvalidate((itemId) => events.push(`first:${String(itemId)}`))
     repository.onInvalidate((itemId) => events.push(`second:${String(itemId)}`))
@@ -579,20 +527,22 @@ describe('description repository: removeItem', () => {
   })
 
   it('drops the cached XML of the removed item', async () => {
-    const { store, reads } = memoryStore([{ row: currentRow('a', 'Alpha'), xml: desc('Alpha') }])
+    const { store, xmlReads } = createMemoryRowStore<TestSummary>({
+      seed: [{ row: currentRow('a', 'Alpha'), xml: desc('Alpha') }],
+    })
     const repository = repositoryOver(store)
     await repository.loadXml('a')
     await repository.loadXml('a')
-    expect(reads()).toBe(1)
+    expect(xmlReads()).toBe(1)
 
     await repository.removeItem('a')
 
     await expect(repository.loadXml('a')).rejects.toThrow('XML file not found')
-    expect(reads()).toBe(2)
+    expect(xmlReads()).toBe(2)
   })
 
   it('forgets the removed row, so its content imports again without listing', async () => {
-    const { store, lists } = memoryStore()
+    const { store, lists } = createMemoryRowStore<TestSummary>()
     const repository = repositoryOver(store)
     const first = await repository.importFile('a.xml', desc('Alpha'))
     if (!first.success || !first.item) throw new Error('import failed')
@@ -605,7 +555,7 @@ describe('description repository: removeItem', () => {
   })
 
   it('invalidates even when the store cannot remove, keeps the row and reports the message', async () => {
-    const { store, events, reads, lists } = memoryStore()
+    const { store, events, xmlReads, lists } = createMemoryRowStore<TestSummary>()
     const repository = repositoryOver(store)
     const first = await repository.importFile('a.xml', desc('Alpha'))
     if (!first.success || !first.item) throw new Error('import failed')
@@ -619,13 +569,13 @@ describe('description repository: removeItem', () => {
     expect(result).toEqual({ success: false, error: 'locked' })
     expect(events).toContain(`invalidate:${id}`)
     await repository.loadXml(id)
-    expect(reads()).toBe(2)
+    expect(xmlReads()).toBe(2)
     expect(await repository.importFile('copy.xml', desc('Alpha'))).toEqual({ success: true, duplicate: true })
     expect(lists()).toBe(1)
   })
 
   it('reports a failed remove without a message with the TEST fallback', async () => {
-    const { store } = memoryStore()
+    const { store } = createMemoryRowStore<TestSummary>()
     store.remove = () => Promise.reject(new Error(''))
 
     expect(await repositoryOver(store).removeItem('a')).toEqual({ success: false, error: 'Failed to delete TEST item' })
@@ -634,7 +584,9 @@ describe('description repository: removeItem', () => {
 
 describe('description repository: clear', () => {
   it('notifies listeners with null before the store clears', async () => {
-    const { store, events } = memoryStore([{ row: currentRow('a', 'Alpha'), xml: desc('Alpha') }])
+    const { store, events } = createMemoryRowStore<TestSummary>({
+      seed: [{ row: currentRow('a', 'Alpha'), xml: desc('Alpha') }],
+    })
     const repository = repositoryOver(store)
     repository.onInvalidate((itemId) => events.push(`invalidate:${String(itemId)}`))
 
@@ -645,7 +597,9 @@ describe('description repository: clear', () => {
   })
 
   it('drops the cached XML', async () => {
-    const { store, reads } = memoryStore([{ row: currentRow('a', 'Alpha'), xml: desc('Alpha') }])
+    const { store, xmlReads } = createMemoryRowStore<TestSummary>({
+      seed: [{ row: currentRow('a', 'Alpha'), xml: desc('Alpha') }],
+    })
     const repository = repositoryOver(store)
     await repository.loadXml('a')
     store.clear = () => Promise.resolve()
@@ -653,11 +607,11 @@ describe('description repository: clear', () => {
     await repository.clear()
     await repository.loadXml('a')
 
-    expect(reads()).toBe(2)
+    expect(xmlReads()).toBe(2)
   })
 
   it('starts from no rows after a successful clear, without listing again', async () => {
-    const { store, lists } = memoryStore()
+    const { store, lists } = createMemoryRowStore<TestSummary>()
     const repository = repositoryOver(store)
     await repository.importFile('a.xml', desc('Alpha'))
 
@@ -669,7 +623,7 @@ describe('description repository: clear', () => {
   })
 
   it('lists again after a failed clear, and reports the TEST fallback', async () => {
-    const { store, lists, events } = memoryStore()
+    const { store, lists, events } = createMemoryRowStore<TestSummary>()
     const repository = repositoryOver(store)
     await repository.importFile('a.xml', desc('Alpha'))
     repository.onInvalidate((itemId) => events.push(`invalidate:${String(itemId)}`))
@@ -684,7 +638,7 @@ describe('description repository: clear', () => {
   })
 
   it('reports a failed clear with its message', async () => {
-    const { store } = memoryStore()
+    const { store } = createMemoryRowStore<TestSummary>()
     store.clear = () => Promise.reject(new Error('read-only'))
 
     expect(await repositoryOver(store).clear()).toEqual({ success: false, error: 'read-only' })
@@ -693,16 +647,18 @@ describe('description repository: clear', () => {
 
 describe('description repository: loadXml', () => {
   it('reads the XML of an item from the store once and serves it from the cache after', async () => {
-    const { store, reads } = memoryStore([{ row: currentRow('a', 'Alpha'), xml: desc('Alpha') }])
+    const { store, xmlReads } = createMemoryRowStore<TestSummary>({
+      seed: [{ row: currentRow('a', 'Alpha'), xml: desc('Alpha') }],
+    })
     const repository = repositoryOver(store)
 
     expect(await repository.loadXml('a')).toBe(desc('Alpha'))
     expect(await repository.loadXml('a')).toBe(desc('Alpha'))
-    expect(reads()).toBe(1)
+    expect(xmlReads()).toBe(1)
   })
 
   it('keeps XML up to 64 Mi characters in total', async () => {
-    const { store, xml, reads } = memoryStore()
+    const { store, xml, xmlReads } = createMemoryRowStore<TestSummary>()
     xml.set('small', 'x')
     xml.set('large', 'y'.repeat(XML_CACHE_MAX_CHARS - 1))
     const repository = repositoryOver(store)
@@ -711,11 +667,11 @@ describe('description repository: loadXml', () => {
     await repository.loadXml('large')
     await repository.loadXml('small')
 
-    expect(reads()).toBe(2)
+    expect(xmlReads()).toBe(2)
   })
 
   it('evicts the least recently used XML beyond 64 Mi characters in total', async () => {
-    const { store, xml, reads } = memoryStore()
+    const { store, xml, xmlReads } = createMemoryRowStore<TestSummary>()
     xml.set('small', 'x')
     xml.set('large', 'y'.repeat(XML_CACHE_MAX_CHARS))
     const repository = repositoryOver(store)
@@ -723,27 +679,27 @@ describe('description repository: loadXml', () => {
     await repository.loadXml('small')
     await repository.loadXml('large')
     await repository.loadXml('large')
-    expect(reads()).toBe(2)
+    expect(xmlReads()).toBe(2)
     await repository.loadXml('small')
 
-    expect(reads()).toBe(3)
+    expect(xmlReads()).toBe(3)
   })
 
   it('passes a read failure on and reads again on the next load', async () => {
-    const { store, xml, reads } = memoryStore()
+    const { store, xml, xmlReads } = createMemoryRowStore<TestSummary>()
     const repository = repositoryOver(store)
 
     await expect(repository.loadXml('later')).rejects.toThrow('XML file not found')
     xml.set('later', desc('Later'))
 
     expect(await repository.loadXml('later')).toBe(desc('Later'))
-    expect(reads()).toBe(2)
+    expect(xmlReads()).toBe(2)
   })
 })
 
 describe('description repository: store scope change', () => {
   it('drops the cached XML and the remembered rows, and notifies listeners with null', async () => {
-    const { store, lists, reads, changeScope } = memoryStore()
+    const { store, lists, xmlReads, changeScope } = createMemoryRowStore<TestSummary>()
     const repository = repositoryOver(store)
     const notified: Array<string | null> = []
     repository.onInvalidate((itemId) => notified.push(itemId))
@@ -755,13 +711,13 @@ describe('description repository: store scope change', () => {
 
     expect(notified).toEqual([null])
     await repository.loadXml(first.item.id)
-    expect(reads()).toBe(2)
+    expect(xmlReads()).toBe(2)
     expect(await repository.importFile('copy.xml', desc('Alpha'))).toEqual({ success: true, duplicate: true })
     expect(lists()).toBe(2)
   })
 
   it('works over a store that has no scope', async () => {
-    const { store } = memoryStore()
+    const { store } = createMemoryRowStore<TestSummary>()
     const { onScopeChanged: _scope, ...withoutScope } = store
 
     expect(await repositoryOver(withoutScope).importFile('a.xml', desc('Alpha'))).toMatchObject({

@@ -1,9 +1,14 @@
-import type { EsiParserMechanism, EsiStoredRow } from '@root/middleware/shared/ports/esi-repository-mechanisms'
+import type {
+  ESIRepositorySummary,
+  EsiParserMechanism,
+  EsiStoredRow,
+} from '@root/middleware/shared/ports/esi-repository-mechanisms'
 
+import { createMemoryRowStore } from '../../device-description/__tests__/fixtures/memory-row-store'
 import { toRepositoryItem as coreToRepositoryItem } from '../../device-description/description-repository'
 import { runEsiParseOp } from '../esi-parse-ops'
 import { createEsiRepositoryPort, toRepositoryItem } from '../esi-repository-port'
-import { createMemoryEsiStore, readEsiFixture } from './fixtures/esi-repository-test-helpers'
+import { readEsiFixture } from './fixtures/esi-repository-test-helpers'
 
 const AXL_COUPLER = readEsiFixture('phoenix-axl-f-bk-ec.xml')
 const EK1818 = readEsiFixture('beckhoff-ek1818.xml')
@@ -23,7 +28,7 @@ function countingParser() {
 /** A port over a counting parser and an in-memory store, with the given files uploaded. */
 async function portWith(...files: Array<readonly [string, string]>) {
   const counting = countingParser()
-  const memory = createMemoryEsiStore()
+  const memory = createMemoryRowStore<ESIRepositorySummary>()
   const port = createEsiRepositoryPort({ parser: counting.parser, store: memory.store })
   const ids: string[] = []
   for (const [filename, content] of files) {
