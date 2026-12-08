@@ -94,7 +94,7 @@ export function useDebugPolling({ debugTreesRef }: UseDebugPollingOptions): void
   const debugForcedVariables = useOpenPLCStore(useCallback((s) => s.workspace.debugForcedVariables, []))
   const debugExpandedNodes = useOpenPLCStore(useCallback((s) => s.workspace.debugExpandedNodes, []))
   const debugGraphList = useOpenPLCStore(useCallback((s) => s.workspace.debugGraphList, []))
-  const debugTagTableKeys = useOpenPLCStore(useCallback((s) => s.workspace.debugTagTableKeys, []))
+  const debugMonitorKeys = useOpenPLCStore(useCallback((s) => s.workspace.debugMonitorKeys, []))
   const fbSelectedInstance = useOpenPLCStore(useCallback((s) => s.workspace.fbSelectedInstance, []))
 
   const pollingIntervalRef = useRef<number | null>(null)
@@ -127,15 +127,7 @@ export function useDebugPolling({ debugTreesRef }: UseDebugPollingOptions): void
   useEffect(() => {
     activeIndexesRef.current = null
     visibleVarsCacheRef.current = null
-  }, [
-    pous,
-    editorName,
-    debugForcedVariables,
-    debugExpandedNodes,
-    debugGraphList,
-    debugTagTableKeys,
-    fbSelectedInstance,
-  ])
+  }, [pous, editorName, debugForcedVariables, debugExpandedNodes, debugGraphList, debugMonitorKeys, fbSelectedInstance])
 
   /** Build the full leaf metadata map from all debug trees (once per session). */
   const getAllLeaves = useCallback(() => {

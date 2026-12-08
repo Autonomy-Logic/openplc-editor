@@ -9,6 +9,7 @@ export interface DebugSessionSeam {
   close(): void
   isOpen(): boolean
   publishVariables(nodes: DebugTreeNode[], indexes?: Record<string, number>): void
+  publishValues(values: { boolValues?: Record<string, string>; nonBoolValues?: Record<string, string> }): void
 }
 
 export function installDebugSessionSeam(store: OpenPLCStore, target: object): DebugSessionSeam {
@@ -21,6 +22,11 @@ export function installDebugSessionSeam(store: OpenPLCStore, target: object): De
       actions.setDebugVariableTree(new Map(nodes.map((node) => [node.compositeKey, node])))
       actions.setDebugVariableIndexes(new Map(Object.entries(indexes ?? {})))
     },
+    publishValues: ({ boolValues, nonBoolValues }) =>
+      store.getState().workspaceActions.setDebugValues({
+        boolValues: new Map(Object.entries(boolValues ?? {})),
+        nonBoolValues: new Map(Object.entries(nonBoolValues ?? {})),
+      }),
   }
 
   Reflect.set(target, DEBUG_SESSION_SEAM_GLOBAL, seam)

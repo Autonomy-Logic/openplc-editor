@@ -15,6 +15,7 @@ import { EnumIcon } from '../../../assets/icons/project/Enum'
 import { GlobalVariableListIcon } from '../../../assets/icons/project/GlobalVariableList'
 import { LibraryIcon } from '../../../assets/icons/project/Library'
 import { LibraryManifestIcon } from '../../../assets/icons/project/LibraryManifest'
+import { MonitoringIcon } from '../../../assets/icons/project/Monitoring'
 import { OrchestratorIcon } from '../../../assets/icons/project/Orchestrator'
 import { PLCIcon } from '../../../assets/icons/project/PLC'
 import { RemoteDeviceIcon } from '../../../assets/icons/project/RemoteDevice'
@@ -242,6 +243,8 @@ const Breadcrumbs = () => {
       case 'plc-package-manager':
       case 'plc-diagnostics':
         return ConfigIcon
+      case 'plc-monitoring':
+        return MonitoringIcon
       case 'plc-library-manager':
         return LibraryIcon
     }

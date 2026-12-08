@@ -1041,14 +1041,13 @@ const PLCProjectDataSchema = z.object({
     .optional(),
   /** Opaque VPP screen data keyed by (packageId, screenId). */
   vppExtensions: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
-  /** Debugger tag-table views, each holding the composite keys of its tags. */
-  monitorViews: z
-    .array(
-      z.object({
-        name: z.string(),
-        entries: z.array(z.string()),
-      }),
-    )
+  /** Monitoring screen layout. Only the casing is checked here: `toMonitorLayout` in
+   *  `parse-project-files` normalizes each table, so one hand-edited entry cannot
+   *  cost the user every other table. */
+  monitor: z
+    .object({
+      tables: z.array(z.unknown()).optional(),
+    })
     .optional(),
 })
 

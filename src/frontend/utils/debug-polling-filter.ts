@@ -10,7 +10,7 @@
  * 4. Diagram-visible variables (LD/FBD contacts, coils, variable nodes, block outputs)
  * 5. Source-visible variables (ST/IL — regex-matched against source text)
  * 6. Expanded nested children (only when parent hierarchy is expanded)
- * 7. Tags the debugger tag table currently shows
+ * 7. Tags the monitoring screen currently shows
  *
  * Diagram/source scan results are cached per {pouName, language, fbContext}
  * since the editor is read-only during debug — no recomputation needed
@@ -32,7 +32,7 @@ export interface DebugPollingState {
     debugForcedVariables: Map<string, unknown>
     debugExpandedNodes: Map<string, boolean>
     debugGraphList: string[]
-    debugTagTableKeys: string[]
+    debugMonitorKeys: string[]
     fbSelectedInstance: Map<string, string>
     fbDebugInstances: Map<string, FbInstanceInfo[]>
     /** Generated program the session is running, when it runs one the
@@ -86,7 +86,7 @@ export function buildActiveIndexSet(
     debugForcedVariables,
     debugExpandedNodes,
     debugGraphList,
-    debugTagTableKeys,
+    debugMonitorKeys,
     fbSelectedInstance,
     fbDebugInstances,
     debugHarness,
@@ -145,7 +145,7 @@ export function buildActiveIndexSet(
     activeKeys.add(compositeKey)
   }
 
-  for (const compositeKey of debugTagTableKeys) {
+  for (const compositeKey of debugMonitorKeys) {
     activeKeys.add(compositeKey)
   }
 

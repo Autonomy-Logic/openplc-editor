@@ -51,7 +51,7 @@ const createWorkspaceSlice: StateCreator<WorkspaceSlice, [], [], WorkspaceSlice>
     debugHarness: null,
     debugLocalMd5: null,
     debugGraphList: [],
-    debugTagTableKeys: [],
+    debugMonitorKeys: [],
     debugDataStale: false,
     debugMd5Mismatch: null,
     debugTargetEndian: 'le',
@@ -173,7 +173,7 @@ const createWorkspaceSlice: StateCreator<WorkspaceSlice, [], [], WorkspaceSlice>
           workspace.debugHarness = null
           workspace.debugLocalMd5 = null
           workspace.debugGraphList = []
-          workspace.debugTagTableKeys = []
+          workspace.debugMonitorKeys = []
           workspace.debugDataStale = false
           workspace.debugMd5Mismatch = null
           workspace.debugTargetEndian = 'le'
@@ -369,10 +369,10 @@ const createWorkspaceSlice: StateCreator<WorkspaceSlice, [], [], WorkspaceSlice>
         }),
       )
     },
-    setDebugTagTableKeys: (keys: string[]) => {
+    setDebugMonitorKeys: (keys: string[]) => {
       setState(
         produce(({ workspace }: WorkspaceSlice) => {
-          workspace.debugTagTableKeys = keys
+          workspace.debugMonitorKeys = keys
         }),
       )
     },
@@ -415,7 +415,7 @@ const createWorkspaceSlice: StateCreator<WorkspaceSlice, [], [], WorkspaceSlice>
           workspace.debugHarness = null
           workspace.debugLocalMd5 = null
           workspace.debugGraphList = []
-          workspace.debugTagTableKeys = []
+          workspace.debugMonitorKeys = []
           workspace.debugDataStale = false
           workspace.debugMd5Mismatch = null
           workspace.debugTargetEndian = 'le'

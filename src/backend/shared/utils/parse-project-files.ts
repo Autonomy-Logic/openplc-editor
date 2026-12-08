@@ -22,13 +22,14 @@ import type {
   PLCDataType,
   PLCGlobalVariableList,
   PLCInstance,
-  PLCMonitorView,
+  PLCMonitorLayout,
   PLCPou,
   PLCRemoteDevice,
   PLCServer,
   PLCTask,
   PLCVariable,
 } from '../../../middleware/shared/ports/types'
+import { DEFAULT_MONITOR_TABLE_SIZE, MONITOR_TABLE_MIN_SIZE } from '../../../middleware/shared/utils/monitor-layout'
 import { deviceConfigurationSchema, pinMappingFileSchema } from '../types/PLC/devices'
 import { PLCProjectSchema, PLCRemoteDeviceSchema, PLCServerSchema } from '../types/PLC/open-plc'
 import { getDefaultSchemaValues } from './default-zod-schema-values'
@@ -80,8 +81,8 @@ export interface ParsedProjectData {
      *  on disk — the manifest editor seeds a template on first edit. */
     libraryManifest?: string
     debugVariables?: { global?: string[]; pous?: Record<string, string[]> }
-    /** Debugger tag-table views; absent in a project saved before they existed. */
-    monitorViews?: PLCMonitorView[]
+    /** Monitoring screen layout; absent in a project saved before it existed. */
+    monitor?: PLCMonitorLayout
     /** VPP extension payloads keyed by (packageId, screenId). Opaque to the parser. */
     vppExtensions?: Record<string, Record<string, unknown>>
   }
@@ -265,19 +266,38 @@ function createFallbackPou(content: string, language: string, pouType: string, p
  * variable's alias name is folded into `location`. Producer channels keep `alias` alone.
  * Idempotent.
  */
-/** The project file is user-editable, so a view only reaches the project when it still carries a name and string entries. */
-function toMonitorViews(value: unknown): PLCMonitorView[] {
-  if (!Array.isArray(value)) return []
-  const views: PLCMonitorView[] = []
-  for (const candidate of value) {
-    if (typeof candidate !== 'object' || candidate === null) continue
-    const record: Record<string, unknown> = { ...candidate }
-    const { name, entries } = record
-    if (typeof name !== 'string') continue
-    if (!Array.isArray(entries) || !entries.every((entry) => typeof entry === 'string')) continue
-    views.push({ name, entries })
+function toNumber(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback
+}
+
+/** The project file is user-editable, so a table only reaches the project when it still carries an id, a name and string entries. */
+function toMonitorLayout(value: unknown): PLCMonitorLayout {
+  const empty: PLCMonitorLayout = { tables: [] }
+  if (typeof value !== 'object' || value === null) return empty
+
+  const { tables } = { ...value } as Record<string, unknown>
+  const parsed: PLCMonitorLayout['tables'] = []
+
+  if (Array.isArray(tables)) {
+    for (const candidate of tables) {
+      if (typeof candidate !== 'object' || candidate === null) continue
+      const record: Record<string, unknown> = { ...candidate }
+      const { id, name, entries } = record
+      if (typeof id !== 'string' || typeof name !== 'string') continue
+      if (!Array.isArray(entries) || !entries.every((entry) => typeof entry === 'string')) continue
+      parsed.push({
+        id,
+        name,
+        entries,
+        x: Math.max(0, toNumber(record.x, 0)),
+        y: Math.max(0, toNumber(record.y, 0)),
+        width: Math.max(MONITOR_TABLE_MIN_SIZE.width, toNumber(record.width, DEFAULT_MONITOR_TABLE_SIZE.width)),
+        height: Math.max(MONITOR_TABLE_MIN_SIZE.height, toNumber(record.height, DEFAULT_MONITOR_TABLE_SIZE.height)),
+      })
+    }
   }
-  return views
+
+  return { tables: parsed }
 }
 
 function foldLegacyVariableAliases(value: unknown): unknown {
@@ -619,7 +639,7 @@ export function parseProjectFiles(
       libraries: (data.libraries as ParsedProjectData['projectData']['libraries']) ?? [],
       ...(metaType === 'plc-library' ? { libraryManifest } : {}),
       debugVariables: data.debugVariables as ParsedProjectData['projectData']['debugVariables'],
-      ...(data.monitorViews ? { monitorViews: toMonitorViews(data.monitorViews) } : {}),
+      ...(data.monitor ? { monitor: toMonitorLayout(data.monitor) } : {}),
       ...(data.vppExtensions
         ? { vppExtensions: data.vppExtensions as ParsedProjectData['projectData']['vppExtensions'] }
         : {}),

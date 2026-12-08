@@ -78,6 +78,28 @@ describe('debug session seam', () => {
     expect(Array.from(debugVariableTree.keys())).toEqual(['main:b'])
   })
 
+  it('should publish the values an e2e run hands it', () => {
+    const seam = installDebugSessionSeam(store, target)
+
+    seam.open()
+    seam.publishValues({ boolValues: { 'main:a': 'TRUE' }, nonBoolValues: { 'main:b': '42' } })
+
+    const { debugBoolValues, debugNonBoolValues } = store.getState().workspace
+    expect(debugBoolValues.get('main:a')).toBe('TRUE')
+    expect(debugNonBoolValues.get('main:b')).toBe('42')
+  })
+
+  it('should merge values across calls, as the polling loop does', () => {
+    const seam = installDebugSessionSeam(store, target)
+
+    seam.publishValues({ boolValues: { 'main:a': 'TRUE' } })
+    seam.publishValues({ nonBoolValues: { 'main:b': '7' } })
+
+    const { debugBoolValues, debugNonBoolValues } = store.getState().workspace
+    expect(debugBoolValues.get('main:a')).toBe('TRUE')
+    expect(debugNonBoolValues.get('main:b')).toBe('7')
+  })
+
   it('should drop the published variables when the session closes', () => {
     const seam = installDebugSessionSeam(store, target)
 

@@ -14,7 +14,7 @@ import type {
   PLCFunction,
   PLCFunctionBlock,
   PLCInstance,
-  PLCMonitorView,
+  PLCMonitorLayout,
   PLCProgram,
   PLCProjectData,
   PLCRemoteDevice,
@@ -113,8 +113,8 @@ export type ProjectActions = {
   updateMetaName: (name: string) => void
   updateMetaPath: (path: string) => void
 
-  /** Replace the debugger tag-table views saved with the project. */
-  setMonitorViews: (views: PLCMonitorView[]) => void
+  /** Replace the monitoring screen layout saved with the project. */
+  setMonitorLayout: (layout: PLCMonitorLayout) => void
 
   /** Read / write opaque VPP screen data keyed by (packageId, screenId). */
   getVppExtension: (packageId: string, screenId: string) => unknown

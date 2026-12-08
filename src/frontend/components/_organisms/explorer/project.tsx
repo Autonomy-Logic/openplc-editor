@@ -669,6 +669,24 @@ const Project = () => {
                 )}
             </ProjectTreeBranch>
           )}
+
+          {/* Monitoring screen — the project's monitor tables; hidden for libraries. */}
+          {projectCaps.hasResource && (
+            <ProjectTreeLeaf
+              key='Monitoring'
+              leafLang='monitoring'
+              leafType='monitoring'
+              label='Monitoring'
+              atRootLevel
+              onClick={() =>
+                handleCreateTab({
+                  name: 'Monitoring',
+                  path: `/data/monitoring`,
+                  elementType: { type: 'monitoring' },
+                })
+              }
+            />
+          )}
         </ProjectTreeRoot>
       </div>
     </div>

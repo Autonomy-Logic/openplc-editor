@@ -1076,10 +1076,10 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
       )
     },
 
-    setMonitorViews: (views) => {
+    setMonitorLayout: (layout) => {
       setState(
         produce((slice: ProjectSlice) => {
-          slice.project.data.monitorViews = views
+          slice.project.data.monitor = layout
         }),
       )
     },

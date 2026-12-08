@@ -30,6 +30,7 @@ export function editorLockPolicy(type: EditorModel['type']): EditorLockPolicy {
     case 'plc-library-manifest':
     case 'plc-ethercat-device':
     case 'plc-ethercat-module':
+    case 'plc-monitoring':
       return 'self-locked'
     default: {
       const unreachable: never = type

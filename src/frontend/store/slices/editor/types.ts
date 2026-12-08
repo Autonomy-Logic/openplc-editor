@@ -238,6 +238,14 @@ export type EditorModel = EditorModelBase &
         }
       }
     | {
+        /** Monitoring screen — the project's monitor tables, laid out on a canvas,
+         *  reading the values the debug session polls. */
+        type: 'plc-monitoring'
+        meta: {
+          name: string
+        }
+      }
+    | {
         /** The Library Project's manifest tab — Monaco-wrapped
          *  `library.json` at the project root.  Only ever opened
          *  when `meta.type === 'plc-library'`.  Always present

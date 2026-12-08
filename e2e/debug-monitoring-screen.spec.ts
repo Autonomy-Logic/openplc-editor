@@ -1,5 +1,5 @@
 /**
- * The debugger tag table in the desktop build, driven through the test-only seam.
+ * The monitoring screen in the desktop build, driven through the test-only seam.
  *
  * Needs a production build made with OPENPLC_E2E_DEBUG_SEAM=1, as the seam is
  * absent from a plain build; see "Electron e2e" in CLAUDE.md.
@@ -25,6 +25,7 @@ type DebugSessionSeam = {
   close(): void
   isOpen(): boolean
   publishVariables(nodes: DebugTreeNode[], indexes?: Record<string, number>): void
+  publishValues(values: { boolValues?: Record<string, string>; nonBoolValues?: Record<string, string> }): void
 }
 
 declare global {
@@ -33,18 +34,18 @@ declare global {
   }
 }
 
-const ROOT = join(tmpdir(), 'openplc-e2e-debug-tag-table')
+const ROOT = join(tmpdir(), 'openplc-e2e-monitoring-screen')
 const FIXTURE = join(ROOT, 'project')
 const USER_DATA = join(ROOT, 'userdata')
 const PROJECT_FILE = join(FIXTURE, 'project.json')
 
 const TAGS: DebugTreeNode[] = [
-  { name: 'motor', fullPath: 'main.motor', compositeKey: 'main:MOTOR', type: 'BOOL', isComplex: false, debugIndex: 0 },
-  { name: 'speed', fullPath: 'main.speed', compositeKey: 'main:SPEED', type: 'INT', isComplex: false, debugIndex: 1 },
+  { name: 'motor', fullPath: 'main.motor', compositeKey: 'main:motor', type: 'BOOL', isComplex: false, debugIndex: 0 },
+  { name: 'speed', fullPath: 'main.speed', compositeKey: 'main:speed', type: 'INT', isComplex: false, debugIndex: 1 },
   {
     name: 'SystemOn',
     fullPath: 'SystemOn',
-    compositeKey: 'Config0:SYSTEMON',
+    compositeKey: 'Config0:SystemOn',
     type: 'BOOL',
     isComplex: false,
     debugIndex: 2,
@@ -61,7 +62,7 @@ function writeFixture(): void {
   writeFileSync(
     PROJECT_FILE,
     JSON.stringify({
-      meta: { name: 'tag-table', type: 'plc-project' },
+      meta: { name: 'monitoring', type: 'plc-project' },
       data: {
         dataTypes: [],
         pous: [],
@@ -119,7 +120,7 @@ function writeFixture(): void {
     join(history, 'projects.json'),
     JSON.stringify([
       {
-        name: 'tag-table',
+        name: 'monitoring',
         path: FIXTURE,
         projectFilePath: PROJECT_FILE,
         createdAt: new Date().toISOString(),
@@ -166,11 +167,11 @@ async function sizeWindow(app: ElectronApplication): Promise<void> {
 }
 
 async function openProject(page: Page): Promise<void> {
-  await page.getByText('tag-table', { exact: true }).first().click({ timeout: 30000 })
+  await page.getByText('monitoring', { exact: true }).first().click({ timeout: 30000 })
   await page.getByText('main', { exact: true }).first().click({ timeout: 30000 })
 }
 
-async function openTagTable(page: Page): Promise<void> {
+async function openSession(page: Page): Promise<void> {
   await expect.poll(() => page.evaluate(() => typeof window.__OPENPLC_E2E_DEBUG_SESSION__)).toBe('object')
   await page.evaluate(
     ({ nodes, indexes }) => {
@@ -179,7 +180,6 @@ async function openTagTable(page: Page): Promise<void> {
     },
     { nodes: TAGS, indexes: INDEXES },
   )
-  await page.getByRole('tab', { name: 'Tags', exact: true }).click()
 }
 
 /** Ctrl+S is a native menu accelerator, which Playwright's keyboard never reaches. */
@@ -189,54 +189,89 @@ const save = (app: ElectronApplication) =>
     win?.webContents.send('project:save-accelerator')
   })
 
-const tagTable = (page: Page) => page.getByRole('table', { name: 'Debug tag table' })
-const rowOf = (page: Page, name: string) => tagTable(page).getByRole('row').filter({ hasText: name })
+type SavedMonitor = { data?: { monitor?: { tables: { name: string; entries: string[] }[] } } }
 
-test.describe('the debugger tag table through the test-only seam', () => {
-  test('lists every published tag with its address and comment, filters them, and keeps a monitor view in the project file', async () => {
+const rowOf = (page: Page, name: string) => page.getByRole('row').filter({ hasText: name })
+
+test.describe('the monitoring screen through the test-only seam', () => {
+  test('opens from the project tree, takes tags into a table and keeps that table in the project file', async () => {
     test.setTimeout(180000)
     writeFixture()
     const { app, page } = await launch()
     try {
       await sizeWindow(app)
       await openProject(page)
-      await openTagTable(page)
+      await openSession(page)
 
-      const motor = rowOf(page, 'motor')
-      await expect(motor).toContainText('%QX0.0')
-      await expect(motor).toContainText('main motor output')
-      await expect(motor).toContainText('BOOL')
-      await expect(rowOf(page, 'speed')).toContainText('conveyor setpoint')
-      await expect(rowOf(page, 'SystemOn')).toContainText('%IX0.0')
-      await expect(page.getByText('3 of 3 tags')).toBeVisible()
+      await page.getByText('Monitoring', { exact: true }).first().click({ timeout: 30000 })
+      await expect(page.getByLabel('Monitoring canvas')).toBeVisible()
 
-      await page.getByLabel('Filter tags').fill('motor')
-      await expect(page.getByText('1 of 3 tags')).toBeVisible()
-      await expect(rowOf(page, 'speed')).toHaveCount(0)
+      await page.getByRole('button', { name: 'New table' }).click()
+      await expect(page.getByLabel('Monitor table Table 1')).toBeVisible()
 
-      await page.getByLabel('Filter tags').fill('')
-      await page.getByRole('button', { name: 'New view' }).click()
-      await page.getByLabel('Monitor view').selectOption({ label: 'All tags' })
-      await page.getByLabel('Area of motor').selectOption('View 1')
-      await page.getByLabel('Monitor view').selectOption('View 1')
-      await expect(rowOf(page, 'motor')).toHaveCount(1)
-      await expect(rowOf(page, 'speed')).toHaveCount(0)
+      await page.getByLabel('Tag motor').dblclick()
+      await page.getByLabel('Tag SystemOn').dblclick()
+      await expect(rowOf(page, 'main.motor')).toHaveCount(1)
+      await expect(rowOf(page, 'Global.SystemOn')).toHaveCount(1)
+      await expect(page.getByText('1 table, 2 tags')).toBeVisible()
+
+      await page.getByLabel('Tag motor').dblclick()
+      await expect(rowOf(page, 'main.motor')).toHaveCount(1)
 
       await save(app)
       await expect
         .poll(
           () => {
-            const saved: { data?: { monitorViews?: { name: string; entries: string[] }[] } } = JSON.parse(
-              readFileSync(PROJECT_FILE, 'utf8'),
-            )
-            return saved.data?.monitorViews
+            const saved: SavedMonitor = JSON.parse(readFileSync(PROJECT_FILE, 'utf8'))
+            return saved.data?.monitor?.tables.map((table) => [table.name, table.entries])
           },
           { timeout: 30000 },
         )
-        .toEqual([{ name: 'View 1', entries: ['main:MOTOR'] }])
+        .toEqual([['Table 1', ['main:motor', 'Config0:SystemOn']]])
 
-      await page.evaluate(() => window.__OPENPLC_E2E_DEBUG_SESSION__?.close())
-      await expect(page.getByRole('tab', { name: 'Tags', exact: true })).toHaveCount(0)
+      // The row's remove button only shows while the pointer is on that row.
+      await rowOf(page, 'main.motor').hover()
+      await page.getByLabel('Remove main.motor').click()
+      await expect(rowOf(page, 'main.motor')).toHaveCount(0)
+
+      await page.getByLabel('Close Table 1').click()
+      await expect(page.getByLabel('Monitor table Table 1')).toHaveCount(0)
+    } finally {
+      app.process().kill('SIGKILL')
+    }
+  })
+
+  test('colours a live BOOL green while it is TRUE and red while it is FALSE', async () => {
+    test.setTimeout(180000)
+    writeFixture()
+    const { app, page } = await launch()
+    try {
+      await sizeWindow(app)
+      await openProject(page)
+      await openSession(page)
+
+      await page.getByText('Monitoring', { exact: true }).first().click({ timeout: 30000 })
+      await page.getByRole('button', { name: 'New table' }).click()
+      await page.getByLabel('Tag motor').dblclick()
+      await page.getByLabel('Tag speed').dblclick()
+
+      await page.evaluate(() =>
+        window.__OPENPLC_E2E_DEBUG_SESSION__?.publishValues({
+          boolValues: { 'main:motor': 'TRUE' },
+          nonBoolValues: { 'main:speed': '1200' },
+        }),
+      )
+
+      await expect(rowOf(page, 'main.motor').getByText('TRUE')).toBeVisible()
+      await expect(rowOf(page, 'main.speed').getByText('1200')).toBeVisible()
+      await expect(rowOf(page, 'main.motor').locator('.text-green-600')).toHaveCount(1)
+
+      await page.evaluate(() =>
+        window.__OPENPLC_E2E_DEBUG_SESSION__?.publishValues({ boolValues: { 'main:motor': 'FALSE' } }),
+      )
+
+      await expect(rowOf(page, 'main.motor').getByText('FALSE')).toBeVisible()
+      await expect(rowOf(page, 'main.motor').locator('.text-red-600')).toHaveCount(1)
     } finally {
       app.process().kill('SIGKILL')
     }

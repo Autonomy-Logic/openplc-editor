@@ -455,11 +455,29 @@ export interface PLCProjectLibraryRef {
   version: string
 }
 
-/** Named subset of the debugger's tag table, saved with the project. */
-export interface PLCMonitorView {
+/** The place a monitor table holds on the canvas. */
+export interface MonitorTableRect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/** One table of the monitoring screen, with the place it holds on the canvas. */
+export interface PLCMonitorTable {
+  id: string
   name: string
-  /** Composite keys of the tags the view holds, as the debug tree builds them. */
+  /** Composite keys of the tags the table holds, as the debug tree builds them. Members reach it by expanding their parent. */
   entries: string[]
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/** The monitoring screen's layout, saved with the project. */
+export interface PLCMonitorLayout {
+  tables: PLCMonitorTable[]
 }
 
 export interface PLCProjectData {
@@ -484,8 +502,8 @@ export interface PLCProjectData {
     global?: string[]
     pous?: Record<string, string[]>
   }
-  /** Debugger tag-table views; absent reads as `[]`. */
-  monitorViews?: PLCMonitorView[]
+  /** Monitoring screen layout; absent reads as an empty layout. */
+  monitor?: PLCMonitorLayout
   /** Project-scope opaque data a VPP screen owns under its (packageId, screenId) key. */
   vppExtensions?: Record<string, Record<string, unknown>>
 }

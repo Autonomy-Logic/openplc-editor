@@ -604,21 +604,31 @@ function parseProjectJson(contents: string): { data: Record<string, unknown> } {
   return { data: { ...data } }
 }
 
-describe('project.json carries the debugger tag-table views', () => {
-  it('writes the views the debugger saved', () => {
-    store.getState().projectActions.setMonitorViews([{ name: 'Motors', entries: ['main:motor'] }])
+describe('project.json carries the monitoring layout', () => {
+  const table = {
+    id: 'table-1',
+    name: 'Motors',
+    entries: ['main:motor'],
+    x: 10,
+    y: 20,
+    width: 460,
+    height: 260,
+  }
+
+  it('writes the tables the monitoring screen holds', () => {
+    store.getState().projectActions.setMonitorLayout({ tables: [table] })
 
     const parsed = parseProjectJson(buildAllProjectFileContentsPure(store)['project.json'])
 
-    expect(parsed.data.monitorViews).toEqual([{ name: 'Motors', entries: ['main:motor'] }])
+    expect(parsed.data.monitor).toEqual({ tables: [table] })
   })
 
-  it('omits the field while the project has no view, so its shape does not change', () => {
-    store.getState().projectActions.setMonitorViews([])
+  it('omits the field while the project has no table, so its shape does not change', () => {
+    store.getState().projectActions.setMonitorLayout({ tables: [] })
 
     const parsed = parseProjectJson(buildAllProjectFileContentsPure(store)['project.json'])
 
-    expect('monitorViews' in parsed.data).toBe(false)
+    expect('monitor' in parsed.data).toBe(false)
   })
 })
 

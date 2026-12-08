@@ -31,6 +31,7 @@ import { GraphicalEditor } from '../components/_features/[workspace]/editor/grap
 import { LibraryManagerEditor } from '../components/_features/[workspace]/editor/library-manager'
 import { LibraryManifestEditor } from '../components/_features/[workspace]/editor/library-manifest'
 import { MonacoEditor } from '../components/_features/[workspace]/editor/monaco'
+import { MonitoringEditor } from '../components/_features/[workspace]/editor/monitoring'
 import { PackageManagerEditor } from '../components/_features/[workspace]/editor/package-manager'
 import { PersistentStorageEditor } from '../components/_features/[workspace]/editor/persistent-storage'
 import { ResourcesEditor } from '../components/_features/[workspace]/editor/resource-editor'
@@ -46,7 +47,6 @@ import { HostLockBoundary } from '../components/_molecules/editing-lock-boundary
 import { VariablesPanel } from '../components/_molecules/variables-panel'
 import { Console as ConsoleComponent } from '../components/_organisms/console'
 import { ConsoleFilters } from '../components/_organisms/console/filters'
-import { DebugTagTable } from '../components/_organisms/debug-tag-table'
 import { Debugger } from '../components/_organisms/debugger'
 import { Explorer } from '../components/_organisms/explorer'
 import { Navigation } from '../components/_organisms/navigation'
@@ -411,7 +411,7 @@ const WorkspaceScreen = () => {
     if (isDebuggerVisible) {
       setActiveTab('debug')
     } else {
-      setActiveTab((prev) => (prev === 'debug' || prev === 'tags' ? 'console' : prev))
+      setActiveTab((prev) => (prev === 'debug' ? 'console' : prev))
     }
   }, [isDebuggerVisible])
 
@@ -631,6 +631,9 @@ const WorkspaceScreen = () => {
                         )}
                         {editor['type'] === 'plc-server' && editor.meta.protocol === 's7comm' && <S7CommServerEditor />}
                         {editor['type'] === 'plc-server' && editor.meta.protocol === 'opcua' && <OpcUaServerEditor />}
+                        {editor['type'] === 'plc-monitoring' && (
+                          <MonitoringEditor onForceVariable={handleForceVariable} />
+                        )}
                         {editor['type'] === 'plc-diagnostics' && <DiagnosticsEditor />}
                         {editor['type'] === 'plc-package-manager' && <PackageManagerEditor />}
                         {editor['type'] === 'plc-library-manager' && <LibraryManagerEditor />}
@@ -847,14 +850,6 @@ const WorkspaceScreen = () => {
                             Debugger
                           </Tabs.Trigger>
                         )}
-                        {isDebuggerVisible && (
-                          <Tabs.Trigger
-                            value='tags'
-                            className='h-7 w-16 rounded-md bg-neutral-100 text-xs font-medium text-brand-light data-[state=active]:bg-blue-500 data-[state=active]:text-white dark:bg-neutral-900 dark:text-neutral-700 dark:data-[state=active]:bg-blue-500 dark:data-[state=active]:text-white'
-                          >
-                            Tags
-                          </Tabs.Trigger>
-                        )}
                         {hasSearchResults && (
                           <Tabs.Trigger
                             value='search'
@@ -906,14 +901,6 @@ const WorkspaceScreen = () => {
                               <Debugger graphList={graphList} />
                             </ResizablePanel>
                           </ResizablePanelGroup>
-                        </Tabs.Content>
-                      )}
-                      {isDebuggerVisible && (
-                        <Tabs.Content
-                          value='tags'
-                          className='flex h-full w-full overflow-hidden data-[state=inactive]:hidden'
-                        >
-                          {activeTab === 'tags' && <DebugTagTable onForceVariable={handleForceVariable} />}
                         </Tabs.Content>
                       )}
                       {hasSearchResults && (

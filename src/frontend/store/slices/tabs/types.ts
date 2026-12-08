@@ -22,6 +22,7 @@ export type TabsProps = {
     | { type: 'library-manifest' }
     | { type: 'user-management' }
     | { type: 'persistent-storage' }
+    | { type: 'monitoring' }
     | { type: 'ethercat-device'; busName: string; deviceId: string }
     | { type: 'ethercat-module'; busName: string; deviceId: string; moduleId: string }
     | { type: 'diff-viewer'; filePath: string }
