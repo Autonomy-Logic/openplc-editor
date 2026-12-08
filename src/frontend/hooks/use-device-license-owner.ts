@@ -1,9 +1,10 @@
 import { useDevice } from '@root/middleware/shared/providers/platform-context'
 import { useEffect, useRef } from 'react'
 
-import { useOpenPLCStore } from '../store'
+import { openMessageDialogWhenFree } from '../services/message-dialog'
+import { useOpenPLCStore, useOpenPLCStoreApi } from '../store'
 import { isOpenPLCRuntimeTarget } from '../utils/device'
-import { explainLicenseOutcome } from '../utils/license-outcome-dialog'
+import { explainLicenseOutcome, type OpenLicenseDialog } from '../utils/license-outcome-dialog'
 import { useDeviceLicense } from './use-device-license'
 
 /**
@@ -16,7 +17,7 @@ export function useDeviceLicenseOwner(): void {
   const currentBoardInfo = useOpenPLCStore((state) => state.deviceAvailableOptions.availableBoards.get(deviceBoard))
   const connectionStatus = useOpenPLCStore((state) => state.runtimeConnection.connectionStatus)
   const deviceLinkStatus = useOpenPLCStore((state) => state.deviceConnection.status)
-  const openModal = useOpenPLCStore((state) => state.modalActions.openModal)
+  const store = useOpenPLCStoreApi()
   const licensing = useDeviceLicense(currentBoardInfo, { ownsWatch: true })
 
   const settledForRef = useRef<string | null>(null)
@@ -30,6 +31,11 @@ export function useDeviceLicenseOwner(): void {
     if (settledForRef.current === deviceBoard) return
     settledForRef.current = deviceBoard
     let cancelled = false
+    const openModal: OpenLicenseDialog = (_name, props) => {
+      openMessageDialogWhenFree(store, () =>
+        store.getState().runtimeConnection.connectionStatus === 'connected' ? props : null,
+      )
+    }
     void licensing.refresh().then((report) => {
       if (cancelled || !report) return
       explainLicenseOutcome(report, {
@@ -57,6 +63,6 @@ export function useDeviceLicenseOwner(): void {
     licensing.isLicensable,
     licensing.refresh,
     licensing.buy,
-    openModal,
+    store,
   ])
 }

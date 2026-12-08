@@ -6,6 +6,7 @@ import type { CompilerPort } from '@root/middleware/shared/ports/compiler-port'
 import { EDITOR_CAPABILITIES, WEB_CAPABILITIES } from '@root/middleware/shared/ports/platform-capabilities'
 import type { RuntimeUserRole } from '@root/middleware/shared/ports/runtime-port'
 import type { BoardInfo } from '@root/middleware/shared/ports/types'
+import { provisioningMessage } from '@root/frontend/utils/runtime-provisioning-messages'
 import type { PlatformPorts } from '@root/middleware/shared/providers/types'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
@@ -140,6 +141,21 @@ describe('upload offers the connect', () => {
     act(() => store.getState().deviceActions.setRuntimeConnectionStatus('disconnected'))
 
     await waitFor(() => expect(loggedMessages()).toContain('Upload cancelled.'))
+    expect(compileProgram).not.toHaveBeenCalled()
+  })
+
+  it('uploads nothing and says why when the connect ends in the runtime install', async () => {
+    const host = '10.0.0.5'
+    const provisioning = store.getState().runtimeProvisioningActions
+    provisioning.showOffer(host, 22)
+    provisioning.setDialogVisible(false)
+    renderBar({ runtimeIpAddress: host }, EDITOR_CAPABILITIES)
+
+    fireEvent.click(uploadRow())
+
+    await waitFor(() => expect(loggedMessages()).toContain(provisioningMessage('upload-request-ended', { host }).body))
+    expect(store.getState().runtimeProvisioning.dialogVisible).toBe(true)
+    expect(getUsersInfo).not.toHaveBeenCalled()
     expect(compileProgram).not.toHaveBeenCalled()
   })
 

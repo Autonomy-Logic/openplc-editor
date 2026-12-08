@@ -14,29 +14,21 @@ import { toProjectTargetDevice, toSelectedDevice } from '../../../../../../servi
 import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../../../store'
 import type { SelectedDevice } from '../../../../../../store/slices/device'
 import { cn } from '../../../../../../utils/cn'
+import { RUNTIME_BOARD_NAME, SIMULATOR_BOARD_NAME } from '../../../../../../utils/device'
 import { PLAIN_VPLC_PICTURES } from '../../../../../../utils/target-picture'
 import { TooltipProvider } from '../../../../../_atoms/tooltip'
 import { DeviceConnectButton } from '../../../../../_molecules/device-connect-button'
 import { DeviceEditorSlot } from '../../../../../_templates/[editors]/device-editor-slot'
+import { plcStatusClasses } from '../_shared/plc-status-classes'
 import { refreshSelection } from '../_shared/refresh-selection'
 import { SwitchVplcModal } from '../_shared/switch-vplc-modal'
 import { useVendorTargetPackage, VENDOR_DEVICE_MISSING_MESSAGE } from '../_shared/use-vendor-target-package'
 import { isActiveTargetLoad, packageLoadAnnouncement, VendorPackageLoad } from '../_shared/vendor-package-load'
 import { RuntimeCommercialLicenseStatus } from '../configuration/components/runtime-commercial-license-status'
 
-const SIMULATOR_BOARD_NAME = 'OpenPLC Simulator'
-const RUNTIME_BOARD_NAME = 'OpenPLC Runtime v4'
 const SIMULATOR_PICTURES: BoardPictures = { preview: 'simulator.png', previewDark: 'simulator-dark.png' }
 
 const GROUP_LABEL_CLASSES = 'text-[10px] font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400'
-
-const PLC_STATUS_CLASSES: Record<string, string> = {
-  RUNNING: 'text-green-600 dark:text-green-400',
-  STOPPED: 'text-red-600 dark:text-red-400',
-  EMPTY: 'text-yellow-600 dark:text-yellow-400',
-  INIT: 'text-blue-600 dark:text-blue-400',
-  ERROR: 'text-red-600 dark:text-red-400',
-}
 
 type VplcTarget = {
   orchestratorId: string
@@ -140,7 +132,6 @@ const TargetSettings = () => {
     }
   }, [orchestratorPort, store])
 
-  // A vPLC is never built for the simulator board: a selection restored with it gets the runtime board.
   useEffect(() => {
     if (selectedDevice && boardIsSimulator) setDeviceBoard(RUNTIME_BOARD_NAME)
   }, [selectedDevice, boardIsSimulator, setDeviceBoard])
@@ -275,15 +266,7 @@ const TargetSettings = () => {
             >
               {isConnected && plcStatus ? (
                 <span className='text-xs text-neutral-500 dark:text-neutral-400'>
-                  PLC Status:{' '}
-                  <span
-                    className={cn(
-                      'font-medium',
-                      PLC_STATUS_CLASSES[plcStatus] ?? 'text-neutral-500 dark:text-neutral-400',
-                    )}
-                  >
-                    {plcStatus}
-                  </span>
+                  PLC Status: <span className={cn('font-medium', plcStatusClasses(plcStatus))}>{plcStatus}</span>
                 </span>
               ) : null}
               {isConnected ? (

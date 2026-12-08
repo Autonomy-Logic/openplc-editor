@@ -14,9 +14,11 @@ import { toProjectTargetDevice, toSelectedDevice } from '../../../../../../servi
 import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../../../store'
 import type { SelectedDevice } from '../../../../../../store/slices/device'
 import { cn } from '../../../../../../utils/cn'
+import { RUNTIME_BOARD_NAME, SIMULATOR_BOARD_NAME } from '../../../../../../utils/device'
 import { getErrorMessage } from '../../../../../../utils/get-error-message'
 import { TooltipProvider } from '../../../../../_atoms/tooltip'
 import { DeviceEditorSlot } from '../../../../../_templates/[editors]/device-editor-slot'
+import { plcStatusClasses } from '../_shared/plc-status-classes'
 import { refreshSelection } from '../_shared/refresh-selection'
 import { SwitchVplcModal } from '../_shared/switch-vplc-modal'
 import { useVendorTargetPackage, VENDOR_DEVICE_MISSING_MESSAGE } from '../_shared/use-vendor-target-package'
@@ -25,9 +27,6 @@ import { RuntimeCommercialLicenseStatus } from '../configuration/components/runt
 
 // Note: Status and timing stats polling is handled globally by useRuntimePolling hook.
 // This component sets includeTimingStatsInPolling=true on mount to request timing stats.
-
-const SIMULATOR_BOARD_NAME = 'OpenPLC Simulator'
-const RUNTIME_BOARD_NAME = 'OpenPLC Runtime v4'
 
 /**
  * Returns the appropriate status badge styling based on status value
@@ -103,8 +102,6 @@ const RowLicenseBadge = ({ status }: { status: PublicRuntimeLicenseStatus | unde
     </span>
   )
 }
-
-export { refreshSelection }
 
 const OrchestratorsList = () => {
   const store = useOpenPLCStoreApi()
@@ -450,9 +447,6 @@ const OrchestratorsList = () => {
               </button>
             </div>
 
-            {/* Package load progress, and a notice for a vPLC that names no device of a
-                multi-device package. Absent once the board is settled, and on
-                every platform that targets no vPLC. */}
             {packages && (
               <p role='status' aria-live='polite' className='sr-only'>
                 {packageLoadAnnouncement(targetLoadState)}
@@ -665,17 +659,7 @@ const OrchestratorsList = () => {
                 {runtimeConnection.connectionStatus === 'connected' && runtimeConnection.plcStatus && (
                   <div className='flex items-center gap-2'>
                     <span className='text-xs text-neutral-500 dark:text-neutral-400'>PLC Status:</span>
-                    <span
-                      className={cn(
-                        'text-xs font-medium',
-                        runtimeConnection.plcStatus === 'RUNNING' && 'text-green-600 dark:text-green-400',
-                        runtimeConnection.plcStatus === 'STOPPED' && 'text-red-600 dark:text-red-400',
-                        runtimeConnection.plcStatus === 'EMPTY' && 'text-yellow-600 dark:text-yellow-400',
-                        runtimeConnection.plcStatus === 'INIT' && 'text-blue-600 dark:text-blue-400',
-                        runtimeConnection.plcStatus === 'ERROR' && 'text-red-600 dark:text-red-400',
-                        runtimeConnection.plcStatus === 'UNKNOWN' && 'text-neutral-500 dark:text-neutral-400',
-                      )}
-                    >
+                    <span className={cn('text-xs font-medium', plcStatusClasses(runtimeConnection.plcStatus))}>
                       {runtimeConnection.plcStatus}
                     </span>
                   </div>

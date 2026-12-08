@@ -21,7 +21,6 @@ const UNLICENSED: DeviceLicenseReport = {
 
 const refreshLicense = jest.fn<ReturnType<NonNullable<DevicePort['refreshLicense']>>, []>()
 
-// Stable identity: the hook's callbacks follow the port's functions.
 const readLicense = jest.fn(() => Promise.resolve(UNLICENSED))
 
 let store: OpenPLCStore
@@ -69,6 +68,50 @@ describe('useDeviceLicenseOwner', () => {
     expect(refreshLicense).toHaveBeenCalledTimes(1)
     expect(store.getState().deviceLicense.report).toEqual(UNLICENSED)
     expect(store.getState().modals['debugger-message']?.open).toBe(true)
+  })
+
+  it('waits for the message dialog on screen before showing its outcome', async () => {
+    const answered = jest.fn()
+    store.getState().modalActions.openModal('debugger-message', {
+      type: 'warning',
+      title: 'Earlier notice',
+      message: 'still waiting for its answer',
+      buttons: ['OK'],
+      onResponse: answered,
+    })
+    mountOwner()
+
+    await connect()
+
+    expect(store.getState().modals['debugger-message']?.data).toMatchObject({ title: 'Earlier notice' })
+
+    await act(async () => {
+      store.getState().modalActions.closeModal()
+    })
+
+    expect(store.getState().modals['debugger-message']?.open).toBe(true)
+    expect(store.getState().modals['debugger-message']?.data).toMatchObject({ title: 'No License for This Device' })
+  })
+
+  it('drops an outcome still waiting when the connection ends', async () => {
+    store.getState().modalActions.openModal('debugger-message', {
+      type: 'warning',
+      title: 'Earlier notice',
+      message: 'still waiting for its answer',
+      buttons: ['OK'],
+      onResponse: () => undefined,
+    })
+    mountOwner()
+    await connect()
+
+    await act(async () => {
+      store.getState().deviceActions.setRuntimeConnectionStatus('disconnected')
+    })
+    await act(async () => {
+      store.getState().modalActions.closeModal()
+    })
+
+    expect(store.getState().modals['debugger-message']?.open).toBe(false)
   })
 
   it('settles once per connection', async () => {
