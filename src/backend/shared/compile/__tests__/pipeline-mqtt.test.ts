@@ -9,8 +9,9 @@ import type {
   RuntimeV4Bundle,
 } from '../../../../middleware/shared/ports/compiler-platform-port'
 import type { WasmCompileRequest } from '../../../../middleware/shared/ports/wasm-toolchain-types'
-import hals from '../../firmware/hals.json'
+import { getHalsFile } from '../../firmware/hals-loader'
 import { MIN_MQTT_RUNTIME_VERSION, parseRuntimeVersion } from '../../firmware/runtime-version-gate'
+import { BoardInfoResolver, type HalsFileContent } from '../../hardware/board-info-resolver'
 import { bundledIecLibraries } from '../../library/__tests__/fixtures/bundled-libraries'
 import { simulatorFirmwareSkeleton } from '../../simulator/__tests__/fixtures/firmware-skeleton'
 import { transpileToSt } from '../../transpilers/st-transpiler'
@@ -24,6 +25,7 @@ import {
   runCompilePipeline,
   type RunCompilePipelineArgs,
 } from '../pipeline'
+import { resolveBoardSelection } from '../steps/resolve-board-selection'
 
 const CONFIGURATION =
   'CONFIGURATION Config0\n' +
@@ -60,10 +62,10 @@ interface Seen {
   wasmRequest: WasmCompileRequest | null
 }
 
-function makePort(source: string, runtimeVersion = '4.99.0'): { port: jest.Mocked<CompilerPlatformPort>; seen: Seen } {
+function makePort(source: string, runtimeVersion = '4.99.0'): { port: CompilerPlatformPort; seen: Seen } {
   const seen: Seen = { bundle: null, wasmRequest: null }
   const refuse = jest.fn().mockRejectedValue(new Error('a step ran that this target does not take'))
-  const port = {
+  const port: CompilerPlatformPort = {
     computeMd5: jest.fn().mockResolvedValue('a'.repeat(32)),
     transpileToSt: jest.fn().mockResolvedValue({ ok: true, programSt: source }),
     compileArduino: refuse,
@@ -98,7 +100,7 @@ function makePort(source: string, runtimeVersion = '4.99.0'): { port: jest.Mocke
       diagnostics: [],
     }),
     readHmiSources: jest.fn().mockResolvedValue({}),
-  } as unknown as jest.Mocked<CompilerPlatformPort>
+  }
   return { port, seen }
 }
 
@@ -111,13 +113,26 @@ const projectData: PLCProjectData = {
   libraries: [],
 }
 
+/** The pipeline's board entry for a `hals.json` board, as the build resolves it, with no package installed. */
+function halsBoardEntry(boardTarget: string): BoardHalsBuildEntry {
+  const resolver = new BoardInfoResolver({
+    halsContent: getHalsFile<HalsFileContent>(),
+    packageManager: { listInstalled: () => [], getInstalledPackageManifest: () => null },
+    resolveHalSourcePath: (rel) => `/fake/sources/${rel}`,
+    resolvePackageRelativePath: (pkg, rel) => `${pkg}/${rel}`,
+  })
+  const selection = resolveBoardSelection(resolver, boardTarget)
+  if (!selection.ok) throw new Error(selection.error)
+  return selection.boardEntry
+}
+
 const deviceContext: PlatformDeviceContext = { kind: 'editor-https', ip: '192.168.1.10', jwt: 'jwt-token' }
 
 const base: RunCompilePipelineArgs = {
   projectData,
   boardTarget: 'OpenPLC Runtime v4',
   boardRuntime: 'openplc-compiler',
-  boardEntry: hals['OpenPLC Runtime v4'] as unknown as BoardHalsBuildEntry,
+  boardEntry: halsBoardEntry('OpenPLC Runtime v4'),
   devicePinMapping: [] as DevicePin[],
   isSimulator: false,
   isRuntimeV4: true,
@@ -135,27 +150,30 @@ const base: RunCompilePipelineArgs = {
 const SIMULATOR: Partial<RunCompilePipelineArgs> = {
   boardTarget: 'OpenPLC Simulator',
   boardRuntime: 'simulator',
-  boardEntry: hals['OpenPLC Simulator'] as unknown as BoardHalsBuildEntry,
+  boardEntry: halsBoardEntry('OpenPLC Simulator'),
   isSimulator: true,
   isRuntimeV4: false,
   compileOnly: false,
 }
 
 /** A bare-metal board from an installed package whose manifest declares no MQTT client. */
-const packageBoard = (boardTarget: string, platform: string): Partial<RunCompilePipelineArgs> => ({
-  boardTarget,
-  boardRuntime: 'arduino-cli',
-  boardEntry: {
+function packageBoard(boardTarget: string, platform: string): Partial<RunCompilePipelineArgs> {
+  const boardEntry: BoardHalsBuildEntry = {
     compiler: 'arduino-cli',
     vpp: true,
     platform,
     core: platform.split(':').slice(0, 2).join(':'),
     capabilities: { pinMapping: true, modbusTcpMaster: true },
-  } as BoardHalsBuildEntry,
-  isSimulator: false,
-  isRuntimeV4: false,
-  firmwareSkeleton: simulatorFirmwareSkeleton(),
-})
+  }
+  return {
+    boardTarget,
+    boardRuntime: 'arduino-cli',
+    boardEntry,
+    isSimulator: false,
+    isRuntimeV4: false,
+    firmwareSkeleton: simulatorFirmwareSkeleton(),
+  }
+}
 
 async function build(source: string, target: Partial<RunCompilePipelineArgs> = {}, runtimeVersion?: string) {
   const { port, seen } = makePort(source, runtimeVersion)
@@ -290,7 +308,7 @@ const LD_BODY: TranspileBody = {
       },
     ],
   },
-} as TranspileBody
+}
 
 const fbdVariable = (id: string, kind: 'input-variable' | 'output-variable', name: string, y: number): RFNode => ({
   id,
@@ -322,7 +340,7 @@ const FBD_BODY: TranspileBody = {
       ],
     },
   },
-} as TranspileBody
+}
 
 const IL_BODY: TranspileBody = {
   language: 'il',
