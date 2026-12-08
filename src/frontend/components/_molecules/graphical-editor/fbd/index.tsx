@@ -25,7 +25,6 @@ import {
   useState,
 } from 'react'
 
-import type { PLCVariable } from '../../../../../middleware/shared/ports/types'
 import { mapsEqual, useContentStable } from '../../../../hooks/use-content-stable'
 import { useDebugCompositeKey } from '../../../../hooks/use-debug-composite-key'
 import {
@@ -39,6 +38,7 @@ import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../store'
 import type { FBDRungState } from '../../../../store/slices/fbd'
 import { type GraphicalElementModalData, graphicalElementModalFor } from '../../../../store/slices/modal'
 import { cn } from '../../../../utils/cn'
+import { fbdNodesInView, flowViewRect } from '../../../../utils/debug-diagram-viewport'
 import { getFbdBlockType, isFbdBlockDrag } from '../../../../utils/graphical/drag-detection'
 import { getFunctionBlockVariablesToCleanup } from '../../../../utils/graphical/get-function-block-variables-to-cleanup'
 import { findOccupiedInOutPin } from '../../../../utils/graphical/in-out-pin-rules'
@@ -49,9 +49,14 @@ import { BlockNode } from '../../../_atoms/graphical-editor/fbd/utils/types'
 import { getVariableRestrictionType } from '../../../_atoms/graphical-editor/utils'
 import { ReactFlowPanel } from '../../../_atoms/react-flow'
 import { toast } from '../../../_features/[app]/toast/use-toast'
-import { useBoundEditorModel, useBoundPou } from '../../../_features/[workspace]/editor/graphical/active-context'
+import {
+  useBoundEditorModel,
+  useBoundPou,
+  useIsGraphicalEditorActive,
+} from '../../../_features/[workspace]/editor/graphical/active-context'
 import BlockElement from '../../../_features/[workspace]/editor/graphical/elements/fbd/block'
 import { useGraphicalPlacement } from '../../../_features/[workspace]/editor/graphical/placement/placement-context'
+import { computeFBDEdgeStates } from './fbd-debug-states'
 import { buildGenericNode } from './fbd-utils/nodes'
 import { useFBDClipboard } from './fbd-utils/useCopyPaste'
 
@@ -71,146 +76,6 @@ const PRO_OPTIONS = { hideAttribution: true }
 const CONTROLS_CONFIG = { showInteractive: false }
 const PLACEMENT_SWALLOW_MS = 500
 const PLACEMENT_EXCLUDED_SELECTOR = '.react-flow__controls, .react-flow__minimap, .react-flow__panel'
-
-type FBDDebugContext = {
-  isFunctionBlockPou: boolean
-  hasProgramInstance: boolean
-  getCompositeKey: (variableName: string) => string
-  boolValues: Map<string, string>
-  forcedValues: Map<string, boolean>
-  pouVariables: PLCVariable[] | undefined
-}
-
-const computeFBDEdgeStates = (
-  nodes: FBDRungState['nodes'],
-  edges: FBDRungState['edges'],
-  ctx: FBDDebugContext,
-): Map<string, boolean> => {
-  const nodeById = new Map(nodes.map((node) => [node.id, node]))
-  const edgeById = new Map(edges.map((edge) => [edge.id, edge]))
-  const edgesByTarget = new Map<string, FBDRungState['edges']>()
-  for (const edge of edges) {
-    const list = edgesByTarget.get(edge.target)
-    if (list) list.push(edge)
-    else edgesByTarget.set(edge.target, [edge])
-  }
-  const variablesByName = new Map<string, PLCVariable>()
-  for (const variable of ctx.pouVariables ?? []) {
-    const key = variable.name.toLowerCase()
-    if (!variablesByName.has(key)) variablesByName.set(key, variable)
-  }
-
-  const getNodeOutputState = (nodeId: string, sourceHandle: string | null | undefined): boolean | undefined => {
-    const node = nodeById.get(nodeId)
-    if (!node) return undefined
-
-    if (node.type === 'input-variable' || node.type === 'output-variable' || node.type === 'inout-variable') {
-      const variableData = node.data as { variable?: { name: string } }
-      const variableName = variableData.variable?.name
-      if (!variableName) return undefined
-
-      const variable = variablesByName.get(variableName.toLowerCase())
-      if (!variable || variable.type.value.toUpperCase() !== 'BOOL') return undefined
-
-      const compositeKey = ctx.getCompositeKey(variableName)
-
-      if (ctx.forcedValues.has(compositeKey)) {
-        return ctx.forcedValues.get(compositeKey)
-      }
-
-      const value = ctx.boolValues.get(compositeKey)
-      if (value === undefined) return undefined
-
-      return value === '1' || value.toUpperCase() === 'TRUE'
-    }
-
-    if (node.type === 'block') {
-      const blockData = node.data as {
-        variable?: { name: string }
-        variant?: { name: string; type: string; variables: Array<{ name: string; type: { value: string } }> }
-      }
-      if (!sourceHandle) return undefined
-
-      if (!ctx.isFunctionBlockPou && !ctx.hasProgramInstance) return undefined
-
-      const outputVariable = blockData.variant?.variables.find((v) => v.name === sourceHandle)
-      if (!outputVariable || outputVariable.type.value.toUpperCase() !== 'BOOL') return undefined
-
-      if (blockData.variant?.type === 'function-block') {
-        const blockVariableName = blockData.variable?.name
-        if (!blockVariableName) return undefined
-
-        const compositeKey = ctx.getCompositeKey(`${blockVariableName}.${sourceHandle}`)
-        const value = ctx.boolValues.get(compositeKey)
-
-        if (value === undefined) return undefined
-
-        return value === '1' || value.toUpperCase() === 'TRUE'
-      } else if (blockData.variant?.type === 'function') {
-        const blockName = blockData.variant.name.toUpperCase()
-        const numericId = (node.data as { numericId?: string }).numericId
-        if (!numericId) return undefined
-
-        const compositeKey = ctx.getCompositeKey(`_TMP_${blockName}${numericId}_${sourceHandle.toUpperCase()}`)
-        const value = ctx.boolValues.get(compositeKey)
-
-        if (value === undefined) return undefined
-
-        return value === '1' || value.toUpperCase() === 'TRUE'
-      }
-
-      return undefined
-    }
-
-    return undefined
-  }
-
-  const isPassThroughNode = (node: FBDRungState['nodes'][number]): boolean => {
-    return node.type === 'connector' || node.type === 'continuation'
-  }
-
-  const edgeStates = new Map<string, boolean>()
-
-  const determineEdgeState = (edgeId: string, visited: Set<string>): boolean => {
-    if (edgeStates.has(edgeId)) {
-      return edgeStates.get(edgeId)!
-    }
-
-    if (visited.has(edgeId)) {
-      return false
-    }
-    visited.add(edgeId)
-
-    const edge = edgeById.get(edgeId)
-    if (!edge) {
-      visited.delete(edgeId)
-      return false
-    }
-
-    const sourceNode = nodeById.get(edge.source)
-    if (!sourceNode) {
-      visited.delete(edgeId)
-      return false
-    }
-
-    const incomingEdges = edgesByTarget.get(edge.source) ?? []
-    const isInputGreen = incomingEdges.some((incomingEdge) => determineEdgeState(incomingEdge.id, visited))
-
-    const sourceOutputState = getNodeOutputState(edge.source, edge.sourceHandle)
-
-    const isGreen = isPassThroughNode(sourceNode) ? isInputGreen : sourceOutputState === true
-
-    edgeStates.set(edgeId, isGreen)
-    visited.delete(edgeId)
-    return isGreen
-  }
-
-  edges.forEach((edge) => {
-    determineEdgeState(edge.id, new Set())
-  })
-
-  return edgeStates
-}
 
 const fbdEdgeStatesEqual = (previous: Map<string, boolean> | null, next: Map<string, boolean> | null): boolean =>
   previous !== null && next !== null && mapsEqual(previous, next)
@@ -241,6 +106,37 @@ export const FBDBody = ({ rung, nodeDivergences = [], isDebuggerActive = false }
 
   const [reactFlowInstance, setReactFlowInstance] = useState<ReactFlowInstance | null>(null)
   const reactFlowViewportRef = useRef<HTMLDivElement>(null)
+  const isEditorActive = useIsGraphicalEditorActive()
+  const setDebugEditorViewport = useOpenPLCStore((state) => state.workspaceActions.setDebugEditorViewport)
+  const tracksDebugView = isDebuggerActive && isEditorActive && reactFlowInstance !== null
+  const debugViewFrameRef = useRef(0)
+
+  const reportDebugView = useStableCallback(() => {
+    debugViewFrameRef.current = 0
+    const pane = reactFlowViewportRef.current?.querySelector<HTMLElement>('.react-flow')
+    if (!reactFlowInstance || !pane) return
+    const { clientWidth: width, clientHeight: height } = pane
+    const view = flowViewRect(reactFlowInstance.getViewport(), width, height)
+    const elementIds =
+      width > 0 && height > 0 ? fbdNodesInView(reactFlowInstance.getNodes(), reactFlowInstance.getEdges(), view) : []
+    setDebugEditorViewport({ pouName, elementIds })
+  })
+  const scheduleDebugView = useStableCallback(() => {
+    if (debugViewFrameRef.current === 0) debugViewFrameRef.current = requestAnimationFrame(reportDebugView)
+  })
+
+  useEffect(() => {
+    const pane = reactFlowViewportRef.current
+    if (!tracksDebugView || !pane) return
+    reportDebugView()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(scheduleDebugView)
+    observer?.observe(pane)
+    return () => {
+      observer?.disconnect()
+      cancelAnimationFrame(debugViewFrameRef.current)
+      debugViewFrameRef.current = 0
+    }
+  }, [tracksDebugView, rungLocal.nodes, rungLocal.edges, reportDebugView, scheduleDebugView])
 
   const placement = useGraphicalPlacement()
   const armedElement = placement?.language === 'fbd' && !isDebuggerActive ? placement.armed : null
@@ -513,7 +409,8 @@ export const FBDBody = ({ rung, nodeDivergences = [], isDebuggerActive = false }
 
       if (pouRef && nodes.length > 0) {
         const allVariables = pouRef.interface?.variables ?? []
-        const allRungs = [rung]
+        const currentRung = store.getState().fbdFlows.find((flow) => flow.name === pouName)?.rung ?? rung
+        const allRungs = [currentRung]
 
         const variablesToDelete = getFunctionBlockVariablesToCleanup(nodes, allRungs, allVariables)
 
@@ -791,6 +688,7 @@ export const FBDBody = ({ rung, nodeDivergences = [], isDebuggerActive = false }
 
           onNodesChange: onNodesChange,
           onEdgesChange: onEdgesChange,
+          onMove: tracksDebugView ? scheduleDebugView : undefined,
           selectionMode: SelectionMode.Partial,
 
           onNodeDragStart: isDebuggerActive ? undefined : onNodeDragStart,

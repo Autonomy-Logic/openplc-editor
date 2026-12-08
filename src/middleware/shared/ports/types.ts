@@ -1,5 +1,7 @@
 import type { VppPackagePin } from '../../../backend/shared/types/PLC/devices/configuration'
+import type { ProjectHmi } from '../utils/hmi/project-files'
 import type { ConfiguredEtherCATDevice } from './esi-types'
+import type { SystemLibraryEnumMember } from './library-types'
 
 /** Default `T` is `unknown`, not `void`: TS 5.5+ collapses `{ success: true } & void` to `never`. */
 export type Result<T = unknown> = ({ success: true } & T) | { success: false; error: string }
@@ -230,6 +232,8 @@ export interface ModbusRemoteTcpConfig {
   transport?: 'tcp' | 'rtu'
   host?: string
   port?: number
+  /** TCP only. Absent in projects saved before the option; read it through `resolveReconnect`. */
+  reconnect?: boolean
   serialPort?: string
   baudRate?: number
   parity?: ModbusParity
@@ -506,6 +510,8 @@ export interface PLCProjectData {
   monitor?: PLCMonitorLayout
   /** Project-scope opaque data a VPP screen owns under its (packageId, screenId) key. */
   vppExtensions?: Record<string, Record<string, unknown>>
+  /** Absent when the project has no `hmi/` folder. */
+  hmi?: ProjectHmi
 }
 
 /** Alias used by Monaco completion providers */
@@ -561,6 +567,10 @@ export interface ProjectCapabilities {
   /** Show the runtime-connection status and Start/Stop controls. */
   hasRuntimeControls: boolean
   hasLibraryManifest: boolean
+  /** Show the HMI branch and the + menu's HMI Screen and HMI Widget entries. */
+  hasHmi: boolean
+  /** Author HMI widget blocks: a library project builds them into its archive. */
+  hasHmiWidgets: boolean
 }
 
 export function projectCapabilities(
@@ -581,6 +591,8 @@ export function projectCapabilities(
       hasDebugger: false,
       hasRuntimeControls: false,
       hasLibraryManifest: true,
+      hasHmi: false,
+      hasHmiWidgets: true,
     }
   }
   return {
@@ -597,6 +609,8 @@ export function projectCapabilities(
     hasDebugger: true,
     hasRuntimeControls: true,
     hasLibraryManifest: false,
+    hasHmi: true,
+    hasHmiWidgets: true,
   }
 }
 
@@ -655,6 +669,8 @@ export interface BoardInfo {
   defaultSerial?: string
   /** TCP carriers this board can bring up. Absent → every carrier stays on offer; declared only to REMOVE one the firmware can't serve. */
   networkInterfaces?: string[]
+  /** RS-485 enable pin the package fixes per UART. A UART listed here shows no RS-485 pin on the Serial screen. */
+  rs485FixedPins?: Record<string, string>
   /** Debug-channel resolver spec from hals.json/VPP manifest. Absent → "Debugging Not Available". */
   debug?: import('./debug-spec-types').DebugSpec
 }
@@ -717,6 +733,9 @@ export interface VppMetadata {
   } | null
 }
 
+/** `user`: a runtime licence for the hardware; `vpp`: a valid licence of the package; `vendor`: always licensed. */
+export type RuntimeLicenseMode = 'user' | 'vpp' | 'vendor'
+
 export interface PackageManifest {
   formatVersion: string
   package: {
@@ -734,6 +753,8 @@ export interface PackageManifest {
     minEditorVersion?: string
     /** Oldest runtime this package works with. Checked at compile time, since the target device is unknown at install time. */
     minRuntimeVersion?: string
+    /** Who licenses the OpenPLC Runtime on this package's targets. Absent on packages built before the field existed. */
+    runtimeLicense?: RuntimeLicenseMode
   }
   devices: Array<{
     id: string
@@ -810,6 +831,8 @@ export interface PackageManifest {
     defaultSerial?: string
     /** Surfaced onto `BoardInfo.networkInterfaces`. Declared only to REMOVE a carrier the firmware can't serve. */
     networkInterfaces?: string[]
+    /** RS-485 enable pin the package fixes per UART, e.g. `{ Serial3: 'PA14' }`. Surfaced onto `BoardInfo.rs485FixedPins`. */
+    rs485FixedPins?: Record<string, string>
     /** Absence means no debug channel is declared. */
     debug?: import('./debug-spec-types').DebugSpec
     /** Merged over the preset the editor derives from the target type. */
@@ -1180,6 +1203,9 @@ export interface FbInstanceInfo {
   key: string
 }
 
+/** A member of an enumerated type as the debugger shows and forces it: its name and the integer the wire carries. */
+export type DebugEnumMember = SystemLibraryEnumMember
+
 /** Debug Tree Node — represents a node in the hierarchical debugger variable tree */
 export interface DebugTreeNode {
   name: string
@@ -1191,8 +1217,8 @@ export interface DebugTreeNode {
   children?: DebugTreeNode[]
   debugIndex?: number
   arrayIndices?: number[]
-  /** Member names of an enumerated type, indexed by the underlying integer value; the wire still carries an INT. */
-  enumValues?: string[]
+  /** Members of an enumerated type with their values; the wire still carries the integer. */
+  enumValues?: DebugEnumMember[]
 }
 
 /** Union type representing logs from either v3 (string) or v4 (array) runtime */

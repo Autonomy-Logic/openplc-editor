@@ -14,7 +14,8 @@
     "capabilities": {
       "pinMapping": false,
       "vppIo": false,
-      "modbusTcpRemote": true,
+      "modbusTcpMaster": true,
+      "modbusRtuMaster": true,
       "ethercat": true,
       "modbusTcpServer": true,
       "opcuaServer": true,
@@ -26,6 +27,7 @@
       "arduinoApiCompletions": true,
       "hasRuntimeStats": false,
       "isInProcessSimulator": true,
+      "hmiDataWidgets": false,
       "directUsbUpload": true
     },
     "debug": {
@@ -48,7 +50,8 @@
     "capabilities": {
       "pinMapping": false,
       "vppIo": false,
-      "modbusTcpRemote": false,
+      "modbusTcpMaster": false,
+      "modbusRtuMaster": false,
       "ethercat": false,
       "modbusTcpServer": false,
       "opcuaServer": false,
@@ -60,6 +63,7 @@
       "arduinoApiCompletions": false,
       "hasRuntimeStats": false,
       "isInProcessSimulator": false,
+      "hmiDataWidgets": false,
       "directUsbUpload": false
     },
     "debug": {
@@ -90,7 +94,8 @@
     "capabilities": {
       "pinMapping": false,
       "vppIo": false,
-      "modbusTcpRemote": true,
+      "modbusTcpMaster": true,
+      "modbusRtuMaster": true,
       "ethercat": true,
       "modbusTcpServer": true,
       "opcuaServer": true,
@@ -102,6 +107,7 @@
       "arduinoApiCompletions": false,
       "hasRuntimeStats": true,
       "isInProcessSimulator": false,
+      "hmiDataWidgets": true,
       "directUsbUpload": false
     },
     "debug": {

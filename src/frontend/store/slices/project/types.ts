@@ -29,6 +29,9 @@ import type {
   S7CommServerSettings,
   S7CommSystemArea,
 } from '../../../../middleware/shared/ports/types'
+import type { HmiElementKind } from '../../../../middleware/shared/utils/hmi/references'
+import type { HmiSettings } from '../../../../middleware/shared/utils/hmi/settings'
+import type { ConflictReport } from '../../../../middleware/shared/utils/iec-address'
 
 // ---------------------------------------------------------------------------
 // DTOs
@@ -213,6 +216,12 @@ export type ProjectActions = {
   /** Repair aliases saved before they had to be IEC identifiers; returns what it changed. */
   normalizeProjectAliases: () => { repairs: Array<{ from: string; to: string; reason: string }> }
   recalculateIecAddresses: () => ProjectResponse
+  /** Reassigns the producers when two of them claim the same address; returns the claims it found doubled. */
+  repairIecAddressConflicts: () => { conflicts: readonly ConflictReport[] }
+  /** Runs the address repair that waited for the board catalogue, if any. */
+  resumeDeferredAddressRepair: () => void
+  /** Forgets the given written entries of `movedAddressFiles`, or all of them when called with none. */
+  clearMovedAddressFiles: (written?: Partial<MovedAddressFiles>) => void
 
   /**
    * Record (or clear, when `alias` is empty) an alias in the session memory
@@ -281,6 +290,19 @@ export type ProjectActions = {
   reconcileGlobalVariableListText: (name: string) => ProjectResponse
   /** Rewrite the code view's buffer from the list. No-op when that view isn't open. */
   regenerateGlobalVariableListText: (name: string) => void
+
+  /** Adds a screen or widget block; the first one starts the project's HMI with default settings. */
+  createHmiElement: (kind: HmiElementKind, name: string, source: string) => void
+  /** Removes it and queues its file for deletion. */
+  deleteHmiElement: (kind: HmiElementKind, name: string) => void
+  /** Renames it, its own FUNCTION_BLOCK header included, and queues the old file for deletion. References are
+   *  `propagateHmiRename`'s. */
+  renameHmiElement: (kind: HmiElementKind, oldName: string, newName: string) => void
+  /** Renames every reference to a screen or widget block in the other HMI files and in HMI Settings. */
+  propagateHmiRename: (kind: HmiElementKind, oldName: string, newName: string) => void
+  updateHmiSource: (kind: HmiElementKind, name: string, source: string) => void
+  /** Replaces HMI Settings, also when the file on disk did not validate. */
+  updateHmiSettings: (settings: HmiSettings) => void
 
   // Data types
   createDatatype: (dto: DataTypeDTO & { rowToInsert?: number }) => ProjectResponse
@@ -398,6 +420,7 @@ export type ProjectActions = {
       transport?: 'tcp' | 'rtu'
       host?: string
       port?: number
+      reconnect?: boolean
       serialPort?: string
       baudRate?: number
       parity?: 'N' | 'E' | 'O'
@@ -450,7 +473,22 @@ export type ProjectSlice = {
    * on project load; only current addresses/aliases are saved to disk.
    */
   iecAliasMemory: Record<string, string>
+  /** Files whose IEC addresses a recompute moved since they were last written. */
+  movedAddressFiles: MovedAddressFiles
+  /** Set when the load-time address repair waits for the board catalogue to resolve the target. */
+  addressRepairDeferred: boolean
   projectActions: ProjectActions
+}
+
+/**
+ * Files a recompute moved addresses in. `markedUnsaved` holds the VPP mapping tabs it flipped from saved;
+ * `configurationBeforeMove` is the device configuration outside the I/O mapping when the Configuration tab flipped.
+ */
+export type MovedAddressFiles = {
+  remoteDevices: string[]
+  vendorIoMapping: boolean
+  markedUnsaved?: string[]
+  configurationBeforeMove?: string
 }
 
 /**
@@ -468,6 +506,14 @@ export type ProjectSlice = {
 import type { ConsoleSlice } from '../console'
 import type { DeviceSlice } from '../device'
 import type { EditorSlice } from '../editor/types'
+import type { FileSlice } from '../file/types'
 import type { LibrarySlice } from '../library/types'
+import type { WorkspaceSlice } from '../workspace/types'
 
-export type ProjectSliceRoot = ProjectSlice & DeviceSlice & ConsoleSlice & EditorSlice & LibrarySlice
+export type ProjectSliceRoot = ProjectSlice &
+  DeviceSlice &
+  ConsoleSlice &
+  EditorSlice &
+  LibrarySlice &
+  FileSlice &
+  WorkspaceSlice

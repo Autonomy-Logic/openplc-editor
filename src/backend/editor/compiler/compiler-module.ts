@@ -186,10 +186,13 @@ import JSZip from 'jszip'
 
 import type { VppScreenConfigInputs } from '../../../middleware/shared/ports/compiler-platform-port'
 import type { PersistentStorageSettings, PlatformOption } from '../../../middleware/shared/ports/types'
+import { parseHmiBuildSources } from '../../../middleware/shared/utils/hmi/build-sources-schema'
 import { BoardInfoResolver } from '../../shared/hardware/board-info-resolver'
 import { findVppDeviceByBoardName } from '../../shared/hardware/find-vpp-device'
 import { persistentStorageSchema } from '../../shared/types/PLC/devices/configuration'
+import { readFolderBytes } from '../hmi/hmi-preview-files'
 import { formatPackageIntegrityError, PackageManagerModule } from '../package-manager'
+import { readPackageFile } from '../package-manager/read-package-file'
 import { getDesktopWasmCompileService } from '../wasm-toolchain/desktop-wasm-toolchain'
 import { createDesktopLibraryBuildPort } from './desktop-library-build-port'
 import { createEditorCompilerPlatformPort } from './editor-compiler-platform-port'
@@ -334,8 +337,12 @@ class CompilerModule {
   /** How a build that fails on a missing core tells the user to repair it. */
   readonly dependencyHintSurface: DependencyHintSurface
 
-  constructor(options: { dependencyHintSurface?: DependencyHintSurface } = {}) {
+  /** Whether board firmware with HMI screens gets the test-only display-list readout; only the CLI sets it. */
+  readonly hmiTestReadout: boolean
+
+  constructor(options: { dependencyHintSurface?: DependencyHintSurface; hmiTestReadout?: boolean } = {}) {
     this.dependencyHintSurface = options.dependencyHintSurface ?? 'desktop'
+    this.hmiTestReadout = options.hmiTestReadout ?? false
     this.binaryDirectoryPath = this.#constructBinaryDirectoryPath()
     this.sourceDirectoryPath = this.#constructSourceDirectoryPath()
 
@@ -362,18 +369,20 @@ class CompilerModule {
    */
   async #createBoardInfoResolver(): Promise<BoardInfoResolver> {
     const halsContent = await readHalsFile<HalsFile>()
+    const resolvePackageRelativePath = (pkgPath: string, relPath: string): string => {
+      const root = pathResolve(pkgPath)
+      const candidate = pathResolve(root, relPath)
+      if (candidate !== root && !candidate.startsWith(root + pathSep)) {
+        throw new Error(`Path "${relPath}" escapes package directory ${pkgPath}`)
+      }
+      return candidate
+    }
     return new BoardInfoResolver({
       halsContent,
       packageManager: new PackageManagerModule(),
       resolveHalSourcePath: (rel) => join(this.sourceDirectoryPath, 'hal', rel),
-      resolvePackageRelativePath: (pkgPath, relPath) => {
-        const root = pathResolve(pkgPath)
-        const candidate = pathResolve(root, relPath)
-        if (candidate !== root && !candidate.startsWith(root + pathSep)) {
-          throw new Error(`Path "${relPath}" escapes package directory ${pkgPath}`)
-        }
-        return candidate
-      },
+      resolvePackageRelativePath,
+      readPackageFile,
     })
   }
 
@@ -470,30 +479,18 @@ class CompilerModule {
     return join(this.binaryDirectoryPath, 'arduino-cli')
   }
 
+  /**
+   * Folder of the STruC++ runtime headers (`src/runtime/include/`). Dev (`npm run dev`, or the built app started from
+   * the repository): the root install under the working directory, as the sources are, which
+   * `scripts/download-binaries.ts` fills. Packaged: `process.resourcesPath/strucpp/runtime/include`, copied there by
+   * electron-builder's `extraResources`; strucpp is not a dependency of `release/app/package.json`, so the asar does
+   * not hold it. arduino-cli only sees the copy under `build/[target]/` that `copyStrucppRuntimeHeaders` writes.
+   */
   #constructStrucppRuntimeDir(): string {
-    // strucpp's runtime headers (`src/runtime/include/`) live in two
-    // places depending on whether we're running dev or a packaged app:
-    //
-    //   - **Dev** (`npm run dev`): read from the root install at
-    //     `node_modules/strucpp/src/runtime/include` — that's what
-    //     `scripts/download-binaries.ts` populates via `npm install
-    //     <tarball> --no-save`.
-    //
-    //   - **Packaged**: read from `process.resourcesPath/strucpp/
-    //     runtime/include` — copied there by electron-builder's
-    //     `extraResources` config.  We *cannot* read from the asar's
-    //     own node_modules because electron-builder packs the asar
-    //     based on `release/app/package.json`'s dependency tree and
-    //     strucpp isn't a declared dep (the version is pinned in
-    //     `binary-versions.json` instead), so the package gets pruned
-    //     out of the asar entirely.
-    //
-    // arduino-cli still only ever sees the destination copy under
-    // `build/[target]/` after `copyStrucppRuntimeHeaders` runs.
     if (electronApp.isPackaged) {
       return join(process.resourcesPath, 'strucpp', 'runtime', 'include')
     }
-    return join(electronApp.getAppPath(), 'node_modules', 'strucpp', 'src', 'runtime', 'include')
+    return join(process.cwd(), 'node_modules', 'strucpp', 'src', 'runtime', 'include')
   }
 
   /**
@@ -918,7 +915,7 @@ class CompilerModule {
       // (`message, level, compileError?`) — no adapter needed.
       // Throw afterwards so the outer catch posts only the
       // high-level marker line without re-dumping every error blob.
-      emitCompileErrorEvents(result.errors, handleOutputData)
+      emitCompileErrorEvents(result.errors, handleOutputData, 'STruC++ compilation failed:')
       throw new Error('STruC++ compilation failed')
     }
 
@@ -1922,6 +1919,7 @@ class CompilerModule {
       cleanBuild,
       communicationPort,
       vendorScreenData,
+      hmiArg,
     ] = args as [
       string,
       string,
@@ -1933,7 +1931,17 @@ class CompilerModule {
       boolean | undefined,
       string | null | undefined,
       Record<string, unknown> | undefined,
+      unknown,
     ]
+    const parsedHmi = parseHmiBuildSources(hmiArg)
+    if (!parsedHmi.ok) {
+      _mainProcessPort.postMessage({
+        logLevel: 'error',
+        message: `The project's HMI could not be read: ${parsedHmi.error}\nStopping compilation process.`,
+      })
+      _mainProcessPort.close()
+      return
+    }
 
     // VPP integrity gate (DOPE-539). FIRST, before the manifest is read for
     // anything else: from here on this method trusts the package directory for
@@ -1982,7 +1990,6 @@ class CompilerModule {
     _mainProcessPort.postMessage({ message: this.getHostHardwareInfo() })
 
     const hasServers = projectData.servers && projectData.servers.length > 0
-    const hasRemoteDevices = projectData.remoteDevices && projectData.remoteDevices.length > 0
     // Baremetal serves Modbus too since 4.3.0, so the warning is for the targets
     // that genuinely ignore a server. `openplc-compiler` is the Runtime v3
     // toolchain, which ships no Modbus slave; the simulator has one but takes
@@ -1993,12 +2000,6 @@ class CompilerModule {
       _mainProcessPort.postMessage({
         logLevel: 'warning',
         message: `Warning: Your project contains Modbus Server configurations, but the selected target (${boardTarget}) does not support this feature. The server configurations will be ignored during compilation.`,
-      })
-    }
-    if (!isRuntimeV4 && hasRemoteDevices) {
-      _mainProcessPort.postMessage({
-        logLevel: 'warning',
-        message: `Warning: Your project contains Remote IO configurations, but the selected target (${boardTarget}) does not support this feature. Remote IO is only supported on OpenPLC Runtime v4. The remote device configurations will be ignored during compilation.`,
       })
     }
 
@@ -2285,6 +2286,7 @@ class CompilerModule {
       },
       {
         normalizedProjectPath,
+        hmiSourcesPath: join(this.sourceDirectoryPath, 'hmi'),
         compilationPath,
         sourceTargetFolderPath,
         boardTarget,
@@ -2591,6 +2593,8 @@ class CompilerModule {
         // host app, not about the compile.
         editorVersion: APP_VERSION,
         dependencyHintSurface: this.dependencyHintSurface,
+        hmi: parsedHmi.hmi,
+        hmiTestReadout: this.hmiTestReadout,
       },
       platformPort,
       (event) => {
@@ -2932,6 +2936,11 @@ class CompilerModule {
     // the shared orchestrator from here on.
     const libraryPort = createDesktopLibraryBuildPort({
       loadEnabledArchives: (names) => mainProcessBridge.loadEnabledArchives(names),
+      hmiLibraryObjects: {
+        readHmiSources: () => readFolderBytes(join(this.sourceDirectoryPath, 'hmi')),
+        readRuntimeHeaders: () => this.loadStrucppRuntimeHeaders(),
+        compileLibraryObjects: (request, log) => getDesktopWasmCompileService().compileLibraryObjects(request, log),
+      },
     })
 
     const result = await runLibraryBuildPipeline(

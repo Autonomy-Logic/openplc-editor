@@ -47,6 +47,32 @@ export const DEVICE_SETUP_SOURCE = 'device-setup'
 export const DEVICE_SETUP_KEY = 'device-setup'
 export const IO_MAPPING_KEY = 'io-mapping'
 export const MODULE_CONFIGURATION_KEY = 'module-configuration'
+
+type VendorScreenConfiguration = {
+  vendorScreenData?: Record<string, unknown>
+  vendorScreenDataByBoard?: Record<string, Record<string, unknown>>
+}
+
+const withoutIoMapping = (data: Record<string, unknown> | undefined): Record<string, unknown> | undefined => {
+  if (data === undefined) return undefined
+  const rest = { ...data }
+  delete rest[IO_MAPPING_KEY]
+  return rest
+}
+
+/** Device configuration and pin mapping serialized without the I/O mapping key, top level and per board. */
+export function serializeOutsideIoMapping(configuration: VendorScreenConfiguration, pinsByBoard: unknown): string {
+  const byBoard = configuration.vendorScreenDataByBoard
+  return JSON.stringify({
+    configuration: {
+      ...configuration,
+      vendorScreenData: withoutIoMapping(configuration.vendorScreenData),
+      vendorScreenDataByBoard:
+        byBoard && Object.fromEntries(Object.entries(byBoard).map(([board, data]) => [board, withoutIoMapping(data)])),
+    },
+    pinsByBoard,
+  })
+}
 export const VPP_EXTENSIONS_PERSISTENCE = 'vpp-extensions'
 const CONFIGURATOR_KEY = 'configurator'
 

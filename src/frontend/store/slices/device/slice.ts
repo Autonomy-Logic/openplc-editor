@@ -3,6 +3,10 @@ import { StateCreator } from 'zustand'
 
 import type { DeviceConfiguration, DevicePin } from '../../../../middleware/shared/ports/types'
 import { DEFAULT_RETAIN_FLUSH_SECONDS } from '../../../../middleware/shared/ports/types'
+import {
+  SERIAL_SCREEN_STATE_KEY,
+  withoutLegacyRs485Pin,
+} from '../../../../middleware/shared/utils/modbus-master-profile'
 import { DEVICE_SETUP_KEY, IO_MAPPING_KEY, MODULE_CONFIGURATION_KEY } from '../../../utils/vpp/persistence-keys'
 import { defaultDeviceConfiguration } from './data/types'
 import type { DeviceLicenseInfo, DeviceSlice, DeviceSliceRoot, PinUpdateResponse } from './types'
@@ -106,9 +110,11 @@ const createDeviceSlice: StateCreator<DeviceSliceRoot, [], [], DeviceSlice> = (s
     connectionStatus: 'disconnected',
     plcStatus: null,
     switchPosition: null,
+    license: null,
     ipAddress: null,
     runtimeUpdateInProgress: false,
     runtimeVersion: null,
+    accountRole: null,
     runtimeFeatures: null,
     selectedDevice: null,
     storedCredentials: null,
@@ -130,6 +136,17 @@ const createDeviceSlice: StateCreator<DeviceSliceRoot, [], [], DeviceSlice> = (s
     awaitingPurchaseUntil: null,
   },
 
+  runtimeCommercialLicense: {
+    hardwareId: null,
+    hardwareElements: [],
+    boardDeviceId: null,
+    boardLicense: null,
+    status: null,
+    awaitingPurchaseUntil: null,
+    checking: false,
+    dismissedDisclaimers: [],
+  },
+
   deviceActions: {
     setAvailableOptions: ({ availableBoards, availableCommunicationPorts }): void => {
       setState(
@@ -149,6 +166,7 @@ const createDeviceSlice: StateCreator<DeviceSliceRoot, [], [], DeviceSlice> = (s
       // address at compile time) or a literal address — neither changes when
       // the board list lands. Producer address recompaction on an actual
       // target change is handled by `setDeviceBoard → recalculateIecAddresses`.
+      if (availableBoards) getState().projectActions.resumeDeferredAddressRepair()
     },
     setDeviceDefinitions: ({ configuration, pinMapping }): void => {
       setState(
@@ -190,6 +208,7 @@ const createDeviceSlice: StateCreator<DeviceSliceRoot, [], [], DeviceSlice> = (s
           runtimeConnection.plcStatus = null
           runtimeConnection.ipAddress = null
           runtimeConnection.runtimeVersion = null
+          runtimeConnection.accountRole = null
           runtimeConnection.runtimeFeatures = null
           runtimeConnection.selectedDevice = null
           runtimeConnection.storedCredentials = null
@@ -571,6 +590,13 @@ const createDeviceSlice: StateCreator<DeviceSliceRoot, [], [], DeviceSlice> = (s
         }),
       )
     },
+    setRuntimeAccountRole: (role): void => {
+      setState(
+        produce(({ runtimeConnection }: DeviceSlice) => {
+          runtimeConnection.accountRole = role
+        }),
+      )
+    },
     setRuntimeFeatures: (features): void => {
       setState(
         produce(({ runtimeConnection }: DeviceSlice) => {
@@ -589,6 +615,65 @@ const createDeviceSlice: StateCreator<DeviceSliceRoot, [], [], DeviceSlice> = (s
       setState(
         produce(({ runtimeConnection }: DeviceSlice) => {
           runtimeConnection.switchPosition = position
+        }),
+      )
+    },
+    setRuntimeLicense: (license): void => {
+      setState(
+        produce(({ runtimeConnection }: DeviceSlice) => {
+          runtimeConnection.license = license
+        }),
+      )
+    },
+    setRuntimeHardwareId: (hardwareId): void => {
+      setState(
+        produce(({ runtimeCommercialLicense }: DeviceSlice) => {
+          runtimeCommercialLicense.hardwareId = hardwareId
+        }),
+      )
+    },
+    setRuntimeHardwareElements: (elements): void => {
+      setState(
+        produce(({ runtimeCommercialLicense }: DeviceSlice) => {
+          runtimeCommercialLicense.hardwareElements = elements
+        }),
+      )
+    },
+    setBoardRuntimeLicense: ({ deviceId, license }): void => {
+      setState(
+        produce(({ runtimeCommercialLicense }: DeviceSlice) => {
+          runtimeCommercialLicense.boardDeviceId = deviceId
+          runtimeCommercialLicense.boardLicense = license
+        }),
+      )
+    },
+    setRuntimeCommercialLicenseStatus: (status): void => {
+      setState(
+        produce(({ runtimeCommercialLicense }: DeviceSlice) => {
+          runtimeCommercialLicense.status = status
+        }),
+      )
+    },
+    setRuntimeLicensePurchaseWatch: (until): void => {
+      setState(
+        produce(({ runtimeCommercialLicense }: DeviceSlice) => {
+          runtimeCommercialLicense.awaitingPurchaseUntil = until
+        }),
+      )
+    },
+    setRuntimeLicenseChecking: (checking): void => {
+      setState(
+        produce(({ runtimeCommercialLicense }: DeviceSlice) => {
+          runtimeCommercialLicense.checking = checking
+        }),
+      )
+    },
+    dismissRuntimeLicenseDisclaimer: (hardwareId): void => {
+      setState(
+        produce(({ runtimeCommercialLicense }: DeviceSlice) => {
+          if (!runtimeCommercialLicense.dismissedDisclaimers.includes(hardwareId)) {
+            runtimeCommercialLicense.dismissedDisclaimers.push(hardwareId)
+          }
         }),
       )
     },
@@ -672,6 +757,7 @@ const createDeviceSlice: StateCreator<DeviceSliceRoot, [], [], DeviceSlice> = (s
           runtimeConnection.plcStatus = null
           runtimeConnection.ipAddress = null
           runtimeConnection.runtimeVersion = null
+          runtimeConnection.accountRole = null
           runtimeConnection.runtimeFeatures = null
           runtimeConnection.selectedDevice = null
           runtimeConnection.storedCredentials = null
@@ -795,7 +881,8 @@ const createDeviceSlice: StateCreator<DeviceSliceRoot, [], [], DeviceSlice> = (s
           if (!deviceDefinitions.configuration.vendorScreenData) {
             deviceDefinitions.configuration.vendorScreenData = {}
           }
-          deviceDefinitions.configuration.vendorScreenData[persistenceKey] = data
+          deviceDefinitions.configuration.vendorScreenData[persistenceKey] =
+            persistenceKey === SERIAL_SCREEN_STATE_KEY ? withoutLegacyRs485Pin(data) : data
           syncActiveBoardVendorBucket(deviceDefinitions.configuration)
         }),
       )

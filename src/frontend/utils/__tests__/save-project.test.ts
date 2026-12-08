@@ -1,4 +1,11 @@
-import type { PLCPou } from '../../../middleware/shared/ports/types'
+import {
+  ldPouNames,
+  readCorpusProject,
+} from '@root/backend/shared/transpilers/st-transpiler/__tests__/ld-relayout-corpus/corpus'
+import { savedRungs } from '@root/backend/shared/transpilers/st-transpiler/__tests__/ld-relayout-corpus/relayout'
+import type { PLCPou } from '@root/middleware/shared/ports/types'
+import { migrateLadderRungs, pouLabelSource } from '@root/middleware/shared/utils/ladder-layout'
+
 import type { EditorLike } from '../save-project'
 import { codeViewBuffer, collectDebugVariables, hasUnappliedVariablesText, sanitizePou } from '../save-project'
 
@@ -303,71 +310,41 @@ describe('graphical node sanitization', () => {
     expect(value.rungs[0].edges.map((e) => e.id)).toEqual(['e_charlie', 'e_alpha', 'e_bravo'])
   })
 
-  it('canonicalizes reactFlowViewport from node content bounds', () => {
+  it('writes defaultBounds as reactFlowViewport, whatever the nodes or the stored value', () => {
     const pou = makeLdPou(
       [{ id: 'n1', position: { x: 200, y: 10 }, width: 100, height: 60, draggable: true, data: { draggable: true } }],
-      { defaultBounds: [100, 50], reactFlowViewport: [999, 999] },
+      { defaultBounds: [92, 69], reactFlowViewport: [150, 89] },
     )
     const value = sanitizePou(pou, undefined).body.value as { rungs: { reactFlowViewport: number[] }[] }
-    // bounds include the synthetic 150x40 origin node: maxX=300, maxY=70 -> [300, 70+20]
-    expect(value.rungs[0].reactFlowViewport).toEqual([300, 90])
+    expect(value.rungs[0].reactFlowViewport).toEqual([92, 69])
   })
 
-  it('floors the canonical viewport at defaultBounds', () => {
-    const pou = makeLdPou(
-      [{ id: 'n1', position: { x: 10, y: 10 }, width: 10, height: 10, draggable: true, data: { draggable: true } }],
-      { defaultBounds: [800, 200], reactFlowViewport: [123, 456] },
-    )
-    const value = sanitizePou(pou, undefined).body.value as { rungs: { reactFlowViewport: number[] }[] }
-    expect(value.rungs[0].reactFlowViewport).toEqual([800, 220])
+  it('keeps the stored viewport when defaultBounds is not two finite numbers', () => {
+    for (const defaultBounds of [['not-a-number', null], [Number.NaN, 10], [10]]) {
+      const pou = makeLdPou([], { defaultBounds, reactFlowViewport: [111, 222] })
+      const value = sanitizePou(pou, undefined).body.value as { rungs: { reactFlowViewport: number[] }[] }
+      expect({ defaultBounds, viewport: value.rungs[0].reactFlowViewport }).toEqual({
+        defaultBounds,
+        viewport: [111, 222],
+      })
+    }
   })
 
-  it('prefers measured dimensions over declared width/height for the viewport', () => {
-    const pou = makeLdPou(
-      [
-        {
-          id: 'n1',
-          position: { x: 400, y: 0 },
-          width: 999,
-          height: 999,
-          measured: { width: 50, height: 30 },
-          draggable: true,
-          data: { draggable: true },
-        },
-      ],
-      { defaultBounds: [10, 10], reactFlowViewport: [1, 1] },
-    )
-    const value = sanitizePou(pou, undefined).body.value as { rungs: { reactFlowViewport: number[] }[] }
-    expect(value.rungs[0].reactFlowViewport).toEqual([450, 60])
+  it('saves laid-out LD rungs so that opening them re-lays nothing out', () => {
+    const { projectData } = readCorpusProject('ld-corpus-basic')
+    for (const name of ldPouNames(projectData)) {
+      const src = pouLabelSource(projectData, name)
+      const laidOut = migrateLadderRungs(name, savedRungs(projectData, name), src).rungs
+      const pou: PLCPou = { ...makeLdPou([]), name, body: { language: 'ld', value: { name, rungs: laidOut } } }
+      const rungs = savedRungs({ ...projectData, pous: [sanitizePou(pou, undefined)] }, name)
+      expect({ name, changed: migrateLadderRungs(name, rungs, src).changed }).toEqual({ name, changed: false })
+    }
   })
 
   it('passes the stored viewport through when the rung has no defaultBounds', () => {
     const pou = makeLdPou([], { reactFlowViewport: [111, 222] })
     const value = sanitizePou(pou, undefined).body.value as { rungs: { reactFlowViewport: number[] }[] }
     expect(value.rungs[0].reactFlowViewport).toEqual([111, 222])
-  })
-
-  it('expands the viewport for negative positions and tolerates nodes without geometry', () => {
-    const pou = makeLdPou(
-      [
-        { id: 'neg', position: { x: -50, y: -30 }, width: 10, height: 10, draggable: true, data: { draggable: true } },
-        { id: 'bare', draggable: true, data: { draggable: true } },
-      ],
-      { defaultBounds: [10, 10], reactFlowViewport: [1, 1] },
-    )
-    const value = sanitizePou(pou, undefined).body.value as { rungs: { reactFlowViewport: number[] }[] }
-    // minX=-50, minY=-30; max bounds stay at the synthetic 150x40 -> [200, 70+20]
-    expect(value.rungs[0].reactFlowViewport).toEqual([200, 90])
-  })
-
-  it('treats non-numeric defaultBounds entries as zero for the viewport floor', () => {
-    const pou = makeLdPou(
-      [{ id: 'n1', position: { x: 0, y: 0 }, width: 10, height: 10, draggable: true, data: { draggable: true } }],
-      { defaultBounds: ['not-a-number', null], reactFlowViewport: [9, 9] },
-    )
-    const value = sanitizePou(pou, undefined).body.value as { rungs: { reactFlowViewport: number[] }[] }
-    // Floors collapse to 0 -> pure content bounds (synthetic origin node 150x40).
-    expect(value.rungs[0].reactFlowViewport).toEqual([150, 60])
   })
 
   it('leaves non-array FBD rung nodes untouched', () => {

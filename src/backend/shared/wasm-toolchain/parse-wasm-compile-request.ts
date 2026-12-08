@@ -1,7 +1,9 @@
-import type {
-  WasmCompileRequest,
-  WasmCompileUnit,
-  WasmToolchainFiles,
+import {
+  WASM_LIBRARY_OBJECT_KINDS,
+  type WasmCompileRequest,
+  type WasmCompileUnit,
+  type WasmLibraryObjectTag,
+  type WasmToolchainFiles,
 } from '@root/middleware/shared/ports/wasm-toolchain-types'
 
 import { toolchainPathProblem } from './file-tree'
@@ -35,6 +37,23 @@ function parseFiles(value: unknown): WasmToolchainFiles | string {
   return files
 }
 
+/** Highest part index a library tag may carry. */
+const MAX_PART = 4095
+
+const isKind = (value: unknown): value is WasmLibraryObjectTag['kind'] =>
+  WASM_LIBRARY_OBJECT_KINDS.some((kind) => kind === value)
+
+/** A unit's library tag, undefined when it has none, or the problem with it. */
+function parseLibraryTag(value: unknown, source: string): WasmLibraryObjectTag | undefined | string {
+  if (value === undefined) return undefined
+  if (!isRecord(value) || typeof value.name !== 'string' || typeof value.key !== 'string' || !isKind(value.kind))
+    return `Unit '${source}' has an invalid 'library'.`
+  if (value.part === undefined) return { name: value.name, kind: value.kind, key: value.key }
+  if (typeof value.part !== 'number' || !Number.isInteger(value.part) || value.part < 0 || value.part > MAX_PART)
+    return `Unit '${source}' has an invalid 'library'.`
+  return { name: value.name, kind: value.kind, key: value.key, part: value.part }
+}
+
 function parseUnits(value: unknown): WasmCompileUnit[] | string {
   if (!Array.isArray(value)) return "'units' must be a list."
   const units: WasmCompileUnit[] = []
@@ -43,7 +62,17 @@ function parseUnits(value: unknown): WasmCompileUnit[] | string {
     if (unit.language !== 'c' && unit.language !== 'c++') return `Unit '${unit.source}' has no valid language.`
     const flags = optionalFlags(unit.flags, `${unit.source}.flags`)
     if (typeof flags === 'string') return flags
-    units.push({ source: unit.source, language: unit.language, ...(flags ? { flags } : {}) })
+    if (unit.ownFlags !== undefined && typeof unit.ownFlags !== 'boolean')
+      return `Unit '${unit.source}' has an invalid 'ownFlags'.`
+    const library = parseLibraryTag(unit.library, unit.source)
+    if (typeof library === 'string') return library
+    units.push({
+      source: unit.source,
+      language: unit.language,
+      ...(flags ? { flags } : {}),
+      ...(unit.ownFlags === true ? { ownFlags: true } : {}),
+      ...(library ? { library } : {}),
+    })
   }
   return units
 }
@@ -65,5 +94,23 @@ export function parseWasmCompileRequest(value: unknown): ParsedWasmCompileReques
     if (typeof value.output !== 'string') return { ok: false, error: "'output' must be a path." }
     request.output = value.output
   }
+  if (value.libraryObjects !== undefined) {
+    const objects = parseLibraryObjects(value.libraryObjects, units)
+    if (typeof objects === 'string') return { ok: false, error: objects }
+    request.libraryObjects = objects
+  }
   return { ok: true, request }
+}
+
+/** Embedded library object texts, each for a tagged unit of the request. */
+function parseLibraryObjects(value: unknown, units: readonly WasmCompileUnit[]): Record<string, string> | string {
+  if (!isRecord(value)) return "'libraryObjects' must be an object."
+  const tagged = new Set(units.filter((unit) => unit.library !== undefined).map((unit) => unit.source))
+  const objects: Record<string, string> = {}
+  for (const [source, text] of Object.entries(value)) {
+    if (!tagged.has(source)) return `'libraryObjects' names '${source}', which is not a library unit.`
+    if (typeof text !== 'string') return `'libraryObjects' of '${source}' must be text.`
+    objects[source] = text
+  }
+  return objects
 }

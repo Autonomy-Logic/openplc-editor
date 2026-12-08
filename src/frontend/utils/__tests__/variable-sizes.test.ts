@@ -7,6 +7,7 @@ import {
   parseValueByTypeName,
   parseVariableValue,
 } from '../variable-sizes'
+import { E_MODE_MEMBERS } from './fixtures/library-enums'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -526,6 +527,14 @@ describe('parseValueByTypeName', () => {
 // encodeForceValue
 // ---------------------------------------------------------------------------
 
+/**
+ * `encodeForceValue` taking the enum members the debugger passes. A method signature, so the members' type is checked
+ * bivariantly against the declared parameter.
+ */
+const forceEncoder: { encode(input: string, typeName: string, enumValues?: readonly unknown[]): Uint8Array } = {
+  encode: encodeForceValue,
+}
+
 describe('encodeForceValue', () => {
   it('encodes BOOL TRUE/FALSE keywords', () => {
     expect(Array.from(encodeForceValue('TRUE', 'BOOL'))).toEqual([1])
@@ -540,16 +549,29 @@ describe('encodeForceValue', () => {
   })
 
   it('maps an enum member name to its underlying integer', () => {
-    const enumValues = ['Stopped', 'Running', 'Manual']
-    expect(Array.from(encodeForceValue('Manual', 'INT', enumValues))).toEqual([2, 0])
+    const enumValues = [
+      { name: 'Stopped', value: 0 },
+      { name: 'Running', value: 1 },
+      { name: 'Manual', value: 2 },
+    ]
+    expect(Array.from(forceEncoder.encode('Manual', 'INT', enumValues))).toEqual([2, 0])
     // Case-insensitive match.
-    expect(Array.from(encodeForceValue('running', 'INT', enumValues))).toEqual([1, 0])
+    expect(Array.from(forceEncoder.encode('running', 'INT', enumValues))).toEqual([1, 0])
     // Numeric input still works as a power-user fallback.
-    expect(Array.from(encodeForceValue('0', 'INT', enumValues))).toEqual([0, 0])
+    expect(Array.from(forceEncoder.encode('0', 'INT', enumValues))).toEqual([0, 0])
+  })
+
+  it('encodes the declared value of the member named, not its position (AS3)', () => {
+    expect(Array.from(forceEncoder.encode('STOP', 'INT', E_MODE_MEMBERS))).toEqual([1, 0])
+    expect(Array.from(forceEncoder.encode('run', 'INT', E_MODE_MEMBERS))).toEqual([0, 0])
   })
 
   it('rejects an unknown enum member name with a helpful error', () => {
-    expect(() => encodeForceValue('Frobnicate', 'INT', ['On', 'Off'])).toThrow(
+    const enumValues = [
+      { name: 'On', value: 1 },
+      { name: 'Off', value: 0 },
+    ]
+    expect(() => forceEncoder.encode('Frobnicate', 'INT', enumValues)).toThrow(
       /Unknown enum member.*Expected one of: On, Off/,
     )
   })

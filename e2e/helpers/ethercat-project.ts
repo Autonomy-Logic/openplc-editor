@@ -172,12 +172,15 @@ export async function connectRuntime(page: Page, user: string, pass: string): Pr
   await page.getByRole('button', { name: 'Disconnect', exact: true }).waitFor({ timeout: 60000 })
 }
 
-/** Quits through the app's own prompt, answering Yes; kills the process if it does not end. */
+/** Quits through the app's own prompt (Yes, or Close without saving on macOS); kills the process if it does not end. */
 export async function quitApp(app: ElectronApplication, page: Page): Promise<void> {
   const closed = new Promise<void>((resolve) => app.once('close', () => resolve()))
   await app.evaluate(({ app: electronApp }) => electronApp.quit()).catch(() => undefined)
+  // macOS asks to save a project with unsaved changes instead of asking to quit.
   await page
     .getByRole('button', { name: 'Yes', exact: true })
+    .or(page.getByRole('button', { name: 'Close without saving', exact: true }))
+    .first()
     .click({ timeout: 10000 })
     .catch(() => undefined)
   const ended = await Promise.race([

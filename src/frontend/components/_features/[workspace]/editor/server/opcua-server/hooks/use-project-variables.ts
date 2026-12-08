@@ -1,3 +1,4 @@
+import { useProjectLibraryNames } from '@root/frontend/hooks/use-project-libraries'
 import { useOpenPLCStore } from '@root/frontend/store'
 import { GLOBAL_SCOPE_POU } from '@root/frontend/utils/opcua/resolve-indices'
 import type { VariableTreeNode } from '@root/frontend/utils/opcua/types'
@@ -9,6 +10,7 @@ import {
   isFunctionBlockType,
   type PouVariable,
 } from '@root/frontend/utils/pou-helpers'
+import { projectSystemLibraries } from '@root/frontend/utils/stlib-to-system-library'
 import type { SystemLibrary } from '@root/middleware/shared/ports/library-types'
 import type { PLCDataType, PLCPou, PLCVariable } from '@root/middleware/shared/ports/types'
 import { useMemo } from 'react'
@@ -48,6 +50,7 @@ const MAX_ARRAY_EXPANSION = 50
 /**
  * Recursively build a tree node for any variable type.
  * This is the universal handler that works with ANY FB (standard or custom).
+ * `path` holds the upper-case FB and struct type names already being expanded on this branch.
  */
 const buildVariableNode = (
   name: string,
@@ -58,19 +61,20 @@ const buildVariableNode = (
   dataTypes: PLCDataType[],
   pous: PLCPou[],
   systemLibraries: SystemLibrary[],
+  path: ReadonlySet<string>,
   variableClass?: string,
   arrayData?: ArrayData,
 ): VariableTreeNode | null => {
   const variablePath = parentPath ? `${parentPath}.${name}` : name
 
   // Filter out enumerations
-  if (isEnumerationType(typeName, dataTypes)) {
+  if (isEnumerationType(typeName, dataTypes, systemLibraries)) {
     return null
   }
 
   // Handle arrays
   if (typeDefinition === 'array' && arrayData) {
-    return buildArrayNode(name, pouName, parentPath, dataTypes, pous, systemLibraries, variableClass, arrayData)
+    return buildArrayNode(name, pouName, parentPath, dataTypes, pous, systemLibraries, path, variableClass, arrayData)
   }
 
   // Base type - this is a selectable leaf
@@ -87,8 +91,23 @@ const buildVariableNode = (
     }
   }
 
+  const typeKey = typeName.toUpperCase()
+  if (path.has(typeKey)) {
+    return {
+      id: `${pouName}-${variablePath}`,
+      name,
+      type: 'variable',
+      variableType: typeName,
+      pouName,
+      variablePath,
+      isSelectable: false,
+      variableClass,
+    }
+  }
+  const typePath: ReadonlySet<string> = new Set(path).add(typeKey)
+
   // Check if it's a structure
-  const structVariables = findStructureVariables(typeName, dataTypes)
+  const structVariables = findStructureVariables(typeName, dataTypes, systemLibraries)
   if (structVariables) {
     return buildStructureNode(
       name,
@@ -99,6 +118,7 @@ const buildVariableNode = (
       dataTypes,
       pous,
       systemLibraries,
+      typePath,
       variableClass,
     )
   }
@@ -115,6 +135,7 @@ const buildVariableNode = (
       dataTypes,
       pous,
       systemLibraries,
+      typePath,
       variableClass,
     )
   }
@@ -135,6 +156,7 @@ const buildStructureNode = (
   dataTypes: PLCDataType[],
   pous: PLCPou[],
   systemLibraries: SystemLibrary[],
+  path: ReadonlySet<string>,
   variableClass?: string,
 ): VariableTreeNode => {
   const variablePath = parentPath ? `${parentPath}.${name}` : name
@@ -154,6 +176,7 @@ const buildStructureNode = (
         dataTypes,
         pous,
         systemLibraries,
+        path,
         undefined,
         arrayData,
       )
@@ -190,6 +213,7 @@ const buildFunctionBlockNode = (
   dataTypes: PLCDataType[],
   pous: PLCPou[],
   systemLibraries: SystemLibrary[],
+  path: ReadonlySet<string>,
   variableClass?: string,
 ): VariableTreeNode => {
   const variablePath = parentPath ? `${parentPath}.${name}` : name
@@ -222,6 +246,7 @@ const buildFunctionBlockNode = (
         dataTypes,
         pous,
         systemLibraries,
+        path,
         fbVar.class,
         arrayData,
       )
@@ -251,6 +276,7 @@ const buildArrayNode = (
   dataTypes: PLCDataType[],
   pous: PLCPou[],
   systemLibraries: SystemLibrary[],
+  path: ReadonlySet<string>,
   variableClass?: string,
   arrayData?: ArrayData,
 ): VariableTreeNode => {
@@ -317,6 +343,7 @@ const buildArrayNode = (
         dataTypes,
         pous,
         systemLibraries,
+        path,
       )
       if (elementNode) {
         children.push(elementNode)
@@ -359,6 +386,7 @@ const buildVariableNodeFromPLC = (
     dataTypes,
     pous,
     systemLibraries,
+    new Set(),
     variable.class,
     variable.type.definition === 'array' ? variable.type.data : undefined,
   )
@@ -447,9 +475,10 @@ export const useProjectVariables = (): VariableTreeNode[] => {
     project: { data: projectData },
     libraries,
   } = useOpenPLCStore()
+  const libraryNames = useProjectLibraryNames()
 
   return useMemo(() => {
-    const systemLibraries = libraries.system
+    const systemLibraries = projectSystemLibraries(libraries.system, libraryNames)
     const nodes: VariableTreeNode[] = []
 
     for (const pou of projectData.pous) {
@@ -471,7 +500,13 @@ export const useProjectVariables = (): VariableTreeNode[] => {
     }
 
     return nodes
-  }, [projectData.pous, projectData.dataTypes, projectData.configurations.resource.globalVariables, libraries.system])
+  }, [
+    projectData.pous,
+    projectData.dataTypes,
+    projectData.configurations.resource.globalVariables,
+    libraries.system,
+    libraryNames,
+  ])
 }
 
 // Helper exports for tree manipulation

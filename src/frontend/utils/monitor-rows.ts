@@ -1,4 +1,4 @@
-import type { DebugTreeNode } from '../../middleware/shared/ports/types'
+import type { DebugEnumMember, DebugTreeNode } from '../../middleware/shared/ports/types'
 import { GLOBAL_CONFIG_NAME } from './debug-variable-finder'
 
 export const GLOBAL_SCOPE_LABEL = 'Global'
@@ -21,7 +21,7 @@ export type MonitorRow = {
   /** The tag is in the table but not in the current tree: removed from the project, or not resolved yet. */
   isUnresolved: boolean
   debugIndex?: number
-  enumValues?: string[]
+  enumValues?: DebugEnumMember[]
 }
 
 export type MonitorScope = {

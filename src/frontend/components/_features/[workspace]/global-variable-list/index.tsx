@@ -395,7 +395,11 @@ const GlobalVariableListEditor = ({ listName }: GlobalVariableListEditorProps) =
         />
       </div>
 
-      <div aria-label='Global variable list content container' className='flex h-full w-full flex-col overflow-hidden'>
+      <div
+        aria-label='Global variable list content container'
+        className={cn('flex h-full w-full flex-col', display === 'table' ? 'overflow-y-auto' : 'overflow-hidden')}
+        style={display === 'table' ? { scrollbarGutter: 'stable' } : undefined}
+      >
         {display === 'table' ? (
           <GlobalVariableListTable
             listName={listName}
