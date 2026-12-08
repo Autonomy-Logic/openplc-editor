@@ -407,3 +407,49 @@ describe('parseInstalledPackageManifest — runtimeLicense', () => {
     expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('runtimeLicense'))
   })
 })
+
+describe('PackageManifestSchema — capabilities.mqtt', () => {
+  /** Each declarable profile key with its inclusive TD11 bounds. */
+  const BOUNDS: Array<[string, number, number]> = [
+    ['maxConnections', 1, 16],
+    ['maxSubscriptionsPerConnection', 1, 16],
+    ['queueDepth', 1, 16],
+    ['maxPayloadBytes', 16, 1024],
+    ['stringLength', 16, 254],
+    ['payloadLength', 16, 1024],
+    ['privateKeyLength', 64, 2048],
+  ]
+  const withMqtt = (mqtt: unknown) => ({
+    formatVersion: '1.0',
+    package: { id: 'vendor.board', name: 'Vendor Board', version: '1.0.0' },
+    devices: [
+      { id: 'esp32-wroom', name: 'ESP32-WROOM', capabilities: { modbusTcpMaster: true, mqttClient: true, mqtt } },
+    ],
+  })
+
+  it.each(BOUNDS)('accepts %s at %s and at %s, and refuses tls beside it as an unknown key', (key, min, max) => {
+    expect(PackageManifestSchema.safeParse(withMqtt({ [key]: min })).success).toBe(true)
+    expect(PackageManifestSchema.safeParse(withMqtt({ [key]: max })).success).toBe(true)
+
+    const result = PackageManifestSchema.safeParse(withMqtt({ [key]: min, tls: true }))
+    expect(result.success).toBe(false)
+    if (result.success) return
+    expect(result.error.issues[0].path).toEqual(['devices', 0, 'capabilities', 'mqtt'])
+  })
+
+  it.each(
+    BOUNDS.flatMap(
+      ([key, min, max]): Array<[string, string, unknown]> => [
+        [key, 'below its minimum', min - 1],
+        [key, 'above its maximum', max + 1],
+        [key, 'as a fraction', min + 0.5],
+        [key, 'as a string', String(min)],
+      ],
+    ),
+  )('refuses %s %s, naming the field', (key, _case, value) => {
+    const result = PackageManifestSchema.safeParse(withMqtt({ [key]: value }))
+    expect(result.success).toBe(false)
+    if (result.success) return
+    expect(result.error.issues[0].path).toEqual(['devices', 0, 'capabilities', 'mqtt', key])
+  })
+})
