@@ -4,7 +4,9 @@
  * instead of from the program's `lib_*.cpp` files, so its object is the same in every project and survives every
  * program edit. Each unit is tagged so its object is also kept next to the library.
  */
-import { PLC_PROVIDED_HEADERS } from '@root/middleware/shared/utils/hmi/widget-libraries'
+import { providedHeaderNames } from '@root/middleware/shared/utils/hmi/widget-libraries'
+import { plcProvidedHeaders } from '@root/middleware/shared/utils/library/provided-headers'
+import { SIMULATOR_CAPABILITIES } from '@root/middleware/shared/utils/target-capabilities'
 import type { StlibArchive } from 'strucpp'
 
 import type { WasmCompileUnit } from '../../../../middleware/shared/ports/wasm-toolchain-types'
@@ -20,6 +22,8 @@ import { libraryObjectKey } from '../../wasm-toolchain/library-objects'
 
 /** Folder of the library units in the simulator's request; each library gets its own subfolder. */
 export const SIMULATOR_LIBRARY_DIR = 'simlib'
+/** Headers the simulator build provides to library code: those of the simulator's capabilities. */
+const SIMULATOR_PROVIDED_HEADERS = plcProvidedHeaders(SIMULATOR_CAPABILITIES)
 /** Where the program's STruC++ output sits in the firmware files. */
 const PROGRAM_DIR = 'src/'
 
@@ -55,11 +59,11 @@ export async function simulatorLibraryUnitsOf(
 ): Promise<{ ok: true; files: Record<string, string>; units: WasmCompileUnit[] } | { ok: false; error: string }> {
   const files: Record<string, string> = {}
   const units: WasmCompileUnit[] = []
-  for (const { library, context } of libraryUnitPlan(roots, available, PLC_PROVIDED_HEADERS)) {
+  for (const { library, context } of libraryUnitPlan(roots, available, SIMULATOR_PROVIDED_HEADERS)) {
     const built = libraryUnit(
       library.archive,
       context.map((d) => d.archive),
-      { dir: SIMULATOR_LIBRARY_DIR, providedHeaders: PLC_PROVIDED_HEADERS },
+      { dir: SIMULATOR_LIBRARY_DIR, providedHeaders: SIMULATOR_PROVIDED_HEADERS },
     )
     if (!built.ok) return built
     if (built.unit === null) continue
@@ -69,7 +73,7 @@ export async function simulatorLibraryUnitsOf(
       archive: archiveText(library.archive),
       dependencies: context.map((d) => archiveText(d.archive)),
       flags,
-      providedHeaders: [],
+      providedHeaders: providedHeaderNames(SIMULATOR_PROVIDED_HEADERS),
     })
     units.push({ source: built.unit.source, language: 'c++', library: { name: library.name, kind: 'simulator', key } })
   }

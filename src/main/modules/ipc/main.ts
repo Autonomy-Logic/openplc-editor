@@ -75,6 +75,7 @@ import { runEsiParseOp } from '@root/backend/shared/ethercat/esi-parse-ops'
 import { buildNeedsArduinoComponents } from '@root/backend/shared/firmware/board-toolchain'
 import { getHalsFile } from '@root/backend/shared/firmware/hals-loader'
 import { listPublicLibraries, PublicLibrarySchema } from '@root/backend/shared/library/public-catalog-client'
+import { embeddedLibraryArchives } from '@root/backend/shared/mqtt/library'
 import type { SnapshotMetadata } from '@root/backend/shared/project/project-snapshot-archive'
 import { PlcRuntimeState } from '@root/backend/shared/simulator/types'
 import { PLCProjectData } from '@root/backend/shared/types/PLC/open-plc'
@@ -382,7 +383,7 @@ class MainProcessBridge implements MainIpcModule {
   private vppDependencies: VppDependencyService
   private startupDependencies: StartupDependencyCheck
   // System-wide IEC 61131-3 library pool (bundled + user-installed)
-  private libraryManagerModule = new LibraryManagerModule()
+  private libraryManagerModule = new LibraryManagerModule({ embeddedArchives: embeddedLibraryArchives })
   // Shared transport for public-catalog HTTP.
   private catalogTransport = createDesktopCatalogTransport()
   // ESI repository service for EtherCAT device descriptions

@@ -747,9 +747,21 @@ load does not. A run keeps at most as many interpreters as fit in half of the co
 - **One kind of library, requirements per POU:** every `.stlib` is the same thing. STruC++ records on each chunk the
   headers its `{external}` code needs, transitively (callees, bases, other archives), with the API version, and each
   archive's `dependencies`. A build states what it provides: every PLC build (program, debug, simulator, Runtime v4,
-  baremetal, CLI) passes `providedHeaders: PLC_PROVIDED_HEADERS` (`[]`), every HMI build (preview, thumbnails, Runtime
-  v4 `hmi.wasm`, panel firmware) `HMI_PROVIDED_HEADERS` (`hmi_core.h` at `HMI_CORE_API_VERSION`), and STruC++ fails a
-  POU the unit uses whose requirements are not met, naming it.
+  baremetal, CLI) passes the headers its target provides, `plcProvidedHeaders(capabilities)`
+  (`src/middleware/shared/utils/library/provided-headers.ts`: `PLC_PROVIDED_HEADERS`, `[]`, plus one row per capability
+  the target has, `openplc_mqtt.h` at `MQTT_API_VERSION` for `mqttClient`), every HMI build (preview, thumbnails,
+  Runtime v4 `hmi.wasm`, panel firmware) `HMI_PROVIDED_HEADERS` (`hmi_core.h` at `HMI_CORE_API_VERSION`), and STruC++
+  fails a POU the unit uses whose requirements are not met, naming it.
+- **Embedded MQTT library:** `src/backend/shared/mqtt/library/` generates the `MQTT` library (`MQTT_CLIENT`,
+  `MQTT_PUBLISH`, `MQTT_SUBSCRIBE`, `MQTT_UNSUBSCRIBE`, help in each block's documentation) and compiles it in-process
+  with `compileStlib`, its STRINGs sized from the target's MQTT profile length set (`stringLength`, `payloadLength`,
+  `privateKeyLength`; the default profile's without one). Archives are cached for the process by length set,
+  `MQTT_API_VERSION`, STruC++ version and a hash of the generated sources. The library pool lists it as bundled
+  (default length set; `embeddedLibraryArchives`), and every PLC build replaces it with its target's archive
+  (`plcBuildLibraries`); a target without `mqttClient` hides its blocks and refuses a program using one, and Runtime v4
+  refuses build and upload below `MIN_MQTT_RUNTIME_VERSION`. The simulator leaves out the MQTT client, coreMQTT,
+  streams and TLS units and links `wasm-sim/sim_mqtt.cpp`, which answers `OPENPLC_MQTT_ERR_NOT_AVAILABLE_IN_SIMULATOR`
+  (18) while the client is enabled.
 - **Library selection:** a project uses the bundled libraries and the libraries it lists (`project.json`
   `libraries`), never another installed library; a listed library that is not installed shows the missing-libraries
   warning. Builds take `selectBuildLibraryArchives` (PLC, HMI and library-project builds); the HMI preview, palette,

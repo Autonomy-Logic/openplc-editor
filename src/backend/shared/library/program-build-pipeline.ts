@@ -33,7 +33,7 @@
  *     orchestrator that wraps this pipeline.  This module is purely
  *     about the strucpp invocation slice.
  */
-import { PLC_PROVIDED_HEADERS } from '@root/middleware/shared/utils/hmi/widget-libraries'
+import { PLC_PROVIDED_HEADERS, type ProvidedHeader } from '@root/middleware/shared/utils/hmi/widget-libraries'
 import type * as strucpp from 'strucpp'
 
 import type { KnownPou } from '../utils/PLC/split-program-st'
@@ -66,6 +66,8 @@ export interface ProgramBuildPipelineOptions {
   hasCBlocks: boolean
   /** Writes each library's code to its own `lib_<library>.cpp`, declared in `generated_libraries.hpp`. */
   separateLibraryFiles?: boolean
+  /** Headers the build provides to library code (`plcProvidedHeaders` of the target); `PLC_PROVIDED_HEADERS` when absent. */
+  providedHeaders?: readonly ProvidedHeader[]
 }
 
 /** A single artefact the editor should persist (Electron) or pack
@@ -116,6 +118,7 @@ export interface ProgramBuildPipelineResult {
  */
 export function runProgramBuildPipeline(opts: ProgramBuildPipelineOptions): ProgramBuildPipelineResult {
   const { source, md5, pous, libraries, missingLibraries, hasCBlocks, separateLibraryFiles } = opts
+  const providedHeaders = opts.providedHeaders ?? PLC_PROVIDED_HEADERS
 
   // Pre-compile gate: every library the project enables must be
   // resolvable before strucpp runs.  Without this, the user gets a
@@ -191,7 +194,7 @@ export function runProgramBuildPipeline(opts: ProgramBuildPipelineOptions): Prog
     debug: true,
     lineMapping: true,
     libraries: libraries.filter(isStrucppArchive),
-    providedHeaders: [...PLC_PROVIDED_HEADERS],
+    providedHeaders: [...providedHeaders],
     md5,
     pouIncludes,
     ...(separateLibraryFiles ? { separateLibraryFiles: true } : {}),

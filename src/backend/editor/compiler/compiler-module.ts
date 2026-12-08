@@ -36,6 +36,7 @@ import { type NativePouRef, parseNativePouRefs } from '@root/backend/shared/libr
 import { buildKnownPous, emitCompileErrorEvents } from '@root/backend/shared/library/program-build-helpers'
 import { runProgramBuildPipeline } from '@root/backend/shared/library/program-build-pipeline'
 import { loadStrucpp } from '@root/backend/shared/library/strucpp-runtime'
+import { plcBuildLibraries } from '@root/backend/shared/mqtt/library'
 import {
   fromSchemaShape,
   type SchemaProjectData,
@@ -187,6 +188,8 @@ import JSZip from 'jszip'
 import type { VppScreenConfigInputs } from '../../../middleware/shared/ports/compiler-platform-port'
 import type { PersistentStorageSettings, PlatformOption } from '../../../middleware/shared/ports/types'
 import { parseHmiBuildSources } from '../../../middleware/shared/utils/hmi/build-sources-schema'
+import type { ProvidedHeader } from '../../../middleware/shared/utils/hmi/widget-libraries'
+import { resolveTargetCapabilities } from '../../../middleware/shared/utils/target-capabilities'
 import { BoardInfoResolver } from '../../shared/hardware/board-info-resolver'
 import { findVppDeviceByBoardName } from '../../shared/hardware/find-vpp-device'
 import { persistentStorageSchema } from '../../shared/types/PLC/devices/configuration'
@@ -872,6 +875,8 @@ class CompilerModule {
        * message instead of strucpp's per-symbol cascade.
        */
       missingLibraries?: string[]
+      /** Headers the build provides to library code (`plcBuildLibraries`). */
+      providedHeaders?: readonly ProvidedHeader[]
     },
   ): Promise<{ md5Hash: string; strucppFiles: Record<string, string> }> {
     const stFilePath = join(sourceTargetFolderPath, 'program.st')
@@ -899,6 +904,7 @@ class CompilerModule {
       libraries: options.libraries,
       missingLibraries: options.missingLibraries ?? [],
       hasCBlocks: options.hasCBlocks ?? false,
+      providedHeaders: options.providedHeaders,
     })
 
     if (result.splitterFallbackMessage) {
@@ -2702,7 +2708,8 @@ class CompilerModule {
     }
 
     const debugResolver = await this.#createBoardInfoResolver()
-    const { boardRuntime, isRuntimeV3, isRuntimeV4 } = debugResolver.resolve(boardTarget)
+    const debugBoard = debugResolver.resolve(boardTarget)
+    const { boardRuntime, isRuntimeV3, isRuntimeV4 } = debugBoard
     const wipeBuildFolder = shouldWipeBuildFolder({ cleanBuild: false, isRuntimeV3, isRuntimeV4 })
     // Same reason as the compile path: a cloud project has no directory to build in.
     const normalizedProjectPath = resolveBuildWorkspace(projectPath.replace('project.json', ''))
@@ -2802,8 +2809,12 @@ class CompilerModule {
       const hasCBlocks = ((projectData as ProjectDataWithCppPous).originalCppPous?.length ?? 0) > 0
       const knownPous = buildKnownPous(projectData.pous)
       const enabledLibraryNames = (projectData.libraries ?? []).map((ref) => ref.name)
-      const { archives: libraries, missing: missingLibraries } =
+      const { archives: enabledArchives, missing: missingLibraries } =
         mainProcessBridge.loadEnabledArchives(enabledLibraryNames)
+      const { archives: libraries, providedHeaders } = plcBuildLibraries(
+        enabledArchives,
+        resolveTargetCapabilities(debugBoard),
+      )
       await this.handleCompileSTtoCpp(
         sourceTargetFolderPath,
         (data, logLevel, compileError) => {
@@ -2813,7 +2824,7 @@ class CompilerModule {
             ...(compileError ? { compileError } : {}),
           })
         },
-        { hasCBlocks, pous: knownPous, libraries, missingLibraries },
+        { hasCBlocks, pous: knownPous, libraries, missingLibraries, providedHeaders },
       )
     } catch (error) {
       _mainProcessPort.postMessage({

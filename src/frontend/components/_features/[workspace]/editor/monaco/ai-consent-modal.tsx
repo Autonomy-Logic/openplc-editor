@@ -1,3 +1,5 @@
+import { AI_CONSENT_STORAGE_KEY } from '@root/middleware/shared/utils/ai-consent'
+
 import { useOpenPLCStore } from '../../../../../store'
 import { Modal, ModalContent, ModalTitle } from '../../../../_molecules/modal'
 
@@ -11,14 +13,14 @@ const AIConsentModal = () => {
   const isOpen = modals['ai-consent']?.open ?? false
 
   const handleAccept = () => {
-    localStorage.setItem('ai-consent-v1', 'accepted')
+    localStorage.setItem(AI_CONSENT_STORAGE_KEY, 'accepted')
     setAIConsented(true)
     onOpenChange('ai-consent', false)
     setChatOpen(true)
   }
 
   const handleDecline = () => {
-    localStorage.setItem('ai-consent-v1', 'declined')
+    localStorage.setItem(AI_CONSENT_STORAGE_KEY, 'declined')
     setAIConsented(false)
     onOpenChange('ai-consent', false)
   }
@@ -32,6 +34,10 @@ const AIConsentModal = () => {
           <p>
             OpenPLC can use AI to provide inline code completions as you type. When enabled, your code context is sent
             to our AI service to generate suggestions.
+          </p>
+          <p data-testid='ai-consent-credentials-note'>
+            Credentials written in program code, such as MQTT passwords and keys, are part of that code context and are
+            sent to the AI service with it.
           </p>
           <p>You can disable this at any time in AI settings. AI completions use credits from your account.</p>
         </div>

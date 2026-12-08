@@ -58,13 +58,21 @@ import { isRetainConfigCapableRuntime, MIN_RETAIN_CONFIG_RUNTIME_VERSION } from 
 import {
   describeEditorTooOldForRuntime,
   describeIncompatibleRuntime,
+  describeMqttIncapableRuntime,
   describeVppRuntimeMismatch,
+  isMqttCapableRuntime,
   isStrucppCompatibleRuntime,
 } from '../firmware/runtime-version-gate'
 import { composeHmiFirmware } from '../hmi/firmware/compose-hmi-firmware'
 import { hmiRamOverflowMessage } from '../hmi/firmware/ram-overflow'
 import { buildKnownPous, emitCompileErrorEvents } from '../library/program-build-helpers'
 import { runProgramBuildPipeline } from '../library/program-build-pipeline'
+import {
+  describeUnavailableMqttBlocks,
+  type PlcBuildLibraries,
+  plcBuildLibraries,
+  usesMqttClient,
+} from '../mqtt/library'
 import {
   type DependencyHintSurface,
   detectsMissingArduinoCore,
@@ -456,7 +464,7 @@ async function runCompilePipelineInner(
     isRuntimeV4,
     isRuntimeV3,
     compileOnly,
-    libraryArchives,
+    libraryArchives: givenLibraryArchives,
     missingLibraries,
     firmwareSkeleton,
     strucppRuntimeHeaders,
@@ -483,6 +491,14 @@ async function runCompilePipelineInner(
   // optional vpp flag) is compatible — the resolver only reads
   // those fields and treats unknowns as missing.
   const targetCapabilities = resolveTargetCapabilities(boardEntry)
+
+  let plcLibraries: PlcBuildLibraries
+  try {
+    plcLibraries = plcBuildLibraries(givenLibraryArchives, targetCapabilities)
+  } catch (error) {
+    return bailError(emit, 'strucpp', error instanceof Error ? error.message : String(error))
+  }
+  const libraryArchives = plcLibraries.archives
 
   if (hmi && !isRuntimeV4 && !isSimulator && !targetCapabilities.hmi) {
     return bailError(emit, 'validate', hmiNoPanelMessage(boardTarget))
@@ -817,13 +833,14 @@ async function runCompilePipelineInner(
     missingLibraries,
     hasCBlocks,
     separateLibraryFiles: isSimulator,
+    providedHeaders: plcLibraries.providedHeaders,
   })
   if (strucppResult.splitterFallbackMessage) {
     emit({ stage: 'st', message: strucppResult.splitterFallbackMessage, level: 'info' })
   }
   if (!strucppResult.success) {
     emitCompileErrorEvents(
-      strucppResult.errors,
+      describeUnavailableMqttBlocks(strucppResult.errors, plcLibraries, boardTarget, Boolean(boardEntry.vpp)),
       (msg, level, compileError) => emit({ stage: 'st', message: msg, level, compileError }),
       'STruC++ compilation failed:',
     )
@@ -861,6 +878,18 @@ async function runCompilePipelineInner(
         { context: deviceContext },
         makePlatformLog(emit, 'runtime-version'),
       )
+    }
+
+    const usesMqtt = usesMqttClient(strucppFilesMap)
+    if (usesMqtt && compileOnly && deviceContext) {
+      emit({ stage: 'runtime-version', message: 'Checking runtime version...', level: 'info' })
+      const probed = await port.checkRuntimeVersion(
+        { context: deviceContext },
+        makePlatformLog(emit, 'runtime-version'),
+      )
+      if (probed.version && !isMqttCapableRuntime(probed.version)) {
+        return bailError(emit, 'runtime-version', describeMqttIncapableRuntime(probed.version))
+      }
     }
 
     let confs
@@ -1054,6 +1083,9 @@ async function runCompilePipelineInner(
     // "upgrade your runtime" instead of a cryptic 500.
     if (!isStrucppCompatibleRuntime(versionCheck.version)) {
       return bailError(emit, 'runtime-version', describeIncompatibleRuntime(versionCheck.version))
+    }
+    if (usesMqtt && !isMqttCapableRuntime(versionCheck.version)) {
+      return bailError(emit, 'runtime-version', describeMqttIncapableRuntime(versionCheck.version))
     }
 
     // The other direction (DOPE-448): the runtime published a

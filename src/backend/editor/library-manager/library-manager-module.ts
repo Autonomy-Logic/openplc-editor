@@ -92,12 +92,15 @@ export class LibraryManagerModule {
   private bundledDir: string
   private hmiWidgetsDir: string
   private catalogTransport: CatalogTransportPort
+  private embeddedArchives: () => readonly StlibArchiveDTO[]
 
   constructor(opts?: {
     librariesDir?: string
     bundledDir?: string
     hmiWidgetsDir?: string
     catalogTransport?: CatalogTransportPort
+    /** Libraries generated in-process, listed after the bundled files as bundled libraries. */
+    embeddedArchives?: () => readonly StlibArchiveDTO[]
   }) {
     this.librariesDir = opts?.librariesDir ?? join(app.getPath('userData'), 'libraries')
     this.registryPath = join(this.librariesDir, 'registry.json')
@@ -107,6 +110,7 @@ export class LibraryManagerModule {
     // default desktop impl reads `OPENPLC_EDGE_API_URL` lazily on
     // every request, so it picks up env changes without restarting.
     this.catalogTransport = opts?.catalogTransport ?? createDesktopCatalogTransport()
+    this.embeddedArchives = opts?.embeddedArchives ?? (() => [])
     mkdirSync(this.librariesDir, { recursive: true })
   }
 
@@ -585,6 +589,10 @@ export class LibraryManagerModule {
         // failure here would break startup; the missing entry is
         // self-evident in the manager UI.
       }
+    }
+    for (const archive of this.embeddedArchives()) {
+      archives.push(archive)
+      names.add(archive.manifest.name)
     }
     this.bundledArchivesCache = archives
     this.bundledNamesCache = names

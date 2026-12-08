@@ -37,12 +37,14 @@
  */
 
 import { isValidIecIdentifier } from '@root/middleware/shared/utils/ethercat/softmotion-axis-naming'
+import { PLC_PROVIDED_HEADERS, type ProvidedHeader } from '@root/middleware/shared/utils/hmi/widget-libraries'
 import {
   isUnusablePou,
   type LibraryPouRequirements,
   libraryPouRequirements,
   plcUnusablePous,
 } from '@root/middleware/shared/utils/library/pou-requirements'
+import { anyPlcProvidedHeaders } from '@root/middleware/shared/utils/library/provided-headers'
 
 import type { StlibArchiveDTO } from '../../middleware/shared/ports/library-port'
 import type {
@@ -336,9 +338,9 @@ export function stlibToSystemLibrary(archive: StlibArchiveDTO): SystemLibrary {
 }
 
 /**
- * `archives` as library-tree entries without the POUs no PLC build can use, even with every installed library: a POU
- * that needs the HMI core (a widget, say) is left out, and a library may be left with none. `requirements` are the
- * archives' `libraryPouRequirements`.
+ * `archives` as library-tree entries without the POUs no PLC build can use, even with every installed library and
+ * every header some target provides: a POU that needs the HMI core (a widget, say) is left out, and a library may be
+ * left with none. `requirements` are the archives' `libraryPouRequirements`.
  */
 export function stlibsToSystemLibraries(
   archives: StlibArchiveDTO[],
@@ -347,6 +349,7 @@ export function stlibsToSystemLibraries(
   const unusable = plcUnusablePous(
     requirements,
     requirements.map((library) => library.name),
+    anyPlcProvidedHeaders(),
   )
   return archives.map((archive) => {
     const library = stlibToSystemLibrary(archive)
@@ -372,8 +375,9 @@ export function projectPlcLibraries(
   system: readonly SystemLibrary[],
   requirements: readonly LibraryPouRequirements[],
   libraryNames: readonly string[],
+  providedHeaders: readonly ProvidedHeader[] = PLC_PROVIDED_HEADERS,
 ): SystemLibrary[] {
-  const unusable = plcUnusablePous(requirements, libraryNames)
+  const unusable = plcUnusablePous(requirements, libraryNames, providedHeaders)
   return projectSystemLibraries(system, libraryNames).map((library) => {
     const pous = library.pous.filter((pou) => !isUnusablePou(unusable, library.name, pou.name))
     return pous.length === library.pous.length ? library : { ...library, pous }

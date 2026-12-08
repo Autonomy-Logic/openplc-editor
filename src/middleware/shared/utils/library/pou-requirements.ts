@@ -10,7 +10,7 @@ import {
   type StlibArchive,
 } from 'strucpp'
 
-import { PLC_PROVIDED_HEADERS, type ProvidedHeader } from '../hmi/widget-libraries'
+import { type ProvidedHeader, providedHeaderNames } from '../hmi/widget-libraries'
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -100,18 +100,22 @@ export function unusablePouNames(unusable: UnusablePous): string[] {
   return [...names].sort()
 }
 
-/** The PLC-unusable POUs `plcUnusablePous` computed, by requirement list, for the last library names asked. */
+/** The PLC-unusable POUs `plcUnusablePous` computed, by requirement list, for the last library names and headers asked. */
 const plcUnusableCache = new WeakMap<readonly LibraryPouRequirements[], { key: string; unusable: UnusablePous }>()
 
-/** The POUs of the libraries named in `libraryNames` that a PLC build of a project using exactly them cannot use. */
+/**
+ * The POUs of the libraries named in `libraryNames` that a PLC build of a project using exactly them, providing
+ * `providedHeaders` (`plcProvidedHeaders` of the target), cannot use.
+ */
 export function plcUnusablePous(
   requirements: readonly LibraryPouRequirements[],
   libraryNames: readonly string[],
+  providedHeaders: readonly ProvidedHeader[],
 ): UnusablePous {
-  const key = libraryNames.join('\u0000')
+  const key = [...libraryNames, '', ...providedHeaderNames(providedHeaders)].join('\u0000')
   const cached = plcUnusableCache.get(requirements)
   if (cached?.key === key) return cached.unusable
-  const unusable = unusablePous(requirements, libraryNames, PLC_PROVIDED_HEADERS)
+  const unusable = unusablePous(requirements, libraryNames, providedHeaders)
   plcUnusableCache.set(requirements, { key, unusable })
   return unusable
 }

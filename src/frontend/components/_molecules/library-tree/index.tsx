@@ -27,7 +27,7 @@ type ILibraryFolderProps = ComponentPropsWithoutRef<'li'> & {
   shouldBeOpen?: boolean
 }
 
-const LibraryFolder = ({ label, children, initiallyOpen, shouldBeOpen }: ILibraryFolderProps) => {
+const LibraryFolder = ({ label, children, initiallyOpen, shouldBeOpen, ...res }: ILibraryFolderProps) => {
   const [folderIsOpen, setFolderIsOpen] = useState(initiallyOpen || false)
 
   const handleFolderVisibility = useCallback(() => setFolderIsOpen(!folderIsOpen), [folderIsOpen])
@@ -41,7 +41,7 @@ const LibraryFolder = ({ label, children, initiallyOpen, shouldBeOpen }: ILibrar
   const hasFilesAssociated = Array.isArray(children) && children.length > 0
 
   return (
-    <li className='cursor-pointer aria-expanded:cursor-default'>
+    <li className='cursor-pointer aria-expanded:cursor-default' {...res}>
       <div
         className='flex w-full cursor-pointer flex-row items-center gap-1 py-1 pl-2 hover:bg-slate-50 dark:hover:bg-neutral-900'
         onClick={hasFilesAssociated ? handleFolderVisibility : undefined}
