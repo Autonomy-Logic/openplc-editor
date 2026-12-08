@@ -16,6 +16,7 @@ import {
 } from '../../../store/slices/tabs/utils'
 import { isUserManagementCapableRuntime } from '../../../utils/device'
 import { isNativeScreenAvailable } from '../../../utils/native-screens'
+import { targetScreenFor } from '../../../utils/target-screen'
 import { useToast } from '../../_features/[app]/toast/use-toast'
 import { CreatePLCElement } from '../../_features/[workspace]/create-element'
 import {
@@ -47,6 +48,7 @@ function validateProjectName(value: string): string | null {
 
 const Project = () => {
   const capabilities = useCapabilities()
+  const targetScreen = targetScreenFor(capabilities)
   const projectPort = useProject()
   const { toast } = useToast()
   const {
@@ -420,7 +422,7 @@ const Project = () => {
           {/* Project Device tree branch — hidden for libraries. */}
           {projectCaps.hasDevices && (
             <ProjectTreeBranch branchTarget='device'>
-              {capabilities.hasLocalSerialPorts && (
+              {(targetScreen === 'board-settings' || targetScreen === 'target-settings') && (
                 <ProjectTreeLeaf
                   key='Configuration'
                   leafLang='devConfig'
@@ -435,7 +437,7 @@ const Project = () => {
                   }
                 />
               )}
-              {capabilities.hasOrchestratorDevices && (
+              {targetScreen === 'edge-devices' && (
                 <ProjectTreeLeaf
                   leafLang='devOrchestrators'
                   leafType='device'

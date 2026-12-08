@@ -622,6 +622,8 @@ export interface BoardInfo {
    */
   platform?: string
   preview: string
+  /** Picture shown in the dark theme; absent means `preview` serves both themes. */
+  previewDark?: string
   specs: Record<string, string>
   coreVersion?: string
   pins?: {
@@ -734,6 +736,8 @@ export interface PackageManifest {
     name: string
     category?: string
     preview: string
+    /** Optional picture for the dark theme, resolved like `preview`. */
+    previewDark?: string
     target: {
       type: string
       platform?: string
