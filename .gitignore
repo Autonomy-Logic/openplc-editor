@@ -90,3 +90,6 @@ vendor/hmi-widgets/
 
 # transient SBOM build output (release copies live on the security-archive branch)
 /sbom/
+
+mqtt-pki/
+tests/mqtt-tls/bench/mqtt_tls_spike/bench_secrets.h
