@@ -191,14 +191,14 @@ const MQTT_PUBLISH: MqttBlock = {
     { name: 'TOPIC', type: TEXT, help: 'topic name, without wildcards' },
     { name: 'PAYLOAD', type: PAYLOAD, help: 'message body' },
     { name: 'QOS', type: { iec: 'USINT' }, initialValue: '0', help: 'QoS, 0 or 1' },
-    { name: 'RETAINED', type: BOOL, initialValue: 'FALSE', help: 'the broker retains the message' },
+    { name: 'RETAIN_FLAG', type: BOOL, initialValue: 'FALSE', help: 'the broker retains the message' },
   ],
   outputs: JOB_OUTPUTS,
   locals: JOB_LOCALS,
   codes: [10, 11, 15, 19, 21],
   body: () =>
     jobBody(
-      `openplc_mqtt_publish_start(CLIENT.SLOT.get(), ${text('TOPIC')}, ${bytes('PAYLOAD')}, QOS.get(), RETAINED.get(), &job)`,
+      `openplc_mqtt_publish_start(CLIENT.SLOT.get(), ${text('TOPIC')}, ${bytes('PAYLOAD')}, QOS.get(), RETAIN_FLAG.get(), &job)`,
     ),
 }
 
