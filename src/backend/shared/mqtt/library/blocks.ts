@@ -68,8 +68,8 @@ const configText = (field: string, name: string, cast = ''): string =>
   `cfg.${field} = ${cast}${name}.c_str();\n    cfg.${field}_len = ${name}.length();`
 
 /**
- * The body of a block that starts one job on each rising edge of EXECUTE with `start` (C statements leaving the result
- * in `err` and the handle in `job`), then polls it; DONE or ERROR stays set while EXECUTE is TRUE, at least one call.
+ * The body of a block that starts one job on each rising edge of EXECUTE with `start` (a C expression starting it on
+ * `slot` into `job`), then polls it on that slot; DONE or ERROR stays set while EXECUTE is TRUE, at least one call.
  */
 const jobBody = (start: string): string => `  IF NOT EXECUTE AND NOT BUSY THEN
     DONE := FALSE;
@@ -78,8 +78,10 @@ const jobBody = (start: string): string => `  IF NOT EXECUTE AND NOT BUSY THEN
   END_IF;
   IF EXECUTE AND NOT EXECUTE_PREV AND NOT BUSY THEN
     {external
+      uint8_t slot = CLIENT.SLOT.get();
       uint16_t job = 0;
       openplc_mqtt_err err = ${start};
+      JOB_SLOT = slot;
       JOB = job;
       DONE = false;
       BUSY = err == OPENPLC_MQTT_ERR_OK;
@@ -89,7 +91,7 @@ const jobBody = (start: string): string => `  IF NOT EXECUTE AND NOT BUSY THEN
   ELSIF BUSY THEN
     {external
       openplc_mqtt_job_status status = {};
-      openplc_mqtt_err err = openplc_mqtt_job_poll(CLIENT.SLOT.get(), JOB.get(), &status);
+      openplc_mqtt_err err = openplc_mqtt_job_poll(JOB_SLOT.get(), JOB.get(), &status);
       bool failed = err != OPENPLC_MQTT_ERR_OK || status.error;
       DONE = !failed && status.done;
       BUSY = !failed && !status.done && status.busy;
@@ -102,6 +104,7 @@ const jobBody = (start: string): string => `  IF NOT EXECUTE AND NOT BUSY THEN
 
 const JOB_LOCALS = [
   { name: 'EXECUTE_PREV', type: 'BOOL' },
+  { name: 'JOB_SLOT', type: 'USINT' },
   { name: 'JOB', type: 'UINT' },
 ]
 
@@ -195,10 +198,10 @@ const MQTT_PUBLISH: MqttBlock = {
   ],
   outputs: JOB_OUTPUTS,
   locals: JOB_LOCALS,
-  codes: [10, 11, 15, 19, 21],
+  codes: [10, 11, 13, 15, 19, 21],
   body: () =>
     jobBody(
-      `openplc_mqtt_publish_start(CLIENT.SLOT.get(), ${text('TOPIC')}, ${bytes('PAYLOAD')}, QOS.get(), RETAIN_FLAG.get(), &job)`,
+      `openplc_mqtt_publish_start(slot, ${text('TOPIC')}, ${bytes('PAYLOAD')}, QOS.get(), RETAIN_FLAG.get(), &job)`,
     ),
 }
 
@@ -224,14 +227,17 @@ const MQTT_SUBSCRIBE: MqttBlock = {
   locals: [
     { name: 'EXECUTE_PREV', type: 'BOOL' },
     { name: 'ACTIVE', type: 'BOOL' },
+    { name: 'SUB_SLOT', type: 'USINT' },
     { name: 'SUB', type: 'USINT' },
   ],
   codes: [10, 11, 12, 13, 14, 15, 19, 21],
   body: (lengths) => `  RECEIVED := FALSE;
   IF EXECUTE AND NOT EXECUTE_PREV THEN
     {external
+      uint8_t slot = CLIENT.SLOT.get();
       uint8_t sub = 0;
-      openplc_mqtt_err err = openplc_mqtt_subscribe_start(CLIENT.SLOT.get(), ${text('TOPIC_FILTER')}, QOS.get(), &sub);
+      openplc_mqtt_err err = openplc_mqtt_subscribe_start(slot, ${text('TOPIC_FILTER')}, QOS.get(), &sub);
+      SUB_SLOT = slot;
       SUB = sub;
       ACTIVE = err == OPENPLC_MQTT_ERR_OK;
       SUBSCRIBED = false;
@@ -241,7 +247,7 @@ const MQTT_SUBSCRIBE: MqttBlock = {
     }
   ELSIF ACTIVE THEN
     {external
-      uint8_t slot = CLIENT.SLOT.get();
+      uint8_t slot = SUB_SLOT.get();
       openplc_mqtt_subscription_status status = {};
       openplc_mqtt_err err = openplc_mqtt_subscription_poll(slot, SUB.get(), &status);
       SUBSCRIBED = status.subscribed;
@@ -280,8 +286,8 @@ const MQTT_UNSUBSCRIBE: MqttBlock = {
   ],
   outputs: JOB_OUTPUTS,
   locals: JOB_LOCALS,
-  codes: [10, 15, 19, 21],
-  body: () => jobBody(`openplc_mqtt_unsubscribe_start(CLIENT.SLOT.get(), ${text('TOPIC_FILTER')}, &job)`),
+  codes: [10, 13, 15, 19, 21],
+  body: () => jobBody(`openplc_mqtt_unsubscribe_start(slot, ${text('TOPIC_FILTER')}, &job)`),
 }
 
 /** The blocks of the MQTT library, MQTT_CLIENT first since the others take it as CLIENT. */

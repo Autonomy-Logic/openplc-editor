@@ -141,7 +141,8 @@ openplc_mqtt_err openplc_mqtt_client_poll(uint8_t *slot, const openplc_mqtt_clie
  * @param qos 0 or 1.
  * @param retain Broker retains the message.
  * @param job_out Receives the job handle on success.
- * @return OPENPLC_MQTT_ERR_OK, NOT_CONNECTED, TOO_LONG or INVALID_INPUT.
+ * @return OPENPLC_MQTT_ERR_OK, NOT_CONNECTED, TOO_LONG or INVALID_INPUT;
+ *         LIMIT_REACHED when the connection has no free job.
  */
 openplc_mqtt_err openplc_mqtt_publish_start(uint8_t slot, const char *topic, size_t topic_len, const uint8_t *payload,
                                             size_t payload_len, uint8_t qos, bool retain, uint16_t *job_out);
@@ -166,7 +167,8 @@ openplc_mqtt_err openplc_mqtt_subscribe_start(uint8_t slot, const char *filter, 
  * @param slot Connection slot from openplc_mqtt_client_poll().
  * @param filter Topic filter to drop, `filter_len` bytes.
  * @param job_out Receives the job handle on success.
- * @return OPENPLC_MQTT_ERR_OK, NOT_CONNECTED or INVALID_INPUT.
+ * @return OPENPLC_MQTT_ERR_OK, NOT_CONNECTED or INVALID_INPUT;
+ *         LIMIT_REACHED when the connection has no free job.
  */
 openplc_mqtt_err openplc_mqtt_unsubscribe_start(uint8_t slot, const char *filter, size_t filter_len,
                                                 uint16_t *job_out);
