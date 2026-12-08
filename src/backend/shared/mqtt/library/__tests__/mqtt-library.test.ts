@@ -84,7 +84,7 @@ const C3: Record<string, { inputs: object; outputs: object; inouts: object }> = 
     inouts: {},
   },
   MQTT_PUBLISH: {
-    inputs: { EXECUTE: BOOL, TOPIC: S, PAYLOAD: P, QOS: { type: 'USINT' }, RETAIN: BOOL },
+    inputs: { EXECUTE: BOOL, TOPIC: S, PAYLOAD: P, QOS: { type: 'USINT' }, RETAIN_FLAG: BOOL },
     outputs: { DONE: BOOL, BUSY: BOOL, ERROR: BOOL, ERROR_ID: DINT },
     inouts: CLIENT_INOUT,
   },
@@ -118,7 +118,7 @@ const C3_DEFAULTS: Record<string, Record<string, string>> = {
     WILL_QOS: '0',
     WILL_RETAIN: 'FALSE',
   },
-  MQTT_PUBLISH: { QOS: '0', RETAIN: 'FALSE' },
+  MQTT_PUBLISH: { QOS: '0', RETAIN_FLAG: 'FALSE' },
   MQTT_SUBSCRIBE: { QOS: '0' },
 }
 

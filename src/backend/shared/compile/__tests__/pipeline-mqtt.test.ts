@@ -217,7 +217,7 @@ const publishBlock = (id: string, x: number, y: number): RFNode => ({
         { name: 'TOPIC', class: 'input', type: { definition: 'base-type', value: 'STRING' } },
         { name: 'PAYLOAD', class: 'input', type: { definition: 'base-type', value: 'STRING' } },
         { name: 'QOS', class: 'input', type: { definition: 'base-type', value: 'USINT' } },
-        { name: 'RETAIN', class: 'input', type: { definition: 'base-type', value: 'BOOL' } },
+        { name: 'RETAIN_FLAG', class: 'input', type: { definition: 'base-type', value: 'BOOL' } },
         { name: 'DONE', class: 'output', type: { definition: 'base-type', value: 'BOOL' } },
         { name: 'BUSY', class: 'output', type: { definition: 'base-type', value: 'BOOL' } },
         { name: 'ERROR', class: 'output', type: { definition: 'base-type', value: 'BOOL' } },
