@@ -11,7 +11,13 @@
  */
 
 import { IMAGE_TABLES } from '../io-image/tables'
-import type { AddressProducerCapabilities, OpcUaTargetProfile, S7TargetProfile, TargetCapabilities } from './types'
+import type {
+  AddressProducerCapabilities,
+  MqttTargetProfile,
+  OpcUaTargetProfile,
+  S7TargetProfile,
+  TargetCapabilities,
+} from './types'
 
 /**
  * Every address producer active. NOT a target preset — no board reports this,
@@ -126,6 +132,33 @@ export const RUNTIME_V4_S7_PROFILE: S7TargetProfile = {
   buffers: RUNTIME_S7_BUFFERS,
 }
 
+/** MQTT profile of a board declaring `mqttClient` and no `mqtt` block (class S), without TLS. */
+export const DEFAULT_MQTT_PROFILE: MqttTargetProfile = {
+  maxConnections: 1,
+  maxSubscriptionsPerConnection: 2,
+  queueDepth: 1,
+  maxPayloadBytes: 256,
+  stringLength: 254,
+  payloadLength: 1024,
+  privateKeyLength: 2048,
+  tls: false,
+}
+
+/** MQTT profile of Runtime v4, with TLS. */
+export const RUNTIME_V4_MQTT_PROFILE: MqttTargetProfile = {
+  maxConnections: 16,
+  maxSubscriptionsPerConnection: 16,
+  queueDepth: 16,
+  maxPayloadBytes: 1024,
+  stringLength: 254,
+  payloadLength: 1024,
+  privateKeyLength: 2048,
+  tls: true,
+}
+
+/** MQTT profile of the simulator: Runtime v4's dimensions, without TLS. */
+export const SIMULATOR_MQTT_PROFILE: MqttTargetProfile = { ...RUNTIME_V4_MQTT_PROFILE, tls: false }
+
 export const SIMULATOR_CAPABILITIES: TargetCapabilities = {
   pinMapping: false,
   vppIo: false,
@@ -144,6 +177,8 @@ export const SIMULATOR_CAPABILITIES: TargetCapabilities = {
   opcuaServer: true,
   s7Server: true,
   networkSockets: null,
+  mqttClient: true,
+  mqtt: SIMULATOR_MQTT_PROFILE,
   // RTU over the emulated virtual serial port the in-process simulator
   // exposes — not Modbus TCP.
   hmi: null,
@@ -212,6 +247,8 @@ export const RUNTIME_V4_CAPABILITIES: TargetCapabilities = {
   s7Server: true,
   s7: RUNTIME_V4_S7_PROFILE,
   networkSockets: null,
+  mqttClient: true,
+  mqtt: RUNTIME_V4_MQTT_PROFILE,
   hmi: null,
   hmiDataWidgets: true,
   debuggerTransports: ['websocket'],

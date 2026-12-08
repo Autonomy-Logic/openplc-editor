@@ -21,12 +21,19 @@ import { resolveHmiPanel } from './hmi-panel'
 import {
   ALL_ADDRESS_PRODUCERS_ACTIVE,
   ARDUINO_CLI_CAPABILITIES,
+  DEFAULT_MQTT_PROFILE,
   DEFAULT_OPCUA_PROFILE,
   DEFAULT_S7_PROFILE,
   RUNTIME_V4_CAPABILITIES,
   SIMULATOR_CAPABILITIES,
 } from './presets'
-import type { AddressProducerCapabilities, OpcUaTargetProfile, S7TargetProfile, TargetCapabilities } from './types'
+import type {
+  AddressProducerCapabilities,
+  MqttTargetProfile,
+  OpcUaTargetProfile,
+  S7TargetProfile,
+  TargetCapabilities,
+} from './types'
 
 /** Minimal subset of BoardInfo the resolver consumes. Loosely typed
  *  so callers don't have to pin the full interface from middleware. */
@@ -41,9 +48,10 @@ import type { AddressProducerCapabilities, OpcUaTargetProfile, S7TargetProfile, 
  * on a VPP board, so the family preset stands, and the master profile narrows it
  * to the board's spare UARTs. Built-in hals.json entries do declare it.
  */
-export type DeclaredCapabilities = Omit<Partial<TargetCapabilities>, 'opcua' | 's7' | 'modbusRtuMaster'> & {
+export type DeclaredCapabilities = Omit<Partial<TargetCapabilities>, 'opcua' | 's7' | 'mqtt' | 'modbusRtuMaster'> & {
   opcua?: Partial<OpcUaTargetProfile>
   s7?: Partial<S7TargetProfile>
+  mqtt?: Partial<MqttTargetProfile>
 }
 
 export type BoardInfoLike = {
@@ -167,6 +175,15 @@ function resolveS7Profile(
   return { ...floor, ...declared }
 }
 
+/** The MQTT profile of a target: the values it declares over its preset's profile, or over `DEFAULT_MQTT_PROFILE`
+ *  where the preset has none, key by key. */
+export function resolveMqttProfile(
+  declared: Partial<MqttTargetProfile> | undefined,
+  base: MqttTargetProfile | undefined,
+): MqttTargetProfile {
+  return { ...(base ?? DEFAULT_MQTT_PROFILE), ...(declared ?? {}) }
+}
+
 export function resolveTargetCapabilities(boardInfo: BoardInfoLike | undefined): TargetCapabilities {
   if (!boardInfo) return EMPTY_CAPABILITIES
 
@@ -188,6 +205,12 @@ export function resolveTargetCapabilities(boardInfo: BoardInfoLike | undefined):
 
   if (merged.s7Server) {
     merged.s7 = resolveS7Profile(declared?.s7, base.s7)
+  }
+
+  if (merged.mqttClient === true) {
+    merged.mqtt = resolveMqttProfile(declared?.mqtt, base.mqtt)
+  } else {
+    delete merged.mqtt
   }
 
   if (boardInfo.vpp) {
