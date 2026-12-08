@@ -11,6 +11,7 @@ export type ProvisioningMessageKey =
   | 'offer'
   | 'input-refused'
   | 'debugger-request-ended'
+  | 'upload-request-ended'
   | RuntimeProvisioningOutcome['kind']
 
 export interface ProvisioningMessageFacts {
@@ -128,7 +129,13 @@ function connectedReady(facts: ProvisioningMessageFacts): ProvisioningMessage {
   }
 }
 
-type DeviceMessageKey = 'no-device' | 'recovery' | 'bootloader-busy' | 'offer' | 'debugger-request-ended'
+type DeviceMessageKey =
+  | 'no-device'
+  | 'recovery'
+  | 'bootloader-busy'
+  | 'offer'
+  | 'debugger-request-ended'
+  | 'upload-request-ended'
 
 function deviceMessage(key: DeviceMessageKey, facts: ProvisioningMessageFacts): ProvisioningMessage {
   const host = deviceName(facts)
@@ -157,6 +164,11 @@ function deviceMessage(key: DeviceMessageKey, facts: ProvisioningMessageFacts): 
       return {
         title: 'Debugger not started',
         body: `The debugger was not started because the editor is not connected to the OpenPLC Runtime on ${host}. The dialog shown explains what to do. Start the debugger again once the editor is connected.`,
+      }
+    case 'upload-request-ended':
+      return {
+        title: 'Upload not started',
+        body: `The upload was not started because the editor is not connected to the OpenPLC Runtime on ${host}. The dialog shown explains what to do. Upload again once the editor is connected.`,
       }
   }
 }
@@ -248,6 +260,7 @@ export function provisioningMessage(key: ProvisioningMessageKey, facts: Provisio
     case 'bootloader-busy':
     case 'offer':
     case 'debugger-request-ended':
+    case 'upload-request-ended':
       return deviceMessage(key, facts)
     default:
       return outcomeMessage(key, facts)
