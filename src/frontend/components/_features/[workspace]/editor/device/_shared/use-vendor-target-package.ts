@@ -24,6 +24,7 @@ export function useVendorTargetPackage(): VendorTargetPackage {
   const packages = usePlatform().packages
   const setDeviceBoard = useOpenPLCStore((state) => state.deviceActions.setDeviceBoard)
   const deviceBoard = useOpenPLCStore((state) => state.deviceDefinitions.configuration.deviceBoard)
+  const targetsVendorVplc = useOpenPLCStore((state) => Boolean(state.runtimeConnection.selectedDevice?.vpp))
 
   const [vendorBoards, setVendorBoards] = useState<string[]>([])
   useEffect(() => {
@@ -64,9 +65,10 @@ export function useVendorTargetPackage(): VendorTargetPackage {
   }, [packages])
 
   useEffect(() => {
+    if (!targetsVendorVplc) return
     const only = vendorBoards.length === 1 ? vendorBoards[0] : undefined
     if (only !== undefined && deviceBoard !== only) setDeviceBoard(only)
-  }, [vendorBoards, deviceBoard, setDeviceBoard])
+  }, [targetsVendorVplc, vendorBoards, deviceBoard, setDeviceBoard])
 
   return { vendorBoards, deviceBoard, targetLoadState, isRetryingTargetLoad, cancelTargetLoad, retryTargetLoad }
 }

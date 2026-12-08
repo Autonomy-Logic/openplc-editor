@@ -246,6 +246,31 @@ describe('Target Settings', () => {
     })
   })
 
+  describe('leaving a vendor vPLC while its package is still listed', () => {
+    it('keeps the simulator board', async () => {
+      renderScreen({ vendorBoards: [VENDOR_BOARD_NAME] })
+      fireEvent.click(await option('vplc-main'))
+      await waitFor(() => expect(deviceBoard()).toBe(VENDOR_BOARD_NAME))
+
+      fireEvent.click(screen.getByTestId('target-option-simulator'))
+      await act(async () => {})
+
+      expect(deviceBoard()).toBe('OpenPLC Simulator')
+      expect(store.getState().runtimeConnection.selectedDevice).toBeNull()
+    })
+
+    it('keeps the runtime board of a vPLC without a package', async () => {
+      renderScreen({ vendorBoards: [VENDOR_BOARD_NAME] })
+      fireEvent.click(await option('vplc-main'))
+      await waitFor(() => expect(deviceBoard()).toBe(VENDOR_BOARD_NAME))
+
+      fireEvent.click(screen.getByTestId('target-option-vplc-plain'))
+      await act(async () => {})
+
+      expect(deviceBoard()).toBe('OpenPLC Runtime v4')
+    })
+  })
+
   describe('connect', () => {
     it('opens the runtime sign-in from the connect control', async () => {
       const { getUsersInfo } = renderScreen()
@@ -309,6 +334,46 @@ describe('Target Settings', () => {
 
       await waitFor(() => expect(store.getState().runtimeConnection.selectedDevice?.deviceId).toBe('vplc-main'))
       expect(store.getState().runtimeConnection.connectionStatus).toBe('disconnected')
+    })
+
+    it('asks before leaving the connected vPLC for the simulator, then disconnects and switches', async () => {
+      const { clearCredentials } = renderScreen()
+      fireEvent.click(await option('vplc-plain'))
+      act(() => {
+        const { deviceActions } = store.getState()
+        deviceActions.setRuntimeJwtToken('token')
+        deviceActions.setRuntimeConnectionStatus('connected')
+      })
+
+      fireEvent.click(screen.getByTestId('target-option-simulator'))
+
+      expect(await screen.findByText('Disconnect and Switch')).toBeTruthy()
+      expect(store.getState().runtimeConnection.selectedDevice?.deviceId).toBe('vplc-plain')
+      expect(store.getState().runtimeConnection.connectionStatus).toBe('connected')
+
+      fireEvent.click(screen.getByText('Disconnect and Switch'))
+
+      await waitFor(() => expect(deviceBoard()).toBe('OpenPLC Simulator'))
+      expect(clearCredentials).toHaveBeenCalled()
+      expect(store.getState().runtimeConnection.selectedDevice).toBeNull()
+      expect(store.getState().runtimeConnection.connectionStatus).toBe('disconnected')
+    })
+
+    it('keeps the connected vPLC when the switch to the simulator is cancelled', async () => {
+      renderScreen()
+      fireEvent.click(await option('vplc-plain'))
+      act(() => {
+        const { deviceActions } = store.getState()
+        deviceActions.setRuntimeJwtToken('token')
+        deviceActions.setRuntimeConnectionStatus('connected')
+      })
+
+      fireEvent.click(screen.getByTestId('target-option-simulator'))
+      fireEvent.click(await screen.findByText('Cancel'))
+
+      expect(store.getState().runtimeConnection.selectedDevice?.deviceId).toBe('vplc-plain')
+      expect(store.getState().runtimeConnection.connectionStatus).toBe('connected')
+      expect(deviceBoard()).toBe('OpenPLC Runtime v4')
     })
   })
 

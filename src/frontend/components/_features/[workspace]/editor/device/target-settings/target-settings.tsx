@@ -36,6 +36,8 @@ type VplcTarget = {
   device: OrchestratorDevice
 }
 
+type PendingSwitch = { kind: 'simulator' } | { kind: 'vplc'; selection: SelectedDevice }
+
 type Listing = { status: 'loading' } | { status: 'ready'; vplcs: VplcTarget[] } | { status: 'error' }
 
 function vplcsOf(orchestrators: OrchestratorInfo[]): VplcTarget[] {
@@ -105,7 +107,7 @@ const TargetSettings = () => {
   const runtimeLicense = useRuntimeCommercialLicense()
 
   const [listing, setListing] = useState<Listing>({ status: 'loading' })
-  const [pendingSwitch, setPendingSwitch] = useState<SelectedDevice | null>(null)
+  const [pendingSwitch, setPendingSwitch] = useState<PendingSwitch | null>(null)
 
   const isConnected = connectionStatus === 'connected'
   const currentBoard = availableBoards.get(deviceBoard)
@@ -154,13 +156,21 @@ const TargetSettings = () => {
     if (store.getState().runtimeConnection.connectionStatus === 'connected') await runtimeConnect.toggle()
   }, [store, runtimeConnect])
 
-  const selectSimulator = useCallback(async () => {
-    await disconnect()
+  const applySimulator = useCallback(() => {
     runtimePort.setDeviceContext?.(null)
     setSelectedDevice(null)
     setTargetDevice(null)
     setDeviceBoard(SIMULATOR_BOARD_NAME)
-  }, [disconnect, runtimePort, setSelectedDevice, setTargetDevice, setDeviceBoard])
+  }, [runtimePort, setSelectedDevice, setTargetDevice, setDeviceBoard])
+
+  const selectSimulator = useCallback(() => {
+    const current = store.getState().runtimeConnection
+    if (current.connectionStatus === 'connected' && current.selectedDevice) {
+      setPendingSwitch({ kind: 'simulator' })
+      return
+    }
+    applySimulator()
+  }, [store, applySimulator])
 
   const selectVplc = useCallback(
     (target: VplcTarget) => {
@@ -169,7 +179,7 @@ const TargetSettings = () => {
       if (current.selectedDevice?.deviceId === target.device.id) return
       const selection = toSelectedDevice(target.orchestratorId, target.orchestratorAgentId, target.device)
       if (current.connectionStatus === 'connected' && current.selectedDevice) {
-        setPendingSwitch(selection)
+        setPendingSwitch({ kind: 'vplc', selection })
         return
       }
       applyVplc(selection)
@@ -181,8 +191,9 @@ const TargetSettings = () => {
     if (!pendingSwitch) return
     setPendingSwitch(null)
     await disconnect()
-    applyVplc(pendingSwitch)
-  }, [pendingSwitch, disconnect, applyVplc])
+    if (pendingSwitch.kind === 'simulator') applySimulator()
+    else applyVplc(pendingSwitch.selection)
+  }, [pendingSwitch, disconnect, applyVplc, applySimulator])
 
   const packageIsLoading = targetLoadState.status === 'downloading' || targetLoadState.status === 'verifying'
   const showsLoadingPicture = selectedDevice !== null && packageIsLoading
@@ -211,7 +222,7 @@ const TargetSettings = () => {
               name={SIMULATOR_BOARD_NAME}
               detail='Built-in simulator, no hardware required'
               selected={selectedDevice === null}
-              onSelect={() => void selectSimulator()}
+              onSelect={selectSimulator}
             />
             <span className={cn(GROUP_LABEL_CLASSES, 'mt-1')}>vPLCs on this device</span>
             {listing.status === 'error' && (
@@ -313,7 +324,7 @@ const TargetSettings = () => {
           if (!open) setPendingSwitch(null)
         }}
         connectedName={selectedDevice?.deviceName}
-        pendingName={pendingSwitch?.deviceName}
+        pendingName={pendingSwitch?.kind === 'vplc' ? pendingSwitch.selection.deviceName : SIMULATOR_BOARD_NAME}
         onConfirm={() => void confirmSwitch()}
         onCancel={() => setPendingSwitch(null)}
       />

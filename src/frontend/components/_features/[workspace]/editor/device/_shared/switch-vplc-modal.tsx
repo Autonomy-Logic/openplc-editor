@@ -10,7 +10,7 @@ type SwitchVplcModalProps = {
   onCancel: () => void
 }
 
-/** Confirms leaving the connected vPLC before another one is selected. */
+/** Confirms leaving the connected vPLC before another target is selected. */
 const SwitchVplcModal = ({
   open,
   onOpenChange,
@@ -29,7 +29,7 @@ const SwitchVplcModal = ({
             You are currently connected to <strong>{connectedName}</strong>.
           </p>
           <p className='mt-2 text-sm text-neutral-600 dark:text-neutral-400'>
-            To connect to <strong>{pendingName}</strong>, you must disconnect from the current vPLC first.
+            To switch to <strong>{pendingName}</strong>, you must disconnect from the current vPLC first.
           </p>
         </div>
 
