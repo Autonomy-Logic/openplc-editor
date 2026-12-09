@@ -55,12 +55,14 @@ enum ConnectMode
     PENDING
 };
 
-/** One MQTT control packet the client sent: type, flags and the bytes after the remaining length. */
+/** One MQTT control packet the client sent: type, flags, the bytes after the remaining length and when it arrived. */
 struct Packet
 {
     uint8_t type;
     uint8_t flags;
     std::vector<uint8_t> body;
+    /** Harness time the peer received the whole packet, in ms. */
+    uint64_t at_ms = 0;
 };
 
 /** How the scripted broker answers; the defaults are a broker that accepts everything at once. */
@@ -78,6 +80,12 @@ struct BrokerScript
     /** Closes the connection, unanswered, when a PUBLISH arrives on connection number `drop_connection`. */
     bool drop_on_publish = false;
     uint32_t drop_connection = 1;
+    /** Answers every SUBSCRIBE with a SUBACK; false withholds it. */
+    bool suback = true;
+    /** SUBACK return code of every filter; -1 grants the QoS each filter asked for. */
+    int suback_rc = -1;
+    /** Answers every UNSUBSCRIBE with an UNSUBACK; false withholds it. */
+    bool unsuback = true;
 };
 
 /** Bytes a peer sends to the client, due from `due_us` on. */
@@ -113,6 +121,8 @@ struct Peer
     bool is_broker = false;
     BrokerScript script;
     uint32_t attempts = 0;
+    /** Harness time of every connect attempt that reached the peer, in ms. */
+    std::vector<uint64_t> attempt_ms;
     bool open = false;
     bool established = false;
     uint64_t established_at_us = 0;
@@ -229,13 +239,14 @@ struct MqttClient
     void set_broker(const char *broker);
     void set_credentials(const char *user, const char *password);
     void set_client_cert(const char *name);
+    void set_client_key(const char *name);
     void set_tls(bool tls);
     /** One scan of the block. */
     void scan();
 };
 
-/** One MQTT_PUBLISH job: the code publish_start returned, its handle and what openplc_mqtt_job_poll() last reported. */
-struct MqttPublish
+/** One publish or unsubscribe job: the code its start returned, its handle and what openplc_mqtt_job_poll() last reported. */
+struct MqttJob
 {
     openplc_mqtt_err started = OPENPLC_MQTT_ERR_OK;
     uint16_t job = 0;
@@ -246,15 +257,125 @@ struct MqttPublish
     /** Every error code reported, in order, each change once. */
     std::vector<openplc_mqtt_err> codes;
 
-    MqttPublish();
-    /** The rising edge of the request: starts the job on the client's slot. */
-    void start(const MqttClient &client, const char *topic, const std::string &payload, uint8_t qos, bool retain);
+    MqttJob();
     /** One scan of the block while its request stays TRUE. */
     void scan();
 };
 
+/** One MQTT_PUBLISH job. */
+struct MqttPublish : MqttJob
+{
+    /** The rising edge of the request: starts the job on the client's slot. */
+    void start(const MqttClient &client, const char *topic, const std::string &payload, uint8_t qos, bool retain);
+};
+
+/** One MQTT_UNSUBSCRIBE job. */
+struct MqttUnsubscribe : MqttJob
+{
+    /** The rising edge of the request: starts the job on the client's slot. */
+    void start(const MqttClient &client, const std::string &filter);
+};
+
+/** One message a subscription handed over. */
+struct Message
+{
+    std::string topic;
+    std::string payload;
+};
+
+/**
+ * One MQTT_SUBSCRIBE: the code subscribe_start returned, its handle, what openplc_mqtt_subscription_poll() last
+ * reported and the messages handed over, read with buffers of the block's sizes (MQTT_STRING_LEN, MQTT_PAYLOAD_LEN).
+ */
+struct MqttSubscribe
+{
+    openplc_mqtt_err started = OPENPLC_MQTT_ERR_OK;
+    uint8_t sub = 0;
+    uint8_t slot = 0;
+    openplc_mqtt_subscription_status status;
+    /** What the last subscription poll returned. */
+    openplc_mqtt_err returned = OPENPLC_MQTT_ERR_OK;
+    /** Every error code reported by a poll or a pop, in order, each change once. */
+    std::vector<openplc_mqtt_err> codes;
+    /** RECEIVED of the last scan. */
+    bool received = false;
+    /** Every message handed over, in order. */
+    std::vector<Message> messages;
+
+    MqttSubscribe();
+    /** The rising edge of the request: starts the subscription on the client's slot. */
+    void start(const MqttClient &client, const std::string &filter, uint8_t qos);
+    /** One scan as the block runs it: polls the subscription and, while it is subscribed and `read` holds, pops one message. */
+    void scan(bool read = true);
+    /** One receive_pop with the block's buffers, whatever the subscription reports; returns what receive_pop returned. */
+    int pop(Message &out);
+};
+
 /** Runs passes with `client` enabled until it reports connected or `max_ms` of harness time pass; true when it did. */
 bool connect(MqttClient &client, uint32_t max_ms = 60000);
+
+/**
+ * Starts `sub` on `filter` at `qos` through `client` and runs passes, `client` scanned, until it reports subscribed or
+ * `max_ms` of harness time pass; true when it did.
+ */
+bool subscribe(MqttClient &client, MqttSubscribe &sub, const std::string &filter, uint8_t qos, uint32_t max_ms = 5000);
+
+/** Fields of a SUBSCRIBE or an UNSUBSCRIBE packet: its packet identifier, its filters and, for SUBSCRIBE, their QoS. */
+struct SubscribeInfo
+{
+    bool valid = false;
+    uint16_t packet_id = 0;
+    std::vector<std::string> filters;
+    std::vector<uint8_t> qos;
+};
+
+/** Parses the SUBSCRIBE (type 8) or UNSUBSCRIBE (type 10) `packet`. */
+SubscribeInfo parse_subscribe(const Packet &packet);
+
+/** The packets of type `type` connection number `connection` (1 = the first) of `p` carried. */
+std::vector<Packet> packets_on(const Peer &p, size_t connection, uint8_t type);
+
+/** Whether a SUBSCRIBE on connection number `connection` (1 = the first) of `p` carried `filter`. */
+bool subscribed_on(const Peer &p, size_t connection, const std::string &filter);
+
+/** Whether an UNSUBSCRIBE on connection number `connection` (1 = the first) of `p` carried `filter`. */
+bool unsubscribed_on(const Peer &p, size_t connection, const std::string &filter);
+
+/**
+ * Harness time, in ms, the first packet of type `type` (8 SUBSCRIBE, 10 UNSUBSCRIBE) naming `filter` reached `p` on
+ * connection number `connection`; 0 when none did.
+ */
+uint64_t filter_sent_ms(const Peer &p, size_t connection, uint8_t type, const std::string &filter);
+
+/** An MQTT 3.1.1 PUBLISH as a broker sends it; the packet identifier is written for QoS 1 and 2 only. */
+std::vector<uint8_t> encode_publish(const std::string &topic, const std::string &payload, uint8_t qos = 0,
+                                    uint16_t packet_id = 0, bool dup = false);
+
+/** Queues a PUBLISH from `p` to the client on its current connection. */
+void broker_publish(Peer &p, const std::string &topic, const std::string &payload, uint8_t qos = 0,
+                    uint16_t packet_id = 0);
+
+/** Queues `bytes` from `p` to the client on its current connection, as they are. */
+void broker_raw(Peer &p, const std::vector<uint8_t> &bytes);
+
+/** Whether the client acknowledged packet `packet_id` with a PUBACK on connection number `connection` of `p`. */
+bool pubacked(const Peer &p, size_t connection, uint16_t packet_id);
+
+/** A malformed packet a broker may send once the connection is accepted; each PUBLISH is on plant/line1/cmd. */
+enum Violation
+{
+    BOTH_QOS_BITS,
+    TOPIC_LENGTH_PAST_PACKET,
+    FIVE_BYTE_REMAINING_LENGTH,
+    WILDCARD_IN_TOPIC,
+    SECOND_CONNACK,
+    QOS2_PUBLISH,
+    DUP_ON_QOS0_PUBLISH,
+    WRONG_TYPE_FOR_STATE
+};
+
+/** The bytes of `violation`. */
+std::vector<uint8_t> violation_bytes(Violation violation);
 
 /** The PUBLISH packets connection number `connection` (1 = the first) of `p` carried. */
 std::vector<Packet> publishes(const Peer &p, size_t connection);

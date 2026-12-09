@@ -1,17 +1,20 @@
 /**
  * Generates what run.mjs builds the bare-metal MQTT host harness with, through the real build steps:
- *   - `mqtt_config.h`, from the profile a board declaring `mqttClient` resolves to, by the MQTT config generator;
+ *   - `class-s/mqtt_config.h` and `class-l/mqtt_config.h`, by the MQTT config generator, from the profiles a board
+ *     declaring `mqttClient` resolves to with no `mqtt` block (class S) and with the class L block of the packages;
  *   - `one-endpoint/modbus_master_config.h` (192.168.1.50:502) and `two-endpoints/modbus_master_config.h` (and
  *     192.168.1.51:503), the Modbus TCP master's tables for the projects the harness tests run beside MQTT;
  *   - `demo/`, the firmware files the shared compile pipeline hands to arduino-cli when project "mqtt-demo", its broker
  *     set to 127.0.0.1 at <broker-port> (1883 when omitted), is built for a package board declaring `mqttClient`, for
- *     the broker run.
+ *     the broker run;
+ *   - `limits/`, the same for the class S program of project "mqtt-limits", its broker literal 10.0.0.5 replaced by
+ *     127.0.0.1 at <broker-port>; generation fails unless at least one literal was replaced and none is left.
  * Usage: ts-node -T -r tsconfig-paths/register tests/mqtt-baremetal/generate.ts <out-dir> [broker-port]
  */
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-import { mqttDemo } from '../../src/backend/shared/library/__tests__/fixtures/mqtt-demo'
+import { mqttDemo, withConfiguration } from '../../src/backend/shared/library/__tests__/fixtures/mqtt-demo'
 import { bundledIecLibraries } from '../../src/backend/shared/library/__tests__/fixtures/bundled-libraries'
 import { simulatorFirmwareSkeleton } from '../../src/backend/shared/simulator/__tests__/fixtures/firmware-skeleton'
 import {
@@ -23,6 +26,7 @@ import { generateModbusMasterHeader } from '../../src/frontend/utils/modbus-mast
 import { generateMqttConfigHeader } from '../../src/frontend/utils/mqtt/generate-mqtt-config-header'
 import type { CompilerPlatformPort } from '../../src/middleware/shared/ports/compiler-platform-port'
 import type { BoardInfo, ModbusIOGroup, PLCRemoteDevice } from '../../src/middleware/shared/ports/types'
+import type { MqttTargetProfile } from '../../src/middleware/shared/utils/target-capabilities/types'
 import { resolveModbusMasterProfile } from '../../src/middleware/shared/utils/modbus-master-profile/profile'
 import { resolveTargetCapabilities } from '../../src/middleware/shared/utils/target-capabilities'
 
@@ -35,6 +39,26 @@ const BOARD: BoardInfo = {
   serialPorts: ['Serial'],
   defaultSerial: 'Serial',
   capabilities: { modbusTcpMaster: true, networkSockets: 8, mqttClient: true },
+}
+
+/** The class L `mqtt` block of the packages' rule (docs/package-format.md, "MQTT client"). */
+const CLASS_L: Partial<MqttTargetProfile> = {
+  maxConnections: 2,
+  maxSubscriptionsPerConnection: 4,
+  queueDepth: 4,
+  maxPayloadBytes: 1024,
+}
+
+/** The class S program of project "mqtt-limits"; its broker is the IPv4 literal 10.0.0.5. */
+const LIMITS_CLASS_S = join(__dirname, 'projects', 'mqtt-limits', 'class-s', 'pous', 'programs', 'main.st')
+
+/** `source` with every `BROKER := '10.0.0.5'` set to 127.0.0.1 at `port`; throws unless one was replaced and none is left. */
+function onLocalBroker(source: string, port: number): string {
+  const parts = source.split("BROKER := '10.0.0.5'")
+  const local = parts.join(`BROKER := '127.0.0.1', PORT := ${port}`)
+  if (parts.length < 2) throw new Error('mqtt-limits names no broker 10.0.0.5 to replace')
+  if (local.includes('10.0.0.5')) throw new Error('mqtt-limits still names 10.0.0.5 after the broker was replaced')
+  return local
 }
 
 const GROUP: ModbusIOGroup = {
@@ -64,9 +88,8 @@ function masterHeader(devices: PLCRemoteDevice[]): string {
   return generated.header
 }
 
-/** Builds "mqtt-demo", broker 127.0.0.1:`brokerPort`, for a board with `mqttClient`; the files arduino-cli gets. */
-async function demoFirmware(brokerPort: number): Promise<Record<string, string>> {
-  const source = mqttDemo('127.0.0.1', brokerPort)
+/** Builds the program `source` for a package board declaring `mqttClient`; the files arduino-cli gets. */
+async function packageBoardFirmware(name: string, source: string): Promise<Record<string, string>> {
   const seen: { files: Record<string, string> | null } = { files: null }
   const refuse = () => Promise.reject(new Error('a step ran that this build does not take'))
   const port: CompilerPlatformPort = {
@@ -125,8 +148,8 @@ async function demoFirmware(brokerPort: number): Promise<Record<string, string>>
       if (event.level === 'error') errors.push(event.message)
     },
   )
-  if (errors.length > 0) throw new Error(`the mqtt-demo build failed:\n${errors.join('\n')}`)
-  if (seen.files === null) throw new Error('the mqtt-demo build never reached arduino-cli')
+  if (errors.length > 0) throw new Error(`the ${name} build failed:\n${errors.join('\n')}`)
+  if (seen.files === null) throw new Error(`the ${name} build never reached arduino-cli`)
   return seen.files
 }
 
@@ -135,10 +158,15 @@ async function main(): Promise<void> {
   const brokerPort = Number(portArg)
   if (!out || !Number.isInteger(brokerPort) || brokerPort < 1 || brokerPort > 65535)
     throw new Error('usage: generate.ts <out-dir> [broker-port]')
-  const profile = resolveTargetCapabilities(BOARD).mqtt
-  if (!profile) throw new Error('the harness board resolved no MQTT profile')
-  mkdirSync(out, { recursive: true })
-  writeFileSync(join(out, 'mqtt_config.h'), generateMqttConfigHeader(profile))
+  for (const [dir, mqtt] of [
+    ['class-s', undefined],
+    ['class-l', CLASS_L],
+  ] as const) {
+    const profile = resolveTargetCapabilities({ ...BOARD, capabilities: { ...BOARD.capabilities, mqtt } }).mqtt
+    if (!profile) throw new Error(`the harness board resolved no MQTT profile for ${dir}`)
+    mkdirSync(join(out, dir), { recursive: true })
+    writeFileSync(join(out, dir, 'mqtt_config.h'), generateMqttConfigHeader(profile))
+  }
 
   const first = slave('First', '192.168.1.50', 502)
   const second = slave('Second', '192.168.1.51', 503)
@@ -150,10 +178,16 @@ async function main(): Promise<void> {
     writeFileSync(join(out, dir, 'modbus_master_config.h'), masterHeader([...devices]))
   }
 
-  for (const [path, content] of Object.entries(await demoFirmware(brokerPort))) {
-    const target = join(out, 'demo', path)
-    mkdirSync(dirname(target), { recursive: true })
-    writeFileSync(target, content)
+  const limits = withConfiguration(onLocalBroker(readFileSync(LIMITS_CLASS_S, 'utf8'), brokerPort))
+  for (const [dir, name, source] of [
+    ['demo', 'mqtt-demo', mqttDemo('127.0.0.1', brokerPort)],
+    ['limits', 'mqtt-limits', limits],
+  ] as const) {
+    for (const [path, content] of Object.entries(await packageBoardFirmware(name, source))) {
+      const target = join(out, dir, path)
+      mkdirSync(dirname(target), { recursive: true })
+      writeFileSync(target, content)
+    }
   }
 }
 

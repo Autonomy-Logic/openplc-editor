@@ -1,20 +1,23 @@
 /**
  * @file run.mjs
  * The bare-metal MQTT client and the network seam it shares with the Modbus TCP master, on native compilers. Generates
- * mqtt_config.h, the master's tables and the "mqtt-demo" firmware with the real build steps (generate.ts), then builds
+ * the class S and class L mqtt_config.h, the master's tables and the "mqtt-demo" and "mqtt-limits" firmware with the
+ * real build steps (generate.ts), then builds
  * the real firmware units (baremetal_net.cpp, the MQTT client, its stream, coreMQTT, the Modbus TCP master) against
- * fake network libraries in harness time, one program per network environment:
- *   - client: EthernetENC, the CLIENT branch with a blocking connect (BR44 paths);
- *   - w5x00:  Arduino Ethernet over a fake W5100 register map, the W5X00 branch;
+ * fake network libraries in harness time, one program per network environment and MQTT profile:
+ *   - client:   EthernetENC, the CLIENT branch with a blocking connect (BR44 paths), class S;
+ *   - client_l: the same branch with the class L profile;
+ *   - w5x00:    Arduino Ethernet over a fake W5100 register map, the W5X00 branch, class S;
  *   - lwip:   the ESP32 lwIP sockets;
  *   - mbed:   mbed's TCPSocket (Portenta, Giga);
  * and runs every test of each program in its own process, so a test that hangs or crashes fails alone. The programs
  * build with MQTT_DEBUG_LOG=1, and a TC73 test fails when the password appears in its output.
  * --sanitize builds with AddressSanitizer and UndefinedBehaviorSanitizer.
- * --broker also builds "mqtt-demo" for the computer, with the lwIP branch over POSIX sockets, runs it against
- * Eclipse Mosquitto 2.0 in Docker (tests/mqtt-tls/broker/run.sh) published on free host ports, so a broker already
- * listening on 1883 is left alone, and checks a subscriber receives its message.
- * Needs STruC++ installed (`npm run setup:strucpp`); --broker needs Docker, openssl and mosquitto_sub.
+ * --broker also builds "mqtt-demo" and the class S "mqtt-limits" for the computer, with the lwIP branch over POSIX
+ * sockets, and runs each against Eclipse Mosquitto 2.0 in Docker (tests/mqtt-tls/broker/run.sh) published on free host
+ * ports, so a broker already listening on 1883 is left alone: a subscriber receives mqtt-demo's message, and
+ * mqtt-limits echoes a message it subscribed to, before and after the broker restarts.
+ * Needs STruC++ installed (`npm run setup:strucpp`); --broker needs Docker, openssl, mosquitto_sub and mosquitto_pub.
  *
  *   node tests/mqtt-baremetal/run.mjs [--cc "gcc clang"] [--sanitize] [--broker]
  */
@@ -62,7 +65,8 @@ const PASSWORD = 'Mq-pass-184'
 
 /**
  * One network environment: the defines.h it builds with (and extra compiler defines), the fake library folders on its
- * include path, the Modbus master tables it links and the test sources it runs.
+ * include path, the Modbus master tables it links, the MQTT profile whose mqtt_config.h it builds with and the test
+ * sources it runs.
  */
 const ENVIRONMENTS = {
   client: {
@@ -70,20 +74,38 @@ const ENVIRONMENTS = {
     flags: [],
     fakes: ['enc28j60'],
     master: 'one-endpoint',
-    tests: ['client_test.cpp', 'publish_test.cpp', 'lifecycle_test.cpp'],
+    profile: 'class-s',
+    tests: [
+      'client_test.cpp',
+      'publish_test.cpp',
+      'lifecycle_test.cpp',
+      'subscribe_test.cpp',
+      'flood_test.cpp',
+      'violation_test.cpp',
+    ],
+  },
+  client_l: {
+    defines: ['MBTCP_ETHERNET', 'MBETH_SPI', 'MBTCP_ETH_ENC28J60'],
+    flags: [],
+    fakes: ['enc28j60'],
+    master: 'one-endpoint',
+    profile: 'class-l',
+    tests: ['limits_test.cpp', 'topic_test.cpp', 'reconnect_test.cpp', 'violation_test.cpp'],
   },
   w5x00: {
     defines: ['MBTCP_ETHERNET', 'MBETH_SPI'],
     flags: [],
     fakes: ['w5x00'],
     master: 'two-endpoints',
-    tests: ['w5x00_test.cpp', 'wiznet_test.cpp'],
+    profile: 'class-s',
+    tests: ['w5x00_test.cpp', 'wiznet_test.cpp', 'wiznet_receive_test.cpp'],
   },
   lwip: {
     defines: ['BOARD_ESP32', 'MBTCP_WIFI'],
     flags: ['-DARDUINO_ARCH_ESP32'],
     fakes: ['wifi', 'lwip'],
     master: 'one-endpoint',
+    profile: 'class-s',
     tests: ['send_some_test.cpp'],
   },
   mbed: {
@@ -91,9 +113,17 @@ const ENVIRONMENTS = {
     flags: ['-DARDUINO_ARCH_MBED'],
     fakes: ['mbed'],
     master: 'one-endpoint',
+    profile: 'class-s',
     tests: ['send_some_test.cpp'],
   },
 }
+
+/** Topic mqtt-limits subscribes to with plant/+/cmd, and the topic it echoes each message to. */
+const LIMITS_COMMAND = 'plant/line2/cmd'
+const LIMITS_ECHO = 'plant/echo/1'
+/** How long the computer build of mqtt-limits runs, and how long each echo may take, in seconds. */
+const LIMITS_RUN_S = 120
+const LIMITS_ECHO_S = 40
 
 function parseArgs(argv) {
   const opts = { cc: ['cc'], sanitize: false, broker: false }
@@ -127,7 +157,7 @@ function firmwareDir(work, gen, name, env) {
   mkdirSync(dir, { recursive: true })
   for (const f of readdirSync(BAREMETAL)) copyFileSync(join(BAREMETAL, f), join(dir, f))
   for (const f of GLUE_HEADERS) copyFileSync(join(GLUE, f), join(dir, f))
-  copyFileSync(join(gen, 'mqtt_config.h'), join(dir, 'mqtt_config.h'))
+  copyFileSync(join(gen, env.profile, 'mqtt_config.h'), join(dir, 'mqtt_config.h'))
   copyFileSync(join(gen, env.master, 'modbus_master_config.h'), join(dir, 'modbus_master_config.h'))
   writeFileSync(join(dir, 'defines.h'), env.defines.map((d) => `#define ${d}\n`).join(''))
   return dir
@@ -216,11 +246,12 @@ async function freePorts(count) {
   }
 }
 
-/** Builds "mqtt-demo" for the computer, runs it against Mosquitto on `ports` (plain, TLS, password); the failures. */
-async function runBroker(cc, work, gen, extra, ports) {
-  const demo = join(gen, 'demo')
-  const fw = join(demo, 'examples', 'Baremetal')
-  const src = join(demo, 'src')
+/** Builds the computer program of the firmware generated in `gen/<dir>`, over POSIX sockets; returns the executable. */
+function buildComputerProgram(cc, work, gen, dir, extra) {
+  const generated = join(gen, dir)
+  if (!existsSync(generated)) throw new Error(`generation wrote no ${dir} firmware`)
+  const fw = join(generated, 'examples', 'Baremetal')
+  const src = join(generated, 'src')
   const includes = [
     `-I${src}`,
     `-I${fw}`,
@@ -250,10 +281,16 @@ async function runBroker(cc, work, gen, extra, ports) {
     join(HARNESS, 'main.cpp'),
     join(HERE, 'demo_main.cpp'),
   ]
-  const exe = build(cc, work, 'demo', sources, flags, extra)
+  return build(cc, work, dir, sources, flags, extra)
+}
 
+/**
+ * Starts Mosquitto 2.0 in Docker with the PKI of tests/mqtt-tls, published on `ports` (plain, TLS, password); the
+ * caller removes the container.
+ */
+function startBroker(work, ports) {
   const pki = join(work, 'mqtt-pki')
-  must(run('node', [join(MQTT_TLS, 'pki', 'generate.mjs'), pki]), 'PKI generation')
+  if (!existsSync(pki)) must(run('node', [join(MQTT_TLS, 'pki', 'generate.mjs'), pki]), 'PKI generation')
   const [plain, tls, password] = ports.map(String)
   const env = {
     ...process.env,
@@ -262,6 +299,13 @@ async function runBroker(cc, work, gen, extra, ports) {
     MQTT_BENCH_PASSWORD_PORT: password,
   }
   must(run('bash', [join(MQTT_TLS, 'broker', 'run.sh'), pki], { env }), 'broker start')
+}
+
+/** Builds "mqtt-demo" for the computer, runs it against Mosquitto on `ports` (plain, TLS, password); the failures. */
+async function runBroker(cc, work, gen, extra, ports) {
+  const exe = buildComputerProgram(cc, work, gen, 'demo', extra)
+  const plain = String(ports[0])
+  startBroker(work, ports)
   try {
     const subscriber = spawn('mosquitto_sub', [
       '-h',
@@ -289,6 +333,67 @@ async function runBroker(cc, work, gen, extra, ports) {
   }
 }
 
+/** Resolves after `ms` of real time; the broker run talks to a real broker on a real clock. */
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/**
+ * Publishes `payload` to the command topic on broker port `plain` once a second until `echoes` holds it or
+ * LIMITS_ECHO_S pass; true when it did. The program subscribes on its own, so the first publishes may come before its
+ * subscription.
+ */
+async function echoed(payload, echoes, plain) {
+  for (let i = 0; i < LIMITS_ECHO_S; i++) {
+    run('mosquitto_pub', ['-h', '127.0.0.1', '-p', plain, '-t', LIMITS_COMMAND, '-q', '1', '-m', payload])
+    await pause(1000)
+    if (echoes.includes(payload)) return true
+  }
+  return false
+}
+
+/** Subscribes to the echo topic on broker port `plain` and adds each message to `echoes`; returns the subscriber. */
+function listenForEchoes(echoes, plain) {
+  const subscriber = spawn('mosquitto_sub', ['-h', '127.0.0.1', '-p', plain, '-t', LIMITS_ECHO, '-q', '1'])
+  let partial = ''
+  subscriber.stdout.on('data', (chunk) => {
+    const lines = (partial + chunk).split('\n')
+    partial = lines.pop() ?? ''
+    echoes.push(...lines.map((line) => line.trim()))
+  })
+  return subscriber
+}
+
+/**
+ * The computer build of the class S "mqtt-limits" subscribes to plant/+/cmd and echoes each
+ * message it receives to plant/echo/1. The broker then restarts and forgets every subscription; the program must
+ * reconnect and restore its subscription with no program action, and echo the next message. Returns the failures.
+ */
+async function runLimitsBroker(cc, work, gen, extra, ports) {
+  const exe = buildComputerProgram(cc, work, gen, 'limits', extra)
+  const plain = String(ports[0])
+  startBroker(work, ports)
+  const program = spawn(exe, [String(LIMITS_RUN_S)])
+  const echoes = []
+  const subscribers = [listenForEchoes(echoes, plain)]
+  try {
+    if (!(await echoed('before-restart', echoes, plain)))
+      return [`mqtt-limits echoed nothing to ${LIMITS_ECHO} within ${LIMITS_ECHO_S} s of its first command`]
+    must(run('docker', ['restart', 'mqtt-tls-bench']), 'broker restart')
+    await pause(2000)
+    subscribers.push(listenForEchoes(echoes, plain))
+    if (!(await echoed('after-restart', echoes, plain)))
+      return [
+        `mqtt-limits echoed nothing within ${LIMITS_ECHO_S} s after the broker restarted: ` +
+          'it did not reconnect and restore its subscription',
+      ]
+    console.log(`${basename(cc)}: mqtt-limits subscribed, received and echoed before and after a broker restart`)
+    return []
+  } finally {
+    for (const subscriber of subscribers) subscriber.kill()
+    program.kill()
+    run('docker', ['rm', '-f', 'mqtt-tls-bench'])
+  }
+}
+
 async function main() {
   const opts = parseArgs(process.argv.slice(2))
   const work = mkdtempSync(join(tmpdir(), 'mqtt-baremetal-'))
@@ -306,8 +411,8 @@ async function main() {
       }
     }
     if (opts.broker) {
-      if (!existsSync(join(gen, 'demo'))) throw new Error('generation wrote no mqtt-demo firmware')
       failures.push(...(await runBroker(opts.cc[0], work, gen, extra, ports)))
+      failures.push(...(await runLimitsBroker(opts.cc[0], work, gen, extra, ports)))
     }
   } finally {
     rmSync(work, { recursive: true, force: true })

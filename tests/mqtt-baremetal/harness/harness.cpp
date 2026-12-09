@@ -16,6 +16,7 @@
 #include "modbus_master.h"
 #include "modbus_pdu.h"
 #include "mqtt_client.h"
+#include "mqtt_config.h"
 #include "openplc.h"
 
 namespace harness {
@@ -68,11 +69,41 @@ void broker_react(Peer *p, const Packet &packet)
             peer_send(p, puback, sizeof puback, s.puback_delay_ms);
         }
     }
+    else if (packet.type == 8 && s.suback)
+    {
+        const SubscribeInfo info = parse_subscribe(packet);
+        std::vector<uint8_t> suback = {0x90, (uint8_t)(2 + info.filters.size()), (uint8_t)(info.packet_id >> 8),
+                                       (uint8_t)info.packet_id};
+        for (uint8_t qos : info.qos)
+            suback.push_back(s.suback_rc >= 0 ? (uint8_t)s.suback_rc : qos);
+        peer_send(p, suback.data(), suback.size());
+    }
+    else if (packet.type == 10 && s.unsuback)
+    {
+        const SubscribeInfo info = parse_subscribe(packet);
+        const uint8_t unsuback[4] = {0xB0, 0x02, (uint8_t)(info.packet_id >> 8), (uint8_t)info.packet_id};
+        peer_send(p, unsuback, sizeof unsuback);
+    }
     else if (packet.type == 12 && s.pingresp)
     {
         const uint8_t pingresp[2] = {0xD0, 0x00};
         peer_send(p, pingresp, sizeof pingresp);
     }
+}
+
+/** The remaining-length field of MQTT 3.1.1 for `length`. */
+std::vector<uint8_t> remaining_length(size_t length)
+{
+    std::vector<uint8_t> out;
+    do
+    {
+        uint8_t digit = (uint8_t)(length % 128);
+        length /= 128;
+        if (length > 0)
+            digit |= 0x80;
+        out.push_back(digit);
+    } while (length > 0);
+    return out;
 }
 
 /** Splits the bytes a connection received into packets, reacting to each complete one. */
@@ -102,6 +133,7 @@ void parse_packets(Peer *p)
         packet.type = (uint8_t)(r[c->parsed] >> 4);
         packet.flags = (uint8_t)(r[c->parsed] & 0x0F);
         packet.body.assign(r.begin() + (long)at, r.begin() + (long)(at + remaining));
+        packet.at_ms = g_now_us / 1000u;
         c->parsed = at + remaining;
         c->packets.push_back(packet);
         if (p->is_broker)
@@ -187,6 +219,7 @@ ConnectOutcome peer_attempt(Peer *p)
     if (p == nullptr)
         return ConnectOutcome{true, 0};
     p->attempts++;
+    p->attempt_ms.push_back(g_now_us / 1000u);
     const bool refused = p->mode == REFUSE || p->attempts <= p->refuse_first ||
                          (p->refuse_from_us != 0 && g_now_us >= p->refuse_from_us) ||
                          (p->accept_from_us != 0 && g_now_us < p->accept_from_us);
@@ -376,6 +409,12 @@ void MqttClient::set_client_cert(const char *name)
     cfg.client_cert_name_len = strlen(name);
 }
 
+void MqttClient::set_client_key(const char *name)
+{
+    cfg.client_key = name;
+    cfg.client_key_len = strlen(name);
+}
+
 void MqttClient::set_tls(bool tls)
 {
     cfg.tls = tls;
@@ -392,19 +431,12 @@ void MqttClient::scan()
         codes.push_back(status.error_code);
 }
 
-MqttPublish::MqttPublish()
+MqttJob::MqttJob()
 {
     memset(&status, 0, sizeof status);
 }
 
-void MqttPublish::start(const MqttClient &client, const char *topic, const std::string &payload, uint8_t qos, bool retain)
-{
-    slot = client.slot;
-    started = openplc_mqtt_publish_start(slot, topic, strlen(topic), (const uint8_t *)payload.data(), payload.size(),
-                                         qos, retain, &job);
-}
-
-void MqttPublish::scan()
+void MqttJob::scan()
 {
     if (started != OPENPLC_MQTT_ERR_OK)
         return;
@@ -414,6 +446,73 @@ void MqttPublish::scan()
         states.push_back(state);
     if (status.error && (codes.empty() || codes.back() != status.error_code))
         codes.push_back(status.error_code);
+}
+
+void MqttPublish::start(const MqttClient &client, const char *topic, const std::string &payload, uint8_t qos, bool retain)
+{
+    slot = client.slot;
+    started = openplc_mqtt_publish_start(slot, topic, strlen(topic), (const uint8_t *)payload.data(), payload.size(),
+                                         qos, retain, &job);
+}
+
+void MqttUnsubscribe::start(const MqttClient &client, const std::string &filter)
+{
+    slot = client.slot;
+    started = openplc_mqtt_unsubscribe_start(slot, filter.data(), filter.size(), &job);
+}
+
+MqttSubscribe::MqttSubscribe()
+{
+    memset(&status, 0, sizeof status);
+}
+
+void MqttSubscribe::start(const MqttClient &client, const std::string &filter, uint8_t qos)
+{
+    slot = client.slot;
+    started = openplc_mqtt_subscribe_start(slot, filter.data(), filter.size(), qos, &sub);
+    if (started != OPENPLC_MQTT_ERR_OK && (codes.empty() || codes.back() != started))
+        codes.push_back(started);
+}
+
+void MqttSubscribe::scan(bool read)
+{
+    received = false;
+    if (started != OPENPLC_MQTT_ERR_OK)
+        return;
+    returned = openplc_mqtt_subscription_poll(slot, sub, &status);
+    if (returned != OPENPLC_MQTT_ERR_OK && (codes.empty() || codes.back() != returned))
+        codes.push_back(returned);
+    if (!status.subscribed || !read)
+        return;
+    Message message;
+    const int popped = pop(message);
+    if (popped == 1)
+    {
+        received = true;
+        messages.push_back(message);
+    }
+}
+
+int MqttSubscribe::pop(Message &out)
+{
+    char topic[MQTT_STRING_LEN];
+    char payload[MQTT_PAYLOAD_LEN];
+    size_t topic_len = 0;
+    size_t payload_len = 0;
+    const int popped = openplc_mqtt_receive_pop(slot, sub, topic, sizeof topic, &topic_len, (uint8_t *)payload,
+                                                sizeof payload, &payload_len);
+    if (popped == 1)
+    {
+        out.topic.assign(topic, std::min(topic_len, sizeof topic));
+        out.payload.assign(payload, std::min(payload_len, sizeof payload));
+    }
+    else if (popped < 0)
+    {
+        const openplc_mqtt_err code = (openplc_mqtt_err)(-popped);
+        if (codes.empty() || codes.back() != code)
+            codes.push_back(code);
+    }
+    return popped;
 }
 
 bool connect(MqttClient &client, uint32_t max_ms)
@@ -427,6 +526,147 @@ bool connect(MqttClient &client, uint32_t max_ms)
             return true;
     }
     return false;
+}
+
+bool subscribe(MqttClient &client, MqttSubscribe &sub, const std::string &filter, uint8_t qos, uint32_t max_ms)
+{
+    pass([&] {
+        client.scan();
+        sub.start(client, filter, qos);
+        sub.scan(false);
+    });
+    Stats stats;
+    return run_until([&] {
+        client.scan();
+        sub.scan(false);
+    },
+                     [&] { return sub.status.subscribed; }, max_ms, stats);
+}
+
+std::vector<Packet> packets_on(const Peer &p, size_t connection, uint8_t type)
+{
+    std::vector<Packet> out;
+    if (connection == 0 || connection > p.connections.size())
+        return out;
+    for (const Packet &packet : p.connections[connection - 1].packets)
+    {
+        if (packet.type == type)
+            out.push_back(packet);
+    }
+    return out;
+}
+
+uint64_t filter_sent_ms(const Peer &p, size_t connection, uint8_t type, const std::string &filter)
+{
+    for (const Packet &packet : packets_on(p, connection, type))
+    {
+        const SubscribeInfo info = parse_subscribe(packet);
+        if (std::find(info.filters.begin(), info.filters.end(), filter) != info.filters.end())
+            return packet.at_ms;
+    }
+    return 0;
+}
+
+bool subscribed_on(const Peer &p, size_t connection, const std::string &filter)
+{
+    return filter_sent_ms(p, connection, 8, filter) != 0;
+}
+
+bool unsubscribed_on(const Peer &p, size_t connection, const std::string &filter)
+{
+    return filter_sent_ms(p, connection, 10, filter) != 0;
+}
+
+SubscribeInfo parse_subscribe(const Packet &packet)
+{
+    SubscribeInfo info;
+    const std::vector<uint8_t> &b = packet.body;
+    if ((packet.type != 8 && packet.type != 10) || b.size() < 2)
+        return info;
+    info.packet_id = (uint16_t)((b[0] << 8) | b[1]);
+    size_t at = 2;
+    bool ok = true;
+    while (ok && at < b.size())
+    {
+        info.filters.push_back(read_string(b, at, ok));
+        if (packet.type == 8 && ok)
+        {
+            if (at >= b.size())
+                ok = false;
+            else
+                info.qos.push_back(b[at++]);
+        }
+    }
+    info.valid = ok && !info.filters.empty();
+    return info;
+}
+
+std::vector<uint8_t> encode_publish(const std::string &topic, const std::string &payload, uint8_t qos,
+                                    uint16_t packet_id, bool dup)
+{
+    std::vector<uint8_t> body = {(uint8_t)(topic.size() >> 8), (uint8_t)topic.size()};
+    body.insert(body.end(), topic.begin(), topic.end());
+    if (qos > 0)
+    {
+        body.push_back((uint8_t)(packet_id >> 8));
+        body.push_back((uint8_t)packet_id);
+    }
+    body.insert(body.end(), payload.begin(), payload.end());
+    std::vector<uint8_t> out = {(uint8_t)(0x30 | (dup ? 0x08 : 0x00) | ((qos & 0x03) << 1))};
+    const std::vector<uint8_t> length = remaining_length(body.size());
+    out.insert(out.end(), length.begin(), length.end());
+    out.insert(out.end(), body.begin(), body.end());
+    return out;
+}
+
+void broker_publish(Peer &p, const std::string &topic, const std::string &payload, uint8_t qos, uint16_t packet_id)
+{
+    broker_raw(p, encode_publish(topic, payload, qos, packet_id));
+}
+
+void broker_raw(Peer &p, const std::vector<uint8_t> &bytes)
+{
+    peer_send(&p, bytes.data(), bytes.size());
+}
+
+bool pubacked(const Peer &p, size_t connection, uint16_t packet_id)
+{
+    for (const Packet &packet : packets_on(p, connection, 4))
+    {
+        if (packet.body.size() == 2 && (uint16_t)((packet.body[0] << 8) | packet.body[1]) == packet_id)
+            return true;
+    }
+    return false;
+}
+
+std::vector<uint8_t> violation_bytes(Violation violation)
+{
+    const std::string topic = "plant/line1/cmd";
+    std::vector<uint8_t> field = {0x00, (uint8_t)topic.size()};
+    field.insert(field.end(), topic.begin(), topic.end());
+    switch (violation)
+    {
+        case BOTH_QOS_BITS:
+        {
+            std::vector<uint8_t> packet = {0x36, (uint8_t)(field.size() + 3)};
+            packet.insert(packet.end(), field.begin(), field.end());
+            packet.insert(packet.end(), {0x00, 0x01, 'x'});
+            return packet;
+        }
+        case TOPIC_LENGTH_PAST_PACKET:
+        {
+            std::vector<uint8_t> packet = {0x30, (uint8_t)(field.size() - 1)};
+            packet.insert(packet.end(), field.begin(), field.end() - 1);
+            return packet;
+        }
+        case FIVE_BYTE_REMAINING_LENGTH: return {0x30, 0x80, 0x80, 0x80, 0x80, 0x01, 0x00, 0x01, 'x'};
+        case WILDCARD_IN_TOPIC: return encode_publish("plant/#/cmd", "x");
+        case SECOND_CONNACK: return {0x20, 0x02, 0x00, 0x00};
+        case QOS2_PUBLISH: return encode_publish(topic, "x", 2, 2);
+        case DUP_ON_QOS0_PUBLISH: return encode_publish(topic, "x", 0, 0, true);
+        case WRONG_TYPE_FOR_STATE: return {0xC0, 0x00};
+    }
+    return {};
 }
 
 std::vector<Packet> publishes(const Peer &p, size_t connection)

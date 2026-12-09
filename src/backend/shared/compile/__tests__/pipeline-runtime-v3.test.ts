@@ -109,6 +109,7 @@ beforeEach(() => {
     splitterFallbackMessage: null,
     debugMapSummary: null,
     retainBlobSize: null,
+    mqttClientInstances: 0,
   })
 })
 

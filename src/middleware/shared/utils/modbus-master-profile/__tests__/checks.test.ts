@@ -46,13 +46,6 @@ const DEBUGGER_ON_SERIAL1 = baremetal({
   capabilities: { modbusTcpMaster: true },
   vpp: vpp(BOARD_SCREENS),
 })
-/** A Mega whose package declares no socket count. */
-const MEGA_WITHOUT_BUDGET = baremetal({
-  serialPorts: ['Serial', 'Serial1', 'Serial2', 'Serial3'],
-  defaultSerial: 'Serial',
-  capabilities: { modbusTcpMaster: true },
-  vpp: vpp(BOARD_SCREENS),
-})
 const RUNTIME_V4: BoardInfo = { compiler: 'openplc-compiler', core: '', preview: '', specs: {} }
 const RUNTIME_V3: BoardInfo = {
   compiler: 'openplc-compiler',
@@ -458,42 +451,6 @@ describe('checkModbusMaster: what the target cannot run (FR12)', () => {
 
   it('runs none of the baremetal-only rows on the Simulator', () => {
     expect(errorsOf(check('simulator', EVERY_BAREMETAL_ONLY_PROBLEM))).toEqual([])
-  })
-})
-
-describe('checkModbusMaster: socket budget (FR13)', () => {
-  const endpoints = (count: number): PLCRemoteDevice[] =>
-    Array.from({ length: count }, (_, i) => tcp(`D${i}`, { host: `10.0.0.${i + 1}` }))
-
-  it('warns when the TCP endpoints exceed the sockets the board declares (TC15)', () => {
-    const issues = check('baremetal', endpoints(5))
-
-    expect(issues).toHaveLength(1)
-    expect(issues[0]).toMatchObject({
-      severity: 'warning',
-      message: '5 TCP endpoints exceed the 4 network sockets this board declares.',
-    })
-    expect(issues[0].item).toEqual(expect.any(String))
-  })
-
-  it('stays silent at exactly the declared count', () => {
-    expect(check('baremetal', endpoints(4))).toEqual([])
-  })
-
-  it('counts devices sharing one endpoint once', () => {
-    const issues = check('baremetal', [...endpoints(4), tcp('Second', { host: '10.0.0.1', slaveId: 2 })])
-
-    expect(issues).toEqual([])
-  })
-
-  it('does not count RTU devices as endpoints', () => {
-    const issues = check('baremetal', [...endpoints(4), rtu('Bus1'), rtu('Bus2', { slaveId: 2 })])
-
-    expect(issues).toEqual([])
-  })
-
-  it('stays silent when the board declares no socket count', () => {
-    expect(check('baremetal', endpoints(6), {}, MEGA_WITHOUT_BUDGET)).toEqual([])
   })
 })
 

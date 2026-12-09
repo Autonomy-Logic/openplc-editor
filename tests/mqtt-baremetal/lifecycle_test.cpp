@@ -160,6 +160,12 @@ HARNESS_ROW(tc71_refusals_before_any_byte, client_certificate)
                  OPENPLC_MQTT_ERR_NOT_SUPPORTED_ON_TARGET);
 }
 
+HARNESS_ROW(tc71_refusals_before_any_byte, client_key_without_tls)
+{
+    tc71_refused([](MqttClient &client) { client.set_client_key("plc01-key"); },
+                 OPENPLC_MQTT_ERR_NOT_SUPPORTED_ON_TARGET);
+}
+
 HARNESS_ROW(tc71_refusals_before_any_byte, host_name)
 {
     tc71_refused([](MqttClient &client) { client.set_broker("broker.plant.local"); },

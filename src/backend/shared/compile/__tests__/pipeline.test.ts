@@ -203,6 +203,7 @@ beforeEach(() => {
     splitterFallbackMessage: null,
     debugMapSummary: null,
     retainBlobSize: null,
+    mqttClientInstances: 0,
   })
   // Default-mock: version gate returns compatible.
   mockedVersionGate.mockReturnValue(true)
@@ -271,6 +272,7 @@ describe('runCompilePipeline — simulator path', () => {
       splitterFallbackMessage: null,
       debugMapSummary: 'Debug map: 3 leaves in 1 arrays; retain blob 148 bytes',
       retainBlobSize: 148,
+      mqttClientInstances: 0,
     })
 
     const port = makePort()
@@ -1507,6 +1509,7 @@ describe('runCompilePipeline — strucpp informational outputs', () => {
       splitterFallbackMessage: 'Falling back to monolithic compile (POU offsets unavailable).',
       debugMapSummary: null,
       retainBlobSize: null,
+      mqttClientInstances: 0,
     })
     const port = makePort()
     const { events, emit } = captureEvents()
@@ -1526,6 +1529,7 @@ describe('runCompilePipeline — strucpp informational outputs', () => {
       splitterFallbackMessage: null,
       debugMapSummary: 'Debug map: 42 leaves in 3 arrays',
       retainBlobSize: null,
+      mqttClientInstances: 0,
     })
     const port = makePort()
     const { events, emit } = captureEvents()
@@ -1546,6 +1550,7 @@ describe('runCompilePipeline — strucpp informational outputs', () => {
       splitterFallbackMessage: null,
       debugMapSummary: null,
       retainBlobSize: null,
+      mqttClientInstances: 0,
     })
     const port = makePort()
     const { events, emit } = captureEvents()
@@ -1569,6 +1574,7 @@ describe('runCompilePipeline — strucpp informational outputs', () => {
       splitterFallbackMessage: null,
       debugMapSummary: null,
       retainBlobSize: null,
+      mqttClientInstances: 0,
     })
     const port = makePort()
     const { events, emit } = captureEvents()
@@ -1689,6 +1695,7 @@ describe('runCompilePipeline — failure propagation', () => {
       splitterFallbackMessage: null,
       debugMapSummary: null,
       retainBlobSize: null,
+      mqttClientInstances: 0,
     })
     const port = makePort()
     const { emit } = captureEvents()
@@ -1783,6 +1790,7 @@ describe('runCompilePipeline — failure propagation', () => {
       splitterFallbackMessage: null,
       debugMapSummary: null,
       retainBlobSize: null,
+      mqttClientInstances: 0,
     })
     mockedConfs.mockImplementationOnce(() => {
       throw new Error('EtherCAT validator: vendor id missing on slave #0')

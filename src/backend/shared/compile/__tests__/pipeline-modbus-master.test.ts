@@ -277,6 +277,7 @@ beforeEach(() => {
     splitterFallbackMessage: null,
     debugMapSummary: null,
     retainBlobSize: null,
+    mqttClientInstances: 0,
   })
 })
 
@@ -396,15 +397,16 @@ describe('pipeline: Modbus master refusals in the validate stage', () => {
 })
 
 describe('pipeline: socket budget (TC15)', () => {
-  it('warns when the TCP endpoints exceed the declared sockets and builds on', async () => {
+  it('warns once when the TCP endpoints exceed the declared sockets and builds on', async () => {
     const remoteDevices = Array.from({ length: 5 }, (_, i) => tcp(`D${i}`, { host: `10.0.0.${i + 1}` }, `%IW${i}`))
     const { result, events, files } = await build('baremetal', { remoteDevices, vppModbusState: NETWORK_ON })
+    const socketWarnings = events.filter((event) => event.level === 'warning' && /socket/i.test(event.message))
 
-    expect(events).toContainEqual({
-      stage: 'validate',
-      level: 'warning',
-      message: '5 TCP endpoints exceed the 4 network sockets this board declares.',
-    })
+    expect(socketWarnings).toEqual([
+      expect.objectContaining({
+        message: "5 sockets needed exceed the board's 4 (MQTT 0, Modbus TCP master 5, Modbus server 0).",
+      }),
+    ])
     expect(result.success).toBe(true)
     expect(files?.['src/modbus_master_config.h']).toMatch(/#\s*define\s+MB_MASTER_ENDPOINT_COUNT\s+5\b/)
   })

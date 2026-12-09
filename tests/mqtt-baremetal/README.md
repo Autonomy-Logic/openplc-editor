@@ -14,6 +14,11 @@ The real firmware units (`baremetal_net.cpp`, `mqtt_client.cpp`, `bm_stream_*.cp
 real `bm_net::Connection` of each branch, the real per-pass connect token and the real client. The fakes move harness
 time only where the real library would block the loop, so a test reads how long each pass held the loop.
 
+Each environment builds with one MQTT profile: `client`, `w5x00`, `lwip` and `mbed` with class S (one connection, two
+subscriptions, queue depth 1, 256-byte payloads), and `client_l`, the ENC28J60 branch again, with class L (two
+connections, four subscriptions, queue depth 4, 1,024-byte payloads). `violation_test.cpp` is built in both `client`
+and `client_l`, so the malformed-packet rows run under both profiles.
+
 | Path                     | What it is                                                                                                   |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------ |
 | `run.mjs`                | Generates, builds one test program per network environment and runs each test in its own process.            |
@@ -26,8 +31,12 @@ time only where the real library would block the loop, so a test reads how long 
 | `harness/mbed/`          | mbed's `TCPSocket` and the Ethernet network it opens on.                                                     |
 | `harness/posix/`         | lwIP sockets mapped onto POSIX sockets and the real clock, for the broker run.                               |
 | `*_test.cpp`             | The tests; `send_some_test.cpp` is built for both the lwIP and the mbed environment.                         |
-| `demo_main.cpp`          | The loop of the computer build of "mqtt-demo" for the broker run.                                            |
+| `demo_main.cpp`          | The loop of the computer builds of "mqtt-demo" and "mqtt-limits" for the broker run.                         |
+| `projects/mqtt-limits/`  | Project "mqtt-limits": every MQTT block at the class limits, per class.                                      |
 
 The broker run (`--broker`) reuses `tests/mqtt-tls/broker/run.sh` and `tests/mqtt-tls/pki/generate.mjs`: it needs
-Docker, the OpenSSL CLI and the Mosquitto clients (`mosquitto_sub`). It publishes the broker on three free host ports
-and builds the demo for the plain one, so a broker already listening on 1883 is left alone.
+Docker, the OpenSSL CLI and the Mosquitto clients (`mosquitto_sub`, `mosquitto_pub`). It publishes the broker on
+three free host ports and builds the programs for the plain one, so a broker already listening on 1883 is left alone.
+It runs two programs against Mosquitto 2.0: "mqtt-demo" publishes "tick", and the class S "mqtt-limits" echoes a
+message from `plant/line2/cmd` to `plant/echo/1` before and after `docker restart` of the broker, which proves it
+reconnects and restores its subscription on its own.

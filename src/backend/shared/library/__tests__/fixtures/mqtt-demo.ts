@@ -6,9 +6,12 @@ const CONFIGURATION =
   '  END_RESOURCE\n' +
   'END_CONFIGURATION\n'
 
+/** The program `main` in `pou`, followed by the configuration that runs it. */
+export const withConfiguration = (pou: string): string => `${pou.trimEnd()}\n\n${CONFIGURATION}`
+
 /** A program `main` with the given declarations and body, and the configuration that runs it. */
 export const programSt = (vars: string, body: string): string =>
-  `PROGRAM main\n  VAR\n${vars}  END_VAR\n${body}\nEND_PROGRAM\n\n${CONFIGURATION}`
+  withConfiguration(`PROGRAM main\n  VAR\n${vars}  END_VAR\n${body}\nEND_PROGRAM\n`)
 
 /**
  * Project "mqtt-demo": the four blocks on one client of `broker` (an IPv4 literal) at `port`, the block's default port
