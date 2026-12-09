@@ -118,6 +118,10 @@ export function useEsi() {
   return usePlatform().esi
 }
 
+export function useGsdml() {
+  return usePlatform().gsdml
+}
+
 export function useEtherCATScan() {
   return usePlatform().ethercatScan
 }

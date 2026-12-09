@@ -1,6 +1,6 @@
-import { promises } from 'fs'
 import { basename, dirname, join } from 'path'
 
+import { DescriptionFiles } from '../device-description'
 import { resolveProjectDataDir } from '../project/cloud-project-data'
 
 /**
@@ -9,47 +9,28 @@ import { resolveProjectDataDir } from '../project/cloud-project-data'
  * decides what the files contain.
  */
 class EsiProjectFiles {
+  private readonly files = new DescriptionFiles('ESI')
+
   private dir(projectPath: string): string {
     const basePath = basename(projectPath) === 'project.json' ? dirname(projectPath) : projectPath
     // A cloud project is an Edge id, not a directory; its ESI files live in its local data folder.
     return join(resolveProjectDataDir(basePath), 'devices', 'esi')
   }
 
-  /** Only a plain name inside the folder is accepted, never a path. */
-  private file(projectPath: string, name: string): string {
-    if (name !== basename(name) || name === '' || name === '.' || name === '..') {
-      throw new Error(`Invalid ESI file name: ${name}`)
-    }
-    return join(this.dir(projectPath), name)
+  read(projectPath: string, name: string): Promise<string | null> {
+    return this.files.read(this.dir(projectPath), name)
   }
 
-  async read(projectPath: string, name: string): Promise<string | null> {
-    try {
-      return await promises.readFile(this.file(projectPath, name), 'utf-8')
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
-      throw error
-    }
+  write(projectPath: string, name: string, text: string): Promise<void> {
+    return this.files.write(this.dir(projectPath), name, text)
   }
 
-  async write(projectPath: string, name: string, text: string): Promise<void> {
-    const path = this.file(projectPath, name)
-    await promises.mkdir(dirname(path), { recursive: true })
-    await promises.writeFile(`${path}.tmp`, text, 'utf-8')
-    await promises.rename(`${path}.tmp`, path)
+  remove(projectPath: string, name: string): Promise<void> {
+    return this.files.remove(this.dir(projectPath), name)
   }
 
-  async remove(projectPath: string, name: string): Promise<void> {
-    await promises.rm(this.file(projectPath, name), { force: true })
-  }
-
-  async list(projectPath: string): Promise<string[]> {
-    try {
-      return await promises.readdir(this.dir(projectPath))
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
-      throw error
-    }
+  list(projectPath: string): Promise<string[]> {
+    return this.files.list(this.dir(projectPath))
   }
 }
 

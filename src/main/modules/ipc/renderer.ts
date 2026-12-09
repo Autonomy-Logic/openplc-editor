@@ -36,6 +36,7 @@ import type {
   EtherCATValidateResponse,
   NetworkInterface,
 } from '@root/middleware/shared/ports/ethercat-types'
+import type { GsdmlParseRequest, GsdmlParseResponse } from '@root/middleware/shared/ports/gsdml-repository-mechanisms'
 import type {
   CloudFoldersResult,
   CloudProjectsResult,
@@ -82,7 +83,7 @@ import type {
   RuntimeDeviceInfo,
 } from '../../../backend/editor/runtime/bootloader-api-client'
 
-type EsiFileOutcome<T> = { ok: true; value: T } | { ok: false; error: string }
+type DescriptionFileOutcome<T> = { ok: true; value: T } | { ok: false; error: string }
 
 type IpcRendererCallbacks = (_event: IpcRendererEvent, ...args: unknown[]) => void
 
@@ -902,14 +903,26 @@ const rendererProcessBridge = {
   // ESI repository mechanisms: the shared port runs the parser in the main process and
   // keeps files in the project's devices/esi folder through these.
   esiParse: <T extends EsiParseOp>(request: T): Promise<EsiParseResult<T>> => ipcRenderer.invoke('esi:parse', request),
-  esiFileRead: (projectPath: string, name: string): Promise<EsiFileOutcome<string | null>> =>
+  esiFileRead: (projectPath: string, name: string): Promise<DescriptionFileOutcome<string | null>> =>
     ipcRenderer.invoke('esi:file-read', projectPath, name),
-  esiFileWrite: (projectPath: string, name: string, text: string): Promise<EsiFileOutcome<void>> =>
+  esiFileWrite: (projectPath: string, name: string, text: string): Promise<DescriptionFileOutcome<void>> =>
     ipcRenderer.invoke('esi:file-write', projectPath, name, text),
-  esiFileRemove: (projectPath: string, name: string): Promise<EsiFileOutcome<void>> =>
+  esiFileRemove: (projectPath: string, name: string): Promise<DescriptionFileOutcome<void>> =>
     ipcRenderer.invoke('esi:file-remove', projectPath, name),
-  esiFileList: (projectPath: string): Promise<EsiFileOutcome<string[]>> =>
+  esiFileList: (projectPath: string): Promise<DescriptionFileOutcome<string[]>> =>
     ipcRenderer.invoke('esi:file-list', projectPath),
+
+  // ===================== GSDML REPOSITORY METHODS =====================
+  // GSDML repository mechanisms: the shared port runs the parser in the main process and
+  // keeps files in the user-level GSDML folder through these.
+  gsdmlParse: (request: GsdmlParseRequest): Promise<GsdmlParseResponse> => ipcRenderer.invoke('gsdml:parse', request),
+  gsdmlFileRead: (name: string): Promise<DescriptionFileOutcome<string | null>> =>
+    ipcRenderer.invoke('gsdml:file-read', name),
+  gsdmlFileWrite: (name: string, text: string): Promise<DescriptionFileOutcome<void>> =>
+    ipcRenderer.invoke('gsdml:file-write', name, text),
+  gsdmlFileRemove: (name: string): Promise<DescriptionFileOutcome<void>> =>
+    ipcRenderer.invoke('gsdml:file-remove', name),
+  gsdmlFileList: (): Promise<DescriptionFileOutcome<string[]>> => ipcRenderer.invoke('gsdml:file-list'),
 
   // ===================== SIMULATOR METHODS =====================
   simulatorLoadFirmware: (hexPath: string): Promise<{ success: boolean; error?: string }> =>
