@@ -20,6 +20,10 @@
  * `emit` callback (progress events).  No disk I/O, no globals.
  */
 
+import {
+  generateProjectCertTable,
+  PROJECT_CERT_TABLE_FILE,
+} from '../../../frontend/utils/certificates/generate-project-cert-table'
 import { generateModbusMasterHeader } from '../../../frontend/utils/modbus-master/generate-modbus-master-header'
 import { buildOpcUaRuntimeConfig, generateOpcUaHeaderContent } from '../../../frontend/utils/opcua'
 import type { S7CommSlaveConfigLike } from '../../../frontend/utils/s7comm'
@@ -960,6 +964,25 @@ async function runCompilePipelineInner(
       message: `Runtime v4 bundle composed: ${Object.keys(bundle).length} files`,
       level: 'info',
     })
+
+    let certificateTable: string | null
+    try {
+      certificateTable = generateProjectCertTable(projectData.certificates ?? [])
+    } catch (error) {
+      return bailError(
+        emit,
+        'runtime-v4-bundle',
+        `Error generating certificate table: ${error instanceof Error ? error.message : String(error)}`,
+      )
+    }
+    if (certificateTable !== null) {
+      bundle[PROJECT_CERT_TABLE_FILE] = certificateTable
+      emit({
+        stage: 'runtime-v4-bundle',
+        message: `Generated ${PROJECT_CERT_TABLE_FILE} (${projectData.certificates?.length ?? 0} certificate(s))`,
+        level: 'info',
+      })
+    }
 
     // VPP boards (those from an installed `.vpp` package) ship a
     // vendor I/O driver alongside the program.  The platform port's

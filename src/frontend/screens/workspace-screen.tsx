@@ -19,6 +19,7 @@ import { BranchStatusBar } from '../components/_features/[workspace]/branches'
 import { BranchMergeView } from '../components/_features/[workspace]/branches/branch-merge-view'
 import { CommitHistoryView } from '../components/_features/[workspace]/commit-history'
 import { DataTypeEditor } from '../components/_features/[workspace]/data-type'
+import { CertificatesEditor } from '../components/_features/[workspace]/editor/certificates'
 import { DeviceEditor } from '../components/_features/[workspace]/editor/device'
 import {
   EtherCATDeviceEditor,
@@ -697,6 +698,11 @@ const WorkspaceScreen = () => {
                         {editor['type'] === 'plc-persistent-storage' && (
                           <HostLockBoundary type={editor['type']}>
                             <PersistentStorageEditor />
+                          </HostLockBoundary>
+                        )}
+                        {editor['type'] === 'plc-certificates' && (
+                          <HostLockBoundary type={editor['type']}>
+                            <CertificatesEditor />
                           </HostLockBoundary>
                         )}
                         {editor['type'] === 'plc-library-manifest' && <LibraryManifestEditor />}

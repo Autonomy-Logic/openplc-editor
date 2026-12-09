@@ -152,6 +152,14 @@ const CreatePersistentStorageEditor = (name = 'Persistent Storage'): EditorModel
   meta: { name },
 })
 
+/** Tab and editor name of the project certificate list. */
+const CERTIFICATES_TAB_NAME = 'Certificates'
+
+const CreateCertificatesEditor = (name = CERTIFICATES_TAB_NAME): EditorModel => ({
+  type: 'plc-certificates',
+  meta: { name },
+})
+
 /** Canonical tab name + factory for the Library Project's manifest
  *  editor.  Display label (also the file-slice key the dirty
  *  tracker + save flow look up under); intentionally NOT the on-
@@ -244,6 +252,8 @@ const CreateEditorObjectFromTab = (tab: TabsProps): EditorModel => {
       return CreateUserManagementEditor(name)
     case 'persistent-storage':
       return CreatePersistentStorageEditor(name)
+    case 'certificates':
+      return CreateCertificatesEditor(name)
     case 'diff-viewer':
       return CreateDiffViewerEditor(name, elementType.filePath)
     case 'hmi-screen':
@@ -256,6 +266,8 @@ const CreateEditorObjectFromTab = (tab: TabsProps): EditorModel => {
 }
 
 export {
+  CERTIFICATES_TAB_NAME,
+  CreateCertificatesEditor,
   CreateDeviceEditor,
   CreateDiagnosticsEditor,
   CreateDiffViewerEditor,

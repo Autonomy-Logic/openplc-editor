@@ -14,6 +14,7 @@ export function editorLockPolicy(type: EditorModel['type']): EditorLockPolicy {
     case 'diff-viewer':
       return 'read-only'
     case 'plc-persistent-storage':
+    case 'plc-certificates':
     case 'plc-user-management':
     case 'plc-hmi-settings':
       return 'host-locked'

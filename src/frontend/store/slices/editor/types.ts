@@ -238,6 +238,13 @@ export type EditorModel = EditorModelBase &
         }
       }
     | {
+        /** The project certificate list, shown under Device on targets whose MQTT client has TLS. */
+        type: 'plc-certificates'
+        meta: {
+          name: string
+        }
+      }
+    | {
         /** The Library Project's manifest tab — Monaco-wrapped
          *  `library.json` at the project root.  Only ever opened
          *  when `meta.type === 'plc-library'`.  Always present

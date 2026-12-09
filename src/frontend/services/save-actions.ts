@@ -89,6 +89,7 @@ function buildProjectJsonContent(state: StoreState): string {
     ? Object.fromEntries(Object.entries(rawVppExtensions).filter(([, screens]) => Object.keys(screens).length > 0))
     : undefined
   const hasVppExtensions = prunedVppExtensions !== undefined && Object.keys(prunedVppExtensions).length > 0
+  const certificates = project.data.certificates ?? []
   return JSON.stringify(
     {
       meta: { name: project.meta.name, type: metaType },
@@ -102,6 +103,7 @@ function buildProjectJsonContent(state: StoreState): string {
         libraries,
         debugVariables,
         ...(hasVppExtensions ? { vppExtensions: prunedVppExtensions } : {}),
+        ...(certificates.length > 0 ? { certificates } : {}),
       },
     },
     null,

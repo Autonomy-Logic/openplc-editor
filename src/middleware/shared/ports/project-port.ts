@@ -160,6 +160,14 @@ export interface RawProjectFiles {
   error?: { title: string; description: string; status?: number }
 }
 
+/** Title of the fail an open returns for a project whose content the open refused; a cancelled picker never has it. */
+export const PROJECT_OPEN_REFUSED_TITLE = 'Cannot open the project.'
+
+/** True when `response` is an open that read the project and refused its content. */
+export function isRefusedOpen(response: Pick<ProjectResponse, 'success' | 'error'> | null): boolean {
+  return response !== null && !response.success && response.error?.title === PROJECT_OPEN_REFUSED_TITLE
+}
+
 /** Distinguishes signed-out, no-projects-yet, and unreachable — states an empty list can't tell apart. */
 export type CloudProjectsResult =
   | { status: 'ok'; projects: CloudProjectSummary[] }

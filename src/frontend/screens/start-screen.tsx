@@ -1,11 +1,13 @@
 import * as PrimitiveDropdown from '@radix-ui/react-dropdown-menu'
 import { useEffect, useState } from 'react'
 
+import { isRefusedOpen, PROJECT_OPEN_REFUSED_TITLE } from '../../middleware/shared/ports/project-port'
 import { useCapabilities, useDevice, useProject, useSystem, useWindow } from '../../middleware/shared/providers'
 import { DocumentationIcon } from '../assets/icons/interface/Documentation'
 import { FolderIcon } from '../assets/icons/interface/Folder'
 import { PlusIcon } from '../assets/icons/interface/Plus'
 import { StickArrowIcon } from '../assets/icons/interface/StickArrow'
+import { toast } from '../components/_features/[app]/toast/use-toast'
 import { StartAccountSection } from '../components/_features/[start]/account'
 import { CloudProjectsNotice } from '../components/_features/[start]/cloud-projects'
 import { useRecentCloudProjects } from '../components/_features/[start]/cloud-projects/use-recent-cloud-projects'
@@ -53,6 +55,10 @@ const StartScreen = () => {
     const result = await projectPort.openProject()
     if (result.success && result.data) {
       handleOpenProjectResponse(result.data)
+      return
+    }
+    if (isRefusedOpen(result)) {
+      toast({ title: PROJECT_OPEN_REFUSED_TITLE, description: result.error?.description, variant: 'fail' })
     }
   }
 

@@ -762,6 +762,12 @@ load does not. A run keeps at most as many interpreters as fit in half of the co
   refuses build and upload below `MIN_MQTT_RUNTIME_VERSION`. The simulator leaves out the MQTT client, coreMQTT,
   streams and TLS units and links `wasm-sim/sim_mqtt.cpp`, which answers `OPENPLC_MQTT_ERR_NOT_AVAILABLE_IN_SIMULATOR`
   (18) while the client is enabled.
+- **Project certificate list:** `project.json` `data.certificates` (name and PEM, as typed), edited in Device >
+  Certificates, shown only when the target's MQTT client has TLS (`showsProjectCertificates`). The rules (name, PEM
+  with CERTIFICATE blocks only, no private key, 16 entries, 8 blocks and 16 KiB per entry, 64 KiB in total) live in
+  `src/middleware/shared/utils/certificates/` and are checked on edit, on open (a broken list refuses the project:
+  `openRawProjectFiles`) and on build. A Runtime v4 build adds `openplc_project_certs.cpp`
+  (`generateProjectCertTable`), the strong definition of the table `openplc_mqtt.h` declares.
 - **Library selection:** a project uses the bundled libraries and the libraries it lists (`project.json`
   `libraries`), never another installed library; a listed library that is not installed shows the missing-libraries
   warning. Builds take `selectBuildLibraryArchives` (PLC, HMI and library-project builds); the HMI preview, palette,

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 
 import { projectCapabilities } from '../../../../middleware/shared/ports/types'
 import { useCapabilities, useProject } from '../../../../middleware/shared/providers'
+import { showsProjectCertificates } from '../../../../middleware/shared/utils/certificates'
 import { canHostModbusMaster } from '../../../../middleware/shared/utils/modbus-master-profile'
 import { FolderIcon } from '../../../assets/icons/interface/Folder'
 import { useIsEditingLocked } from '../../../hooks/use-editing-lock'
@@ -10,6 +11,7 @@ import { useTargetCapabilities } from '../../../hooks/use-target-capabilities'
 import { useOpenPLCStore } from '../../../store'
 import type { TabsProps } from '../../../store/slices/tabs'
 import {
+  CERTIFICATES_TAB_NAME,
   CreateEditorObjectFromTab,
   HMI_SETTINGS_TAB_NAME,
   LIBRARY_MANIFEST_TAB_NAME,
@@ -110,6 +112,8 @@ const Project = () => {
   //     screen never offers settings that are inert.
   const showPersistentStorage =
     targetCaps.nativeRetainStore && isNativeScreenAvailable(currentBoardInfo, 'persistent-storage')
+
+  const showCertificates = showsProjectCertificates(targetCaps)
 
   const handleCreateTab = ({ elementType, name, path, configuration: tabConfig }: TabsProps) => {
     const tabToBeCreated = { name, path, elementType, configuration: tabConfig }
@@ -475,6 +479,21 @@ const Project = () => {
                       name: 'Persistent Storage',
                       path: `/device/persistent-storage`,
                       elementType: { type: 'persistent-storage' },
+                    })
+                  }
+                />
+              )}
+              {showCertificates && (
+                <ProjectTreeLeaf
+                  key={CERTIFICATES_TAB_NAME}
+                  leafLang='certificates'
+                  leafType='certificates'
+                  label={CERTIFICATES_TAB_NAME}
+                  onClick={() =>
+                    handleCreateTab({
+                      name: CERTIFICATES_TAB_NAME,
+                      path: `/device/certificates`,
+                      elementType: { type: 'certificates' },
                     })
                   }
                 />

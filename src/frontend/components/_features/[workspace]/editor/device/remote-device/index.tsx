@@ -1415,4 +1415,4 @@ const RemoteDeviceEditor = () => {
   )
 }
 
-export { RemoteDeviceEditor }
+export { RemoteDeviceEditor, TOOLBAR_BUTTON_CLASS }

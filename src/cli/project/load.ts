@@ -19,7 +19,7 @@
 
 import { HardwareModule } from '@root/backend/editor/hardware'
 import { ProjectService } from '@root/backend/editor/services'
-import { parseRawProjectFiles } from '@root/backend/shared/utils/parse-project-files'
+import { openRawProjectFiles } from '@root/backend/shared/utils/open-project-files'
 import type { OpenPLCStore } from '@root/frontend/store'
 import type { PLCProjectData } from '@root/middleware/shared/ports/types'
 
@@ -50,7 +50,9 @@ export async function loadProject(store: OpenPLCStore, projectPath: string): Pro
     }
   }
 
-  const parsed = parseRawProjectFiles(raw.data)
+  const opened = openRawProjectFiles(raw.data)
+  if (!opened.success) return { success: false, error: opened.error.description }
+  const parsed = opened.data
 
   // Boards first, exactly as the workspace screen does on load: target-capability
   // resolution and the debug-spec resolver both read `availableBoards`, and

@@ -63,6 +63,7 @@ const TabIcons: Record<string, React.ReactNode> = {
   'library-manifest': <LibraryManifestIcon className='h-4 w-4 flex-shrink-0' />,
   'user-management': <UsersIcon className='h-4 w-4 flex-shrink-0' />,
   'persistent-storage': <ConfigIcon className='h-4 w-4 flex-shrink-0' />,
+  certificates: <ConfigIcon className='h-4 w-4 flex-shrink-0' />,
   'hmi-screen': <HmiScreenIcon className='h-4 w-4 flex-shrink-0' />,
   'hmi-widget': <HmiWidgetIcon className='h-4 w-4 flex-shrink-0' />,
   'hmi-settings': <ConfigIcon className='h-4 w-4 flex-shrink-0' />,
@@ -105,6 +106,7 @@ const Tab = (props: ITabProps) => {
     | 'library-manifest'
     | 'user-management'
     | 'persistent-storage'
+    | 'certificates'
     | 'hmi-screen'
     | 'hmi-widget'
     | 'hmi-settings'
@@ -152,6 +154,9 @@ const Tab = (props: ITabProps) => {
   }
   if (fileDerivation?.type === 'persistent-storage') {
     languageOrDerivation = 'persistent-storage'
+  }
+  if (fileDerivation?.type === 'certificates') {
+    languageOrDerivation = 'certificates'
   }
   if (fileDerivation?.type === 'diff-viewer') {
     languageOrDerivation = 'diff-viewer'
