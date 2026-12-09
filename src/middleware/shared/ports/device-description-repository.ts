@@ -32,3 +32,17 @@ export interface DescriptionRowStore<S> {
 
 /** The item the UI sees: the summary plus the row's identity. */
 export type DescriptionItem<S> = S & { id: string; filename: string; loadedAt: string }
+
+/** Text files in one folder, the platform mechanism under a file-backed description row store. */
+export interface DescriptionFileStore {
+  /** The file's text, or null when it does not exist. */
+  read(name: string): Promise<string | null>
+  /** Replace the file atomically. */
+  write(name: string, text: string): Promise<void>
+  /** Delete the file; a missing file is not an error. */
+  remove(name: string): Promise<void>
+  /** Names of the files in the folder. */
+  list(): Promise<string[]>
+  /** Subscribe to a change of which folder this is (project switch). */
+  onScopeChanged?(listener: () => void): () => void
+}
