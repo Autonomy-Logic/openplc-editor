@@ -12,6 +12,7 @@ const EXPECTED: Record<EditorModel['type'], EditorLockPolicy> = {
   'plc-diagnostics': 'read-only',
   'diff-viewer': 'read-only',
   'plc-persistent-storage': 'host-locked',
+  'plc-certificates': 'host-locked',
   'plc-user-management': 'host-locked',
   'plc-hmi-settings': 'host-locked',
   'plc-textual': 'self-locked',
@@ -43,7 +44,7 @@ describe('editorLockPolicy', () => {
   })
 
   it('should classify every editor type', () => {
-    expect(Object.keys(EXPECTED)).toHaveLength(21)
+    expect(Object.keys(EXPECTED)).toHaveLength(22)
   })
 
   it('should never answer outside the three policies', () => {
