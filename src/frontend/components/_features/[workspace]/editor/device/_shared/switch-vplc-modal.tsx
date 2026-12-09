@@ -20,7 +20,7 @@ const SwitchVplcModal = ({
   onCancel,
 }: SwitchVplcModalProps) => (
   <Modal open={open} onOpenChange={onOpenChange}>
-    <ModalContent className='flex h-[320px] w-[400px] select-none flex-col items-center justify-evenly rounded-lg'>
+    <ModalContent className='flex w-[400px] select-none flex-col items-center rounded-lg'>
       <ModalTitle className='hidden'>Switch vPLC</ModalTitle>
       <div className='flex select-none flex-col items-center gap-6 p-4'>
         <WarningIcon className='h-[60px] w-[60px]' />
