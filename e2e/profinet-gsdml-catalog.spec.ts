@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFi
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, type Locator, type Page, test } from '@playwright/test'
+import { type ElectronApplication, expect, type Locator, type Page, test } from '@playwright/test'
 
 import { waitForText } from './helpers/app-console'
 import { EK1818_STATION, launch, PROJECT_NAME, quitApp, writeEthercatProject } from './helpers/ethercat-project'
@@ -28,6 +28,14 @@ const GSDML_FILES: Record<string, string> = {
 /** The catalog row of the file named @p filename. */
 function catalogRow(page: Page, filename: string): Locator {
   return page.locator(`[data-testid="gsdml-catalog-row"][data-filename="${filename}"]`)
+}
+
+/** Gives the main window a fixed size, so the screenshots are the same on every display. */
+async function sizeWindow(app: ElectronApplication): Promise<void> {
+  await app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('index.html'))
+    win?.setSize(1500, 950)
+  })
 }
 
 /** Opens the project and its PROFINET device catalog. */
@@ -57,6 +65,7 @@ test('GSDML files are imported, rejected when malformed, flagged when unsupporte
   const first = await launch(userData)
   try {
     const { page } = first
+    await sizeWindow(first.app)
     await openCatalog(page)
     await expect(page.getByTestId('gsdml-catalog-empty')).toBeVisible({ timeout: 30000 })
     const input = page.getByTestId('gsdml-import-input')
@@ -72,6 +81,7 @@ test('GSDML files are imported, rejected when malformed, flagged when unsupporte
       await expect(page.getByTestId('gsdml-dap-row')).toHaveCount(3, { timeout: 30000 })
       await expect(page.getByTestId('gsdml-module-row')).toHaveCount(7)
       await expect(page.getByTestId('gsdml-submodule-row').first()).toBeVisible()
+      await page.screenshot({ path: test.info().outputPath('1-imported.png') })
       await page.getByRole('button', { name: `Collapse ${VALID}` }).click()
       expect(storedFilenames(gsdmlDir)).toEqual([VALID])
     })
@@ -80,6 +90,7 @@ test('GSDML files are imported, rejected when malformed, flagged when unsupporte
       await input.setInputFiles(join(uploads, 'broken.xml'))
       await expect(page.getByTestId('gsdml-import-errors')).toContainText('GSDML XML is malformed', { timeout: 30000 })
       await expect(page.getByTestId('gsdml-catalog-row')).toHaveCount(1)
+      await page.screenshot({ path: test.info().outputPath('2-rejected.png') })
       expect(storedFilenames(gsdmlDir)).toEqual([VALID])
     })
 
@@ -92,6 +103,7 @@ test('GSDML files are imported, rejected when malformed, flagged when unsupporte
       await expect(disabled).toHaveCount(1, { timeout: 30000 })
       await expect(disabled).toContainText('PROFIsafe: not supported')
       await expect(page.getByTestId('gsdml-notices')).toContainText('uses PROFIsafe, which is not supported')
+      await page.screenshot({ path: test.info().outputPath('3-unsupported.png') })
       await waitForText(page, /module\(s\) use a profile that is not supported and cannot be used/, { timeout: 30000 })
       expect(storedFilenames(gsdmlDir)).toEqual([VALID, SAFETY].sort())
       expect(readdirSync(gsdmlDir).filter((name) => name.endsWith('.xml'))).toHaveLength(2)
@@ -103,10 +115,12 @@ test('GSDML files are imported, rejected when malformed, flagged when unsupporte
   const second = await launch(userData)
   try {
     await test.step('FR23: the imported files are in the catalog after a restart', async () => {
+      await sizeWindow(second.app)
       await openCatalog(second.page)
       await expect(second.page.getByTestId('gsdml-catalog-row')).toHaveCount(2, { timeout: 30000 })
       await expect(catalogRow(second.page, VALID)).toBeVisible()
       await expect(catalogRow(second.page, SAFETY)).toContainText('1 not supported')
+      await second.page.screenshot({ path: test.info().outputPath('4-after-restart.png') })
     })
   } finally {
     await quitApp(second.app, second.page)
