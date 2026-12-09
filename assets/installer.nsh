@@ -19,6 +19,8 @@
 ; it, which would lose unsaved work. Ask the user to close it instead, and
 ; never close it from here.
 !macro customCheckAppRunning
+  ; FIND_PROCESS reads $IsPowerShellAvailable, declared only by the default branch this macro replaces.
+  !insertmacro IS_POWERSHELL_AVAILABLE
   oplc_check_app_running:
     !insertmacro FIND_PROCESS "${APP_EXECUTABLE_FILENAME}" $R0
     ${if} $R0 == 0

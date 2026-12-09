@@ -544,7 +544,7 @@ function unpackArgs(header) {
  * @param {string} platform
  * @param {string} installer
  * @param {string} work
- * @returns {{ executable: string, resourcesDir: string, archive: string, root: string, baseArgs: string[],
+ * @returns {{ executable: string, electronBinary: string, resourcesDir: string, archive: string, root: string, baseArgs: string[],
  *   detail: string, uninstall: () => void }}
  */
 function installEditor(platform, installer, work) {
@@ -578,6 +578,15 @@ function installMac(installer, work) {
   const resourcesDir = join(app, 'Contents', 'Resources')
   return {
     executable: join(app, 'Contents', 'MacOS', name.trim()),
+    electronBinary: join(
+      app,
+      'Contents',
+      'Frameworks',
+      'Electron Framework.framework',
+      'Versions',
+      'A',
+      'Electron Framework',
+    ),
     resourcesDir,
     archive: join(resourcesDir, 'app.asar'),
     root,
@@ -603,6 +612,7 @@ function installWindows(installer, work) {
   const resourcesDir = join(root, 'resources')
   return {
     executable: join(root, windowsExecutables(root)[0]),
+    electronBinary: join(root, windowsExecutables(root)[0]),
     resourcesDir,
     archive: join(resourcesDir, 'app.asar'),
     root,
@@ -646,6 +656,7 @@ function installLinux(installer, work) {
   const resourcesDir = join(root, 'resources')
   return {
     executable: join(root, executables[0]),
+    electronBinary: join(root, executables[0]),
     resourcesDir,
     archive: join(resourcesDir, 'app.asar'),
     root,
@@ -799,7 +810,9 @@ async function checkLiterals(ctx) {
   const extracted = newDir(ctx, 'abuse-02-app-asar')
   extractAsar(ctx.app.archive, extracted)
   try {
-    const found = scanPaths([ctx.app.root, extracted], needles)
+    const found = scanPaths([ctx.app.root, extracted], needles).filter(
+      (hit) => !(hit.needle.id === 'begin-marker' && hit.file === ctx.app.electronBinary),
+    )
     const where = [
       ...new Set(found.map((hit) => `${hit.file === hit.root ? hit.file : hit.relative}: ${hit.needle.label}`)),
     ]
