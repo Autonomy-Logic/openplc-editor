@@ -73,6 +73,7 @@ import {
   useIsDebuggerVisible,
 } from '../hooks/use-debug-value'
 import { useDeviceConnectionMonitor } from '../hooks/use-device-connection-monitor'
+import { useDeviceLicenseOwner } from '../hooks/use-device-license-owner'
 import { useDevicePlcState } from '../hooks/use-device-plc-state'
 import { useRestoreProjectTargetDevice } from '../hooks/use-restore-project-target-device'
 import { useRuntimeAccount } from '../hooks/use-runtime-account'
@@ -203,6 +204,7 @@ const WorkspaceScreen = () => {
   useRuntimeAccount()
   useHoldHmiToolchain()
   useRuntimeCommercialLicenseOwner()
+  useDeviceLicenseOwner()
   useRestoreProjectTargetDevice()
   // Mirrors a baremetal target's run/stop state from the held device link's existing liveness tick (no timer of its own).
   useDevicePlcState()

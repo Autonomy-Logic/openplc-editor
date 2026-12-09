@@ -21,6 +21,9 @@ export interface PlatformCapabilities {
   /** True if the app supports orchestrator-managed devices (cloud device fleet). */
   hasOrchestratorDevices: boolean
 
+  /** True when the build is served by the device it programs, so its targets are that device's own vPLCs. */
+  hasLocalVplcTargets: boolean
+
   /** True if the app supports WebRTC connections to runtime devices. */
   hasWebRTC: boolean
 
@@ -85,6 +88,7 @@ export const EDITOR_CAPABILITIES: PlatformCapabilities = {
   requiresEdgeAccount: false,
   hasLocalSerialPorts: true,
   hasOrchestratorDevices: false,
+  hasLocalVplcTargets: false,
   hasWebRTC: false,
   hasInProcessSimulator: true,
   hasLocalFilesystem: true,
@@ -116,6 +120,7 @@ export const WEB_CAPABILITIES: PlatformCapabilities = {
   requiresEdgeAccount: true,
   hasLocalSerialPorts: false,
   hasOrchestratorDevices: true,
+  hasLocalVplcTargets: false,
   hasWebRTC: true,
   hasInProcessSimulator: true,
   hasLocalFilesystem: false,

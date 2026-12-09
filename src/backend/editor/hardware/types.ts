@@ -20,6 +20,7 @@ const BoardInfoSchema = z.object({
   platform: z.string(),
   source: z.string(),
   preview: z.string(),
+  previewDark: z.string().optional(),
   specs: z.object({
     CPU: z.string(),
     RAM: z.string(),
@@ -78,7 +79,7 @@ const availableBoardsSchema = z.map(
       defaultDin: z.array(z.string()).optional(),
       defaultDout: z.array(z.string()).optional(),
     }),
-    ...BoardInfoSchema.pick({ compiler: true, core: true, preview: true, specs: true }),
+    ...BoardInfoSchema.pick({ compiler: true, core: true, preview: true, previewDark: true, specs: true }),
   }),
 )
 
@@ -135,6 +136,7 @@ type AvailableBoards = Map<
     compiler: string
     core: string
     preview: string
+    previewDark?: string
     specs: Record<string, string>
     // Optional properties
     coreVersion?: string
