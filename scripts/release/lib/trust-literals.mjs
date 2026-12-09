@@ -105,6 +105,17 @@ export function findAll(haystack, needle) {
 }
 
 /**
+ * Drops the generic BEGIN marker found in a file exempt from it. Every other needle is kept in every file.
+ * @template {{ needle: { id: string } }} F
+ * @param {F[]} findings
+ * @param {(finding: F) => boolean} isExemptFile
+ * @returns {F[]}
+ */
+export function dropAllowedBeginMarkers(findings, isExemptFile) {
+  return findings.filter((finding) => !(finding.needle.id === 'begin-marker' && isExemptFile(finding)))
+}
+
+/**
  * Searches every regular file under each path for each needle, file contents read as raw bytes.
  * @template {{ bytes: Buffer }} N
  * @param {string[]} paths

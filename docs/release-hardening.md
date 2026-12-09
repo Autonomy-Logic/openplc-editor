@@ -265,17 +265,22 @@ is produced and checked.
 `scripts/release/` uses Node built-ins only, so a workflow runs it from its own checkout without installing anything.
 Each script exits 0 when its check passes and 1 with the reason otherwise.
 
-| Script                    | Checks                                                                                                                                                                                          |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `check-ref.mjs`           | `--ref` is `feature/<PROJECT>-<number>-backport-v<version>`, the version taken from `--release`; prints the version                                                                             |
-| `check-version.mjs`       | `APP_VERSION` and `release/app/package.json` of `--tree` equal the version of `--release`; prints the version                                                                                   |
-| `check-upload-set.mjs`    | a folder holds exactly the six installer names of `--version`, each a regular file                                                                                                              |
-| `read-fuses.mjs`          | every executable or `.app` given carries the five fuses, naming each one that does not                                                                                                          |
-| `scan-trust-literals.mjs` | no file under the given folders holds a trusted key as PEM, base64 body, raw bytes or key id, nor a PEM BEGIN marker                                                                            |
-| `release-digests.mjs`     | `before` records the sha256 of the six installers of a release; `after` checks that each now has the digest the run built. Exit 3 when the only problem is a digest GitHub has not computed yet |
-| `release-notes.mjs`       | appends an "Installers rebuilt on <date>" section (commit, previous and new sha256 of each installer) to the release notes                                                                      |
-| `seed-audit.mjs`          | the seed of a run appears nowhere in the given files (raw, hex in both cases, base64), printing only `match: <file> offset <n> form <form>` or `no match`, never the seed                       |
-| `packaged-checks.mjs`     | installs one installer and attacks it (below)                                                                                                                                                   |
+| Script                    | Checks                                                                                                                                                                                                              |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `check-ref.mjs`           | `--ref` is `feature/<PROJECT>-<number>-backport-v<version>`, the version taken from `--release`; prints the version                                                                                                 |
+| `check-version.mjs`       | `APP_VERSION` and `release/app/package.json` of `--tree` equal the version of `--release`; prints the version                                                                                                       |
+| `check-upload-set.mjs`    | a folder holds exactly the six installer names of `--version`, each a regular file                                                                                                                                  |
+| `read-fuses.mjs`          | every executable or `.app` given carries the five fuses, naming each one that does not                                                                                                                              |
+| `scan-trust-literals.mjs` | no file under the given folders holds a trusted key as PEM, base64 body, raw bytes or key id, nor a PEM BEGIN marker; `--allow-begin-marker <path>` exempts that marker, and nothing else, in the one file it names |
+| `release-digests.mjs`     | `before` records the sha256 of the six installers of a release; `after` checks that each now has the digest the run built. Exit 3 when the only problem is a digest GitHub has not computed yet                     |
+| `release-notes.mjs`       | appends an "Installers rebuilt on <date>" section (commit, previous and new sha256 of each installer) to the release notes                                                                                          |
+| `seed-audit.mjs`          | the seed of a run appears nowhere in the given files (raw, hex in both cases, base64), printing only `match: <file> offset <n> form <form>` or `no match`, never the seed                                           |
+| `packaged-checks.mjs`     | installs one installer and attacks it (below)                                                                                                                                                                       |
+
+Electron 45 and newer carry a PEM public key of Chromium in their own binary, so both workflows pass
+`--allow-begin-marker` with the path of the Electron binary of each platform (`OpenPLC Editor.exe`, `open-plc-editor`,
+and `Electron Framework` inside the macOS bundle), and `packaged-checks.mjs` makes the same exception for the installed
+app. The exception covers the generic BEGIN marker only: every form of the trusted keys is still reported in that file.
 
 The release tag of every script is `v<major>.<minor>.<patch>`, or its `-rehearsal` form, which stands for the same
 version. A version is `<major>.<minor>.<patch>`; only `check-upload-set.mjs` and `packaged-checks.mjs` also accept
@@ -292,7 +297,8 @@ into a temporary folder and runs, in order:
 - `start`: the editor stays alive 30 s.
 - `ABUSE-01`: the reproducer of the published trust patch (`fixtures/patch-trust-reproducer.mjs`) must not change
   `app.asar`.
-- `ABUSE-02`: no file of the installation, `app.asar` extracted included, holds a trust literal.
+- `ABUSE-02`: no file of the installation, `app.asar` extracted included, holds a trust literal. The generic PEM BEGIN
+  marker is exempt in the Electron binary only (see below); every form of the trusted keys is still reported there.
 - `ABUSE-06 row 1` and `row 2`: a repacked `app.asar`, and one byte edited in place in the `dist/main` chunk that holds
   the trust module, must stop the editor.
 - `ABUSE-07`: `ELECTRON_RUN_AS_NODE`, `NODE_OPTIONS`, `--inspect`, `--inspect-brk` and SIGUSR1 must run no attacker

@@ -631,7 +631,7 @@ describe('rebuild-release.yml: build jobs', () => {
       buildJobs()
         .map((entry) => str(entry.body['runs-on']))
         .sort(),
-    ).toEqual(['macos-latest', 'ubuntu-22.04', 'ubuntu-24.04-arm', 'windows-2022', 'windows-2022'])
+    ).toEqual(['macos-latest', 'ubuntu-24.04', 'ubuntu-24.04-arm', 'windows-2022', 'windows-2022'])
   })
 
   it('runs every build and package step with OPENPLC_RELEASE_BUILD=1', () => {
