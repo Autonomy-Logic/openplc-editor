@@ -47,31 +47,49 @@ reconnects and restores its subscription on its own.
 evidence tooling run by hand where the Arduino cores are installed, never in CI, and has no tests of its own.
 
 ```bash
-npm run build:cli:dev                                   # the CLI bundle it runs (or npm run build:main)
-node tests/mqtt-baremetal/verify-builds.mjs             # results table
-node tests/mqtt-baremetal/verify-builds.mjs --json      # the same as JSON
+node tests/mqtt-baremetal/verify-builds.mjs                     # results table
+node tests/mqtt-baremetal/verify-builds.mjs --json              # the same as JSON
 node tests/mqtt-baremetal/verify-builds.mjs --only p1am-100,esp32-wroom   # some devices only
+node tests/mqtt-baremetal/verify-builds.mjs --log <dir>         # also keep each board's arduino-cli command and output
 ```
 
-It reads the openplc-packages checkout next to this repository (`--packages <dir>` for another) and, in a scratch
-folder it removes at the end:
+It needs the openplc-packages checkout next to this repository (`--packages <dir>` for another), the editor's
+arduino-cli (`resources/bin/<platform>/<arch>/arduino-cli`, from `npm install`), the pinned cores in
+`--arduino-data <dir>` (default `~/.arduino15`) and the libraries in `--arduino-user <dir>` (default the editor's
+`~/.config/open-plc-editor/arduino/user`). Everything runs in one Node process, without Electron and without
+`openplc-cli`; the editor's modules load through ts-node with `electron` stubbed, its `app.getPath` returning a
+scratch user data folder. In a scratch folder it removes at the end, it:
 
-1. makes a signing key with `scripts/keygen.ts` and moves the pair out of the checkout;
-2. builds each package of the board set with `scripts/build.ts --package <id> --unsigned` and signs the VPP with
-   `scripts/sign.ts`;
-3. installs the VPPs with `openplc-cli packages install` into a scratch user data folder;
-4. copies the class project of each board (`projects/mqtt-limits/class-<s|m|l>`, by the board's figure: S under 64 KB,
-   M under 256 KB, L from 256 KB), sets its Network screen (Wi-Fi, Ethernet, or the SPI module's driver) and runs
-   `openplc-cli compile <project> --target <board> --clean`;
-5. reads the size report: static data and `upload.maximum_data_size` ("Global variables use N bytes ... Maximum is M
+1. writes `User/arduino-cli.yaml` for the scratch user data: the editor's configuration with the data and user
+   folders above and a build cache inside the scratch folder;
+2. lists the installed cores and libraries (`arduino-cli core list --json`, `lib list --json`) and, for each board,
+   plans what it needs (its pinned core, its libraries and the global ones) with the editor's dependency planner; a
+   board missing any of them is not built, and the commands that install them are printed instead;
+3. makes a signing key with the packages' `scripts/keygen.ts` and moves the pair out of the checkout;
+4. builds each package of the board set with `scripts/build.ts --package <id> --unsigned` and signs the VPP with
+   `scripts/sign.ts --key <private key> --keyId <id>`;
+5. extracts each VPP (`extractVppArchive`) and installs it by hand (`installByHand`) into `packages/` of the scratch
+   user data;
+6. checks the packages with `PackageManagerModule` and a trust module generated for that key by the trust test kit
+   (`generateTestModule`, `loadModule`); the product's trust anchor is not used and not changed;
+7. for each board, copies the class project (`projects/mqtt-limits/class-<s|m|l>`, by the board's recorded figure: S
+   under 64 KB, M under 256 KB, L from 256 KB), sets its Network screen (Wi-Fi, Ethernet, or the SPI module's driver),
+   resolves the board with `BoardInfoResolver` and `resolveBoardSelection`, checks the package's integrity, and runs
+   `runCompilePipeline` with the project's program, pin mapping, servers and Network state, the firmware skeleton,
+   the STruC++ runtime headers and the board's HAL;
+8. compiles the files the pipeline hands to arduino-cli with the editor's arguments (`buildArduinoCliCompileArgs`,
+   `mergeStandardFlags`, the platform options, `--clean`);
+9. reads the size report: static data and `upload.maximum_data_size` ("Global variables use N bytes ... Maximum is M
    bytes"), flash use and its maximum (the app partition on ESP32), and the RAM overflow of a failed build.
 
 The board set is the representatives listed in the script, every carrier device whose `maxDataSize` figure is from
-32 KB to under 128 KB, and every MQTT device whose figure comes from `manifestRam`. Headroom: from 32 KB to under
-128 KB, free RAM (`maximum_data_size` - static data) must be at least 25 % of `maximum_data_size` and at least 8,192
-bytes; a board with a manifest figure must keep its static data below it; every other board must build and fit flash.
+32 KB to under 128 KB, and every MQTT carrier device whose figure comes from `manifestRam`. Headroom: from 32 KB to
+under 128 KB, free RAM (`maximum_data_size` - static data) must be at least 25 % of `maximum_data_size` and at least
+8,192 bytes; a board with a manifest figure must keep its static data below it; every other board must build and fit
+flash.
 
-The table gives the board, its Network choice, FQBN, the figure and its source (`toolchain`, `manifest` or `table`),
-the class, static data, free RAM, the headroom verdict, flash and whether it fits. Exit code 0 when every board
-passes, 1 when one fails or does not build, 2 on a setup error, and 3 for a gap: the CLI trusts only the keys built
-into it, so it refuses the local key ("Untrusted signing key") and no board is built.
+The table gives the board, its Network choice, FQBN, the recorded figure, the figure used and its source
+(`toolchain`, `manifest` or `table`), the class, static data, free RAM, the headroom verdict, flash and whether it
+fits; the socket warnings of a build follow it. Exit code 0 when every board passes, 1 when one fails or does not
+build, 2 on a setup error, and 3 when a board could not be tried (a core, a library or arduino-cli missing, or a
+package that did not build).

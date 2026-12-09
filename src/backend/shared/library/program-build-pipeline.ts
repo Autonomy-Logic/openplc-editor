@@ -316,8 +316,6 @@ export function runProgramBuildPipeline(opts: ProgramBuildPipelineOptions): Prog
     splitterFallbackMessage,
     debugMapSummary,
     retainBlobSize,
-    mqttClientInstances: result.projectModel
-      ? countMqttClientInstances(result.projectModel, result.ast?.types ?? [])
-      : 0,
+    mqttClientInstances: result.projectModel ? countMqttClientInstances(result.projectModel, result.ast) : 0,
   }
 }
