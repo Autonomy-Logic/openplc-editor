@@ -3,6 +3,11 @@
  * targets build a program using the blocks, what the build ships, and what refuses it. The ports stop at the target
  * toolchain and the device.
  */
+import {
+  craftedPem,
+  PLANT_CA_2026,
+  readCompiledCertTable,
+} from '../../../../frontend/utils/__tests__/fixtures/project-certificates'
 import type {
   CompilerPlatformPort,
   PlatformDeviceContext,
@@ -495,5 +500,35 @@ describe('TC62: a Runtime v4 below the MQTT minimum is refused with the minimum 
     expect(result.success).toBe(false)
     expect(errors.some((message) => needsMinVersion().test(message))).toBe(true)
     expect(port.uploadRuntimeV4).not.toHaveBeenCalled()
+  })
+})
+
+/** The project certificate list with the one entry "plant-ca" holding `pem`, to spread into `projectData`. */
+const certificateList = (pem: string) => ({ certificates: [{ name: 'plant-ca', pem }] })
+
+describe('the Runtime v4 build carries the project certificate table', () => {
+  it('ships openplc_project_certs.cpp beside the generated sources, a table a program reads "plant-ca" from', async () => {
+    const { result, seen } = await build(CLIENT_ONLY, {
+      projectData: { ...projectData, ...certificateList(PLANT_CA_2026) },
+    })
+
+    expect(result.success).toBe(true)
+    const table = seen.bundle?.['openplc_project_certs.cpp']
+    expect(readCompiledCertTable(typeof table === 'string' ? table : '')).toEqual([
+      { name: 'plant-ca', pem: PLANT_CA_2026 },
+    ])
+  })
+
+  it('AS-ED-03: stops on an entry whose PEM closes a C++ literal, naming the entry and the field "PEM", and writes nothing', async () => {
+    const { result, errors, port } = await build(CLIENT_ONLY, {
+      projectData: { ...projectData, ...certificateList(craftedPem('AS-ED-03')) },
+    })
+
+    expect(result.success).toBe(false)
+    expect(errors).toEqual([
+      'Error generating certificate table: certificate entry "plant-ca", field "PEM": not a certificate.',
+      'Stopping compilation process.',
+    ])
+    expect(port.materializeRuntimeV4Bundle).not.toHaveBeenCalled()
   })
 })
