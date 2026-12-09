@@ -460,7 +460,8 @@ time (8 bytes for a read: 4.2 ms at 19200 bd, 0.7 ms at 115200 bd).
 
 The bare-metal MQTT client serves the program's MQTT blocks through the C1 API of
 `openplc_mqtt.h` (`openplc_mqtt_client_poll`, `openplc_mqtt_publish_start`,
-`openplc_mqtt_job_poll`, ...). It compiles to nothing with the skeleton stub
+`openplc_mqtt_job_poll`, `openplc_mqtt_subscribe_start`, `openplc_mqtt_unsubscribe_start`,
+`openplc_mqtt_subscription_poll`, `openplc_mqtt_receive_pop`). It compiles to nothing with the skeleton stub
 `arduino/mqtt_config.h` (`MQTT_ENABLED 0`); the editor writes the real
 `mqtt_config.h` (`generate-mqtt-config-header.ts`) for a program using the MQTT
 blocks on a board declaring `mqttClient`, sized from the board's MQTT profile.
@@ -469,7 +470,7 @@ blocks on a board declaring `mqttClient`, sized from the board's MQTT profile.
 
 ```
 MQTT blocks (STruC++)  ->  openplc_mqtt.h (C1)
-mqtt_client.cpp        slots, jobs, CONNECT/PUBLISH/PINGREQ/DISCONNECT, timers
+mqtt_client.cpp        slots, jobs, subscriptions, every MQTT 3.1.1 packet, timers
 core_mqtt_serializer   coreMQTT v2.3.1 serializer only (MIT, LICENSE-coreMQTT)
 bm_stream.h            Transport (open, poll, read, send_some, close), Outbox
 bm_stream_plain.cpp    the plain Transport over bm_net::Connection
@@ -484,8 +485,11 @@ serializer is built, with no allocation (`core_mqtt_config.h`).
 
 `mqtt_task(cycle_slack_us())` runs after `mb_master_task()` in `scheduler()` and in
 `loop()`, before `runtime_apply_located_forces()`. The blocks call C1 during the
-scan; the task does the network work. A pass reads at most `READ_ROUNDS` buffers
-per connection, those after the first only while the cycle's slack lasts.
+scan; the task does the network work. A pass handles at most
+`MQTT_RX_PACKETS_PER_PASS` (1) incoming packet per connection, from what is
+buffered and one bounded read: a flood costs one packet per scan and never
+lengthens it. The slack argument is not consumed. A PUBLISH larger than the
+incoming buffer does not count as a packet while it is dropped.
 
 ## Slots and jobs
 
@@ -496,8 +500,8 @@ the next task pass sends DISCONNECT if connected, closes without waiting, ends
 the jobs in flight with `CONNECTION_LOST` (19), wipes the credentials and frees
 the slot. A PLC that leaves RUN closes every slot the same way.
 
-Each connection has 4 publish jobs (`JOBS_PER_CONNECTION`). A start with every job
-in flight is `LIMIT_REACHED` (13); a finished job stays readable until it is the
+Each connection has 4 jobs (`JOBS_PER_CONNECTION`), shared by publishes and
+unsubscribes. A start with every job in flight is `LIMIT_REACHED` (13); a finished job stays readable until it is the
 oldest finished one and is taken again. A handle carries a generation, so a
 stale handle answers `CONNECTION_LOST` (19), as after a release on Runtime v4.
 
@@ -517,7 +521,9 @@ stale handle answers `CONNECTION_LOST` (19), as after a release on Runtime v4.
 4. Connected: any end of stream, and no PINGRESP within 10 s of a PINGREQ, give
    `CONNECTION_LOST` (19); a packet of a type not expected gives
    `PROTOCOL_VIOLATION` (16).
-5. While enabled, a failed or lost connection is retried 1 s after the failure.
+5. While enabled, a failed first attempt, a refused CONNACK and a lost connection
+   are retried 1, 2, 4, 8 and 16 s after the failure, then every 30 s; a CONNACK
+   accepted starts the schedule over.
 
 Publishes are serialized into the connection's outgoing buffer in start order and
 sent with `send_some()`, continuing from the cursor across passes. A QoS 0 publish
@@ -525,6 +531,33 @@ is done once all its bytes left; a QoS 1 publish once its PUBACK arrives, or
 `ACK_TIMEOUT` (15) 10 s after the start. A publish not connected is
 `NOT_CONNECTED` (10) at once. A job in flight when the connection ends gets 19 and
 is never resent.
+
+## Subscriptions and receive
+
+Each connection has `MQTT_MAX_SUBSCRIPTIONS` subscriptions (profile: class S 2,
+M and L 4), each with a queue of `MQTT_QUEUE_DEPTH` messages (S 1, M 2, L 4) of
+at most `MQTT_STRING_LEN` topic and `MQTT_MAX_PAYLOAD` payload bytes. A subscribe
+with every subscription in use is `LIMIT_REACHED` (13); an ended one is taken
+again, the oldest first. Subscribes, unsubscribes and publishes are sent in start
+order; a subscription to restore goes first.
+
+- SUBACK 0 or 1 makes the subscription active, 0x80 ends it with
+  `SUBSCRIPTION_REFUSED` (14); no SUBACK within 10 s of the start is
+  `ACK_TIMEOUT` (15). An UNSUBACK ends every active subscription with that exact
+  filter.
+- A received message goes to every active subscription whose filter matches; a
+  full queue drops it, counts it lost and sets `QUEUE_OVERFLOW` (12). A topic or
+  payload over the profile sets `TOO_LONG` (11) on the matching subscriptions; a
+  topic too long to buffer sets it on every wildcard subscription. A QoS 1
+  PUBLISH is always acknowledged.
+- A connection lost while enabled ends the subscribes in flight with 19; active
+  subscriptions keep their queue, readable while down, and are subscribed again
+  on the next connection, timed from that send (a refusal or no SUBACK ends
+  them). Disable and PLC stop end every subscription with 19.
+- The incoming buffer, `MQTT_IN_BUFFER_BYTES`, holds one largest accepted PUBLISH:
+  519 bytes on class S, 775 on M, 1287 on L. A larger PUBLISH is dropped as it
+  streams in, still acknowledged at QoS 1; any other packet larger than it, a
+  malformed packet or one not expected in the state is `PROTOCOL_VIOLATION` (16).
 
 `MQTT_LOG` (`mqtt_log.h`, `MQTT_DEBUG_LOG` 1 only) logs connects, failures with
 their code and closes, never a password, key or payload.

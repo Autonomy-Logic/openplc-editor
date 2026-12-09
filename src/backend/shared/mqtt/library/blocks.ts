@@ -108,7 +108,7 @@ const JOB_LOCALS = [
   { name: 'JOB', type: 'UINT' },
 ]
 
-const MQTT_CLIENT: MqttBlock = {
+export const MQTT_CLIENT: MqttBlock = {
   name: 'MQTT_CLIENT',
   summary:
     'MQTT_CLIENT connects to an MQTT 3.1.1 broker while ENABLE is TRUE and keeps the connection the MQTT_PUBLISH, ' +

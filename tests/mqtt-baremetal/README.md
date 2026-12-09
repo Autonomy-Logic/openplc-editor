@@ -40,3 +40,38 @@ three free host ports and builds the programs for the plain one, so a broker alr
 It runs two programs against Mosquitto 2.0: "mqtt-demo" publishes "tick", and the class S "mqtt-limits" echoes a
 message from `plant/line2/cmd` to `plant/echo/1` before and after `docker restart` of the broker, which proves it
 reconnects and restores its subscription on its own.
+
+## Board builds (`verify-builds.mjs`)
+
+`verify-builds.mjs` builds "mqtt-limits" for the boards of the MQTT board set and checks their RAM headroom. It is
+evidence tooling run by hand where the Arduino cores are installed, never in CI, and has no tests of its own.
+
+```bash
+npm run build:cli:dev                                   # the CLI bundle it runs (or npm run build:main)
+node tests/mqtt-baremetal/verify-builds.mjs             # results table
+node tests/mqtt-baremetal/verify-builds.mjs --json      # the same as JSON
+node tests/mqtt-baremetal/verify-builds.mjs --only p1am-100,esp32-wroom   # some devices only
+```
+
+It reads the openplc-packages checkout next to this repository (`--packages <dir>` for another) and, in a scratch
+folder it removes at the end:
+
+1. makes a signing key with `scripts/keygen.ts` and moves the pair out of the checkout;
+2. builds each package of the board set with `scripts/build.ts --package <id> --unsigned` and signs the VPP with
+   `scripts/sign.ts`;
+3. installs the VPPs with `openplc-cli packages install` into a scratch user data folder;
+4. copies the class project of each board (`projects/mqtt-limits/class-<s|m|l>`, by the board's figure: S under 64 KB,
+   M under 256 KB, L from 256 KB), sets its Network screen (Wi-Fi, Ethernet, or the SPI module's driver) and runs
+   `openplc-cli compile <project> --target <board> --clean`;
+5. reads the size report: static data and `upload.maximum_data_size` ("Global variables use N bytes ... Maximum is M
+   bytes"), flash use and its maximum (the app partition on ESP32), and the RAM overflow of a failed build.
+
+The board set is the representatives listed in the script, every carrier device whose `maxDataSize` figure is from
+32 KB to under 128 KB, and every MQTT device whose figure comes from `manifestRam`. Headroom: from 32 KB to under
+128 KB, free RAM (`maximum_data_size` - static data) must be at least 25 % of `maximum_data_size` and at least 8,192
+bytes; a board with a manifest figure must keep its static data below it; every other board must build and fit flash.
+
+The table gives the board, its Network choice, FQBN, the figure and its source (`toolchain`, `manifest` or `table`),
+the class, static data, free RAM, the headroom verdict, flash and whether it fits. Exit code 0 when every board
+passes, 1 when one fails or does not build, 2 on a setup error, and 3 for a gap: the CLI trusts only the keys built
+into it, so it refuses the local key ("Untrusted signing key") and no board is built.

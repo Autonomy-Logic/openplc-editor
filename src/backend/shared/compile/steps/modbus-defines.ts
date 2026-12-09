@@ -282,13 +282,18 @@ function servedTransports(server: ModbusServerCompileConfig | undefined): ('rtu'
   return server && server.enabled !== false ? (server.transports ?? []) : []
 }
 
+/** Whether the project's server serves Modbus TCP: enabled, with `tcp` among its transports. */
+export function servesModbusTcp(server: ModbusServerCompileConfig | undefined): boolean {
+  return servedTransports(server).includes('tcp')
+}
+
 /**
  * Whether a baremetal build brings the network up (`OPLC_NET_ENABLED`): the Network screen is
  * explicitly on, or the server serves TCP and the screen is not explicitly off.
  */
 export function isBuildNetworkEnabled(state: VppModbusScreenState, server?: ModbusServerCompileConfig): boolean {
   const enabled = state.network?.enabled
-  return enabled === true || (servedTransports(server).includes('tcp') && enabled !== false)
+  return enabled === true || (servesModbusTcp(server) && enabled !== false)
 }
 
 /** UART the project's server answers Modbus RTU on (`MBSERIAL_IFACE`), or `null` when it serves no RTU. */

@@ -51,6 +51,7 @@ import {
   storedRs485Pins,
 } from '../../../middleware/shared/utils/modbus-master-profile'
 import { resolveModbusServerProfile } from '../../../middleware/shared/utils/modbus-server-profile'
+import { checkNetworkBudget } from '../../../middleware/shared/utils/network-budget'
 import {
   DEFAULT_S7_PROFILE,
   resolveAddressProducerCapabilities,
@@ -114,6 +115,7 @@ import {
   narrowModbusTransports,
   resolveServedRtuUart,
   selectModbusServer,
+  servesModbusTcp,
 } from './steps/modbus-defines'
 import { simulatorLibraryUnits } from './steps/simulator-library-units'
 import { findEmptyFbdVariables } from './steps/validate-empty-variables'
@@ -856,6 +858,16 @@ async function runCompilePipelineInner(
   }
   if (strucppResult.debugMapSummary) {
     emit({ stage: 'st', message: strucppResult.debugMapSummary, level: 'info' })
+  }
+  if (masterTarget === 'baremetal') {
+    const budgetIssues = checkNetworkBudget({
+      networkSockets: targetCapabilities.networkSockets,
+      masterProfile,
+      devices: remoteDevices,
+      modbusTcpServer: servesModbusTcp(modbusServer),
+      mqttConnections: strucppResult.mqttClientInstances,
+    })
+    for (const issue of budgetIssues) emit({ stage: 'validate', message: issue.message, level: issue.severity })
   }
 
   // Cache the debug-map.json bytes so the debugger can map variable

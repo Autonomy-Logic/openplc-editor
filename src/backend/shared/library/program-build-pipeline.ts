@@ -36,6 +36,7 @@
 import { PLC_PROVIDED_HEADERS, type ProvidedHeader } from '@root/middleware/shared/utils/hmi/widget-libraries'
 import type * as strucpp from 'strucpp'
 
+import { countMqttClientInstances } from '../mqtt/client-instances'
 import type { KnownPou } from '../utils/PLC/split-program-st'
 import { splitProgramSt } from '../utils/PLC/split-program-st'
 import { enrichErrorWithPouContext, formatErrorWithPouContext } from './program-build-helpers'
@@ -110,6 +111,8 @@ export interface ProgramBuildPipelineResult {
    *  Flows into `defines.h` as `OPLC_RETAIN_BLOB_SIZE` so the firmware can
    *  refuse a program its storage cannot hold. */
   retainBlobSize: number | null
+  /** MQTT_CLIENT instances the compiled program holds (`countMqttClientInstances`); 0 on failure. */
+  mqttClientInstances: number
 }
 
 /**
@@ -147,6 +150,7 @@ export function runProgramBuildPipeline(opts: ProgramBuildPipelineOptions): Prog
       splitterFallbackMessage: null,
       debugMapSummary: null,
       retainBlobSize: null,
+      mqttClientInstances: 0,
     }
   }
 
@@ -239,6 +243,7 @@ export function runProgramBuildPipeline(opts: ProgramBuildPipelineOptions): Prog
       splitterFallbackMessage,
       debugMapSummary: null,
       retainBlobSize: null,
+      mqttClientInstances: 0,
     }
   }
 
@@ -311,5 +316,8 @@ export function runProgramBuildPipeline(opts: ProgramBuildPipelineOptions): Prog
     splitterFallbackMessage,
     debugMapSummary,
     retainBlobSize,
+    mqttClientInstances: result.projectModel
+      ? countMqttClientInstances(result.projectModel, result.ast?.types ?? [])
+      : 0,
   }
 }

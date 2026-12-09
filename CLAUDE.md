@@ -555,8 +555,10 @@ Runtime v3 only warns that remote devices are ignored. The Simulator refuses dev
 on Reconnect and devices on one serial port that disagree on line settings, and warns that it ignores remote
 devices. Runtime v4 also refuses a transport it does not offer. Baremetal also refuses an RTU device on the
 debugger's or the Modbus RTU server's UART, a host that is not IPv4, a UART the board lacks, TCP without the
-network (`OPLC_NET_ENABLED`, `isBuildNetworkEnabled`), a field out of range and a bad RS-485 pin, and warns when
-the TCP endpoints exceed the board's `networkSockets`. A remote device that is not a Modbus device (EtherCAT) gets
+network (`OPLC_NET_ENABLED`, `isBuildNetworkEnabled`), a field out of range and a bad RS-485 pin. After the STruC++
+compile a baremetal build warns once when MQTT connections (MQTT_CLIENT instances, `mqttClientInstances`), Modbus TCP
+master endpoints and the Modbus TCP server's listener exceed the board's `networkSockets`
+(`src/middleware/shared/utils/network-budget/`). A remote device that is not a Modbus device (EtherCAT) gets
 a baremetal warning naming it, and the build ignores it and continues. Switching to a baremetal board that cannot run a device
 opens a dialog saying it stays in the project and the build is refused until it is fixed or removed; the same dialog
 names an EtherCAT device as disabled during compilation when the new board has no EtherCAT.

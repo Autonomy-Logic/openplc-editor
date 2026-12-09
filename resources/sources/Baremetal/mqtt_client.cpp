@@ -22,19 +22,32 @@
 #error "mqtt_client: MQTT_TLS_ENABLED needs a TLS transport, and this firmware has only the plain one"
 #endif
 
+#if MQTT_MAX_SUBSCRIPTIONS > 16
+#error "mqtt_client: MQTT_MAX_SUBSCRIPTIONS is over the 16 subscriptions a handle can name"
+#endif
+
 namespace {
 
-/** Publish jobs one connection holds, in flight or finished and still readable. */
+/** Publish and unsubscribe jobs one connection holds, in flight or finished and still readable. */
 const uint8_t JOBS_PER_CONNECTION = 4;
 
 /** Bits of a job handle that hold the job's index in its connection. */
 const uint8_t JOB_INDEX_BITS = 2;
 
-/** A QoS 1 publish not acknowledged within this, and a PINGREQ not answered within it, end with a timeout. */
+/** Bits of a subscription handle that hold the subscription's index in its connection. */
+const uint8_t SUB_INDEX_BITS = 4;
+
+/** A QoS 1 publish, a subscribe, an unsubscribe or a PINGREQ not acknowledged within this ends with a timeout. */
 const uint32_t ACK_TIMEOUT_MS = 10000u;
 
-/** Delay before the next attempt after a failed or lost connection while enabled. */
-const uint32_t RETRY_MS = 1000u;
+/** Delay before the first attempt after a failed or lost connection while enabled. */
+const uint32_t RETRY_FIRST_MS = 1000u;
+
+/** Times the retry delay doubles after the first: 1, 2, 4, 8 and 16 s. */
+const uint8_t RETRY_DOUBLINGS = 4;
+
+/** Delay between attempts once the doublings are spent. */
+const uint32_t RETRY_STEADY_MS = 30000u;
 
 /** Keep-alive when the block gives none. */
 const uint32_t DEFAULT_KEEP_ALIVE_MS = 30000u;
@@ -63,11 +76,14 @@ const size_t PUBLISH_MAX = 5 + 2 + MQTT_STRING_LEN + 2 + MQTT_MAX_PAYLOAD;
 /** Bytes queued for the stream per connection. */
 const size_t OUT_BYTES = CONNECT_MAX > PUBLISH_MAX + CONTROL_RESERVE ? CONNECT_MAX : PUBLISH_MAX + CONTROL_RESERVE;
 
-/** Bytes of incoming packets buffered per connection: CONNACK, PUBACK and PINGRESP are the packets expected. */
-const size_t IN_BYTES = 16;
+/** Bytes of incoming packets buffered per connection. */
+const size_t IN_BYTES = MQTT_IN_BUFFER_BYTES;
 
-/** Reads of the stream per connection and call of mqtt_task(); those after the first only while slack remains. */
-const uint8_t READ_ROUNDS = 4;
+/** Reads of the stream close_session() makes after DISCONNECT, discarding what they get. */
+const uint8_t CLOSE_DRAIN_READS = 4;
+
+/** Bytes of a PUBACK. */
+const size_t PUBACK_BYTES = 4;
 
 /** State of a connection slot. */
 enum SlotState : uint8_t
@@ -87,7 +103,7 @@ enum Phase : uint8_t
     PHASE_CONFIG_ERROR
 };
 
-/** State of a publish job. */
+/** State of a publish or unsubscribe job. */
 enum JobState : uint8_t
 {
     JOB_FREE,
@@ -95,6 +111,26 @@ enum JobState : uint8_t
     JOB_SENT,
     JOB_DONE,
     JOB_FAILED
+};
+
+/** What a job does. */
+enum JobKind : uint8_t
+{
+    JOB_PUBLISH,
+    JOB_UNSUBSCRIBE
+};
+
+/** State of a subscription. QUEUED and SENT are the program's request; RESTORE and RESTORE_SENT an active
+ *  subscription waiting to be subscribed again after a reconnection; ENDED keeps its last error readable. */
+enum SubState : uint8_t
+{
+    SUB_FREE,
+    SUB_QUEUED,
+    SUB_SENT,
+    SUB_ACTIVE,
+    SUB_RESTORE,
+    SUB_RESTORE_SENT,
+    SUB_ENDED
 };
 
 /** Result of reading and handling incoming packets. */
@@ -105,10 +141,22 @@ enum ReadResult : uint8_t
     READ_VIOLATION
 };
 
-/** One publish job. The handle changes on every start, so a stale handle never reads it. */
+/** Result of handling the packet at the start of the incoming buffer. */
+enum PacketResult : uint8_t
+{
+    PACKET_DONE,
+    PACKET_PARTIAL,
+    PACKET_WAIT,
+    PACKET_STALL,
+    PACKET_VIOLATION
+};
+
+/** One publish or unsubscribe job, an unsubscribe's filter in `topic`. The handle changes on every start, so a stale
+ *  handle never reads it. */
 struct Job
 {
     JobState state;
+    JobKind kind;
     uint16_t handle;
     uint16_t generation;
     openplc_mqtt_err error_code;
@@ -123,6 +171,36 @@ struct Job
     size_t payload_len;
     char topic[MQTT_STRING_LEN];
     uint8_t payload[MQTT_MAX_PAYLOAD];
+};
+
+/** One received message waiting in a subscription's queue. */
+struct Message
+{
+    uint16_t topic_len;
+    uint16_t payload_len;
+    char topic[MQTT_STRING_LEN];
+    uint8_t payload[MQTT_MAX_PAYLOAD];
+};
+
+/** One subscription with its queue of MQTT_QUEUE_DEPTH messages. The handle changes on every start, so a stale
+ *  handle never reads it. */
+struct Sub
+{
+    SubState state;
+    uint8_t handle;
+    uint8_t generation;
+    uint8_t qos;
+    openplc_mqtt_err last_error;
+    uint32_t lost_count;
+    uint16_t filter_len;
+    uint16_t packet_id;
+    uint32_t order;
+    uint32_t finished_seq;
+    uint32_t start_ms;
+    char filter[MQTT_STRING_LEN];
+    uint8_t head;
+    uint8_t count;
+    Message queue[MQTT_QUEUE_DEPTH];
 };
 
 /** The configuration taken on the rising edge of enable. */
@@ -160,9 +238,11 @@ struct Conn
     uint32_t next_order;
     uint32_t finished_seq;
     Job jobs[JOBS_PER_CONNECTION];
+    Sub subs[MQTT_MAX_SUBSCRIPTIONS];
     Config cfg;
     uint32_t attempt_deadline_ms;
     uint32_t retry_at_ms;
+    uint8_t retry_count;
     uint32_t last_tx_ms;
     uint32_t ping_sent_ms;
     bool ping_pending;
@@ -172,6 +252,12 @@ struct Conn
     bm_stream::Outbox outbox;
     uint8_t in[IN_BYTES];
     size_t in_len;
+    /** Bytes of a PUBLISH larger than `in` still to drop as they arrive. */
+    size_t in_skip;
+    /** Whether a packet identifier follows the dropped topic of such a PUBLISH, to acknowledge. */
+    bool in_skip_id;
+    /** Bytes to drop after that packet identifier. */
+    size_t in_skip_tail;
 };
 
 /** Every connection slot; slot number n is g_conns[n - 1]. */
@@ -245,12 +331,75 @@ bool parse_ipv4(const char* text, size_t len, uint8_t ip[4])
     return at == len;
 }
 
+/** Whether `text` holds a wildcard, + or #. */
+bool has_wildcard(const char* text, size_t len)
+{
+    return memchr(text, '+', len) != NULL || memchr(text, '#', len) != NULL;
+}
+
 /** Whether `topic` is a topic name: at least one byte, no NUL and no wildcard. */
 bool topic_name_valid(const char* topic, size_t len)
 {
     if (!given(topic, len))
         return false;
-    return memchr(topic, '\0', len) == NULL && memchr(topic, '+', len) == NULL && memchr(topic, '#', len) == NULL;
+    return memchr(topic, '\0', len) == NULL && !has_wildcard(topic, len);
+}
+
+/** Whether `filter` is a topic filter: at least one byte, no NUL, + alone in its level and # alone in the last. */
+bool topic_filter_valid(const char* filter, size_t len)
+{
+    if (!given(filter, len))
+        return false;
+    for (size_t i = 0; i < len; i++)
+    {
+        const char ch = filter[i];
+        const bool level_start = i == 0 || filter[i - 1] == '/';
+        const bool level_ends = i + 1 == len || filter[i + 1] == '/';
+        if (ch == '\0')
+            return false;
+        if (ch == '+' && (!level_start || !level_ends))
+            return false;
+        if (ch == '#' && (!level_start || i + 1 != len))
+            return false;
+    }
+    return true;
+}
+
+/** End of the level of `text` that starts at `from`: the index of the next '/', or `len`. */
+size_t level_end(const char* text, size_t len, size_t from)
+{
+    while (from < len && text[from] != '/')
+        from++;
+    return from;
+}
+
+/** Whether the valid filter `filter` matches the topic name `topic`, level by level; a wildcard first level never
+ *  matches a topic starting with $. */
+bool topic_matches(const char* filter, size_t filter_len, const char* topic, size_t topic_len)
+{
+    if (filter_len == 0 || topic_len == 0)
+        return false;
+    if (topic[0] == '$' && (filter[0] == '+' || filter[0] == '#'))
+        return false;
+    size_t fi = 0;
+    size_t ti = 0;
+    for (;;)
+    {
+        if (filter[fi] == '#')
+            return true;
+        const size_t fe = level_end(filter, filter_len, fi);
+        const size_t te = level_end(topic, topic_len, ti);
+        const bool plus = fe - fi == 1 && filter[fi] == '+';
+        const bool equals = fe - fi == te - ti && memcmp(filter + fi, topic + ti, fe - fi) == 0;
+        if (!plus && !equals)
+            return false;
+        if (te == topic_len)
+            return fe == filter_len || (fe + 2 == filter_len && filter[fe + 1] == '#');
+        if (fe == filter_len)
+            return false;
+        fi = fe + 1;
+        ti = te + 1;
+    }
 }
 
 /** Wipes the credentials of a configuration. */
@@ -397,6 +546,55 @@ void reset_jobs(Conn& c)
     }
 }
 
+/** Ends a subscription and empties its queue; `code` OK keeps the last error it had. */
+void end_sub(Conn& c, Sub& s, openplc_mqtt_err code)
+{
+    s.finished_seq = ++c.finished_seq;
+    s.head = 0;
+    s.count = 0;
+    if (code != OPENPLC_MQTT_ERR_OK)
+        s.last_error = code;
+    s.state = SUB_ENDED;
+}
+
+/** Drops the subscriptions of the slot's previous use, so their handles answer CONNECTION_LOST from now on. */
+void reset_subs(Conn& c)
+{
+    for (uint8_t i = 0; i < MQTT_MAX_SUBSCRIPTIONS; i++)
+    {
+        Sub& s = c.subs[i];
+        s.handle = 0;
+        s.state = SUB_FREE;
+        s.head = 0;
+        s.count = 0;
+    }
+}
+
+/** Connection lost while enabled: the program's subscribes in flight end with CONNECTION_LOST, active subscriptions
+ *  wait to be restored and keep their queues. */
+void subs_connection_lost(Conn& c)
+{
+    for (uint8_t i = 0; i < MQTT_MAX_SUBSCRIPTIONS; i++)
+    {
+        Sub& s = c.subs[i];
+        if (s.state == SUB_QUEUED || s.state == SUB_SENT)
+            end_sub(c, s, OPENPLC_MQTT_ERR_CONNECTION_LOST);
+        else if (s.state == SUB_ACTIVE || s.state == SUB_RESTORE_SENT)
+            s.state = SUB_RESTORE;
+    }
+}
+
+/** Connection closed by the program or a PLC stop: every subscription ends with CONNECTION_LOST. */
+void subs_close(Conn& c)
+{
+    for (uint8_t i = 0; i < MQTT_MAX_SUBSCRIPTIONS; i++)
+    {
+        Sub& s = c.subs[i];
+        if (s.state != SUB_FREE && s.state != SUB_ENDED)
+            end_sub(c, s, OPENPLC_MQTT_ERR_CONNECTION_LOST);
+    }
+}
+
 /** Closes the stream and drops buffered bytes, wiping them. */
 void drop_stream(Conn& c)
 {
@@ -404,6 +602,9 @@ void drop_stream(Conn& c)
     c.outbox.clear();
     memset(c.in, 0, sizeof c.in);
     c.in_len = 0;
+    c.in_skip = 0;
+    c.in_skip_id = false;
+    c.in_skip_tail = 0;
     c.ping_pending = false;
 }
 
@@ -432,21 +633,34 @@ bool queue_control(Conn& c, MQTTStatus_t (*serialize)(const MQTTFixedBuffer_t*))
     return true;
 }
 
-/** Ends an attempt or a connection with `code`; the next attempt follows RETRY_MS later. */
+/** Delay before the next attempt after `failures` failures in a row: 1, 2, 4, 8 and 16 s, then 30 s. */
+uint32_t retry_delay_ms(uint8_t failures)
+{
+    if (failures > RETRY_DOUBLINGS)
+        return RETRY_STEADY_MS;
+    return RETRY_FIRST_MS << failures;
+}
+
+/** Ends an attempt or a connection with `code`: requests in flight end, active subscriptions wait to be restored, and
+ *  the next attempt follows on the backoff, counted from now. */
 void fail_connection(Conn& c, openplc_mqtt_err code)
 {
     const bool was_connected = c.phase == PHASE_CONNECTED;
     drop_stream(c);
     fail_pending_jobs(c, OPENPLC_MQTT_ERR_CONNECTION_LOST);
+    subs_connection_lost(c);
     c.error_code = code;
     c.connected = false;
     c.connecting = false;
     c.phase = PHASE_WAIT_RETRY;
-    c.retry_at_ms = millis() + RETRY_MS;
+    const uint32_t delay = retry_delay_ms(c.retry_count);
+    if (c.retry_count <= RETRY_DOUBLINGS)
+        c.retry_count++;
+    c.retry_at_ms = millis() + delay;
     if (was_connected || code != c.logged_error)
     {
         MQTT_LOG("[mqtt] connection %u: %s (code %d); next attempt in %lu ms", (unsigned)number_of(c),
-                 describe(code), (int)code, (unsigned long)RETRY_MS);
+                 describe(code), (int)code, (unsigned long)delay);
         c.logged_error = code;
     }
 }
@@ -560,13 +774,14 @@ openplc_mqtt_err connack_error(uint8_t code)
     return OPENPLC_MQTT_ERR_PROTOCOL_VIOLATION;
 }
 
-/** The broker accepted CONNECT. */
+/** The broker accepted CONNECT: the backoff starts over. */
 void enter_connected(Conn& c, uint32_t now)
 {
     c.phase = PHASE_CONNECTED;
     c.ping_pending = false;
     c.last_tx_ms = now;
     c.next_packet_id = 0;
+    c.retry_count = 0;
     c.error_code = OPENPLC_MQTT_ERR_OK;
     c.connected = true;
     c.connecting = false;
@@ -575,114 +790,417 @@ void enter_connected(Conn& c, uint32_t now)
              (unsigned)c.cfg.broker[1], (unsigned)c.cfg.broker[2], (unsigned)c.cfg.broker[3], (unsigned)c.cfg.port);
 }
 
-/** A PUBACK ends the QoS 1 publish waiting for that packet identifier. */
-void handle_puback(Conn& c, uint16_t packet_id)
+/** Whether `j` waits for the acknowledgement of `packet_id`: a QoS 1 publish its PUBACK, an unsubscribe its
+ *  UNSUBACK. */
+bool job_holds_packet_id(const Job& j, uint16_t packet_id)
+{
+    return j.state == JOB_SENT && (j.kind == JOB_UNSUBSCRIBE || j.qos == 1u) && j.packet_id == packet_id;
+}
+
+/** Whether a publish, subscribe or unsubscribe awaiting its acknowledgement holds `packet_id`. */
+bool packet_id_used(const Conn& c, uint16_t packet_id)
+{
+    for (uint8_t i = 0; i < JOBS_PER_CONNECTION; i++)
+    {
+        if (job_holds_packet_id(c.jobs[i], packet_id))
+            return true;
+    }
+    for (uint8_t i = 0; i < MQTT_MAX_SUBSCRIPTIONS; i++)
+    {
+        const Sub& s = c.subs[i];
+        if ((s.state == SUB_SENT || s.state == SUB_RESTORE_SENT) && s.packet_id == packet_id)
+            return true;
+    }
+    return false;
+}
+
+/** The next packet identifier no request awaiting its acknowledgement holds. */
+uint16_t next_packet_id(Conn& c)
+{
+    for (;;)
+    {
+        c.next_packet_id = (uint16_t)(c.next_packet_id + 1u);
+        if (c.next_packet_id != 0 && !packet_id_used(c, c.next_packet_id))
+            return c.next_packet_id;
+    }
+}
+
+/** The job of `kind` waiting for the acknowledgement of `packet_id`, or NULL. */
+Job* job_awaiting(Conn& c, JobKind kind, uint16_t packet_id)
 {
     for (uint8_t i = 0; i < JOBS_PER_CONNECTION; i++)
     {
         Job& j = c.jobs[i];
-        if (j.state == JOB_SENT && j.qos == 1u && j.packet_id == packet_id)
+        if (j.kind == kind && job_holds_packet_id(j, packet_id))
+            return &j;
+    }
+    return NULL;
+}
+
+/** A PUBACK ends the QoS 1 publish waiting for that packet identifier. */
+void handle_puback(Conn& c, uint16_t packet_id)
+{
+    Job* j = job_awaiting(c, JOB_PUBLISH, packet_id);
+    if (j != NULL)
+        finish_job(c, *j, JOB_DONE, OPENPLC_MQTT_ERR_OK);
+}
+
+/** An UNSUBACK ends the unsubscribe waiting for that packet identifier and every active subscription with its exact
+ *  filter. */
+void handle_unsuback(Conn& c, uint16_t packet_id)
+{
+    Job* j = job_awaiting(c, JOB_UNSUBSCRIBE, packet_id);
+    if (j == NULL)
+        return;
+    for (uint8_t i = 0; i < MQTT_MAX_SUBSCRIPTIONS; i++)
+    {
+        Sub& s = c.subs[i];
+        if (s.state == SUB_ACTIVE && s.filter_len == j->topic_len && memcmp(s.filter, j->topic, j->topic_len) == 0)
+            end_sub(c, s, OPENPLC_MQTT_ERR_OK);
+    }
+    finish_job(c, *j, JOB_DONE, OPENPLC_MQTT_ERR_OK);
+}
+
+/** Applies a SUBACK return code: 0 or 1 makes the subscribe awaiting `packet_id` active, 0x80 ends it with
+ *  SUBSCRIPTION_REFUSED; a SUBACK no subscribe awaits is ignored. False when the code breaks the protocol. */
+bool handle_suback(Conn& c, uint16_t packet_id, uint8_t code)
+{
+    if (code != 0x00u && code != 0x01u && code != 0x80u)
+        return false;
+    for (uint8_t i = 0; i < MQTT_MAX_SUBSCRIPTIONS; i++)
+    {
+        Sub& s = c.subs[i];
+        if ((s.state != SUB_SENT && s.state != SUB_RESTORE_SENT) || s.packet_id != packet_id)
+            continue;
+        if (code == 0x80u)
         {
-            finish_job(c, j, JOB_DONE, OPENPLC_MQTT_ERR_OK);
-            return;
+            MQTT_LOG("[mqtt] connection %u: the broker refused a subscription", (unsigned)number_of(c));
+            end_sub(c, s, OPENPLC_MQTT_ERR_SUBSCRIPTION_REFUSED);
         }
+        else
+        {
+            s.state = SUB_ACTIVE;
+        }
+        break;
+    }
+    return true;
+}
+
+/** Queues a received message on every active subscription whose filter matches `topic`; a full queue refuses it with
+ *  QUEUE_OVERFLOW and counts it lost. The caller checked the lengths against the profile. */
+void deliver(Conn& c, const char* topic, size_t topic_len, const uint8_t* payload, size_t payload_len)
+{
+    for (uint8_t i = 0; i < MQTT_MAX_SUBSCRIPTIONS; i++)
+    {
+        Sub& s = c.subs[i];
+        if (s.state != SUB_ACTIVE || !topic_matches(s.filter, s.filter_len, topic, topic_len))
+            continue;
+        if (s.count == MQTT_QUEUE_DEPTH)
+        {
+            s.lost_count++;
+            s.last_error = OPENPLC_MQTT_ERR_QUEUE_OVERFLOW;
+            continue;
+        }
+        Message& m = s.queue[(s.head + s.count) % MQTT_QUEUE_DEPTH];
+        memcpy(m.topic, topic, topic_len);
+        m.topic_len = (uint16_t)topic_len;
+        if (payload_len > 0)
+            memcpy(m.payload, payload, payload_len);
+        m.payload_len = (uint16_t)payload_len;
+        s.count++;
     }
 }
 
-/** Handles one whole packet; false when its type is not expected now or it is malformed. CONNACK is taken only
- *  while connecting, PUBACK and PINGRESP only once connected. */
-bool handle_packet(Conn& c, const MQTTPacketInfo_t& pkt, uint32_t now)
+/** Refuses a message whose topic or payload is over the profile: TOO_LONG on every active subscription whose filter
+ *  matches its topic. */
+void refuse_too_long(Conn& c, const char* topic, size_t topic_len)
+{
+    for (uint8_t i = 0; i < MQTT_MAX_SUBSCRIPTIONS; i++)
+    {
+        Sub& s = c.subs[i];
+        if (s.state == SUB_ACTIVE && topic_matches(s.filter, s.filter_len, topic, topic_len))
+            s.last_error = OPENPLC_MQTT_ERR_TOO_LONG;
+    }
+}
+
+/** Refuses a message whose topic is too long to buffer and is dropped unread: TOO_LONG on every active subscription
+ *  whose filter has a wildcard. */
+void refuse_unread_topic(Conn& c)
+{
+    for (uint8_t i = 0; i < MQTT_MAX_SUBSCRIPTIONS; i++)
+    {
+        Sub& s = c.subs[i];
+        if (s.state == SUB_ACTIVE && has_wildcard(s.filter, s.filter_len))
+            s.last_error = OPENPLC_MQTT_ERR_TOO_LONG;
+    }
+}
+
+/** Whether the outgoing buffer has room for a PUBACK beside the control reserve. */
+bool puback_fits(Conn& c)
+{
+    return c.outbox.room() >= PUBACK_BYTES + CONTROL_RESERVE;
+}
+
+/** Queues the PUBACK of a received QoS 1 publish; the caller checked puback_fits(). */
+void queue_puback(Conn& c, uint16_t packet_id)
+{
+    MQTTFixedBuffer_t buf;
+    buf.pBuffer = c.outbox.tail();
+    buf.size = PUBACK_BYTES;
+    if (MQTT_SerializeAck(&buf, MQTT_PACKET_TYPE_PUBACK, packet_id) == MQTTSuccess)
+        c.outbox.commit(PUBACK_BYTES);
+}
+
+/** Drops the first `n` buffered bytes. */
+void consume_in(Conn& c, size_t n)
+{
+    memmove(c.in, c.in + n, c.in_len - n);
+    c.in_len -= n;
+    memset(c.in + c.in_len, 0, n);
+}
+
+/**
+ * Handles a PUBLISH from the broker, whole or, when larger than the incoming buffer, from its first bytes. The flags
+ * and the topic length are checked before coreMQTT reads a field and before any copy; the payload of a larger packet
+ * is dropped unread, and so is a topic too long to buffer. A topic or payload over the profile is refused with
+ * TOO_LONG, never stored.
+ *
+ * @param buffered Bytes after the fixed header in the buffer, at most the remaining length.
+ * @param consumed Receives the bytes to drop from the buffer on DONE and PARTIAL.
+ * @return DONE when handled whole; PARTIAL when the rest is to be dropped as it arrives; WAIT for more bytes; STALL
+ *         when no PUBACK fits yet; VIOLATION when it breaks the protocol.
+ */
+PacketResult handle_publish(Conn& c, MQTTPacketInfo_t& pkt, size_t buffered, size_t* consumed)
+{
+    const uint8_t flags = (uint8_t)(pkt.type & 0x0Fu);
+    const uint8_t qos = (uint8_t)((flags >> 1) & 0x03u);
+    const size_t id_len = qos == 1u ? 2u : 0u;
+    const size_t remaining = pkt.remainingLength;
+    const bool whole = buffered == remaining;
+    if (qos > 1u || (qos == 0u && (flags & 0x08u) != 0))
+        return PACKET_VIOLATION;
+    if (remaining < 2u)
+        return PACKET_VIOLATION;
+    if (buffered < 2u)
+        return PACKET_WAIT;
+    const size_t topic_len = ((size_t)pkt.pRemainingData[0] << 8) | pkt.pRemainingData[1];
+    const size_t head = 2u + topic_len + id_len;
+    if (head > remaining)
+        return PACKET_VIOLATION;
+    if (qos == 1u && !puback_fits(c))
+        return PACKET_STALL;
+    if (!whole)
+    {
+        if (pkt.headerLength + head > IN_BYTES)
+        {
+            *consumed = pkt.headerLength + 2u;
+            c.in_skip = topic_len;
+            c.in_skip_id = qos == 1u;
+            c.in_skip_tail = remaining - head;
+            refuse_unread_topic(c);
+            return PACKET_PARTIAL;
+        }
+        if (buffered < head)
+            return PACKET_WAIT;
+    }
+
+    uint16_t packet_id = 0;
+    MQTTPublishInfo_t info;
+    memset(&info, 0, sizeof info);
+    if (MQTT_DeserializePublish(&pkt, &packet_id, &info) != MQTTSuccess)
+        return PACKET_VIOLATION;
+    if (!topic_name_valid(info.pTopicName, info.topicNameLength))
+        return PACKET_VIOLATION;
+    if (info.topicNameLength > MQTT_STRING_LEN || info.payloadLength > MQTT_MAX_PAYLOAD)
+        refuse_too_long(c, info.pTopicName, info.topicNameLength);
+    else
+        deliver(c, info.pTopicName, info.topicNameLength, (const uint8_t*)info.pPayload, info.payloadLength);
+    if (qos == 1u)
+        queue_puback(c, packet_id);
+    *consumed = pkt.headerLength + buffered;
+    if (whole)
+        return PACKET_DONE;
+    c.in_skip = remaining - buffered;
+    return PACKET_PARTIAL;
+}
+
+/** Handles the packet at the start of the buffer. CONNACK is taken only while connecting; PUBLISH, PUBACK, SUBACK,
+ *  UNSUBACK and PINGRESP only once connected. */
+PacketResult handle_packet(Conn& c, MQTTPacketInfo_t& pkt, size_t buffered, size_t* consumed, uint32_t now)
 {
     uint16_t packet_id = 0;
     bool session_present = false;
+    const uint8_t type = pkt.type;
+    if ((type & 0xF0u) == MQTT_PACKET_TYPE_PUBLISH && c.phase == PHASE_CONNECTED)
+        return handle_publish(c, pkt, buffered, consumed);
+    if (buffered < pkt.remainingLength)
+        return PACKET_VIOLATION;
+    *consumed = pkt.headerLength + pkt.remainingLength;
     if (c.phase == PHASE_MQTT_CONNECTING)
     {
-        if (pkt.type != MQTT_PACKET_TYPE_CONNACK)
-            return false;
+        if (type != MQTT_PACKET_TYPE_CONNACK)
+            return PACKET_VIOLATION;
         const MQTTStatus_t st = MQTT_DeserializeAck(&pkt, &packet_id, &session_present);
         if (st == MQTTSuccess)
         {
             enter_connected(c, now);
-            return true;
+            return PACKET_DONE;
         }
         if (st == MQTTServerRefused && pkt.remainingLength == 2u)
         {
             fail_connection(c, connack_error(pkt.pRemainingData[1]));
-            return true;
+            return PACKET_DONE;
         }
-        return false;
+        return PACKET_VIOLATION;
     }
-    if (pkt.type != MQTT_PACKET_TYPE_PUBACK && pkt.type != MQTT_PACKET_TYPE_PINGRESP)
-        return false;
-    if (MQTT_DeserializeAck(&pkt, &packet_id, &session_present) != MQTTSuccess)
-        return false;
-    if (pkt.type == MQTT_PACKET_TYPE_PUBACK)
-        handle_puback(c, packet_id);
-    else
-        c.ping_pending = false;
-    return true;
+    if (c.phase != PHASE_CONNECTED)
+        return PACKET_VIOLATION;
+    const MQTTStatus_t st = MQTT_DeserializeAck(&pkt, &packet_id, &session_present);
+    switch (type)
+    {
+        case MQTT_PACKET_TYPE_PUBACK:
+            if (st != MQTTSuccess)
+                return PACKET_VIOLATION;
+            handle_puback(c, packet_id);
+            return PACKET_DONE;
+        case MQTT_PACKET_TYPE_SUBACK:
+            if ((st != MQTTSuccess && st != MQTTServerRefused) || pkt.remainingLength != 3u ||
+                !handle_suback(c, packet_id, pkt.pRemainingData[2]))
+                return PACKET_VIOLATION;
+            return PACKET_DONE;
+        case MQTT_PACKET_TYPE_UNSUBACK:
+            if (st != MQTTSuccess)
+                return PACKET_VIOLATION;
+            handle_unsuback(c, packet_id);
+            return PACKET_DONE;
+        case MQTT_PACKET_TYPE_PINGRESP:
+            if (st != MQTTSuccess)
+                return PACKET_VIOLATION;
+            c.ping_pending = false;
+            return PACKET_DONE;
+        default:
+            return PACKET_VIOLATION;
+    }
 }
 
-/** Handles the whole packets buffered; READ_VIOLATION for one not expected or larger than the buffer. */
-ReadResult parse_incoming(Conn& c, uint32_t now)
+/** Drops the bytes left of a PUBLISH larger than the incoming buffer, acknowledging it on the way when its topic was
+ *  too long to buffer. DONE once dropped whole, WAIT for more bytes, STALL when no PUBACK fits yet, VIOLATION for a
+ *  packet identifier 0. */
+PacketResult skip_incoming(Conn& c)
 {
-    while (c.in_len > 0)
+    for (;;)
     {
-        MQTTPacketInfo_t pkt;
-        memset(&pkt, 0, sizeof pkt);
-        size_t available = c.in_len;
-        const MQTTStatus_t st = MQTT_ProcessIncomingPacketTypeAndLength(c.in, &available, &pkt);
-        if (st == MQTTNeedMoreBytes || st == MQTTNoDataAvailable)
-            return READ_OK;
-        if (st != MQTTSuccess)
-            return READ_VIOLATION;
-        const size_t total = pkt.headerLength + pkt.remainingLength;
-        if (total > IN_BYTES)
-            return READ_VIOLATION;
-        if (total > c.in_len)
-            return READ_OK;
-        pkt.pRemainingData = c.in + pkt.headerLength;
-        const bool handled = handle_packet(c, pkt, now);
-        if (c.phase == PHASE_WAIT_RETRY)
-            return READ_OK;
-        if (!handled)
-            return READ_VIOLATION;
-        memmove(c.in, c.in + total, c.in_len - total);
-        c.in_len -= total;
+        if (c.in_skip > 0)
+        {
+            const size_t n = c.in_skip < c.in_len ? c.in_skip : c.in_len;
+            consume_in(c, n);
+            c.in_skip -= n;
+            if (c.in_skip > 0)
+                return PACKET_WAIT;
+        }
+        if (!c.in_skip_id)
+            return PACKET_DONE;
+        if (c.in_len < 2u)
+            return PACKET_WAIT;
+        if (!puback_fits(c))
+            return PACKET_STALL;
+        const uint16_t packet_id = (uint16_t)(((unsigned)c.in[0] << 8) | c.in[1]);
+        if (packet_id == 0)
+            return PACKET_VIOLATION;
+        consume_in(c, 2u);
+        queue_puback(c, packet_id);
+        c.in_skip_id = false;
+        c.in_skip = c.in_skip_tail;
+        c.in_skip_tail = 0;
     }
+}
+
+/** Handles buffered packets until `handled` reaches MQTT_RX_PACKETS_PER_PASS; `stop` is set when it does or a PUBACK
+ *  does not fit, so the pass reads no more. */
+ReadResult parse_incoming(Conn& c, uint32_t now, uint8_t& handled, bool& stop)
+{
+    while (handled < MQTT_RX_PACKETS_PER_PASS)
+    {
+        PacketResult r;
+        size_t consumed = 0;
+        if (c.in_skip > 0 || c.in_skip_id)
+        {
+            r = skip_incoming(c);
+        }
+        else
+        {
+            if (c.in_len == 0)
+                return READ_OK;
+            MQTTPacketInfo_t pkt;
+            memset(&pkt, 0, sizeof pkt);
+            size_t available = c.in_len;
+            const MQTTStatus_t st = MQTT_ProcessIncomingPacketTypeAndLength(c.in, &available, &pkt);
+            if (st == MQTTNeedMoreBytes || st == MQTTNoDataAvailable)
+                return READ_OK;
+            if (st != MQTTSuccess)
+                return READ_VIOLATION;
+            const size_t total = pkt.headerLength + pkt.remainingLength;
+            if (total > c.in_len && total <= IN_BYTES)
+                return READ_OK;
+            if (total > c.in_len && (pkt.type & 0xF0u) != MQTT_PACKET_TYPE_PUBLISH)
+                return READ_VIOLATION;
+            const size_t buffered = (total > c.in_len ? c.in_len : total) - pkt.headerLength;
+            pkt.pRemainingData = c.in + pkt.headerLength;
+            r = handle_packet(c, pkt, buffered, &consumed, now);
+            if (c.phase == PHASE_WAIT_RETRY)
+                return READ_OK;
+            if (r == PACKET_DONE || r == PACKET_PARTIAL)
+                consume_in(c, consumed);
+        }
+        switch (r)
+        {
+            case PACKET_DONE:
+                handled++;
+                break;
+            case PACKET_PARTIAL:
+                break;
+            case PACKET_WAIT:
+                return READ_OK;
+            case PACKET_STALL:
+                stop = true;
+                return READ_OK;
+            case PACKET_VIOLATION:
+                return READ_VIOLATION;
+        }
+    }
+    stop = true;
     return READ_OK;
 }
 
-/** Reads what the stream has and handles the packets; rounds after the first run only while slack remains. Any
- *  end of the stream is a loss. */
-ReadResult read_incoming(Conn& c, uint32_t now, uint32_t started_us, uint32_t slack_us)
+/** Handles what is buffered, reads the stream once and handles what came, at most MQTT_RX_PACKETS_PER_PASS packets in
+ *  all. Any end of the stream is a loss. */
+ReadResult read_incoming(Conn& c, uint32_t now)
 {
-    for (uint8_t round = 0; round < READ_ROUNDS; round++)
-    {
-        if (round > 0 && (uint32_t)(micros() - started_us) >= slack_us)
-            break;
-        const int32_t n = stream_of(c).read(c.in + c.in_len, IN_BYTES - c.in_len);
-        if (n < 0)
-            return READ_LOST;
-        if (n == 0)
-            break;
-        c.in_len += (size_t)n;
-        const ReadResult r = parse_incoming(c, now);
-        if (r != READ_OK || c.phase == PHASE_WAIT_RETRY)
-            return r;
-    }
-    return READ_OK;
+    uint8_t handled = 0;
+    bool stop = false;
+    ReadResult r = parse_incoming(c, now, handled, stop);
+    if (r != READ_OK || stop || c.phase == PHASE_WAIT_RETRY)
+        return r;
+    if (c.in_len == IN_BYTES)
+        return READ_VIOLATION;
+    const int32_t n = stream_of(c).read(c.in + c.in_len, IN_BYTES - c.in_len);
+    if (n < 0)
+        return READ_LOST;
+    if (n == 0)
+        return READ_OK;
+    c.in_len += (size_t)n;
+    return parse_incoming(c, now, handled, stop);
 }
 
 /** Waits for the CONNACK within the attempt's deadline; a close or no CONNACK in time is BROKER_UNREACHABLE. */
-void step_mqtt_connecting(Conn& c, uint32_t now, uint32_t started_us, uint32_t slack_us)
+void step_mqtt_connecting(Conn& c, uint32_t now)
 {
     if (!flush_out(c, now))
     {
         fail_connection(c, OPENPLC_MQTT_ERR_BROKER_UNREACHABLE);
         return;
     }
-    const ReadResult r = read_incoming(c, now, started_us, slack_us);
+    const ReadResult r = read_incoming(c, now);
     if (r == READ_LOST)
         fail_connection(c, OPENPLC_MQTT_ERR_BROKER_UNREACHABLE);
     else if (r == READ_VIOLATION)
@@ -692,7 +1210,7 @@ void step_mqtt_connecting(Conn& c, uint32_t now, uint32_t started_us, uint32_t s
 }
 
 /** The queued job started first, or NULL. */
-Job* oldest_queued(Conn& c)
+Job* oldest_queued_job(Conn& c)
 {
     Job* oldest = NULL;
     for (uint8_t i = 0; i < JOBS_PER_CONNECTION; i++)
@@ -704,31 +1222,31 @@ Job* oldest_queued(Conn& c)
     return oldest;
 }
 
-/** Whether a QoS 1 publish awaiting its PUBACK holds `packet_id`. */
-bool packet_id_used(const Conn& c, uint16_t packet_id)
+/** The subscription to subscribe next: one to restore, else the program's queued subscribe started first, or NULL. */
+Sub* next_sub_to_send(Conn& c)
 {
-    for (uint8_t i = 0; i < JOBS_PER_CONNECTION; i++)
+    Sub* oldest = NULL;
+    for (uint8_t i = 0; i < MQTT_MAX_SUBSCRIPTIONS; i++)
     {
-        const Job& j = c.jobs[i];
-        if (j.state == JOB_SENT && j.qos == 1u && j.packet_id == packet_id)
-            return true;
+        Sub& s = c.subs[i];
+        if (s.state == SUB_RESTORE)
+            return &s;
+        if (s.state == SUB_QUEUED && (oldest == NULL || (int32_t)(s.order - oldest->order) < 0))
+            oldest = &s;
     }
-    return false;
+    return oldest;
 }
 
-/** The next packet identifier no publish awaiting its PUBACK holds. */
-uint16_t next_packet_id(Conn& c)
+/** Result of serializing one request into the outgoing buffer. */
+enum SendResult : uint8_t
 {
-    for (;;)
-    {
-        c.next_packet_id = (uint16_t)(c.next_packet_id + 1u);
-        if (c.next_packet_id != 0 && !packet_id_used(c, c.next_packet_id))
-            return c.next_packet_id;
-    }
-}
+    SEND_QUEUED,
+    SEND_NO_ROOM,
+    SEND_FAILED
+};
 
-/** Serializes one queued publish into the outgoing buffer; false when it waits for room. */
-bool send_job(Conn& c, Job& j)
+/** Serializes a publish job, taking a packet identifier at QoS 1 (0 at QoS 0); `size` receives its length. */
+SendResult serialize_publish(Conn& c, const Job& j, uint16_t* packet_id, size_t* size)
 {
     MQTTPublishInfo_t info;
     memset(&info, 0, sizeof info);
@@ -739,19 +1257,54 @@ bool send_job(Conn& c, Job& j)
     info.pPayload = j.payload;
     info.payloadLength = j.payload_len;
     size_t remaining = 0;
-    size_t size = 0;
-    if (MQTT_GetPublishPacketSize(&info, &remaining, &size) != MQTTSuccess)
-    {
-        finish_job(c, j, JOB_FAILED, OPENPLC_MQTT_ERR_INVALID_INPUT);
-        return true;
-    }
-    if (size + CONTROL_RESERVE > c.outbox.room())
-        return false;
-    const uint16_t packet_id = j.qos == 1u ? next_packet_id(c) : 0u;
+    if (MQTT_GetPublishPacketSize(&info, &remaining, size) != MQTTSuccess)
+        return SEND_FAILED;
+    if (*size + CONTROL_RESERVE > c.outbox.room())
+        return SEND_NO_ROOM;
+    *packet_id = j.qos == 1u ? next_packet_id(c) : 0u;
     MQTTFixedBuffer_t buf;
     buf.pBuffer = c.outbox.tail();
-    buf.size = size;
-    if (MQTT_SerializePublish(&info, packet_id, remaining, &buf) != MQTTSuccess)
+    buf.size = *size;
+    return MQTT_SerializePublish(&info, *packet_id, remaining, &buf) == MQTTSuccess ? SEND_QUEUED : SEND_FAILED;
+}
+
+/** Serializes SUBSCRIBE, or UNSUBSCRIBE when `unsubscribe`, for one filter with a new packet identifier; `size`
+ *  receives its length. */
+SendResult serialize_filter(Conn& c, bool unsubscribe, const char* filter, uint16_t filter_len, uint8_t qos,
+                            uint16_t* packet_id, size_t* size)
+{
+    MQTTSubscribeInfo_t info;
+    memset(&info, 0, sizeof info);
+    info.qos = qos == 1u ? MQTTQoS1 : MQTTQoS0;
+    info.pTopicFilter = filter;
+    info.topicFilterLength = filter_len;
+    size_t remaining = 0;
+    MQTTStatus_t st = unsubscribe ? MQTT_GetUnsubscribePacketSize(&info, 1, &remaining, size)
+                                  : MQTT_GetSubscribePacketSize(&info, 1, &remaining, size);
+    if (st != MQTTSuccess)
+        return SEND_FAILED;
+    if (*size + CONTROL_RESERVE > c.outbox.room())
+        return SEND_NO_ROOM;
+    *packet_id = next_packet_id(c);
+    MQTTFixedBuffer_t buf;
+    buf.pBuffer = c.outbox.tail();
+    buf.size = *size;
+    st = unsubscribe ? MQTT_SerializeUnsubscribe(&info, 1, *packet_id, remaining, &buf)
+                     : MQTT_SerializeSubscribe(&info, 1, *packet_id, remaining, &buf);
+    return st == MQTTSuccess ? SEND_QUEUED : SEND_FAILED;
+}
+
+/** Serializes one queued publish or unsubscribe job into the outgoing buffer; false when it waits for room. */
+bool send_job(Conn& c, Job& j)
+{
+    uint16_t packet_id = 0;
+    size_t size = 0;
+    const SendResult r = j.kind == JOB_UNSUBSCRIBE
+                             ? serialize_filter(c, true, j.topic, j.topic_len, 0, &packet_id, &size)
+                             : serialize_publish(c, j, &packet_id, &size);
+    if (r == SEND_NO_ROOM)
+        return false;
+    if (r == SEND_FAILED)
     {
         finish_job(c, j, JOB_FAILED, OPENPLC_MQTT_ERR_INVALID_INPUT);
         return true;
@@ -763,24 +1316,68 @@ bool send_job(Conn& c, Job& j)
     return true;
 }
 
-/** Serializes the queued publishes in the order they were started, while the outgoing buffer has room. */
-void start_queued_jobs(Conn& c)
+/** Serializes SUBSCRIBE for a queued or restored subscription; false when it waits for room. A restore is timed from
+ *  now, the program's subscribe from its start. */
+bool send_subscribe(Conn& c, Sub& s, uint32_t now)
 {
-    for (Job* j = oldest_queued(c); j != NULL && send_job(c, *j); j = oldest_queued(c))
+    uint16_t packet_id = 0;
+    size_t size = 0;
+    const SendResult r = serialize_filter(c, false, s.filter, s.filter_len, s.qos, &packet_id, &size);
+    if (r == SEND_NO_ROOM)
+        return false;
+    if (r == SEND_FAILED)
     {
+        end_sub(c, s, OPENPLC_MQTT_ERR_INVALID_INPUT);
+        return true;
+    }
+    c.outbox.commit(size);
+    s.packet_id = packet_id;
+    if (s.state == SUB_RESTORE)
+    {
+        s.start_ms = now;
+        s.state = SUB_RESTORE_SENT;
+    }
+    else
+    {
+        s.state = SUB_SENT;
+    }
+    return true;
+}
+
+/** Serializes what waits while the outgoing buffer has room: subscriptions to restore first, then the program's
+ *  publishes, subscribes and unsubscribes in the order they were started. */
+void start_queued_requests(Conn& c, uint32_t now)
+{
+    for (;;)
+    {
+        Sub* s = next_sub_to_send(c);
+        Job* j = oldest_queued_job(c);
+        const bool sub_first =
+            s != NULL && (j == NULL || s->state == SUB_RESTORE || (int32_t)(s->order - j->order) < 0);
+        const bool sent = sub_first ? send_subscribe(c, *s, now) : j != NULL && send_job(c, *j);
+        if (!sent)
+            return;
     }
 }
 
-/** Ends QoS 0 publishes once sent, and publishes past the acknowledgement timeout. */
-void settle_jobs(Conn& c, uint32_t now)
+/** Ends QoS 0 publishes once sent, and publishes, subscribes and unsubscribes past the acknowledgement timeout. */
+void settle_requests(Conn& c, uint32_t now)
 {
     for (uint8_t i = 0; i < JOBS_PER_CONNECTION; i++)
     {
         Job& j = c.jobs[i];
-        if (j.state == JOB_SENT && j.qos == 0u && (int32_t)(c.outbox.sent() - j.flush_mark) >= 0)
+        if (j.state == JOB_SENT && j.kind == JOB_PUBLISH && j.qos == 0u &&
+            (int32_t)(c.outbox.sent() - j.flush_mark) >= 0)
             finish_job(c, j, JOB_DONE, OPENPLC_MQTT_ERR_OK);
         else if ((j.state == JOB_QUEUED || j.state == JOB_SENT) && now - j.start_ms >= ACK_TIMEOUT_MS)
             finish_job(c, j, JOB_FAILED, OPENPLC_MQTT_ERR_ACK_TIMEOUT);
+    }
+    for (uint8_t i = 0; i < MQTT_MAX_SUBSCRIPTIONS; i++)
+    {
+        Sub& s = c.subs[i];
+        if ((s.state == SUB_QUEUED || s.state == SUB_SENT || s.state == SUB_RESTORE_SENT) &&
+            now - s.start_ms >= ACK_TIMEOUT_MS)
+            end_sub(c, s, OPENPLC_MQTT_ERR_ACK_TIMEOUT);
     }
 }
 
@@ -800,9 +1397,9 @@ bool keep_alive(Conn& c, uint32_t now)
 }
 
 /** Services an established connection: reads, sends, acknowledgements, timeouts and keep-alive. */
-void step_connected(Conn& c, uint32_t now, uint32_t started_us, uint32_t slack_us)
+void step_connected(Conn& c, uint32_t now)
 {
-    const ReadResult r = read_incoming(c, now, started_us, slack_us);
+    const ReadResult r = read_incoming(c, now);
     if (r == READ_LOST)
     {
         fail_connection(c, OPENPLC_MQTT_ERR_CONNECTION_LOST);
@@ -813,17 +1410,17 @@ void step_connected(Conn& c, uint32_t now, uint32_t started_us, uint32_t slack_u
         fail_connection(c, OPENPLC_MQTT_ERR_PROTOCOL_VIOLATION);
         return;
     }
-    start_queued_jobs(c);
+    start_queued_requests(c, now);
     if (!keep_alive(c, now) || !flush_out(c, now))
     {
         fail_connection(c, OPENPLC_MQTT_ERR_CONNECTION_LOST);
         return;
     }
-    settle_jobs(c, now);
+    settle_requests(c, now);
 }
 
 /** Advances an active connection by one step. */
-void step(Conn& c, uint32_t now, uint32_t started_us, uint32_t slack_us)
+void step(Conn& c, uint32_t now)
 {
     switch (c.phase)
     {
@@ -835,29 +1432,30 @@ void step(Conn& c, uint32_t now, uint32_t started_us, uint32_t slack_us)
             step_tcp_connecting(c, now);
             break;
         case PHASE_MQTT_CONNECTING:
-            step_mqtt_connecting(c, now, started_us, slack_us);
+            step_mqtt_connecting(c, now);
             break;
         case PHASE_CONNECTED:
-            step_connected(c, now, started_us, slack_us);
+            step_connected(c, now);
             break;
         case PHASE_CONFIG_ERROR:
             break;
     }
 }
 
-/** Sends DISCONNECT when connected and the stream takes it now, closes without waiting, ends jobs in flight with
- *  CONNECTION_LOST and wipes the credentials. */
+/** Sends DISCONNECT when connected and the stream takes it now, closes without waiting, ends jobs and subscriptions
+ *  with CONNECTION_LOST and wipes the credentials. */
 void close_session(Conn& c)
 {
     if (c.phase == PHASE_CONNECTED && queue_control(c, MQTT_SerializeDisconnect))
     {
         flush_out(c, millis());
-        for (uint8_t round = 0; round < READ_ROUNDS && stream_of(c).read(c.in, sizeof c.in) > 0; round++)
+        for (uint8_t round = 0; round < CLOSE_DRAIN_READS && stream_of(c).read(c.in, sizeof c.in) > 0; round++)
         {
         }
     }
     drop_stream(c);
     fail_pending_jobs(c, OPENPLC_MQTT_ERR_CONNECTION_LOST);
+    subs_close(c);
     wipe_credentials(c.cfg);
     c.generated_id[0] = '\0';
     c.phase = PHASE_WAIT_RETRY;
@@ -895,11 +1493,17 @@ openplc_mqtt_err claim_slot(uint8_t* slot, const openplc_mqtt_client_config* cfg
     if (c == NULL)
         return report_error(st, OPENPLC_MQTT_ERR_LIMIT_REACHED);
     reset_jobs(*c);
+    reset_subs(*c);
     const openplc_mqtt_err config_error = snapshot_config(c->cfg, cfg);
     c->phase = config_error == OPENPLC_MQTT_ERR_OK ? PHASE_WAIT_RETRY : PHASE_CONFIG_ERROR;
     c->retry_at_ms = millis();
+    c->retry_count = 0;
     c->outbox.clear();
+    memset(c->in, 0, sizeof c->in);
     c->in_len = 0;
+    c->in_skip = 0;
+    c->in_skip_id = false;
+    c->in_skip_tail = 0;
     c->ping_pending = false;
     c->logged_error = config_error;
     c->generated_id[0] = '\0';
@@ -946,6 +1550,76 @@ Job* claim_job(Conn& c, uint8_t* index_out)
     return &c.jobs[best];
 }
 
+/** Claims a job of `slot`'s connection, copies `topic` and `payload` into it and queues it; the caller checked the
+ *  inputs. OK with the handle in `job_out`, NOT_CONNECTED or LIMIT_REACHED. */
+openplc_mqtt_err start_job(uint8_t slot, JobKind kind, const char* topic, size_t topic_len, const uint8_t* payload,
+                           size_t payload_len, uint8_t qos, bool retain, uint16_t* job_out)
+{
+    Conn* c = connected_conn(slot);
+    if (c == NULL)
+        return OPENPLC_MQTT_ERR_NOT_CONNECTED;
+    uint8_t index = 0;
+    Job* j = claim_job(*c, &index);
+    if (j == NULL)
+        return OPENPLC_MQTT_ERR_LIMIT_REACHED;
+    j->generation = (uint16_t)((j->generation + 1u) & ((1u << (16 - JOB_INDEX_BITS)) - 1u));
+    if (j->generation == 0)
+        j->generation = 1;
+    j->kind = kind;
+    memcpy(j->topic, topic, topic_len);
+    j->topic_len = (uint16_t)topic_len;
+    if (payload_len > 0)
+        memcpy(j->payload, payload, payload_len);
+    j->payload_len = payload_len;
+    j->qos = qos;
+    j->retain = retain;
+    j->start_ms = millis();
+    j->order = c->next_order++;
+    j->error_code = OPENPLC_MQTT_ERR_OK;
+    j->handle = (uint16_t)((j->generation << JOB_INDEX_BITS) | index);
+    j->state = JOB_QUEUED;
+    *job_out = j->handle;
+    return OPENPLC_MQTT_ERR_OK;
+}
+
+/** Whether `filter` is a topic filter the profile takes: valid and at most MQTT_STRING_LEN bytes. */
+bool filter_accepted(const char* filter, size_t filter_len)
+{
+    return filter_len <= MQTT_STRING_LEN && topic_filter_valid(filter, filter_len);
+}
+
+/** Takes a free subscription, or the one that ended longest ago; NULL when every one is in use. */
+Sub* claim_sub(Conn& c, uint8_t* index_out)
+{
+    uint8_t best = MQTT_MAX_SUBSCRIPTIONS;
+    for (uint8_t i = 0; i < MQTT_MAX_SUBSCRIPTIONS; i++)
+    {
+        const Sub& s = c.subs[i];
+        if (s.state == SUB_FREE)
+        {
+            best = i;
+            break;
+        }
+        if (s.state == SUB_ENDED &&
+            (best == MQTT_MAX_SUBSCRIPTIONS || (int32_t)(s.finished_seq - c.subs[best].finished_seq) < 0))
+            best = i;
+    }
+    if (best == MQTT_MAX_SUBSCRIPTIONS)
+        return NULL;
+    *index_out = best;
+    return &c.subs[best];
+}
+
+/** The subscription `sub` names on the connection of `slot` while its handle is current, or NULL. */
+Sub* sub_of(uint8_t slot, uint8_t sub)
+{
+    Conn* c = slot_conn(slot);
+    const uint8_t index = (uint8_t)(sub & ((1u << SUB_INDEX_BITS) - 1u));
+    if (c == NULL || index >= MQTT_MAX_SUBSCRIPTIONS || c->subs[index].handle != sub)
+        return NULL;
+    return &c->subs[index];
+}
+
 }
 
 #if MQTT_DEBUG_LOG
@@ -961,9 +1635,8 @@ void mqtt_logf(const char* fmt, ...)
 }
 #endif
 
-void mqtt_task(uint32_t slack_us)
+void mqtt_task(uint32_t)
 {
-    const uint32_t started_us = micros();
     const bool running = runtime_get_plc_state() == PLC_STATE_RUNNING;
     for (uint8_t i = 0; i < MQTT_MAX_CONNECTIONS; i++)
     {
@@ -977,7 +1650,7 @@ void mqtt_task(uint32_t slack_us)
         }
         else if (c.state == SLOT_ACTIVE)
         {
-            step(c, millis(), started_us, slack_us);
+            step(c, millis());
         }
     }
 }
@@ -1029,30 +1702,7 @@ openplc_mqtt_err openplc_mqtt_publish_start(uint8_t slot, const char* topic, siz
         return OPENPLC_MQTT_ERR_TOO_LONG;
     if (!topic_name_valid(topic, topic_len))
         return OPENPLC_MQTT_ERR_INVALID_INPUT;
-    Conn* c = connected_conn(slot);
-    if (c == NULL)
-        return OPENPLC_MQTT_ERR_NOT_CONNECTED;
-    uint8_t index = 0;
-    Job* j = claim_job(*c, &index);
-    if (j == NULL)
-        return OPENPLC_MQTT_ERR_LIMIT_REACHED;
-    j->generation = (uint16_t)((j->generation + 1u) & ((1u << (16 - JOB_INDEX_BITS)) - 1u));
-    if (j->generation == 0)
-        j->generation = 1;
-    memcpy(j->topic, topic, topic_len);
-    j->topic_len = (uint16_t)topic_len;
-    if (payload_len > 0)
-        memcpy(j->payload, payload, payload_len);
-    j->payload_len = payload_len;
-    j->qos = qos;
-    j->retain = retain;
-    j->start_ms = millis();
-    j->order = c->next_order++;
-    j->error_code = OPENPLC_MQTT_ERR_OK;
-    j->handle = (uint16_t)((j->generation << JOB_INDEX_BITS) | index);
-    j->state = JOB_QUEUED;
-    *job_out = j->handle;
-    return OPENPLC_MQTT_ERR_OK;
+    return start_job(slot, JOB_PUBLISH, topic, topic_len, payload, payload_len, qos, retain, job_out);
 }
 
 openplc_mqtt_err openplc_mqtt_job_poll(uint8_t slot, uint16_t job, openplc_mqtt_job_status* status_out)
@@ -1096,35 +1746,94 @@ openplc_mqtt_err openplc_mqtt_job_poll(uint8_t slot, uint16_t job, openplc_mqtt_
     return status_out->error ? status_out->error_code : OPENPLC_MQTT_ERR_OK;
 }
 
-openplc_mqtt_err openplc_mqtt_subscribe_start(uint8_t, const char*, size_t, uint8_t, uint8_t*)
+openplc_mqtt_err openplc_mqtt_subscribe_start(uint8_t slot, const char* filter, size_t filter_len, uint8_t qos,
+                                              uint8_t* sub_out)
 {
-    return OPENPLC_MQTT_ERR_NOT_SUPPORTED_ON_TARGET;
+    if (sub_out == NULL || slot > MQTT_MAX_CONNECTIONS || qos > 1u || !filter_accepted(filter, filter_len))
+        return OPENPLC_MQTT_ERR_INVALID_INPUT;
+    Conn* c = connected_conn(slot);
+    if (c == NULL)
+        return OPENPLC_MQTT_ERR_NOT_CONNECTED;
+    uint8_t index = 0;
+    Sub* s = claim_sub(*c, &index);
+    if (s == NULL)
+        return OPENPLC_MQTT_ERR_LIMIT_REACHED;
+    s->generation = (uint8_t)((s->generation + 1u) & ((1u << (8 - SUB_INDEX_BITS)) - 1u));
+    if (s->generation == 0)
+        s->generation = 1;
+    memcpy(s->filter, filter, filter_len);
+    s->filter_len = (uint16_t)filter_len;
+    s->qos = qos;
+    s->start_ms = millis();
+    s->order = c->next_order++;
+    s->last_error = OPENPLC_MQTT_ERR_OK;
+    s->lost_count = 0;
+    s->head = 0;
+    s->count = 0;
+    s->handle = (uint8_t)((s->generation << SUB_INDEX_BITS) | index);
+    s->state = SUB_QUEUED;
+    *sub_out = s->handle;
+    return OPENPLC_MQTT_ERR_OK;
 }
 
-openplc_mqtt_err openplc_mqtt_unsubscribe_start(uint8_t, const char*, size_t, uint16_t*)
+openplc_mqtt_err openplc_mqtt_unsubscribe_start(uint8_t slot, const char* filter, size_t filter_len, uint16_t* job_out)
 {
-    return OPENPLC_MQTT_ERR_NOT_SUPPORTED_ON_TARGET;
+    if (job_out == NULL || slot > MQTT_MAX_CONNECTIONS || !filter_accepted(filter, filter_len))
+        return OPENPLC_MQTT_ERR_INVALID_INPUT;
+    return start_job(slot, JOB_UNSUBSCRIBE, filter, filter_len, NULL, 0, 0, false, job_out);
 }
 
-openplc_mqtt_err openplc_mqtt_subscription_poll(uint8_t, uint8_t, openplc_mqtt_subscription_status* status_out)
+openplc_mqtt_err openplc_mqtt_subscription_poll(uint8_t slot, uint8_t sub, openplc_mqtt_subscription_status* status_out)
 {
-    if (status_out != NULL)
+    if (status_out == NULL)
+        return OPENPLC_MQTT_ERR_INVALID_INPUT;
+    status_out->subscribed = false;
+    status_out->lost_count = 0;
+    status_out->last_error_code = OPENPLC_MQTT_ERR_CONNECTION_LOST;
+    if (slot > MQTT_MAX_CONNECTIONS || sub == 0)
     {
-        status_out->subscribed = false;
-        status_out->lost_count = 0;
-        status_out->last_error_code = OPENPLC_MQTT_ERR_NOT_SUPPORTED_ON_TARGET;
+        status_out->last_error_code = OPENPLC_MQTT_ERR_INVALID_INPUT;
+        return status_out->last_error_code;
     }
-    return OPENPLC_MQTT_ERR_NOT_SUPPORTED_ON_TARGET;
+    const Sub* s = sub_of(slot, sub);
+    if (s == NULL)
+        return status_out->last_error_code;
+    status_out->subscribed = s->state == SUB_ACTIVE;
+    status_out->lost_count = s->lost_count;
+    status_out->last_error_code = s->last_error;
+    return status_out->last_error_code;
 }
 
-int openplc_mqtt_receive_pop(uint8_t, uint8_t, char*, size_t, size_t* topic_len_out, uint8_t*, size_t,
-                             size_t* payload_len_out)
+int openplc_mqtt_receive_pop(uint8_t slot, uint8_t sub, char* topic, size_t topic_cap, size_t* topic_len_out,
+                             uint8_t* payload, size_t payload_cap, size_t* payload_len_out)
 {
-    if (topic_len_out != NULL)
-        *topic_len_out = 0;
-    if (payload_len_out != NULL)
-        *payload_len_out = 0;
-    return -(int)OPENPLC_MQTT_ERR_NOT_SUPPORTED_ON_TARGET;
+    if (topic_len_out == NULL || payload_len_out == NULL)
+        return -(int)OPENPLC_MQTT_ERR_INVALID_INPUT;
+    *topic_len_out = 0;
+    *payload_len_out = 0;
+    if (slot > MQTT_MAX_CONNECTIONS || sub == 0 || (topic == NULL && topic_cap > 0) ||
+        (payload == NULL && payload_cap > 0))
+        return -(int)OPENPLC_MQTT_ERR_INVALID_INPUT;
+    Sub* s = sub_of(slot, sub);
+    if (s == NULL || s->count == 0 ||
+        (s->state != SUB_ACTIVE && s->state != SUB_RESTORE && s->state != SUB_RESTORE_SENT))
+        return 0;
+    Message& m = s->queue[s->head];
+    s->head = (uint8_t)((s->head + 1u) % MQTT_QUEUE_DEPTH);
+    s->count--;
+    int result = -(int)OPENPLC_MQTT_ERR_TOO_LONG;
+    if (m.topic_len <= topic_cap && m.payload_len <= payload_cap)
+    {
+        if (m.topic_len > 0)
+            memcpy(topic, m.topic, m.topic_len);
+        if (m.payload_len > 0)
+            memcpy(payload, m.payload, m.payload_len);
+        *topic_len_out = m.topic_len;
+        *payload_len_out = m.payload_len;
+        result = 1;
+    }
+    memset(&m, 0, sizeof m);
+    return result;
 }
 
 }
