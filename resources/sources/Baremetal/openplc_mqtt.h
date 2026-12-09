@@ -109,7 +109,7 @@ typedef struct openplc_project_cert {
     size_t pem_len;
 } openplc_project_cert;
 
-/** The project's certificate table; read only the first openplc_project_certs_count entries. Weak empty default in openplc_mqtt_certs_weak.cpp. */
+/** The project's certificate table; read only the first openplc_project_certs_count entries. Weak empty default: openplc_mqtt_certs_weak.cpp on bare metal, mqtt_bridge.c on Runtime v4. */
 extern const openplc_project_cert openplc_project_certs[];
 
 /** Number of entries in openplc_project_certs; 0 by the weak default. */
@@ -206,7 +206,7 @@ openplc_mqtt_err openplc_mqtt_subscription_poll(uint8_t slot, uint8_t sub,
  * @param topic_len_out Receives the topic length in bytes.
  * @param payload Receives the payload, at most `payload_cap` bytes.
  * @param payload_len_out Receives the payload length in bytes.
- * @return 1 when a message was popped, 0 when the queue is empty, or the
+ * @return 1 when a message was popped, 0 when no message is available on this call (the queue is empty, or the service is busy with the slot; the message stays queued for a later call), or the
  *         negated openplc_mqtt_err code on an error.
  */
 int openplc_mqtt_receive_pop(uint8_t slot, uint8_t sub, char *topic, size_t topic_cap, size_t *topic_len_out,
