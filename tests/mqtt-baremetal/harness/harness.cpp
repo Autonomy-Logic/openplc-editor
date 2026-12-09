@@ -1,0 +1,697 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 Autonomy®
+
+#include "harness.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include <algorithm>
+#include <utility>
+
+#include "Arduino.h"
+#include "SPI.h"
+#include "arduino_runtime_glue.h"
+#include "baremetal_net.h"
+#include "modbus_master.h"
+#include "modbus_pdu.h"
+#include "mqtt_client.h"
+#include "openplc.h"
+
+namespace harness {
+
+namespace {
+
+uint64_t g_now_us = 1000000;
+uint32_t g_pass_attempts = 0;
+bool g_pass_closed = false;
+bool g_attempt_after_close = false;
+bool g_failed = false;
+std::deque<Peer> g_peers;
+
+/** The registered tests, in registration order. */
+std::vector<std::pair<const char *, void (*)()>> &tests()
+{
+    static std::vector<std::pair<const char *, void (*)()>> all;
+    return all;
+}
+
+/** The connection a peer is on, or nullptr before its first one. */
+PeerConnection *current(Peer *p)
+{
+    return p->connections.empty() ? nullptr : &p->connections.back();
+}
+
+/** The scripted broker's answer to one complete packet from the client. */
+void broker_react(Peer *p, const Packet &packet)
+{
+    const BrokerScript &s = p->script;
+    const size_t number = p->connections.size();
+    if (packet.type == 1 && s.connack_rc >= 0)
+    {
+        const uint8_t connack[4] = {0x20, 0x02, 0x00, (uint8_t)s.connack_rc};
+        peer_send(p, connack, sizeof connack, s.connack_delay_ms);
+        if (s.close_after_connack_ms >= 0 && number == s.close_connection)
+            p->close_at_us = g_now_us + (uint64_t)(s.connack_delay_ms + (uint32_t)s.close_after_connack_ms) * 1000u;
+    }
+    else if (packet.type == 3)
+    {
+        if (s.drop_on_publish && number == s.drop_connection)
+        {
+            p->close_at_us = g_now_us;
+            return;
+        }
+        const PublishInfo info = parse_publish(packet);
+        if (info.qos == 1 && s.puback)
+        {
+            const uint8_t puback[4] = {0x40, 0x02, (uint8_t)(info.packet_id >> 8), (uint8_t)info.packet_id};
+            peer_send(p, puback, sizeof puback, s.puback_delay_ms);
+        }
+    }
+    else if (packet.type == 12 && s.pingresp)
+    {
+        const uint8_t pingresp[2] = {0xD0, 0x00};
+        peer_send(p, pingresp, sizeof pingresp);
+    }
+}
+
+/** Splits the bytes a connection received into packets, reacting to each complete one. */
+void parse_packets(Peer *p)
+{
+    PeerConnection *c = current(p);
+    while (c->parsed < c->received.size())
+    {
+        const std::vector<uint8_t> &r = c->received;
+        size_t at = c->parsed + 1;
+        uint32_t remaining = 0;
+        uint32_t shift = 0;
+        bool complete_length = false;
+        while (at < r.size() && shift <= 21)
+        {
+            remaining |= (uint32_t)(r[at] & 0x7F) << shift;
+            shift += 7;
+            if ((r[at++] & 0x80) == 0)
+            {
+                complete_length = true;
+                break;
+            }
+        }
+        if (!complete_length || r.size() - at < remaining)
+            return;
+        Packet packet;
+        packet.type = (uint8_t)(r[c->parsed] >> 4);
+        packet.flags = (uint8_t)(r[c->parsed] & 0x0F);
+        packet.body.assign(r.begin() + (long)at, r.begin() + (long)(at + remaining));
+        c->parsed = at + remaining;
+        c->packets.push_back(packet);
+        if (p->is_broker)
+            broker_react(p, packet);
+    }
+}
+
+/** Reads a 16-bit big-endian length and that many bytes at `at`; empty and `ok` false when they run past the end. */
+std::string read_string(const std::vector<uint8_t> &b, size_t &at, bool &ok)
+{
+    if (at + 2 > b.size())
+    {
+        ok = false;
+        return std::string();
+    }
+    const size_t len = (size_t)((b[at] << 8) | b[at + 1]);
+    at += 2;
+    if (at + len > b.size())
+    {
+        ok = false;
+        return std::string();
+    }
+    std::string out(b.begin() + (long)at, b.begin() + (long)(at + len));
+    at += len;
+    return out;
+}
+
+}
+
+uint8_t plc_state = PLC_STATE_RUNNING;
+std::string serial_output;
+uint32_t name_lookups = 0;
+
+uint64_t now_us()
+{
+    return g_now_us;
+}
+
+uint64_t now_ms()
+{
+    return g_now_us / 1000u;
+}
+
+void advance_ms(uint32_t ms)
+{
+    g_now_us += (uint64_t)ms * 1000u;
+}
+
+Peer &peer(uint8_t a, uint8_t b, uint8_t c, uint8_t d, uint16_t port)
+{
+    const uint8_t ip[4] = {a, b, c, d};
+    Peer *found = peer_at(ip, port);
+    if (found != nullptr)
+        return *found;
+    g_peers.push_back(Peer());
+    Peer &p = g_peers.back();
+    memcpy(p.ip, ip, 4);
+    p.port = port;
+    return p;
+}
+
+Peer &broker(uint8_t a, uint8_t b, uint8_t c, uint8_t d, uint16_t port, const BrokerScript &script)
+{
+    Peer &p = peer(a, b, c, d, port);
+    p.is_broker = true;
+    p.script = script;
+    return p;
+}
+
+Peer *peer_at(const uint8_t ip[4], uint16_t port)
+{
+    for (Peer &p : g_peers)
+    {
+        if (p.port == port && memcmp(p.ip, ip, 4) == 0)
+            return &p;
+    }
+    return nullptr;
+}
+
+ConnectOutcome peer_attempt(Peer *p)
+{
+    note_attempt();
+    if (p == nullptr)
+        return ConnectOutcome{true, 0};
+    p->attempts++;
+    const bool refused = p->mode == REFUSE || p->attempts <= p->refuse_first ||
+                         (p->refuse_from_us != 0 && g_now_us >= p->refuse_from_us) ||
+                         (p->accept_from_us != 0 && g_now_us < p->accept_from_us);
+    if (refused)
+        return ConnectOutcome{true, 0};
+    p->open = true;
+    p->established = false;
+    return ConnectOutcome{false, p->mode == PENDING ? p->connect_ms : 0};
+}
+
+void peer_established(Peer *p)
+{
+    p->open = true;
+    p->established = true;
+    p->established_at_us = g_now_us;
+    p->close_at_us = 0;
+    p->to_client.clear();
+    p->connections.push_back(PeerConnection());
+}
+
+void peer_receive(Peer *p, const uint8_t *buf, size_t len)
+{
+    PeerConnection *c = current(p);
+    if (c == nullptr || len == 0)
+        return;
+    c->received.insert(c->received.end(), buf, buf + len);
+    parse_packets(p);
+}
+
+size_t peer_due(const Peer *p)
+{
+    size_t due = 0;
+    for (const Chunk &chunk : p->to_client)
+    {
+        if (chunk.due_us > g_now_us)
+            break;
+        due += chunk.bytes.size();
+    }
+    return due;
+}
+
+size_t peer_take(Peer *p, uint8_t *buf, size_t cap)
+{
+    size_t taken = 0;
+    while (taken < cap && !p->to_client.empty() && p->to_client.front().due_us <= g_now_us)
+    {
+        Chunk &chunk = p->to_client.front();
+        const size_t n = std::min(cap - taken, chunk.bytes.size());
+        memcpy(buf + taken, chunk.bytes.data(), n);
+        chunk.bytes.erase(chunk.bytes.begin(), chunk.bytes.begin() + (long)n);
+        taken += n;
+        if (chunk.bytes.empty())
+            p->to_client.pop_front();
+    }
+    return taken;
+}
+
+bool peer_closed(const Peer *p)
+{
+    return p->close_at_us != 0 && g_now_us >= p->close_at_us;
+}
+
+bool peer_eof(const Peer *p)
+{
+    return peer_closed(p) && peer_due(p) == 0;
+}
+
+void peer_client_closed(Peer *p)
+{
+    if (p->open)
+        note_close();
+    PeerConnection *c = current(p);
+    if (c != nullptr && p->open)
+        c->closed_by_client = true;
+    p->open = false;
+    p->established = false;
+    p->to_client.clear();
+}
+
+void peer_send(Peer *p, const uint8_t *buf, size_t len, uint32_t delay_ms)
+{
+    Chunk chunk;
+    chunk.due_us = g_now_us + (uint64_t)delay_ms * 1000u;
+    chunk.bytes.assign(buf, buf + len);
+    p->to_client.push_back(chunk);
+}
+
+void note_attempt()
+{
+    g_pass_attempts++;
+    if (g_pass_closed)
+        g_attempt_after_close = true;
+}
+
+void note_close()
+{
+    g_pass_closed = true;
+}
+
+void Stats::add(const PassLog &log)
+{
+    passes++;
+    max_hold_ms = std::max(max_hold_ms, log.hold_ms);
+    max_attempts = std::max(max_attempts, log.attempts);
+    if (log.attempt_after_close)
+        attempts_after_close++;
+}
+
+PassLog pass(const std::function<void()> &scan)
+{
+    for (Peer &p : g_peers)
+    {
+        if (p.tx_room_per_pass != SIZE_MAX)
+            p.tx_room = p.tx_room_per_pass;
+    }
+    g_pass_attempts = 0;
+    g_pass_closed = false;
+    g_attempt_after_close = false;
+    const uint64_t start = g_now_us;
+    bm_net::pass_begin();
+    mb_master_commit_inputs();
+    if (plc_state == PLC_STATE_RUNNING)
+        scan();
+    mb_master_sample_outputs();
+    mb_master_task();
+    mqtt_task(SCAN_MS * 1000u);
+    const PassLog log = {(uint32_t)((g_now_us - start) / 1000u), g_pass_attempts, g_attempt_after_close};
+    g_now_us += (uint64_t)SCAN_MS * 1000u;
+    return log;
+}
+
+void passes(uint32_t count, const std::function<void()> &scan, Stats &stats)
+{
+    for (uint32_t i = 0; i < count; i++)
+        stats.add(pass(scan));
+}
+
+bool run_until(const std::function<void()> &scan, const std::function<bool()> &done, uint32_t max_ms, Stats &stats)
+{
+    const uint64_t until = now_ms() + max_ms;
+    while (now_ms() < until)
+    {
+        stats.add(pass(scan));
+        if (done())
+            return true;
+    }
+    return false;
+}
+
+void run_for(const std::function<void()> &scan, uint32_t ms, Stats &stats)
+{
+    const uint64_t until = now_ms() + ms;
+    while (now_ms() < until)
+        stats.add(pass(scan));
+}
+
+MqttClient::MqttClient()
+{
+    memset(&cfg, 0, sizeof cfg);
+    memset(&status, 0, sizeof status);
+    set_broker("10.0.0.5");
+    cfg.port = 1883;
+    cfg.client_id = "line1-plc";
+    cfg.client_id_len = strlen(cfg.client_id);
+    cfg.tls = false;
+    cfg.keep_alive_ms = 30000;
+    cfg.connect_timeout_ms = 10000;
+}
+
+void MqttClient::set_broker(const char *name)
+{
+    cfg.broker = name;
+    cfg.broker_len = strlen(name);
+}
+
+void MqttClient::set_credentials(const char *user, const char *password)
+{
+    cfg.username = user;
+    cfg.username_len = strlen(user);
+    cfg.password = password;
+    cfg.password_len = strlen(password);
+}
+
+void MqttClient::set_client_cert(const char *name)
+{
+    cfg.client_cert_name = name;
+    cfg.client_cert_name_len = strlen(name);
+}
+
+void MqttClient::set_tls(bool tls)
+{
+    cfg.tls = tls;
+}
+
+void MqttClient::scan()
+{
+    returned = openplc_mqtt_client_poll(&slot, &cfg, enable, &status);
+    if (!enable)
+        return;
+    if (status.connected)
+        ever_connected = true;
+    if (status.error && (codes.empty() || codes.back() != status.error_code))
+        codes.push_back(status.error_code);
+}
+
+MqttPublish::MqttPublish()
+{
+    memset(&status, 0, sizeof status);
+}
+
+void MqttPublish::start(const MqttClient &client, const char *topic, const std::string &payload, uint8_t qos, bool retain)
+{
+    slot = client.slot;
+    started = openplc_mqtt_publish_start(slot, topic, strlen(topic), (const uint8_t *)payload.data(), payload.size(),
+                                         qos, retain, &job);
+}
+
+void MqttPublish::scan()
+{
+    if (started != OPENPLC_MQTT_ERR_OK)
+        return;
+    openplc_mqtt_job_poll(slot, job, &status);
+    const char state = status.error ? 'E' : status.done ? 'D' : status.busy ? 'B' : '-';
+    if (states.empty() || states.back() != state)
+        states.push_back(state);
+    if (status.error && (codes.empty() || codes.back() != status.error_code))
+        codes.push_back(status.error_code);
+}
+
+bool connect(MqttClient &client, uint32_t max_ms)
+{
+    client.enable = true;
+    const uint64_t until = now_ms() + max_ms;
+    while (now_ms() < until)
+    {
+        pass([&] { client.scan(); });
+        if (client.status.connected)
+            return true;
+    }
+    return false;
+}
+
+std::vector<Packet> publishes(const Peer &p, size_t connection)
+{
+    std::vector<Packet> out;
+    if (connection == 0 || connection > p.connections.size())
+        return out;
+    for (const Packet &packet : p.connections[connection - 1].packets)
+    {
+        if (packet.type == 3)
+            out.push_back(packet);
+    }
+    return out;
+}
+
+std::vector<Packet> packets_of(const Peer &p, uint8_t type)
+{
+    std::vector<Packet> out;
+    for (const PeerConnection &c : p.connections)
+    {
+        for (const Packet &packet : c.packets)
+        {
+            if (packet.type == type)
+                out.push_back(packet);
+        }
+    }
+    return out;
+}
+
+ConnectInfo parse_connect(const Packet &packet)
+{
+    ConnectInfo info;
+    const std::vector<uint8_t> &b = packet.body;
+    size_t at = 0;
+    bool ok = packet.type == 1;
+    info.protocol = read_string(b, at, ok);
+    if (!ok || at + 4 > b.size())
+        return info;
+    info.level = b[at];
+    const uint8_t flags = b[at + 1];
+    info.keep_alive_s = (uint16_t)((b[at + 2] << 8) | b[at + 3]);
+    at += 4;
+    info.clean_session = (flags & 0x02) != 0;
+    info.will = (flags & 0x04) != 0;
+    info.has_password = (flags & 0x40) != 0;
+    info.has_username = (flags & 0x80) != 0;
+    info.client_id = read_string(b, at, ok);
+    if (info.will)
+    {
+        read_string(b, at, ok);
+        read_string(b, at, ok);
+    }
+    if (info.has_username)
+        info.username = read_string(b, at, ok);
+    if (info.has_password)
+        info.password = read_string(b, at, ok);
+    info.valid = ok && at == b.size();
+    return info;
+}
+
+PublishInfo parse_publish(const Packet &packet)
+{
+    PublishInfo info;
+    info.qos = (uint8_t)((packet.flags >> 1) & 0x03);
+    info.retain = (packet.flags & 0x01) != 0;
+    info.dup = (packet.flags & 0x08) != 0;
+    const std::vector<uint8_t> &b = packet.body;
+    size_t at = 0;
+    bool ok = true;
+    info.topic = read_string(b, at, ok);
+    if (info.qos > 0 && at + 2 <= b.size())
+    {
+        info.packet_id = (uint16_t)((b[at] << 8) | b[at + 1]);
+        at += 2;
+    }
+    if (at <= b.size())
+        info.payload.assign(b.begin() + (long)at, b.end());
+    return info;
+}
+
+Registrar::Registrar(const char *name, void (*fn)())
+{
+    tests().push_back(std::make_pair(name, fn));
+}
+
+void fail(const char *file, int line, const std::string &message)
+{
+    g_failed = true;
+    printf("FAIL %s:%d: %s\n", file, line, message.c_str());
+}
+
+bool failed()
+{
+    return g_failed;
+}
+
+const char *code_name(openplc_mqtt_err code)
+{
+    switch (code)
+    {
+        case OPENPLC_MQTT_ERR_OK: return "OPENPLC_MQTT_ERR_OK";
+        case OPENPLC_MQTT_ERR_NAME_RESOLUTION: return "OPENPLC_MQTT_ERR_NAME_RESOLUTION";
+        case OPENPLC_MQTT_ERR_BROKER_UNREACHABLE: return "OPENPLC_MQTT_ERR_BROKER_UNREACHABLE";
+        case OPENPLC_MQTT_ERR_AUTH_REFUSED: return "OPENPLC_MQTT_ERR_AUTH_REFUSED";
+        case OPENPLC_MQTT_ERR_CERT_INVALID: return "OPENPLC_MQTT_ERR_CERT_INVALID";
+        case OPENPLC_MQTT_ERR_CERT_NAME_UNKNOWN: return "OPENPLC_MQTT_ERR_CERT_NAME_UNKNOWN";
+        case OPENPLC_MQTT_ERR_CLIENT_KEY_MISMATCH: return "OPENPLC_MQTT_ERR_CLIENT_KEY_MISMATCH";
+        case OPENPLC_MQTT_ERR_CLIENT_CERT_REQUIRES_TLS: return "OPENPLC_MQTT_ERR_CLIENT_CERT_REQUIRES_TLS";
+        case OPENPLC_MQTT_ERR_TLS_HANDSHAKE_FAILED: return "OPENPLC_MQTT_ERR_TLS_HANDSHAKE_FAILED";
+        case OPENPLC_MQTT_ERR_HOST_NAME_NOT_SUPPORTED: return "OPENPLC_MQTT_ERR_HOST_NAME_NOT_SUPPORTED";
+        case OPENPLC_MQTT_ERR_NOT_CONNECTED: return "OPENPLC_MQTT_ERR_NOT_CONNECTED";
+        case OPENPLC_MQTT_ERR_TOO_LONG: return "OPENPLC_MQTT_ERR_TOO_LONG";
+        case OPENPLC_MQTT_ERR_QUEUE_OVERFLOW: return "OPENPLC_MQTT_ERR_QUEUE_OVERFLOW";
+        case OPENPLC_MQTT_ERR_LIMIT_REACHED: return "OPENPLC_MQTT_ERR_LIMIT_REACHED";
+        case OPENPLC_MQTT_ERR_SUBSCRIPTION_REFUSED: return "OPENPLC_MQTT_ERR_SUBSCRIPTION_REFUSED";
+        case OPENPLC_MQTT_ERR_ACK_TIMEOUT: return "OPENPLC_MQTT_ERR_ACK_TIMEOUT";
+        case OPENPLC_MQTT_ERR_PROTOCOL_VIOLATION: return "OPENPLC_MQTT_ERR_PROTOCOL_VIOLATION";
+        case OPENPLC_MQTT_ERR_NOT_SUPPORTED_ON_TARGET: return "OPENPLC_MQTT_ERR_NOT_SUPPORTED_ON_TARGET";
+        case OPENPLC_MQTT_ERR_NOT_AVAILABLE_IN_SIMULATOR: return "OPENPLC_MQTT_ERR_NOT_AVAILABLE_IN_SIMULATOR";
+        case OPENPLC_MQTT_ERR_CONNECTION_LOST: return "OPENPLC_MQTT_ERR_CONNECTION_LOST";
+        case OPENPLC_MQTT_ERR_CONNECT_REFUSED: return "OPENPLC_MQTT_ERR_CONNECT_REFUSED";
+        case OPENPLC_MQTT_ERR_INVALID_INPUT: return "OPENPLC_MQTT_ERR_INVALID_INPUT";
+    }
+    return "unknown code";
+}
+
+std::string code_names(const std::vector<openplc_mqtt_err> &codes)
+{
+    std::string out;
+    for (openplc_mqtt_err code : codes)
+        out += (out.empty() ? "" : ", ") + std::string(code_name(code));
+    return out.empty() ? "none" : out;
+}
+
+bool reported(const std::vector<openplc_mqtt_err> &codes, openplc_mqtt_err code)
+{
+    return std::find(codes.begin(), codes.end(), code) != codes.end();
+}
+
+}
+
+/** The harness clock in ms, as the firmware reads it. */
+extern "C" unsigned long millis(void)
+{
+    return (unsigned long)(harness::now_us() / 1000u);
+}
+
+/** The harness clock in microseconds, as the firmware reads it. */
+extern "C" unsigned long micros(void)
+{
+    return (unsigned long)harness::now_us();
+}
+
+/** A blocking wait: the loop holds for `ms` of harness time. */
+extern "C" void delay(unsigned long ms)
+{
+    harness::advance_ms((uint32_t)ms);
+}
+
+/** A blocking wait of `us` microseconds, rounded up to whole ms of harness time. */
+extern "C" void delayMicroseconds(unsigned int us)
+{
+    harness::advance_ms((us + 999u) / 1000u);
+}
+
+/** Nothing else runs on the host. */
+extern "C" void yield(void)
+{
+}
+
+HarnessSerial Serial;
+SPIClass SPI;
+
+void HarnessSerial::begin(unsigned long)
+{
+}
+
+void HarnessSerial::begin(unsigned long, uint16_t)
+{
+}
+
+void HarnessSerial::end()
+{
+}
+
+int HarnessSerial::available(void)
+{
+    return 0;
+}
+
+int HarnessSerial::peek(void)
+{
+    return -1;
+}
+
+int HarnessSerial::read(void)
+{
+    return -1;
+}
+
+void HarnessSerial::flush(void)
+{
+}
+
+size_t HarnessSerial::write(uint8_t byte)
+{
+    harness::serial_output.push_back((char)byte);
+    return 1;
+}
+
+HarnessSerial::operator bool()
+{
+    return true;
+}
+
+/** The PLC state the test set. */
+uint8_t runtime_get_plc_state(void)
+{
+    return harness::plc_state;
+}
+
+/** No located variable: the Modbus groups of the harness bind no image slot. */
+void *openplc_image_slot(openplc_image_area_t, uint16_t, uint8_t *width)
+{
+    *width = 0;
+    return NULL;
+}
+
+/** No located bit either. */
+uint8_t *openplc_image_bit(openplc_image_area_t, uint16_t)
+{
+    return NULL;
+}
+
+/** On-wire length (slave id, PDU, CRC) of the response to a read of holding registers, the only function used here. */
+int32_t mb_pdu_response_len(uint8_t fc, uint16_t quantity)
+{
+    return fc == 3 ? 5 + 2 * (int32_t)quantity : -1;
+}
+
+/** Lists the tests with --list, or runs the one named; returns 0 when it passed. */
+int harness_main(int argc, char **argv)
+{
+    if (argc == 2 && strcmp(argv[1], "--list") == 0)
+    {
+        for (const auto &test : harness::tests())
+            printf("%s\n", test.first);
+        return 0;
+    }
+    if (argc != 2)
+    {
+        fprintf(stderr, "usage: %s --list | <test>\n", argv[0]);
+        return 2;
+    }
+    for (const auto &test : harness::tests())
+    {
+        if (strcmp(argv[1], test.first) == 0)
+        {
+            test.second();
+            if (harness::failed())
+                return 1;
+            printf("ok %s\n", test.first);
+            return 0;
+        }
+    }
+    fprintf(stderr, "unknown test %s\n", argv[1]);
+    return 2;
+}

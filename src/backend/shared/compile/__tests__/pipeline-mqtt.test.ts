@@ -18,6 +18,7 @@ import { getHalsFile } from '../../firmware/hals-loader'
 import { MIN_MQTT_RUNTIME_VERSION, parseRuntimeVersion } from '../../firmware/runtime-version-gate'
 import { BoardInfoResolver, type HalsFileContent } from '../../hardware/board-info-resolver'
 import { bundledIecLibraries } from '../../library/__tests__/fixtures/bundled-libraries'
+import { MQTT_DEMO, programSt } from '../../library/__tests__/fixtures/mqtt-demo'
 import { simulatorFirmwareSkeleton } from '../../simulator/__tests__/fixtures/firmware-skeleton'
 import { transpileToSt } from '../../transpilers/st-transpiler'
 import type { TranspileBody, TranspileProject, TranspileVariable } from '../../transpilers/st-transpiler/types'
@@ -31,29 +32,6 @@ import {
   type RunCompilePipelineArgs,
 } from '../pipeline'
 import { resolveBoardSelection } from '../steps/resolve-board-selection'
-
-const CONFIGURATION =
-  'CONFIGURATION Config0\n' +
-  '  RESOURCE Res0 ON PLC\n' +
-  '    TASK task0(INTERVAL := T#20ms, PRIORITY := 0);\n' +
-  '    PROGRAM instance0 WITH task0 : main;\n' +
-  '  END_RESOURCE\n' +
-  'END_CONFIGURATION\n'
-
-/** A program `main` with the given declarations and body, and the configuration that runs it. */
-const programSt = (vars: string, body: string): string =>
-  `PROGRAM main\n  VAR\n${vars}  END_VAR\n${body}\nEND_PROGRAM\n\n${CONFIGURATION}`
-
-/** Project "mqtt-demo": the four blocks on one client, broker 10.0.0.5, a payload that changes every scan. */
-const MQTT_DEMO = programSt(
-  '    client : MQTT_CLIENT;\n    pub : MQTT_PUBLISH;\n    subscriber : MQTT_SUBSCRIBE;\n    unsubscriber : MQTT_UNSUBSCRIBE;\n' +
-    '    send : BOOL;\n    listen : BOOL := TRUE;\n    stop : BOOL;\n    last : STRING(1024);\n    state : DINT;\n',
-  "  send := NOT send;\n  client(ENABLE := TRUE, BROKER := '10.0.0.5', CLIENT_ID := 'demo', TLS := FALSE);\n" +
-    "  pub(CLIENT := client, EXECUTE := send, TOPIC := 'plant/tick', PAYLOAD := 'tick', QOS := 1);\n" +
-    "  subscriber(CLIENT := client, EXECUTE := listen, TOPIC_FILTER := 'plant/cmd/#', QOS := 1);\n" +
-    '  IF subscriber.RECEIVED THEN\n    last := subscriber.PAYLOAD;\n  END_IF;\n' +
-    "  unsubscriber(CLIENT := client, EXECUTE := stop, TOPIC_FILTER := 'plant/cmd/#');\n  state := client.ERROR_ID;",
-)
 
 /** A program that only enables MQTT_CLIENT. */
 const CLIENT_ONLY = programSt(

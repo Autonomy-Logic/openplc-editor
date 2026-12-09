@@ -195,6 +195,8 @@ enum SendResult : uint8_t
     BM_SEND_LOST
 };
 bool link_up();
+void pass_begin();
+bool claim_connect();
 class Connection
 {
 public:
@@ -210,9 +212,10 @@ public:
 `
 
 /**
- * The driver: fakes of the network seam, the clock, the PLC state, the image and the PDU lengths, and one scenario
- * per run, named by argv[1]. Each pass commits, samples and runs the master, then moves the clock 10 ms. It prints
- * a JSON array of events: connect starts, failures, closes, link queries, sends and the g1 image after each change.
+ * The driver: fakes of the network seam (with the per-pass connect token), the clock, the PLC state, the image and the
+ * PDU lengths, and one scenario per run, named by argv[1]. Each pass begins the token's pass, commits, samples and runs
+ * the master, then moves the clock 10 ms. It prints a JSON array of events: token claims, connect starts, failures,
+ * closes, link queries, sends and the g1 image after each change.
  */
 const DRIVER = String.raw`#include <stdio.h>
 #include <string.h>
@@ -240,6 +243,8 @@ struct Scenario
     uint32_t end_ms;
     uint32_t jump_from;
     uint8_t jumps;
+    /** Before this time every claim of the connect token is denied, as when MQTT holds it; 0 never. */
+    uint32_t deny_token_until;
 };
 
 struct Chunk
@@ -264,6 +269,8 @@ static int g_rx_count = 0;
 static const Scenario *g_scenario = 0;
 static uint16_t g_held_tid = 0;
 static bool g_first_event = true;
+static bool g_token_taken = false;
+static bool g_closed_this_pass = false;
 
 unsigned long millis()
 {
@@ -362,6 +369,21 @@ bool link_up()
     return g_link;
 }
 
+void pass_begin()
+{
+    g_token_taken = false;
+    g_closed_this_pass = false;
+}
+
+bool claim_connect()
+{
+    const bool granted = !g_token_taken && !g_closed_this_pass && g_now >= g_scenario->deny_token_until;
+    if (granted)
+        g_token_taken = true;
+    event("claim", granted ? "\"granted\":1" : "\"granted\":0");
+    return granted;
+}
+
 Connection::Connection()
 {
 }
@@ -443,6 +465,7 @@ SendResult Connection::send(const uint8_t *buf, size_t)
 void Connection::close()
 {
     event("close", "");
+    g_closed_this_pass = true;
     g_status = BM_CONN_CLOSED;
     g_rx_count = 0;
 }
@@ -609,6 +632,7 @@ static const Scenario SCENARIOS[] = {
     {"S9", link_always, accept, exception_then_truncated_silence, 2000},
     {"S10", link_always, reset_until_long_outage_end, answer_all, LONG_OUTAGE_END + 1000, 1000, 9},
     {"S11", link_down_until_long_outage_end, accept, 0, LONG_OUTAGE_END + 1000, 1000, 9},
+    {"S12", link_always, accept, answer_all, 2000, 0, 0, 1000},
 };
 
 int main(int argc, char **argv)
@@ -632,6 +656,7 @@ int main(int argc, char **argv)
         g_link = g_scenario->link_at(g_now);
         g_mode = g_scenario->mode_at(g_now);
         g_pass_queries = 0;
+        bm_net::pass_begin();
         mb_master_commit_inputs();
         if (!shown_once || memcmp(shown, g_iw, sizeof(shown)) != 0)
         {
@@ -668,7 +693,8 @@ int main(int argc, char **argv)
 
 type TraceEvent = {
   t: number
-  ev: 'start' | 'failed' | 'connected' | 'close' | 'link' | 'send' | 'image' | 'end'
+  ev: 'claim' | 'start' | 'failed' | 'connected' | 'close' | 'link' | 'send' | 'image' | 'end'
+  granted?: 0 | 1
   ok?: 0 | 1
   up?: 0 | 1
   port?: number
@@ -755,6 +781,19 @@ function unclosedFailures(trace: TraceEvent[]): number[] {
   }
   if (owed !== null) unclosed.push(owed)
   return unclosed
+}
+
+/** Connect starts with no granted token claim earlier in the same pass that no other start used. */
+function startsWithoutToken(trace: TraceEvent[]): number[] {
+  const unclaimed: number[] = []
+  let grantedAt: number | null = null
+  for (const e of trace) {
+    if (e.ev === 'claim' && e.granted === 1) grantedAt = e.t
+    if (e.ev !== 'start') continue
+    if (grantedAt !== e.t) unclaimed.push(e.t)
+    grantedAt = null
+  }
+  return unclaimed
 }
 
 /** The g1 values after each change, in order, as the first value of the group (0, 101, 201 or 501). */
@@ -1014,6 +1053,29 @@ describeHostCompile('modbus_master_tcp.cpp waits for the network link before a c
         bothWithinThreePasses: starts.every((t) => t !== undefined && t <= LONG_OUTAGE_END + 30),
         onePerPass: starts[0] !== starts[1],
       }).toEqual({ startsWhileDown: [], bothWithinThreePasses: true, onePerPass: true })
+    })
+  })
+
+  describe('the per-pass connect token shared with MQTT (C13, NFR11)', () => {
+    it.each([
+      ['on', 'S4'],
+      ['on', 'S2'],
+      ['two', 'S11'],
+    ] as const)('claims the token before every connect start (%s, %s)', (binary, scenario) => {
+      const run = trace(binary, scenario)
+      expect({ starts: startsOf(run).length > 0, withoutToken: startsWithoutToken(run) }).toEqual({
+        starts: true,
+        withoutToken: [],
+      })
+    })
+
+    it('S12: starts no connect while the token is denied, then connects in the pass it is granted', () => {
+      const run = trace('on', 'S12')
+      expect({
+        deniedBefore1000: run.some((e) => e.ev === 'claim' && e.granted === 0 && e.t < 1000),
+        startsBefore1000: startsOf(run).filter((t) => t < 1000),
+        firstStartBy1010: (startsOf(run)[0] ?? Infinity) <= 1010,
+      }).toEqual({ deniedBefore1000: true, startsBefore1000: [], firstStartBy1010: true })
     })
   })
 
