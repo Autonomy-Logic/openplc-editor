@@ -74,6 +74,7 @@ npm run test:hmi-core    # HMI C core: golden scenes (gcc, clang, WebAssembly), 
 npm run test:hmi-unit    # HMI unit generator: a sample project's unit run by a C host (gcc, clang, sanitizers)
 npm run test:hmi-baremetal # HMI baremetal host in simulated time and the readout's Modbus side (gcc, clang, sanitizers)
 npm run test:hmi-client  # Runtime v4 HMI artefact: hmi.wasm driven as the browser does, same pixels as a native build
+npm run test:mqtt-baremetal # Bare-metal MQTT client and network seam in harness time (gcc, clang, sanitizers, Mosquitto with --broker)
 
 npm run validate:arch    # Architecture layer dependency validation
 npm run bench:hostile-slave -- --scenario <name> ...   # Scripted Modbus slave for bench runs (scripts/bench/modbus-hostile-slave/README.md)

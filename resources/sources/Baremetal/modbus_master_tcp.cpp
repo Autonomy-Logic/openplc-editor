@@ -53,7 +53,7 @@ Endpoint g_endpoints[MB_MASTER_ENDPOINT_COUNT];
 /** The request being sent: MBAP header, unit id and PDU, written in one call. */
 uint8_t g_tx[MB_MASTER_ADU_MAX];
 
-/** A connection was closed in the current master pass, so no connect starts before the next one. */
+/** A connection was closed in the current master pass, so no endpoint left closing closes in it too. */
 bool g_closed_this_pass = false;
 
 /** The network link as the current master pass sees it: not asked yet, down or up. */
@@ -351,8 +351,6 @@ void mb_master_tcp_service(void)
                 break;
         }
     }
-    if (g_closed_this_pass)
-        return;
     const uint32_t now = (uint32_t)millis();
     for (uint16_t e = 0; e < MB_MASTER_ENDPOINT_COUNT; e++)
     {
@@ -361,7 +359,8 @@ void mb_master_tcp_service(void)
             continue;
         if (network_up())
         {
-            link_connect(e);
+            if (bm_net::claim_connect())
+                link_connect(e);
             return;
         }
         ep.retry_at = now;

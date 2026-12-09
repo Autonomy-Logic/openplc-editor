@@ -230,16 +230,17 @@ MB_MASTER_ENABLED`, so a point with no program variable still has storage.
    module takes none of is `BM_SEND_NO_ROOM`, never retried in the pass. Two rules
    apply on the library-client branch (`BM_NET_CONNECT_CLIENT`), chosen at compile
    time from the client type: a client that declares its own `availableForWrite()`
-   (W5x00 `EthernetClient`, ESP8266 and Pico W `WiFiClient`) is written only when
+   (ESP8266 and Pico W `WiFiClient`) is written only when
    it reports room for the whole request, since its `write()` into a full buffer
    waits for room; a client that inherits `Print::availableForWrite()`, which
    reports 0 (WiFiS3 `WiFiClient` of the Uno R4 WiFi), is written once and the
    count decides as on NINA: none is `BM_SEND_NO_ROOM` with the connection kept,
    part closes the connection as lost, all is sent. The wait
    for its response is bounded by the endpoint timeout from the send; a pass reads
-   at most one buffer per connection. At most one connect starts per pass, and
-   none in a pass in which any endpoint's connection was closed, so a pass is held
-   at most one connect timeout. Closes do not wait (see "Closing a connection"),
+   at most one buffer per connection. At most one outbound connect starts per loop
+   pass, master and MQTT client together (`bm_net::claim_connect()`), and none in a
+   pass in which any outbound connection was closed, so a pass is held at most one
+   connect timeout. Closes do not wait (see "Closing a connection"),
    except on the branches listed there, which close at most one connection per
    pass when the PLC stops.
 2. **A frame is accepted whole or not at all.** Transaction id, protocol id 0,
@@ -276,16 +277,53 @@ MB_MASTER_ENABLED`, so a point with no program variable still has storage.
 
 ## Outbound connections and the slot reserve
 
-`bm_net::Connection` is the master's slot for one endpoint: `start(ip, port,
-timeout_ms)`, `poll()` (`BM_CONN_PENDING`, `BM_CONN_CONNECTED`, `BM_CONN_FAILED`),
-`read()`, `send()` and `close()`. How it connects is chosen per adapter branch
-(`BM_NET_CONNECT`):
+`bm_net::Connection` is the master's slot for one endpoint and the MQTT client's
+slot for one connection: `start(ip, port, timeout_ms)`, `poll()`
+(`BM_CONN_PENDING`, `BM_CONN_CONNECTED`, `BM_CONN_FAILED`), `read()`, `send()`
+(all of the bytes or none), `send_some()` (the bytes the stack takes now: the count,
+0 for no room, -1 when the connection is lost; the MQTT client's stream) and
+`close()`. How it connects is chosen per adapter branch (`BM_NET_CONNECT`):
 
 | Mechanism | Targets | Connect |
 |---|---|---|
 | `BM_NET_CONNECT_LWIP` | ESP32 core (`BOARD_ESP32`, `BOARD_PORTENTA` Wi-Fi on the esp32 core, and the generic `MBTCP_WIFI` branch on the esp32 core, such as the Industrial Shields ESP32 PLC on Wi-Fi) | raw lwIP socket with `O_NONBLOCK`; `poll()` follows it, room from `select()` |
 | `BM_NET_CONNECT_MBED` | mbed core (`MBETH_MBED_LWIP`, `BOARD_PORTENTA` Wi-Fi) | `TCPSocket` with `set_blocking(false)` |
+| `BM_NET_CONNECT_W5X00` | `MBETH_SPI` with the WIZnet `Ethernet.h` (W5100, W5200, W5500) | the chip's socket registers through `W5100Class`, never `EthernetClient::connect()`; see "W5x00 sockets" |
 | `BM_NET_CONNECT_CLIENT` | every other target | the library client, with its connect timeout set to the endpoint timeout (a three-argument `connect`, `setConnectionTimeout` or `setTimeout`, whichever the library has); room from `availableForWrite()` where the client type declares it (otherwise one `write()` and its count, as on NINA), except on `BOARD_WIFININA`, where `NinaClient::write()` is one `ServerDrv::sendData()` exchange and the module's count is the answer (all of it: sent; none: `BM_SEND_NO_ROOM`; part: lost) |
+
+Connect hold per branch: LWIP, MBED and W5X00 never wait in `start()`; `poll()`
+follows the connect and fails it at the timeout. CLIENT waits inside the library's
+connect, bounded by the timeout it is given: the master gives the endpoint timeout,
+the MQTT client at most `BM_NET_CONNECT_HOLD_MAX_MS` (500 ms), its own connect
+timeout then bounding the wait for CONNACK. The library mechanisms bounding that wait:
+ESP8266 core 3.1.2 and Pico W (rp2040 core 6.1.0) wait on the stream timeout
+(`setTimeout`), EthernetENC and `NinaClient` on `setConnectionTimeout`. No branch
+waits in `close()` with the MQTT client built: `bm_stream_plain.cpp` stops the
+build with `#error` on a branch that sets `BM_NET_CLOSE_WAITS`.
+
+**The per-pass connect token.** `bm_net::pass_begin()` runs at the top of
+`loop()`. In a pass, `bm_net::claim_connect()` grants one connect attempt to the
+first outbound user that asks, master endpoint or MQTT connection, and refuses
+every other request in that pass; it refuses all of them in a pass in which an
+open outbound connection was closed. A refused user keeps its timing and asks
+again in a later pass.
+
+### W5x00 sockets
+
+The W5X00 branch was written against Arduino Ethernet 2.0.2 (the version
+installed in the editor's Arduino user libraries; the esp8266 core bundles 2.0.0)
+and its `W5100Class` register API. `start()` takes a closed socket (else one still
+closing, which it closes), clears `EthernetServer::server_port` for it so the
+library's servers never take it as theirs, opens it in TCP mode on a local port
+from 49152 and issues CONNECT; it never waits. `poll()` reads the socket state:
+ESTABLISHED or CLOSE_WAIT is connected, CLOSED or the timeout fails. `read()`
+copies at most the received size (RX_RSR) and the caller's room, across the end
+of the socket's ring, then moves RX_RD and issues RECV. `send()` and
+`send_some()` write at most the free size (TX_FSR), none while the previous SEND
+is not confirmed (SEND_OK), across the ring end, then move TX_WR and issue SEND.
+`close()` issues DISCON on a socket that carries data, CLOSE otherwise, and
+never waits; the chip finishes the close on its own. Every access holds the SPI
+bus as the library does.
 
 `bm_net::link_up()` tells the master whether the board's network interface is
 up and addressed. It never waits: it reads the driver's state or makes at most one
@@ -338,12 +376,13 @@ graceful wait, through the first form the library has:
 | Form | Libraries | Wait |
 |---|---|---|
 | `stop(1)` | ESP8266 core, Pico W (`stop()` and the ESP8266 `abort()` wait up to 300 ms for the peer's acknowledgements) | at most 1 ms |
-| `setConnectionTimeout(0)`, then `stop()` | Ethernet 2.0.2 (W5x00 AVR, P1AM; one status check, at most `delay(1)`, then `socketClose()`), EthernetENC and STM32Ethernet (their `stop()` does not wait), `NinaClient`, WiFiS3 | none, except WiFiS3 below |
+| `setConnectionTimeout(0)`, then `stop()` | Ethernet 2.0.2 on a branch that keeps the library client (one status check, at most `delay(1)`, then `socketClose()`), EthernetENC and STM32Ethernet (their `stop()` does not wait), `NinaClient`, WiFiS3 | none, except WiFiS3 below |
 | `stop()` | Energia lwIP (LOGO!): `stop()` does not wait | none |
 
-The close after a failed connect and after a lost link is this same close. In a
-master pass in which any endpoint's connection was closed no connect starts; the
-due endpoint connects on a later pass.
+The W5X00 branch closes through the socket registers (see "W5x00 sockets"). The
+close after a failed connect and after a lost link is this same close. In a loop
+pass in which any outbound connection was closed no connect starts; the due
+endpoint connects on a later pass.
 
 Branches whose library has no close that skips its wait set
 `BM_NET_CLOSE_WAITS`: `BOARD_PORTENTA` with `MBTCP_WIFI` on the Renesas core (Uno
@@ -416,3 +455,76 @@ report (the mbed cores, Opta and Nano RP2040 Connect among them, and the Renesas
 core): it takes the whole request in one `write()`, which returns once the last
 character is in the UART, so the pass is held for about the request's transmit
 time (8 bytes for a read: 4.2 ms at 19200 bd, 0.7 ms at 115200 bd).
+
+# MQTT client — module architecture
+
+The bare-metal MQTT client serves the program's MQTT blocks through the C1 API of
+`openplc_mqtt.h` (`openplc_mqtt_client_poll`, `openplc_mqtt_publish_start`,
+`openplc_mqtt_job_poll`, ...). It compiles to nothing with the skeleton stub
+`arduino/mqtt_config.h` (`MQTT_ENABLED 0`); the editor writes the real
+`mqtt_config.h` (`generate-mqtt-config-header.ts`) for a program using the MQTT
+blocks on a board declaring `mqttClient`, sized from the board's MQTT profile.
+
+## Layers
+
+```
+MQTT blocks (STruC++)  ->  openplc_mqtt.h (C1)
+mqtt_client.cpp        slots, jobs, CONNECT/PUBLISH/PINGREQ/DISCONNECT, timers
+core_mqtt_serializer   coreMQTT v2.3.1 serializer only (MIT, LICENSE-coreMQTT)
+bm_stream.h            Transport (open, poll, read, send_some, close), Outbox
+bm_stream_plain.cpp    the plain Transport over bm_net::Connection
+baremetal_net          sockets per adapter branch, connect token
+```
+
+`mqtt_client.cpp` sees only C1 and `bm_stream`, never a network class or
+`baremetal_net.h`. coreMQTT is the same version as the runtime's copy; only its
+serializer is built, with no allocation (`core_mqtt_config.h`).
+
+## Scan integration
+
+`mqtt_task(cycle_slack_us())` runs after `mb_master_task()` in `scheduler()` and in
+`loop()`, before `runtime_apply_located_forces()`. The blocks call C1 during the
+scan; the task does the network work. A pass reads at most `READ_ROUNDS` buffers
+per connection, those after the first only while the cycle's slack lasts.
+
+## Slots and jobs
+
+`MQTT_MAX_CONNECTIONS` slots, numbered from 1 (0 is none), outside the listeners'
+pool (`BM_NET_MQTT_SLOTS`). The rising edge of ENABLE takes a free slot (none:
+`LIMIT_REACHED`, 13) and the configuration; the falling edge marks it closing and
+the next task pass sends DISCONNECT if connected, closes without waiting, ends
+the jobs in flight with `CONNECTION_LOST` (19), wipes the credentials and frees
+the slot. A PLC that leaves RUN closes every slot the same way.
+
+Each connection has 4 publish jobs (`JOBS_PER_CONNECTION`). A start with every job
+in flight is `LIMIT_REACHED` (13); a finished job stays readable until it is the
+oldest finished one and is taken again. A handle carries a generation, so a
+stale handle answers `CONNECTION_LOST` (19), as after a release on Runtime v4.
+
+## Connection lifecycle
+
+1. Before any byte: a client certificate or key gives `NOT_SUPPORTED_ON_TARGET`
+   (17), TLS while `MQTT_TLS_ENABLED` is 0 gives 17, a broker that is not an IPv4
+   literal gives `HOST_NAME_NOT_SUPPORTED` (9).
+2. The first attempt starts in the first pass after the enable whose
+   `claim_connect()` is granted; a down link (`bm_net::link_up()`) fails it with
+   `BROKER_UNREACHABLE` (2). CONNECT carries a clean session, the keep-alive
+   (default 30 s), the Last Will, username and password; an empty client ID is
+   generated from `openplc`, the device MAC and the slot number (21 characters).
+3. No CONNACK within the connect timeout (default 10 s), a refused connect or a
+   close before CONNACK gives 2; CONNACK 4 and 5 give `AUTH_REFUSED` (3), 1 to 3
+   `CONNECT_REFUSED` (20).
+4. Connected: any end of stream, and no PINGRESP within 10 s of a PINGREQ, give
+   `CONNECTION_LOST` (19); a packet of a type not expected gives
+   `PROTOCOL_VIOLATION` (16).
+5. While enabled, a failed or lost connection is retried 1 s after the failure.
+
+Publishes are serialized into the connection's outgoing buffer in start order and
+sent with `send_some()`, continuing from the cursor across passes. A QoS 0 publish
+is done once all its bytes left; a QoS 1 publish once its PUBACK arrives, or
+`ACK_TIMEOUT` (15) 10 s after the start. A publish not connected is
+`NOT_CONNECTED` (10) at once. A job in flight when the connection ends gets 19 and
+is never resent.
+
+`MQTT_LOG` (`mqtt_log.h`, `MQTT_DEBUG_LOG` 1 only) logs connects, failures with
+their code and closes, never a password, key or payload.

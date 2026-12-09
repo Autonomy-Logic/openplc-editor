@@ -22,10 +22,11 @@ without a Modbus server impossible.
 #include "opcua_config.h"
 #include "s7comm_config.h"
 #include "modbus_master_config.h"
+#include "mqtt_config.h"
 
-/** True when a protocol server needs a listening socket or the Modbus master
- *  polls a TCP device; otherwise this entire file is empty. */
-#define BM_NET_ENABLED (OPCUA_ENABLED || S7COMM_ENABLED || MB_MASTER_TCP_ENABLED)
+/** True when a protocol server needs a listening socket, the Modbus master
+ *  polls a TCP device or the MQTT client is built; otherwise this entire file is empty. */
+#define BM_NET_ENABLED (OPCUA_ENABLED || S7COMM_ENABLED || MB_MASTER_TCP_ENABLED || MQTT_ENABLED)
 
 #if BM_NET_ENABLED
 
@@ -41,11 +42,16 @@ without a Modbus server impossible.
 #include "modbus_config.h"
 
 /** How an outbound Connection reaches the stack: through the library client
- *  with its connect timeout, a raw non-blocking lwIP socket, or a non-blocking
- *  mbed TCPSocket. Each adapter branch below picks one. */
+ *  with its connect timeout, a raw non-blocking lwIP socket, a non-blocking
+ *  mbed TCPSocket, or the W5x00 socket registers. Each adapter branch below picks one. */
 #define BM_NET_CONNECT_CLIENT 0
 #define BM_NET_CONNECT_LWIP   1
 #define BM_NET_CONNECT_MBED   2
+#define BM_NET_CONNECT_W5X00  3
+
+/** Longest a connect may hold the loop on the CLIENT branch, in ms, for a caller
+ *  bounded by it (MQTT); every other branch connects without waiting. */
+#define BM_NET_CONNECT_HOLD_MAX_MS 500
 
 // ---------------------------------------------------------------------------
 // Adapter selection: the only board-conditional block in the network layer.
@@ -58,6 +64,7 @@ without a Modbus server impossible.
     #include <Ethernet.h>
     typedef EthernetServer bm_server_impl_t;
     typedef EthernetClient bm_client_impl_t;
+    #define BM_NET_INTERFACE Ethernet
 
 #elif defined(BOARD_ESP32)
     // Covers both interfaces on purpose: on the ESP32 the RMII Ethernet MAC and
@@ -67,11 +74,17 @@ without a Modbus server impossible.
     typedef WiFiServer bm_server_impl_t;
     typedef WiFiClient bm_client_impl_t;
     #define BM_NET_CONNECT BM_NET_CONNECT_LWIP
+    #if defined(MBTCP_ETHERNET)
+        #define BM_NET_INTERFACE ETH
+    #else
+        #define BM_NET_INTERFACE WiFi
+    #endif
 
 #elif defined(BOARD_ESP8266)
     #include <ESP8266WiFi.h>
     typedef WiFiServer bm_server_impl_t;
     typedef WiFiClient bm_client_impl_t;
+    #define BM_NET_INTERFACE WiFi
 
 #elif defined(BOARD_WIFININA) && defined(MBTCP_WIFI)
     #include <WiFiNINA.h>
@@ -149,6 +162,7 @@ private:
 
     typedef bm_net::NinaServer bm_server_impl_t;
     typedef bm_net::NinaClient bm_client_impl_t;
+    #define BM_NET_INTERFACE WiFi
 
 #elif defined(BOARD_PICOW) && defined(MBTCP_WIFI)
     // Route-qualified: BOARD_PICOW names the CYW43 WiFi, and a Pico W with an
@@ -157,6 +171,7 @@ private:
     #include <WiFi.h>
     typedef WiFiServer bm_server_impl_t;
     typedef WiFiClient bm_client_impl_t;
+    #define BM_NET_INTERFACE WiFi
 
 #elif defined(BOARD_PORTENTA) && defined(MBTCP_WIFI)
     // Same rule for the WiFi-shape boards. On mbed, WiFiS3 and the esp32 core
@@ -164,6 +179,7 @@ private:
     #include <WiFi.h>
     typedef WiFiServer bm_server_impl_t;
     typedef WiFiClient bm_client_impl_t;
+    #define BM_NET_INTERFACE WiFi
     #if defined(ARDUINO_ARCH_ESP32)
         #define BM_NET_CONNECT BM_NET_CONNECT_LWIP
     #elif defined(ARDUINO_ARCH_MBED)
@@ -179,6 +195,7 @@ private:
     #include <Ethernet.h>
     typedef EthernetServer bm_server_impl_t;
     typedef EthernetClient bm_client_impl_t;
+    #define BM_NET_INTERFACE Ethernet
     #if defined(ARDUINO_ARCH_MBED)
         #define BM_NET_CONNECT BM_NET_CONNECT_MBED
         #define BM_NET_MBED_NETWORK() (Ethernet.getNetwork())
@@ -194,15 +211,18 @@ private:
         #include <EthernetENC.h>
     #else
         #include <Ethernet.h>
+        #define BM_NET_CONNECT BM_NET_CONNECT_W5X00
     #endif
     typedef EthernetServer bm_server_impl_t;
     typedef EthernetClient bm_client_impl_t;
+    #define BM_NET_INTERFACE Ethernet
 
 #elif defined(MBTCP_WIFI)
     #include <SPI.h>
     #include <WiFi.h>
     typedef WiFiServer bm_server_impl_t;
     typedef WiFiClient bm_client_impl_t;
+    #define BM_NET_INTERFACE WiFi
     #if defined(ARDUINO_ARCH_ESP32)
         #define BM_NET_CONNECT BM_NET_CONNECT_LWIP
     #else
@@ -246,7 +266,16 @@ private:
 #  define BM_NET_MASTER_SLOTS 0
 #endif
 
-#if BM_NET_MASTER_SLOTS > 0 && BM_NET_CONNECT == BM_NET_CONNECT_MBED
+#if MQTT_ENABLED
+#  define BM_NET_MQTT_SLOTS MQTT_MAX_CONNECTIONS
+#else
+#  define BM_NET_MQTT_SLOTS 0
+#endif
+
+/** Outbound connections the firmware may hold: the master's endpoints and the MQTT connections. */
+#define BM_NET_OUTBOUND_SLOTS (BM_NET_MASTER_SLOTS + BM_NET_MQTT_SLOTS)
+
+#if BM_NET_OUTBOUND_SLOTS > 0 && BM_NET_CONNECT == BM_NET_CONNECT_MBED
     #include "netsocket/TCPSocket.h"
     #include "netsocket/SocketAddress.h"
 #endif
@@ -308,10 +337,21 @@ void poll();
 /** Close every client in the pool. Listeners close themselves. */
 void close_all();
 
-#if BM_NET_MASTER_SLOTS > 0
+#if BM_NET_OUTBOUND_SLOTS > 0
 
 /** Whether the board's network interface is up and addressed, as the stack reports it now. */
 bool link_up();
+
+/** Start of a loop pass: the connect token is free again and no outbound connection has closed yet. */
+void pass_begin();
+
+/** Takes the pass's one connect attempt, shared by every outbound user; call it right before
+ *  Connection::start(). False when the attempt is already taken or an outbound connection
+ *  closed in this pass. A denied claim is not a failed connect: claim again in a later pass. */
+bool claim_connect();
+
+/** Copies the network interface's MAC address into `mac`. */
+void mac_address(uint8_t mac[6]);
 
 /** State of an outbound Connection. */
 enum ConnStatus : uint8_t
@@ -330,15 +370,17 @@ enum SendResult : uint8_t
     BM_SEND_LOST
 };
 
-/** One outbound TCP connection, the Modbus master's slot for one endpoint.
+/** One outbound TCP connection: the Modbus master's slot for one endpoint, or one MQTT connection.
  *
  *  Never blocks past the connect timeout: on the ESP32 and mbed cores the
- *  connect is native and non-blocking and poll() advances it; elsewhere the
- *  library's connect runs inside start() with its timeout set to
- *  `timeout_ms`. A failed, timed-out or closed connection gives its socket
- *  back at once, without the library's graceful wait where it has a form that
- *  skips it (BM_NET_CLOSE_WAITS otherwise). No name resolution: the peer is an
- *  IPv4 address. */
+ *  connect is native and non-blocking and poll() advances it; on a W5x00 chip
+ *  start() issues the chip's CONNECT and poll() reads the socket state, never
+ *  waiting; elsewhere the library's connect runs inside start() with its
+ *  timeout set to `timeout_ms`. A failed, timed-out or closed connection gives
+ *  its socket back at once, without the library's graceful wait where it has
+ *  a form that skips it (BM_NET_CLOSE_WAITS otherwise). No name resolution:
+ *  the peer is an IPv4 address. Closing an open connection marks the pass, so
+ *  claim_connect() grants no attempt for the rest of it. */
 class Connection
 {
 public:
@@ -361,6 +403,11 @@ public:
      *  BM_SEND_LOST on a send error or a partial send. */
     SendResult send(const uint8_t* buf, size_t len);
 
+    /** Queue as much of `buf` as the stack takes now, without blocking: the
+     *  bytes taken, 0 when there is no room now, -1 once the connection is lost.
+     *  A library client that reports its room gets at most that much. */
+    int32_t send_some(const uint8_t* buf, size_t len);
+
     /** Close the connection and give its socket back. Idempotent: on a closed
      *  connection it makes no library call. */
     void close();
@@ -369,6 +416,11 @@ private:
     void fail();
 #if BM_NET_CONNECT != BM_NET_CONNECT_CLIENT
     void advance();
+#endif
+#if BM_NET_CONNECT == BM_NET_CONNECT_W5X00
+    /** Writes up to `len` bytes into the chip's free transmit space and sends them; with `whole`, all or none.
+     *  The bytes taken, 0 when there is no room, -1 once the connection is lost. */
+    int32_t queue(const uint8_t* buf, size_t len, bool whole);
 #endif
 
     ConnStatus status_;
@@ -380,6 +432,11 @@ private:
     TCPSocket     socket_;
     SocketAddress peer_;
     bool          open_;
+#elif BM_NET_CONNECT == BM_NET_CONNECT_W5X00
+    /** The chip socket this connection holds, MAX_SOCK_NUM when none. */
+    uint8_t    sock_;
+    /** A SEND was issued and the chip has not reported SEND_OK for it yet. */
+    bool       sending_;
 #else
     bm_client_impl_t client_;
 #endif

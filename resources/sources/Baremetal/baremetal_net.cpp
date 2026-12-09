@@ -14,8 +14,12 @@ unrecognised target is a hard #error rather than a fallback.
 
 #include "opcua_log.h"
 
-#if BM_NET_MASTER_SLOTS > 0 && defined(BOARD_ESP32) && defined(MBTCP_ETHERNET)
+#if BM_NET_OUTBOUND_SLOTS > 0 && defined(BOARD_ESP32) && defined(MBTCP_ETHERNET)
     #include <ETH.h>
+#endif
+
+#if BM_NET_OUTBOUND_SLOTS > 0 && BM_NET_CONNECT == BM_NET_CONNECT_W5X00
+    #include <utility/w5100.h>
 #endif
 
 namespace bm_net {
@@ -173,7 +177,30 @@ NinaClient NinaServer::available()
 
 #endif
 
-#if BM_NET_MASTER_SLOTS > 0 && BM_NET_CONNECT == BM_NET_CONNECT_CLIENT && !defined(BM_NET_NINA)
+#if BM_NET_OUTBOUND_SLOTS > 0
+namespace {
+
+/** Overload ranks for the library-shape helpers below: the highest one that compiles wins. */
+struct rank0 {};
+struct rank1 : rank0 {};
+struct rank2 : rank1 {};
+
+/** The pass's connect attempt has been granted. */
+bool g_connect_claimed = false;
+
+/** An outbound connection was closed in this pass. */
+bool g_closed_this_pass = false;
+
+/** An open outbound connection was closed: no connect is granted for the rest of the pass. */
+void note_closed()
+{
+    g_closed_this_pass = true;
+}
+
+}
+#endif
+
+#if BM_NET_OUTBOUND_SLOTS > 0 && BM_NET_CONNECT == BM_NET_CONNECT_CLIENT && !defined(BM_NET_NINA)
 namespace {
 
 /** Whether `need` bytes can be queued on `client` without blocking. */
@@ -423,7 +450,21 @@ void close_all()
 }
 #endif
 
-#if BM_NET_MASTER_SLOTS > 0
+#if BM_NET_OUTBOUND_SLOTS > 0
+void pass_begin()
+{
+    g_connect_claimed = false;
+    g_closed_this_pass = false;
+}
+
+bool claim_connect()
+{
+    if (g_connect_claimed || g_closed_this_pass)
+        return false;
+    g_connect_claimed = true;
+    return true;
+}
+
 bool link_up()
 {
 #if defined(BOARD_LOGO8)
@@ -461,9 +502,36 @@ ConnStatus Connection::poll()
 }
 #endif
 
+#if MQTT_ENABLED
+namespace {
+
+/** Reads the MAC through an interface whose call is `macAddress(mac)`. */
+template <typename N>
+auto read_mac(N& net, uint8_t* mac, rank1) -> decltype(net.macAddress(mac), void())
+{
+    net.macAddress(mac);
+}
+
+/** Reads the MAC through an interface whose call is `MACAddress(mac)`. */
+template <typename N>
+auto read_mac(N& net, uint8_t* mac, rank0) -> decltype(net.MACAddress(mac), void())
+{
+    net.MACAddress(mac);
+}
+
+}
+
+void mac_address(uint8_t mac[6])
+{
+    for (uint8_t i = 0; i < 6; i++)
+        mac[i] = 0;
+    read_mac(BM_NET_INTERFACE, mac, rank1());
+}
+#endif
+
 } // namespace bm_net
 
-#if BM_NET_MASTER_SLOTS > 0 && BM_NET_CONNECT == BM_NET_CONNECT_LWIP
+#if BM_NET_OUTBOUND_SLOTS > 0 && BM_NET_CONNECT == BM_NET_CONNECT_LWIP
 
 #include <errno.h>
 #include <fcntl.h>
@@ -584,19 +652,35 @@ SendResult Connection::send(const uint8_t* buf, size_t len)
     return BM_SEND_LOST;
 }
 
+int32_t Connection::send_some(const uint8_t* buf, size_t len)
+{
+    if (status_ != BM_CONN_CONNECTED)
+        return -1;
+    if (len == 0)
+        return 0;
+    const int sent = lwip_send(fd_, buf, len, MSG_DONTWAIT);
+    if (sent > 0)
+        return (int32_t)sent;
+    if (sent < 0 && would_block())
+        return 0;
+    fail();
+    return -1;
+}
+
 void Connection::close()
 {
     if (fd_ >= 0)
     {
         lwip_close(fd_);
         fd_ = -1;
+        note_closed();
     }
     status_ = BM_CONN_CLOSED;
 }
 
 }
 
-#elif BM_NET_MASTER_SLOTS > 0 && BM_NET_CONNECT == BM_NET_CONNECT_MBED
+#elif BM_NET_OUTBOUND_SLOTS > 0 && BM_NET_CONNECT == BM_NET_CONNECT_MBED
 
 namespace bm_net {
 
@@ -672,28 +756,310 @@ SendResult Connection::send(const uint8_t* buf, size_t len)
     return BM_SEND_LOST;
 }
 
+int32_t Connection::send_some(const uint8_t* buf, size_t len)
+{
+    if (status_ != BM_CONN_CONNECTED)
+        return -1;
+    if (len == 0)
+        return 0;
+    const nsapi_size_or_error_t sent = socket_.send(buf, len);
+    if (sent > 0)
+        return (int32_t)sent;
+    if (sent == NSAPI_ERROR_WOULD_BLOCK || sent == 0)
+        return 0;
+    fail();
+    return -1;
+}
+
 void Connection::close()
 {
     if (open_)
     {
         socket_.close();
         open_ = false;
+        note_closed();
     }
     status_ = BM_CONN_CLOSED;
 }
 
 }
 
-#elif BM_NET_MASTER_SLOTS > 0
+#elif BM_NET_OUTBOUND_SLOTS > 0 && BM_NET_CONNECT == BM_NET_CONNECT_W5X00
 
 namespace bm_net {
 
 namespace {
 
-/** Overload ranks for timed_connect(): the highest one that compiles wins. */
-struct rank0 {};
-struct rank1 : rank0 {};
-struct rank2 : rank1 {};
+/** Holds the SPI bus for the chip while in scope, as the Ethernet library does around every register access. */
+class ChipBus
+{
+public:
+    ChipBus() { SPI.beginTransaction(SPI_ETHERNET_SETTINGS); }
+    ~ChipBus() { SPI.endTransaction(); }
+};
+
+/** Lowest local TCP port of an outbound socket; the range runs to 65535. */
+const uint16_t LOCAL_PORT_FIRST = 49152u;
+
+/** Local TCP port of the last outbound socket, 0 before the first. */
+uint16_t g_local_port = 0;
+
+/** The next local TCP port for an outbound socket: the range starts at a point taken from the clock. */
+uint16_t next_local_port()
+{
+    g_local_port = (uint16_t)(g_local_port + 1u);
+    if (g_local_port < LOCAL_PORT_FIRST)
+        g_local_port = (uint16_t)(LOCAL_PORT_FIRST + (micros() & 0x3FFFu));
+    return g_local_port;
+}
+
+/** Sockets the chip has: four on a W5100 whatever MAX_SOCK_NUM says, MAX_SOCK_NUM otherwise; 0 with no chip. */
+uint8_t chip_sockets()
+{
+    const uint8_t chip = W5100.getChip();
+    if (chip == 0)
+        return 0;
+    return chip == 51 && MAX_SOCK_NUM > 4 ? 4 : MAX_SOCK_NUM;
+}
+
+/** A closed socket, else one still closing, which is closed now; MAX_SOCK_NUM when every socket is in use. */
+uint8_t take_socket()
+{
+    const uint8_t count = chip_sockets();
+    for (uint8_t s = 0; s < count; s++)
+    {
+        if (W5100.readSnSR(s) == SnSR::CLOSED)
+            return s;
+    }
+    for (uint8_t s = 0; s < count; s++)
+    {
+        const uint8_t sr = W5100.readSnSR(s);
+        if (sr == SnSR::LAST_ACK || sr == SnSR::TIME_WAIT || sr == SnSR::FIN_WAIT || sr == SnSR::CLOSING)
+        {
+            W5100.execCmdSn(s, Sock_CLOSE);
+            return s;
+        }
+    }
+    return MAX_SOCK_NUM;
+}
+
+/** A 16-bit size register of socket `s`, read until two reads agree. */
+uint16_t stable_read(uint16_t (*reg)(SOCKET), uint8_t s)
+{
+    uint16_t value = reg(s);
+    for (;;)
+    {
+        const uint16_t again = reg(s);
+        if (again == value)
+            return value;
+        value = again;
+    }
+}
+
+/** Copies `len` received bytes of socket `s` from chip offset `ptr` into `dst`, in two parts across the buffer end. */
+void read_chip(uint8_t s, uint16_t ptr, uint8_t* dst, uint16_t len)
+{
+    const uint16_t offset = (uint16_t)(ptr & W5100.SMASK);
+    const uint16_t at = (uint16_t)(W5100.RBASE(s) + offset);
+    if (W5100.hasOffsetAddressMapping() || offset + len <= W5100.SSIZE)
+    {
+        W5100.read(at, dst, len);
+        return;
+    }
+    const uint16_t first = (uint16_t)(W5100.SSIZE - offset);
+    W5100.read(at, dst, first);
+    W5100.read(W5100.RBASE(s), dst + first, (uint16_t)(len - first));
+}
+
+/** Copies `len` bytes into the transmit buffer of socket `s` at its write pointer, in two parts across the
+ *  buffer end, and moves the pointer past them. */
+void write_chip(uint8_t s, const uint8_t* src, uint16_t len)
+{
+    const uint16_t ptr = W5100.readSnTX_WR(s);
+    const uint16_t offset = (uint16_t)(ptr & W5100.SMASK);
+    const uint16_t at = (uint16_t)(W5100.SBASE(s) + offset);
+    if (W5100.hasOffsetAddressMapping() || offset + len <= W5100.SSIZE)
+    {
+        W5100.write(at, src, len);
+    }
+    else
+    {
+        const uint16_t first = (uint16_t)(W5100.SSIZE - offset);
+        W5100.write(at, src, first);
+        W5100.write(W5100.SBASE(s), src + first, (uint16_t)(len - first));
+    }
+    W5100.writeSnTX_WR(s, (uint16_t)(ptr + len));
+}
+
+/** Whether socket state `sr` carries data: established, or closed by the peer with bytes still to move. */
+bool carries_data(uint8_t sr)
+{
+    return sr == SnSR::ESTABLISHED || sr == SnSR::CLOSE_WAIT;
+}
+
+}
+
+Connection::Connection()
+    : status_(BM_CONN_CLOSED), started_ms_(0), timeout_ms_(0), sock_(MAX_SOCK_NUM), sending_(false)
+{
+}
+
+bool Connection::start(const uint8_t ip[4], uint16_t port, uint32_t timeout_ms)
+{
+    close();
+    started_ms_ = millis();
+    timeout_ms_ = timeout_ms;
+    sending_ = false;
+    bool opened = false;
+    {
+        ChipBus bus;
+        const uint8_t s = take_socket();
+        if (s < MAX_SOCK_NUM)
+        {
+            EthernetServer::server_port[s] = 0;
+            W5100.writeSnMR(s, SnMR::TCP);
+            W5100.writeSnIR(s, 0xFF);
+            W5100.writeSnPORT(s, next_local_port());
+            W5100.execCmdSn(s, Sock_OPEN);
+            sock_ = s;
+            if (W5100.readSnSR(s) == SnSR::INIT)
+            {
+                uint8_t peer[4] = {ip[0], ip[1], ip[2], ip[3]};
+                W5100.writeSnDIPR(s, peer);
+                W5100.writeSnDPORT(s, port);
+                W5100.execCmdSn(s, Sock_CONNECT);
+                opened = true;
+            }
+        }
+    }
+    status_ = BM_CONN_PENDING;
+    if (!opened)
+    {
+        fail();
+        return false;
+    }
+    return true;
+}
+
+void Connection::advance()
+{
+    uint8_t sr;
+    {
+        ChipBus bus;
+        sr = W5100.readSnSR(sock_);
+    }
+    if (carries_data(sr))
+        status_ = BM_CONN_CONNECTED;
+    else if (sr == SnSR::CLOSED || (uint32_t)(millis() - started_ms_) >= timeout_ms_)
+        fail();
+}
+
+int Connection::read(uint8_t* buf, size_t cap)
+{
+    if (status_ != BM_CONN_CONNECTED)
+        return -1;
+    int got = 0;
+    bool lost = false;
+    {
+        ChipBus bus;
+        const uint16_t received = stable_read(W5100Class::readSnRX_RSR, sock_);
+        if (received == 0)
+        {
+            lost = W5100.readSnSR(sock_) != SnSR::ESTABLISHED;
+        }
+        else if (cap > 0)
+        {
+            const uint16_t take = cap < received ? (uint16_t)cap : received;
+            const uint16_t ptr = W5100.readSnRX_RD(sock_);
+            read_chip(sock_, ptr, buf, take);
+            W5100.writeSnRX_RD(sock_, (uint16_t)(ptr + take));
+            W5100.execCmdSn(sock_, Sock_RECV);
+            got = take;
+        }
+    }
+    if (lost)
+    {
+        fail();
+        return -1;
+    }
+    return got;
+}
+
+int32_t Connection::queue(const uint8_t* buf, size_t len, bool whole)
+{
+    if (status_ != BM_CONN_CONNECTED)
+        return -1;
+    if (len == 0)
+        return 0;
+    int32_t taken = 0;
+    bool lost = false;
+    {
+        ChipBus bus;
+        if (!carries_data(W5100.readSnSR(sock_)))
+        {
+            lost = true;
+        }
+        else
+        {
+            if (sending_ && (W5100.readSnIR(sock_) & SnIR::SEND_OK) != 0)
+            {
+                W5100.writeSnIR(sock_, SnIR::SEND_OK);
+                sending_ = false;
+            }
+            const uint16_t room = sending_ ? 0 : stable_read(W5100Class::readSnTX_FSR, sock_);
+            const uint16_t take = len < room ? (uint16_t)len : room;
+            if (take > 0 && (!whole || take == len))
+            {
+                write_chip(sock_, buf, take);
+                W5100.execCmdSn(sock_, Sock_SEND);
+                sending_ = true;
+                taken = take;
+            }
+        }
+    }
+    if (lost)
+    {
+        fail();
+        return -1;
+    }
+    return taken;
+}
+
+SendResult Connection::send(const uint8_t* buf, size_t len)
+{
+    const int32_t taken = queue(buf, len, true);
+    if (taken < 0)
+        return BM_SEND_LOST;
+    return (size_t)taken == len ? BM_SEND_OK : BM_SEND_NO_ROOM;
+}
+
+int32_t Connection::send_some(const uint8_t* buf, size_t len)
+{
+    return queue(buf, len, false);
+}
+
+void Connection::close()
+{
+    if (sock_ < MAX_SOCK_NUM)
+    {
+        {
+            ChipBus bus;
+            W5100.execCmdSn(sock_, carries_data(W5100.readSnSR(sock_)) ? Sock_DISCON : Sock_CLOSE);
+        }
+        sock_ = MAX_SOCK_NUM;
+        sending_ = false;
+        note_closed();
+    }
+    status_ = BM_CONN_CLOSED;
+}
+
+}
+
+#elif BM_NET_OUTBOUND_SLOTS > 0
+
+namespace bm_net {
+
+namespace {
 
 /** Connect through a library overload that takes the timeout itself. */
 template <typename C>
@@ -812,10 +1178,46 @@ SendResult Connection::send(const uint8_t* buf, size_t len)
     return BM_SEND_OK;
 }
 
+int32_t Connection::send_some(const uint8_t* buf, size_t len)
+{
+    if (status_ != BM_CONN_CONNECTED)
+        return -1;
+    if (len == 0)
+        return 0;
+#if defined(BM_NET_NINA)
+    const size_t sent = client_.write(buf, len);
+#else
+    size_t take = len;
+    if (metered_client<bm_client_impl_t>::value)
+    {
+        const int room = client_.availableForWrite();
+        if (room <= 0)
+        {
+            if (client_.connected())
+                return 0;
+            fail();
+            return -1;
+        }
+        if ((size_t)room < take)
+            take = (size_t)room;
+    }
+    const size_t sent = client_.write(buf, take);
+#endif
+    if (sent > 0)
+        return (int32_t)sent;
+    if (client_.connected())
+        return 0;
+    fail();
+    return -1;
+}
+
 void Connection::close()
 {
     if (status_ == BM_CONN_PENDING || status_ == BM_CONN_CONNECTED)
+    {
         quick_stop(client_, rank2());
+        note_closed();
+    }
     status_ = BM_CONN_CLOSED;
 }
 

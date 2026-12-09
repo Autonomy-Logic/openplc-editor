@@ -25,6 +25,7 @@ import {
   PROJECT_CERT_TABLE_FILE,
 } from '../../../frontend/utils/certificates/generate-project-cert-table'
 import { generateModbusMasterHeader } from '../../../frontend/utils/modbus-master/generate-modbus-master-header'
+import { generateMqttConfigHeader } from '../../../frontend/utils/mqtt/generate-mqtt-config-header'
 import { buildOpcUaRuntimeConfig, generateOpcUaHeaderContent } from '../../../frontend/utils/opcua'
 import type { S7CommSlaveConfigLike } from '../../../frontend/utils/s7comm'
 import { generateS7CommHeaderContent } from '../../../frontend/utils/s7comm'
@@ -1372,6 +1373,13 @@ async function runCompilePipelineInner(
     }
   }
 
+  // mqtt_config.h for a program using the MQTT blocks on a target declaring `mqttClient` that hosts network
+  // services; every other build keeps the skeleton stub (MQTT_ENABLED 0).
+  const mqttConfigH =
+    targetCapabilities.mqttClient && targetCapabilities.mqtt && targetHostsServers && usesMqttClient(strucppFilesMap)
+      ? generateMqttConfigHeader(targetCapabilities.mqtt)
+      : undefined
+
   const hmiPanel = isSimulator ? null : resolveHmiPanel(targetCapabilities.hmi)
   let hmiFiles: Record<string, string> | undefined
   let hmiDefines = ''
@@ -1418,6 +1426,7 @@ async function runCompilePipelineInner(
     opcuaConfigH,
     s7commConfigH,
     modbusMasterConfigH,
+    mqttConfigH,
     firmwareSkeleton,
     hmiFiles,
   })

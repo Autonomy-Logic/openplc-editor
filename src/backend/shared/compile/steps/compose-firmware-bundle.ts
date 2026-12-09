@@ -93,6 +93,11 @@ export interface ComposeFirmwareBundleInput {
    *  `#include "modbus_master_config.h"` unconditionally and compile to nothing
    *  on every target that runs no master. */
   modbusMasterConfigH?: string
+  /** Generated `mqtt_config.h`, on the same contract: the firmware skeleton
+   *  ships a stub with `MQTT_ENABLED 0`, so the MQTT client translation units
+   *  `#include "mqtt_config.h"` unconditionally and compile to nothing on
+   *  every target that runs no MQTT client. */
+  mqttConfigH?: string
   /** Firmware skeleton: the bundled set of base files arduino-cli
    *  needs but the user doesn't see (`Baremetal.ino`, the Arduino
    *  HAL, strucpp runtime headers, simulator HAL adapter).  Each
@@ -176,6 +181,7 @@ export function composeFirmwareBundle(input: ComposeFirmwareBundleInput): Record
     opcuaConfigH,
     s7commConfigH,
     modbusMasterConfigH,
+    mqttConfigH,
     firmwareSkeleton,
     hmiFiles,
   } = input
@@ -251,6 +257,10 @@ export function composeFirmwareBundle(input: ComposeFirmwareBundleInput): Record
 
   if (modbusMasterConfigH !== undefined) {
     files['src/modbus_master_config.h'] = modbusMasterConfigH
+  }
+
+  if (mqttConfigH !== undefined) {
+    files['src/mqtt_config.h'] = mqttConfigH
   }
 
   // OpenPLCUserLib.h stub — Baremetal.ino unconditionally
