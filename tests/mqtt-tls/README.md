@@ -57,7 +57,9 @@ A date "until D" ends at D 23:59:59 UTC and "from D" starts at D 00:00:00 UTC. E
 detached, in a container named `mqtt-tls-bench` that replaces one of that name, with the PKI directory mounted
 read-only and ports 1883, 8883 and 1884 published on every host interface. The server profile defaults to
 `server-ok`; for `server-intermediate` the TLS listener serves `server-intermediate-chain.crt`. The script exits 0
-once the 1883 listener answers and non-zero after 20 s without an answer, printing the broker's last log lines.
+once the plain listener answers and non-zero after 20 s without an answer, printing the broker's last log lines.
+`MQTT_BENCH_PLAIN_PORT`, `MQTT_BENCH_TLS_PORT` and `MQTT_BENCH_PASSWORD_PORT` publish the three listeners on other
+host ports; the defaults are the ports below, which the bench board uses.
 
 | Port | Listener                                                                    |
 | ---- | --------------------------------------------------------------------------- |

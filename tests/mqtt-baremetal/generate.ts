@@ -4,8 +4,9 @@
  *   - `one-endpoint/modbus_master_config.h` (192.168.1.50:502) and `two-endpoints/modbus_master_config.h` (and
  *     192.168.1.51:503), the Modbus TCP master's tables for the projects the harness tests run beside MQTT;
  *   - `demo/`, the firmware files the shared compile pipeline hands to arduino-cli when project "mqtt-demo", its broker
- *     set to 127.0.0.1, is built for a package board declaring `mqttClient`, for the broker run.
- * Usage: ts-node -T -r tsconfig-paths/register tests/mqtt-baremetal/generate.ts <out-dir>
+ *     set to 127.0.0.1 at <broker-port> (1883 when omitted), is built for a package board declaring `mqttClient`, for
+ *     the broker run.
+ * Usage: ts-node -T -r tsconfig-paths/register tests/mqtt-baremetal/generate.ts <out-dir> [broker-port]
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -63,9 +64,9 @@ function masterHeader(devices: PLCRemoteDevice[]): string {
   return generated.header
 }
 
-/** Builds "mqtt-demo" with its broker at 127.0.0.1 for a package board declaring `mqttClient`; the files arduino-cli gets. */
-async function demoFirmware(): Promise<Record<string, string>> {
-  const source = mqttDemo('127.0.0.1')
+/** Builds "mqtt-demo", broker 127.0.0.1:`brokerPort`, for a board with `mqttClient`; the files arduino-cli gets. */
+async function demoFirmware(brokerPort: number): Promise<Record<string, string>> {
+  const source = mqttDemo('127.0.0.1', brokerPort)
   const seen: { files: Record<string, string> | null } = { files: null }
   const refuse = () => Promise.reject(new Error('a step ran that this build does not take'))
   const port: CompilerPlatformPort = {
@@ -130,8 +131,10 @@ async function demoFirmware(): Promise<Record<string, string>> {
 }
 
 async function main(): Promise<void> {
-  const [out] = process.argv.slice(2)
-  if (!out) throw new Error('usage: generate.ts <out-dir>')
+  const [out, portArg = '1883'] = process.argv.slice(2)
+  const brokerPort = Number(portArg)
+  if (!out || !Number.isInteger(brokerPort) || brokerPort < 1 || brokerPort > 65535)
+    throw new Error('usage: generate.ts <out-dir> [broker-port]')
   const profile = resolveTargetCapabilities(BOARD).mqtt
   if (!profile) throw new Error('the harness board resolved no MQTT profile')
   mkdirSync(out, { recursive: true })
@@ -147,7 +150,7 @@ async function main(): Promise<void> {
     writeFileSync(join(out, dir, 'modbus_master_config.h'), masterHeader([...devices]))
   }
 
-  for (const [path, content] of Object.entries(await demoFirmware())) {
+  for (const [path, content] of Object.entries(await demoFirmware(brokerPort))) {
     const target = join(out, 'demo', path)
     mkdirSync(dirname(target), { recursive: true })
     writeFileSync(target, content)

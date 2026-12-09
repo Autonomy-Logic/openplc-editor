@@ -12,13 +12,15 @@
  * build with MQTT_DEBUG_LOG=1, and a TC73 test fails when the password appears in its output.
  * --sanitize builds with AddressSanitizer and UndefinedBehaviorSanitizer.
  * --broker also builds "mqtt-demo" for the computer, with the lwIP branch over POSIX sockets, runs it against
- * Eclipse Mosquitto 2.0 in Docker (tests/mqtt-tls/broker/run.sh) and checks a subscriber receives its message.
+ * Eclipse Mosquitto 2.0 in Docker (tests/mqtt-tls/broker/run.sh) published on free host ports, so a broker already
+ * listening on 1883 is left alone, and checks a subscriber receives its message.
  * Needs STruC++ installed (`npm run setup:strucpp`); --broker needs Docker, openssl and mosquitto_sub.
  *
  *   node tests/mqtt-baremetal/run.mjs [--cc "gcc clang"] [--sanitize] [--broker]
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -196,8 +198,26 @@ function runTests(exe, label) {
   return failures
 }
 
-/** Builds "mqtt-demo" for the computer, runs it against Mosquitto and returns the failures. */
-async function runBroker(cc, work, gen, extra) {
+/** Resolves `count` distinct TCP ports free on every host interface, found by binding port 0. */
+async function freePorts(count) {
+  const servers = []
+  try {
+    for (let i = 0; i < count; i++) {
+      const server = createServer()
+      servers.push(server)
+      await new Promise((resolve, reject) => {
+        server.once('error', reject)
+        server.listen(0, '0.0.0.0', resolve)
+      })
+    }
+    return servers.map((server) => server.address().port)
+  } finally {
+    await Promise.all(servers.map((server) => new Promise((resolve) => server.close(resolve))))
+  }
+}
+
+/** Builds "mqtt-demo" for the computer, runs it against Mosquitto on `ports` (plain, TLS, password); the failures. */
+async function runBroker(cc, work, gen, extra, ports) {
   const demo = join(gen, 'demo')
   const fw = join(demo, 'examples', 'Baremetal')
   const src = join(demo, 'src')
@@ -234,13 +254,20 @@ async function runBroker(cc, work, gen, extra) {
 
   const pki = join(work, 'mqtt-pki')
   must(run('node', [join(MQTT_TLS, 'pki', 'generate.mjs'), pki]), 'PKI generation')
-  must(run('bash', [join(MQTT_TLS, 'broker', 'run.sh'), pki]), 'broker start')
+  const [plain, tls, password] = ports.map(String)
+  const env = {
+    ...process.env,
+    MQTT_BENCH_PLAIN_PORT: plain,
+    MQTT_BENCH_TLS_PORT: tls,
+    MQTT_BENCH_PASSWORD_PORT: password,
+  }
+  must(run('bash', [join(MQTT_TLS, 'broker', 'run.sh'), pki], { env }), 'broker start')
   try {
     const subscriber = spawn('mosquitto_sub', [
       '-h',
       '127.0.0.1',
       '-p',
-      '1883',
+      plain,
       '-t',
       'plant/tick',
       '-C',
@@ -255,7 +282,7 @@ async function runBroker(cc, work, gen, extra) {
     await exited
     if (demoRun.status !== 0) return [`mqtt-demo exited ${demoRun.status ?? demoRun.signal}\n${demoRun.stderr}`]
     if (received.trim() !== 'tick') return [`the subscriber to plant/tick received "${received.trim()}", not "tick"`]
-    console.log(`${basename(cc)}: mqtt-demo published "tick" to Mosquitto`)
+    console.log(`${basename(cc)}: mqtt-demo published "tick" to Mosquitto on port ${plain}`)
     return []
   } finally {
     run('docker', ['rm', '-f', 'mqtt-tls-bench'])
@@ -268,11 +295,10 @@ async function main() {
   const gen = join(work, 'gen')
   const extra = opts.sanitize ? SANITIZE : []
   const failures = []
+  const ports = opts.broker ? await freePorts(3) : null
+  const generateArgs = [join(HERE, 'generate.ts'), gen, ...(ports ? [String(ports[0])] : [])]
   try {
-    must(
-      run('npx', ['ts-node', '-T', '-r', 'tsconfig-paths/register', join(HERE, 'generate.ts'), gen], { cwd: ROOT }),
-      'generation',
-    )
+    must(run('npx', ['ts-node', '-T', '-r', 'tsconfig-paths/register', ...generateArgs], { cwd: ROOT }), 'generation')
     for (const cc of opts.cc) {
       for (const [name, env] of Object.entries(ENVIRONMENTS)) {
         const exe = buildEnvironment(cc, work, gen, name, env, extra)
@@ -281,7 +307,7 @@ async function main() {
     }
     if (opts.broker) {
       if (!existsSync(join(gen, 'demo'))) throw new Error('generation wrote no mqtt-demo firmware')
-      failures.push(...(await runBroker(opts.cc[0], work, gen, extra)))
+      failures.push(...(await runBroker(opts.cc[0], work, gen, extra, ports)))
     }
   } finally {
     rmSync(work, { recursive: true, force: true })

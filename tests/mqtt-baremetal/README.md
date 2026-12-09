@@ -29,4 +29,5 @@ time only where the real library would block the loop, so a test reads how long 
 | `demo_main.cpp`          | The loop of the computer build of "mqtt-demo" for the broker run.                                            |
 
 The broker run (`--broker`) reuses `tests/mqtt-tls/broker/run.sh` and `tests/mqtt-tls/pki/generate.mjs`: it needs
-Docker, the OpenSSL CLI and the Mosquitto clients (`mosquitto_sub`), and ports 1883, 8883 and 1884 free.
+Docker, the OpenSSL CLI and the Mosquitto clients (`mosquitto_sub`). It publishes the broker on three free host ports
+and builds the demo for the plain one, so a broker already listening on 1883 is left alone.

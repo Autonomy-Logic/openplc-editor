@@ -17,6 +17,8 @@ uint16_t EthernetServer::server_port[MAX_SOCK_NUM];
 W5100Class W5100;
 uint8_t W5100Class::chip = 51;
 uint8_t W5100Class::CH_BASE_MSB = 0x04;
+const uint16_t W5100Class::SSIZE;
+const uint16_t W5100Class::SMASK;
 
 namespace {
 

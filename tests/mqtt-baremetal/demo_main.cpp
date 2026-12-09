@@ -30,6 +30,16 @@ IEC_ULINT *lint_memory[MAX_MEMORY_LWORD] = {};
 
 const unsigned long SCAN_MS = 20;
 
+/** The computer has no inputs: the board HAL's input read, empty. */
+void updateInputBuffers()
+{
+}
+
+/** The computer has no outputs: the board HAL's output write, empty. */
+void updateOutputBuffers()
+{
+}
+
 /** Runs the program and the MQTT client for argv[1] seconds; returns 0. */
 int harness_main(int argc, char **argv)
 {

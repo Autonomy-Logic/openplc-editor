@@ -16,7 +16,10 @@ Connection (lwIP branch) reaches a real broker.
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/types.h>
+#pragma push_macro("getpid")
+#undef getpid
 #include <unistd.h>
+#pragma pop_macro("getpid")
 
 /** socket(). */
 static inline int lwip_socket(int domain, int type, int protocol)

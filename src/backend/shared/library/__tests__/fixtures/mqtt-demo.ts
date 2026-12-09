@@ -10,12 +10,15 @@ const CONFIGURATION =
 export const programSt = (vars: string, body: string): string =>
   `PROGRAM main\n  VAR\n${vars}  END_VAR\n${body}\nEND_PROGRAM\n\n${CONFIGURATION}`
 
-/** Project "mqtt-demo": the four blocks on one client of `broker` (an IPv4 literal), a payload that changes every scan. */
-export const mqttDemo = (broker: string): string =>
+/**
+ * Project "mqtt-demo": the four blocks on one client of `broker` (an IPv4 literal) at `port`, the block's default port
+ * when omitted, and a payload that changes every scan.
+ */
+export const mqttDemo = (broker: string, port?: number): string =>
   programSt(
     '    client : MQTT_CLIENT;\n    pub : MQTT_PUBLISH;\n    subscriber : MQTT_SUBSCRIBE;\n    unsubscriber : MQTT_UNSUBSCRIBE;\n' +
       '    send : BOOL;\n    listen : BOOL := TRUE;\n    stop : BOOL;\n    last : STRING(1024);\n    state : DINT;\n',
-    `  send := NOT send;\n  client(ENABLE := TRUE, BROKER := '${broker}', CLIENT_ID := 'demo', TLS := FALSE);\n` +
+    `  send := NOT send;\n  client(ENABLE := TRUE, BROKER := '${broker}'${port === undefined ? '' : `, PORT := ${port}`}, CLIENT_ID := 'demo', TLS := FALSE);\n` +
       "  pub(CLIENT := client, EXECUTE := send, TOPIC := 'plant/tick', PAYLOAD := 'tick', QOS := 1);\n" +
       "  subscriber(CLIENT := client, EXECUTE := listen, TOPIC_FILTER := 'plant/cmd/#', QOS := 1);\n" +
       '  IF subscriber.RECEIVED THEN\n    last := subscriber.PAYLOAD;\n  END_IF;\n' +

@@ -21,7 +21,10 @@ using namespace harness;
 #error "send_some_test.cpp is built for the lwIP and mbed environments only"
 #endif
 
-HARNESS_TEST(SEND_SOME_TEST)
+/** HARNESS_TEST with the name expanded first, so the test registers as send_some_lwip or send_some_mbed. */
+#define HARNESS_TEST_EXPANDED(name) HARNESS_TEST(name)
+
+HARNESS_TEST_EXPANDED(SEND_SOME_TEST)
 {
     Peer &slave = peer(192, 168, 1, 60, 502);
     slave.tx_room = 5;

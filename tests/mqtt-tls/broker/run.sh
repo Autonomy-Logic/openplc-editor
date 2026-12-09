@@ -8,7 +8,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly HERE
 
 usage() {
-  echo "usage: bash tests/mqtt-tls/broker/run.sh <pki-dir> [server-profile]" >&2
+  echo "usage: [MQTT_BENCH_PLAIN_PORT=1883] [MQTT_BENCH_TLS_PORT=8883] [MQTT_BENCH_PASSWORD_PORT=1884] bash tests/mqtt-tls/broker/run.sh <pki-dir> [server-profile]" >&2
   exit 2
 }
 
@@ -17,6 +17,12 @@ usage() {
 pki="$(cd "$1" && pwd)"
 profile="${2:-server-ok}"
 [[ "$profile" =~ ^server-[a-z0-9-]+$ ]] || { echo "run.sh: not a server profile: $profile" >&2; exit 2; }
+plain_port="${MQTT_BENCH_PLAIN_PORT:-1883}"
+tls_port="${MQTT_BENCH_TLS_PORT:-8883}"
+password_port="${MQTT_BENCH_PASSWORD_PORT:-1884}"
+for port in "$plain_port" "$tls_port" "$password_port"; do
+  [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] && [ "$port" -le 65535 ] || { echo "run.sh: not a TCP port: $port" >&2; exit 2; }
+done
 
 certfile="$profile.crt"
 [ "$profile" = server-intermediate ] && certfile=server-intermediate-chain.crt
@@ -29,7 +35,7 @@ done
 
 docker rm -f "$NAME" >/dev/null 2>&1 || true
 docker run -d --name "$NAME" --user "$(id -u):$(id -g)" \
-  -p 1883:1883 -p 8883:8883 -p 1884:1884 \
+  -p "$plain_port:1883" -p "$tls_port:8883" -p "$password_port:1884" \
   -v "$HERE/mosquitto.conf:/bench/mosquitto.conf:ro" \
   -v "$pki:/bench/pki:ro" \
   -v "$pki/$certfile:/bench/tls/server.crt:ro" \
@@ -38,13 +44,13 @@ docker run -d --name "$NAME" --user "$(id -u):$(id -g)" \
   >/dev/null
 
 deadline=$((SECONDS + WAIT_SECONDS))
-until mosquitto_sub -h 127.0.0.1 -p 1883 -t '$SYS/broker/version' -C 1 -W 1 >/dev/null 2>&1; do
+until mosquitto_sub -h 127.0.0.1 -p "$plain_port" -t '$SYS/broker/version' -C 1 -W 1 >/dev/null 2>&1; do
   running="$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null || echo false)"
   if [ "$running" != true ] || [ "$SECONDS" -ge "$deadline" ]; then
-    echo "run.sh: the broker did not answer on 1883 within ${WAIT_SECONDS} s; last log lines:" >&2
+    echo "run.sh: the broker did not answer on $plain_port within ${WAIT_SECONDS} s; last log lines:" >&2
     docker logs --tail 20 "$NAME" >&2 || true
     exit 1
   fi
   sleep 0.5
 done
-echo "$NAME: plain 1883, TLS 8883 with $certfile, password 1884; stop with: docker rm -f $NAME"
+echo "$NAME: plain $plain_port, TLS $tls_port with $certfile, password $password_port; stop with: docker rm -f $NAME"
