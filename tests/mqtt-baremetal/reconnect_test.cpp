@@ -244,7 +244,7 @@ HARNESS_TEST(tc66_reconnects_on_backoff_and_restores_subscription)
         if (popped_while_down == 0 && now_ms() >= stopped_ms + 5000)
             popped_while_down = sub.pop(queued);
     },
-              [&] { return client.status.connected; }, 95000, stats);
+              [&] { return back && client.status.connected; }, 95000, stats);
 
     EXPECT(reported(client.codes, OPENPLC_MQTT_ERR_CONNECTION_LOST),
            "MQTT_CLIENT reported " + code_names(client.codes) + ", not the connection lost");

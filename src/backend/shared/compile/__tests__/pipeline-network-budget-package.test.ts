@@ -1,8 +1,9 @@
 /**
  * TC76 wiring (AC19 b5): the build of a bare-metal board warns when the sockets its project needs exceed the board's
- * `networkSockets`. A signed test package declaring 4 sockets is written at test time with the editor's trust test kit
- * and resolved by the package manager; project "mqtt-demo" (one MQTT_CLIENT) with three Modbus TCP master endpoints
- * and the Modbus TCP server then goes through the shared compile pipeline with the real STruC++: 1 + 3 + 1 = 5 sockets.
+ * `networkSockets`. A signed test package declaring 4 sockets and an Ethernet carrier, so the Modbus TCP server keeps
+ * its listener, is written at test time with the editor's trust test kit and resolved by the package manager; project
+ * "mqtt-demo" (one MQTT_CLIENT) with three Modbus TCP master endpoints and the Modbus TCP server then goes through the
+ * shared compile pipeline with the real STruC++: 1 + 3 + 1 = 5 sockets.
  */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -73,6 +74,7 @@ describe('TC76 wiring: the build warns when MQTT and Modbus exceed the board soc
       packageId: 'com.test.four-sockets',
       board: 'FOUR-SOCKETS',
       capabilities: { modbusTcpMaster: true, networkSockets: 4, mqttClient: true },
+      networkInterfaces: ['Ethernet'],
       programSt: MQTT_DEMO,
       servers: [MODBUS_TCP_SERVER],
       remoteDevices: [

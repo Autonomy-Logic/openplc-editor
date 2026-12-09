@@ -31,6 +31,8 @@ export interface TestPackageBuildOptions {
   board: string
   /** The device's `capabilities` in the package manifest. */
   capabilities: Record<string, unknown>
+  /** Network carriers the device declares; when given, the device also ships a Network screen. */
+  networkInterfaces?: string[]
   /** The Structured Text the transpiler hands to STruC++. */
   programSt: string
   servers?: NonNullable<PLCProjectData['servers']>
@@ -45,8 +47,29 @@ export interface TestPackageBuild {
   integrityOk: boolean
 }
 
+/** The Network screen a device with `networkInterfaces` ships: the enable switch and the interface choice. */
+const NETWORK_SCREEN = {
+  sections: [
+    {
+      id: 'network',
+      title: 'Network',
+      layout: 'form',
+      fields: [
+        { id: 'enabled', label: 'Enable Network', type: 'boolean', default: false },
+        { id: 'interface', label: 'Interface', type: 'select', optionsRef: 'board.networkInterfaces', options: [] },
+      ],
+    },
+  ],
+}
+
 /** The test package's files: one ESP32-WROOM-like device named `board` with `capabilities`. */
 function packageFiles(options: TestPackageBuildOptions): Record<string, string> {
+  const network = options.networkInterfaces
+    ? {
+        screens: { Network: 'screens/network.json' },
+        networkInterfaces: options.networkInterfaces,
+      }
+    : {}
   return {
     'manifest.json': JSON.stringify({
       formatVersion: '1.0',
@@ -60,10 +83,12 @@ function packageFiles(options: TestPackageBuildOptions): Record<string, string> 
           serialPorts: ['Serial'],
           defaultSerial: 'Serial',
           capabilities: options.capabilities,
+          ...network,
         },
       ],
     }),
     'hal/esp32.cpp': 'void hardwareInit() {}\n',
+    ...(options.networkInterfaces ? { 'screens/network.json': JSON.stringify(NETWORK_SCREEN) } : {}),
   }
 }
 
