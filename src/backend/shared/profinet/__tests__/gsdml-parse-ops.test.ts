@@ -20,6 +20,8 @@ describe('summarizeGsdmlCatalog', () => {
       moduleCount: 7,
       submoduleCount: catalog.submodules.length,
       noticeCount: 0,
+      unsupportedModuleCount: 0,
+      unsupportedModules: [],
     })
     expect(catalog.submodules).toHaveLength(4)
   })

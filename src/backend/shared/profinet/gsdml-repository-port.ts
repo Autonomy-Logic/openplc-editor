@@ -12,7 +12,7 @@ import type { GsdmlCatalog } from '@root/middleware/shared/ports/gsdml-types'
 import { createPromiseLruCache } from '@root/middleware/shared/utils/ethercat/promise-lru-cache'
 
 /** Version of the summary the `summary` op produces. Rows stored with another version are re-parsed. */
-export const GSDML_SUMMARY_VERSION = 1
+export const GSDML_SUMMARY_VERSION = 2
 
 /** Bound of the parsed-catalog cache, in catalogs. */
 const CATALOG_CACHE_MAX_ENTRIES = 4

@@ -13,6 +13,7 @@ import {
   targetIdsOf,
 } from './gsdml-catalog-context'
 import { readIoData } from './gsdml-catalog-io'
+import { submoduleProfile } from './gsdml-catalog-profiles'
 import { readParameterRecords } from './gsdml-catalog-records'
 import { gsdmlNotice } from './gsdml-notices'
 import {
@@ -45,6 +46,7 @@ function readSubmoduleBase(
   const id = requireAttribute(element, elementName, 'ID')
   const identNumber = requireIdent(element, elementName, 'SubmoduleIdentNumber', UNSIGNED32_HEX_DIGITS)
   const info = readModuleInfo(element, context)
+  const api = optionalUnsigned(element, 'API', 0)
   return {
     id,
     identNumber,
@@ -53,6 +55,8 @@ function readSubmoduleBase(
     io: readIoData(element, context),
     parameterRecords: readParameterRecords(element, id, context),
     requiredSchemaVersion: attributeValue(element, 'RequiredSchemaVersion') ?? null,
+    api,
+    unsupportedProfile: submoduleProfile(element, api),
   }
 }
 

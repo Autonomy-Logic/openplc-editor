@@ -76,5 +76,19 @@ if (REAL_FILES.length === 0) {
       },
       REAL_FILE_TIMEOUT_MS,
     )
+
+    it(
+      'marks a module unsupported for each PROFIsafe virtual submodule of a module the raw text holds',
+      () => {
+        const safeModules = catalog.modules.filter((mod) =>
+          mod.virtualSubmodules.some((sub) => sub.unsupportedProfile === 'PROFIsafe'),
+        )
+        expect(safeModules.every((mod) => mod.unsupportedProfile === 'PROFIsafe')).toBe(true)
+        if (/PROFIsafeSupported="true"/.test(xml)) {
+          expect(noticesOf(catalog, 'unsupported-profile').length).toBeGreaterThan(0)
+        }
+      },
+      REAL_FILE_TIMEOUT_MS,
+    )
   })
 }

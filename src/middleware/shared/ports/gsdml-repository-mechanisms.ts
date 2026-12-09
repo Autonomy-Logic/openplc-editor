@@ -1,5 +1,15 @@
 import type { DescriptionRowStore, DescriptionStoredRow } from './device-description-repository'
-import type { GsdmlParseResult } from './gsdml-types'
+import type { GsdmlParseResult, GsdmlUnsupportedProfile } from './gsdml-types'
+
+/** The most unsupported modules a summary names. */
+export const GSDML_SUMMARY_MAX_UNSUPPORTED_MODULES = 100
+
+/** A module that is imported but cannot be used, with the profile that keeps it from being used. */
+export interface GsdmlUnsupportedModule {
+  readonly id: string
+  readonly name: string
+  readonly profile: GsdmlUnsupportedProfile
+}
 
 /** What a GSDML file contributes to its repository row. */
 export interface GsdmlRepositorySummary {
@@ -12,6 +22,10 @@ export interface GsdmlRepositorySummary {
   readonly moduleCount: number
   readonly submoduleCount: number
   readonly noticeCount: number
+  /** How many modules use a profile that is not supported. */
+  readonly unsupportedModuleCount: number
+  /** The first unsupported modules, at most {@link GSDML_SUMMARY_MAX_UNSUPPORTED_MODULES}. */
+  readonly unsupportedModules: readonly GsdmlUnsupportedModule[]
 }
 
 /** One request to the shared GSDML parser, run on the platform's parsing thread. */
