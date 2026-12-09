@@ -137,6 +137,11 @@ const CreatePackageManagerEditor = (name = 'Package Manager'): EditorModel => ({
   meta: { name },
 })
 
+const CreateProfinetCatalogEditor = (name = 'PROFINET Device Catalog'): EditorModel => ({
+  type: 'plc-profinet-catalog',
+  meta: { name },
+})
+
 const CreateLibraryManagerEditor = (name = 'Library Manager'): EditorModel => ({
   type: 'plc-library-manager',
   meta: { name },
@@ -225,6 +230,8 @@ const CreateEditorObjectFromTab = (tab: TabsProps): EditorModel => {
       return CreatePackageManagerEditor(name)
     case 'library-manager':
       return CreateLibraryManagerEditor(name)
+    case 'profinet-catalog':
+      return CreateProfinetCatalogEditor(name)
     case 'library-manifest':
       return CreateLibraryManifestEditor(name)
     case 'user-management':

@@ -58,6 +58,7 @@ const TabIcons: Record<string, React.ReactNode> = {
   'package-manager': <ConfigIcon className='h-4 w-4 flex-shrink-0' />,
   'ethercat-device': <DeviceTransferIcon className='h-4 w-4 flex-shrink-0' />,
   'library-manager': <LibraryIcon className='h-4 w-4 flex-shrink-0' />,
+  'profinet-catalog': <RemoteDeviceIcon className='h-4 w-4 flex-shrink-0' />,
   'library-manifest': <LibraryManifestIcon className='h-4 w-4 flex-shrink-0' />,
   'user-management': <UsersIcon className='h-4 w-4 flex-shrink-0' />,
   'persistent-storage': <ConfigIcon className='h-4 w-4 flex-shrink-0' />,
@@ -97,6 +98,7 @@ const Tab = (props: ITabProps) => {
     | 'package-manager'
     | 'ethercat-device'
     | 'library-manager'
+    | 'profinet-catalog'
     | 'library-manifest'
     | 'user-management'
     | 'persistent-storage'
@@ -129,6 +131,9 @@ const Tab = (props: ITabProps) => {
   }
   if (fileDerivation?.type === 'package-manager') {
     languageOrDerivation = 'package-manager'
+  }
+  if (fileDerivation?.type === 'profinet-catalog') {
+    languageOrDerivation = 'profinet-catalog'
   }
   if (fileDerivation?.type === 'ethercat-device') {
     languageOrDerivation = 'ethercat-device'

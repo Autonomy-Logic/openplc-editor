@@ -221,6 +221,13 @@ export type EditorModel = EditorModelBase &
         }
       }
     | {
+        /** The PROFINET device catalog of this computer; it has no project element behind it. */
+        type: 'plc-profinet-catalog'
+        meta: {
+          name: string
+        }
+      }
+    | {
         /** Runtime User Management screen. A device-scoped singleton shown
          *  under the Device tree branch while connected to a runtime. */
         type: 'plc-user-management'

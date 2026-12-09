@@ -471,6 +471,7 @@ type IProjectTreeLeafProps = ComponentPropsWithoutRef<'li'> & {
     | 'softMotionDrive'
     | 'libraryManifest'
     | 'userManagement'
+    | 'profinetCatalog'
     | 'persistentStorage'
   leafType: WorkspaceProjectTreeLeafType
   label?: string
@@ -518,6 +519,7 @@ const LeafSources = {
   // into a library project, so it earns a dedicated mark.
   libraryManifest: { LeafIcon: LibraryManifestIcon },
   userManagement: { LeafIcon: UsersIcon },
+  profinetCatalog: { LeafIcon: RemoteDeviceIcon },
   persistentStorage: { LeafIcon: ConfigIcon },
 }
 const ProjectTreeLeaf = ({
@@ -898,6 +900,7 @@ const ProjectTreeLeaf = ({
       {leafLang === 'devPin' ||
       leafLang === 'devConfig' ||
       leafLang === 'userManagement' ||
+      leafLang === 'profinetCatalog' ||
       leafLang === 'persistentStorage' ? null : (
         <Popover.Root open={isPopoverOpen && !isDebuggerVisible} onOpenChange={setPopoverOpen}>
           <Popover.Trigger

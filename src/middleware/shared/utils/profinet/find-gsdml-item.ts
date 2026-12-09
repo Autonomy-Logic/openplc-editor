@@ -21,7 +21,7 @@ function sameIdent(a: string, b: string): boolean {
 }
 
 /** Whether `a` is the newer description of a device: schema version, then file date, then time of import. */
-function isNewer(a: GsdmlRepositoryItem, b: GsdmlRepositoryItem): boolean {
+export function isNewerGsdmlItem(a: GsdmlRepositoryItem, b: GsdmlRepositoryItem): boolean {
   if (a.schemaVersion !== b.schemaVersion) return a.schemaVersion > b.schemaVersion
   const dateA = fileDate(a.filename)
   const dateB = fileDate(b.filename)
@@ -42,7 +42,7 @@ export function findGsdmlItem(
   let found: GsdmlRepositoryItem | null = null
   for (const item of items) {
     if (!sameIdent(item.vendorId, vendorId) || !sameIdent(item.deviceId, deviceId)) continue
-    if (found === null || isNewer(item, found)) found = item
+    if (found === null || isNewerGsdmlItem(item, found)) found = item
   }
   return found
 }

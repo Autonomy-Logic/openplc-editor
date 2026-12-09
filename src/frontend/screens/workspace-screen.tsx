@@ -24,6 +24,7 @@ import {
   EtherCATEditor,
   EtherCATModuleEditor,
 } from '../components/_features/[workspace]/editor/device/ethercat'
+import { ProfinetCatalogEditor } from '../components/_features/[workspace]/editor/device/profinet/catalog'
 import { RemoteDeviceEditor } from '../components/_features/[workspace]/editor/device/remote-device'
 import { DiagnosticsEditor } from '../components/_features/[workspace]/editor/diagnostics'
 import { DiffViewerEditor } from '../components/_features/[workspace]/editor/diff-viewer'
@@ -633,6 +634,7 @@ const WorkspaceScreen = () => {
                         {editor['type'] === 'plc-diagnostics' && <DiagnosticsEditor />}
                         {editor['type'] === 'plc-package-manager' && <PackageManagerEditor />}
                         {editor['type'] === 'plc-library-manager' && <LibraryManagerEditor />}
+                        {editor['type'] === 'plc-profinet-catalog' && <ProfinetCatalogEditor />}
                         {editor['type'] === 'plc-user-management' && (
                           <HostLockBoundary type={editor['type']}>
                             <UserManagementEditor />

@@ -476,6 +476,21 @@ const Project = () => {
                   }
                 />
               )}
+              {capabilities.hasProfinet && (
+                <ProjectTreeLeaf
+                  key='PROFINET Device Catalog'
+                  leafLang='profinetCatalog'
+                  leafType='profinet-catalog'
+                  label='PROFINET Device Catalog'
+                  onClick={() =>
+                    handleCreateTab({
+                      name: 'PROFINET Device Catalog',
+                      path: `/device/profinet-catalog`,
+                      elementType: { type: 'profinet-catalog' },
+                    })
+                  }
+                />
+              )}
               {showUserManagement && (
                 <ProjectTreeLeaf
                   key='User Management'
