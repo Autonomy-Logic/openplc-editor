@@ -9,13 +9,18 @@ handshake restarts follow the backoff and never overlap (AS-ED-05). Every
 handshake call of the firmware is seen through tls/tls_watch.h. Built twice:
 in the TLS environment with the worker inline, in harness time, and in the
 tls_thread environment (HARNESS_TLS_THREAD) with the worker on a pthread,
-under ThreadSanitizer and under AddressSanitizer; there harness time runs as
-fast as the loop passes, so waits are bounded in real time and the connect
-timeout is set out of the way. The recording TLS servers listen at 127.0.0.1
-with the per-run PKI; MQTT_CLIENT names CA "plant-ca".
+under ThreadSanitizer and under AddressSanitizer; there the loop runs at most
+one pass per ms of real time, so harness time runs at most SCAN_MS times as fast
+as real time, waits are bounded in real time and the connect timeout is set out
+of the way, and every test ends with its clients disabled and every connection
+closed, so the worker holds no job when the process exits. The recording TLS
+servers listen at 127.0.0.1 with the per-run PKI; MQTT_CLIENT names CA
+"plant-ca".
 */
 
 #include <chrono>
+#include <thread>
+#include <utility>
 
 #include "harness.h"
 #include "tls/tls_peer.h"
@@ -45,6 +50,28 @@ void set_tls_client(MqttClient &client, uint16_t port)
         client.cfg.connect_timeout_ms = 600000;
 }
 
+/** Real time each pass takes at least with the worker thread, so harness time never outruns a handshake. */
+const std::chrono::milliseconds PASS_PACE(1);
+
+/**
+ * Runs passes of `scan`, one per PASS_PACE of real time at most, until `done()` holds or `real_limit` of real time
+ * pass, adding them to `stats`; true when it held.
+ */
+bool paced_until(const std::function<void()> &scan, const std::function<bool()> &done,
+                 std::chrono::steady_clock::duration real_limit, Stats &stats)
+{
+    const std::chrono::steady_clock::time_point until = std::chrono::steady_clock::now() + real_limit;
+    while (std::chrono::steady_clock::now() < until)
+    {
+        const std::chrono::steady_clock::time_point next = std::chrono::steady_clock::now() + PASS_PACE;
+        stats.add(pass(scan));
+        if (done())
+            return true;
+        std::this_thread::sleep_until(next);
+    }
+    return false;
+}
+
 /**
  * Runs passes of `scan` until `done()` holds, adding them to `stats`: within `max_ms` of harness time with the worker
  * inline, within 60 s of real time with the worker thread. True when it held.
@@ -53,15 +80,51 @@ bool drive(const std::function<void()> &scan, const std::function<bool()> &done,
 {
     if (!WORKER_THREAD)
         return run_until(scan, done, max_ms, stats);
-    const std::chrono::steady_clock::time_point until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-    while (std::chrono::steady_clock::now() < until)
-    {
-        stats.add(pass(scan));
-        if (done())
-            return true;
-    }
-    return false;
+    return paced_until(scan, done, std::chrono::seconds(60), stats);
 }
+
+/**
+ * With the worker thread, disables `clients` when the test returns and runs paced passes of `scan` until no peer of
+ * `peers` holds an open connection, 30 s of real time at most: the worker then holds no job and touches no peer.
+ */
+class SettleOnReturn
+{
+public:
+    SettleOnReturn(std::vector<MqttClient *> clients, std::vector<Peer *> peers, std::function<void()> scan)
+        : clients_(std::move(clients)), peers_(std::move(peers)), scan_(std::move(scan))
+    {
+    }
+
+    SettleOnReturn(const SettleOnReturn &) = delete;
+    SettleOnReturn &operator=(const SettleOnReturn &) = delete;
+
+    ~SettleOnReturn()
+    {
+        if (!WORKER_THREAD)
+            return;
+        for (MqttClient *client : clients_)
+            client->enable = false;
+        Stats stats;
+        const bool settled = paced_until(scan_,
+                                         [&] {
+                                             Lock lock;
+                                             for (const Peer *p : peers_)
+                                             {
+                                                 if (p->open)
+                                                     return false;
+                                             }
+                                             return true;
+                                         },
+                                         std::chrono::seconds(30), stats);
+        if (!settled)
+            fail(__FILE__, __LINE__, "a connection stayed open 30 s after every client was disabled");
+    }
+
+private:
+    std::vector<MqttClient *> clients_;
+    std::vector<Peer *> peers_;
+    std::function<void()> scan_;
+};
 
 /** Whether connection number `n` (1 = the first) of `p` exists and the device closed it. */
 bool closed_by_device(const Peer &p, size_t n)
@@ -113,6 +176,7 @@ HARNESS_TEST(tc79_handshakes_run_one_at_a_time)
         a.scan();
         b.scan();
     };
+    const SettleOnReturn settle({&a, &b}, {&first, &second}, scan);
     Stats stats;
     for (uint32_t cycle = 1; cycle <= cycles; cycle++)
     {
@@ -139,13 +203,15 @@ HARNESS_TEST(tc79_handshakes_run_one_at_a_time)
 #ifdef HARNESS_TLS_THREAD
 HARNESS_TEST(tc79_no_handshake_call_on_the_loop_thread)
 {
-    tls_broker(127, 0, 0, 1, 8883, TlsPeerOptions());
+    Peer &p = tls_broker(127, 0, 0, 1, 8883, TlsPeerOptions());
     MqttClient a;
     set_tls_client(a, 8883);
+    const std::function<void()> scan = [&] { a.scan(); };
+    const SettleOnReturn settle({&a}, {&p}, scan);
     hold_next_off_loop_call(25);
     a.enable = true;
     Stats stats;
-    EXPECT(drive([&] { a.scan(); }, [&] { return a.status.connected; }, 0, stats),
+    EXPECT(drive(scan, [&] { return a.status.connected; }, 0, stats),
            "MQTT_CLIENT never reported connected: " + code_names(a.codes));
 
     const HandshakeWatch watch = handshake_watch();
@@ -166,6 +232,7 @@ HARNESS_TEST(c14_disable_during_handshake_closes_without_waiting)
     MqttClient a;
     set_tls_client(a, 8883);
     const std::function<void()> scan = [&] { a.scan(); };
+    const SettleOnReturn settle({&a}, {&p}, scan);
     a.enable = true;
     Stats before;
     EXPECT(drive(scan,
@@ -207,6 +274,7 @@ HARNESS_ROW(as_ed_05_forced_handshake_restarts, reset_before_each_handshake_ends
         a.scan();
         b.scan();
     };
+    const SettleOnReturn settle({&a, &b}, {&first, &second}, scan);
     Stats stats;
     if (WORKER_THREAD)
         drive(scan, [&] { return attempts_of(first) >= 6 && attempts_of(second) >= 6; }, 0, stats);
@@ -237,14 +305,15 @@ HARNESS_ROW(as_ed_05_forced_handshake_restarts, control_left_alone)
     MqttClient b;
     set_tls_client(a, 8883);
     set_tls_client(b, 8884);
+    const std::function<void()> scan = [&] {
+        a.scan();
+        b.scan();
+    };
+    const SettleOnReturn settle({&a, &b}, {&first, &second}, scan);
     a.enable = true;
     b.enable = true;
     Stats stats;
-    EXPECT(drive([&] {
-        a.scan();
-        b.scan();
-    },
-                 [&] { return a.status.connected && b.status.connected; }, 30000, stats),
+    EXPECT(drive(scan, [&] { return a.status.connected && b.status.connected; }, 30000, stats),
            "the clients did not both report connected: " + code_names(a.codes) + " / " + code_names(b.codes));
     EXPECT(attempts_of(first) == 1 && attempts_of(second) == 1, "a client needed more than one attempt");
     const HandshakeWatch watch = handshake_watch();

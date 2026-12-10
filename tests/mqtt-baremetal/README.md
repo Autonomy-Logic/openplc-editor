@@ -29,7 +29,11 @@ Three environments build the ESP32 lwIP branch with TLS, on the class L dual-cor
   it runs `tls_test.cpp` and `tls_worker_test.cpp`;
 - `tls_tc78`: the same, built on 2026-06-01 00:00 UTC; it runs `tls_expiry_test.cpp`;
 - `tls_thread`: the TLS worker on a pthread; it runs `tls_worker_test.cpp` and, under `--sanitize`, is built once
-  with ThreadSanitizer and once with AddressSanitizer.
+  with ThreadSanitizer and once with AddressSanitizer. The loop runs at most one pass per ms of real time, so harness
+  time cannot outrun a handshake on the worker, and each test disables its clients and waits until every connection
+  is closed before it returns. On Linux the ThreadSanitizer build runs under `setarch -R` (address randomization off
+  for that process only): gcc 13's ThreadSanitizer otherwise stops with "unexpected memory mapping" under high mmap
+  randomization.
 
 They link the host mbedTLS 3.6.5, the version the esp32:esp32 core 3.3.10 ships, built with
 `harness/tls/harness_mbedtls_user_config.h`, which turns off what that core's `sdkconfig` turns off (TLS 1.3, the

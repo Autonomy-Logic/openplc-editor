@@ -67,6 +67,19 @@ public:
             fail(__FILE__, __LINE__, "the TLS server could not load " + options.profile + " from MQTT_BAREMETAL_PKI");
     }
 
+    /** Frees every mbedTLS object of the server, its context through the unwrapped free. */
+    ~TlsLayer() override
+    {
+        __real_mbedtls_ssl_free(&ssl_);
+        mbedtls_ssl_config_free(&conf_);
+        mbedtls_x509_crt_free(&chain_);
+        mbedtls_pk_free(&key_);
+        mbedtls_ctr_drbg_free(&drbg_);
+    }
+
+    TlsLayer(const TlsLayer &) = delete;
+    TlsLayer &operator=(const TlsLayer &) = delete;
+
     void established(Peer &p) override
     {
         peer_ = &p;
@@ -191,7 +204,7 @@ private:
     std::vector<TlsConnectionRecord> records_;
 };
 
-/** Every TLS server of the test; they live until the test process ends. */
+/** Every TLS server of the test; they live until the test process ends, and the exit frees them. */
 std::deque<std::unique_ptr<TlsLayer>> &layers()
 {
     static std::deque<std::unique_ptr<TlsLayer>> all;

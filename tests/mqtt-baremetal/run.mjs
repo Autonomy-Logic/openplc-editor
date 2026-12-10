@@ -400,14 +400,26 @@ function buildEnvironment(cc, work, gen, name, env, extra, tls = null) {
   return build(cc, work, name, sources, [...env.flags, ...includes], extra, tls ? tlsLink(tls.lib, true) : [])
 }
 
-/** Runs every test of `exe`, each in its own process with `env`; returns the failures. */
-function runTests(exe, label, env = process.env) {
+/**
+ * How a test program of sanitizer `mode` is started: a ThreadSanitizer program on Linux runs under `setarch -R`, address
+ * randomization off for that process only, as gcc 13's ThreadSanitizer stops with "unexpected memory mapping" before
+ * main under high mmap randomization.
+ */
+function launcher(mode, exe, args) {
+  if (mode === 'thread' && process.platform === 'linux') return { cmd: 'setarch', args: ['-R', exe, ...args] }
+  return { cmd: exe, args }
+}
+
+/** Runs every test of `exe`, built in sanitizer `mode`, each in its own process with `env`; returns the failures. */
+function runTests(exe, label, env = process.env, mode = 'none') {
   const failures = []
-  const names = must(run(exe, ['--list'], { env }), `${label} --list`)
+  const list = launcher(mode, exe, ['--list'])
+  const names = must(run(list.cmd, list.args, { env }), `${label} --list`)
     .split('\n')
     .filter(Boolean)
   for (const name of names) {
-    const r = run(exe, [name], { timeout: TEST_TIMEOUT_MS, env })
+    const one = launcher(mode, exe, [name])
+    const r = run(one.cmd, one.args, { timeout: TEST_TIMEOUT_MS, env })
     const output = `${r.stdout ?? ''}${r.stderr ?? ''}`
     if (r.error?.code === 'ETIMEDOUT') failures.push(`${label} ${name}: did not finish within ${TEST_TIMEOUT_MS} ms`)
     else if (r.status !== 0) failures.push(`${label} ${name} (exit ${r.status ?? r.signal})\n${output}`)
@@ -711,7 +723,7 @@ async function main() {
           try {
             const tls = env.tls ? { source, lib: await mbedtlsLibrary(cc, mode, source) } : null
             const exe = buildEnvironment(cc, work, gen, `${name}-${mode}`, env, MODES[mode], tls)
-            failures.push(...runTests(exe, label, testEnv))
+            failures.push(...runTests(exe, label, testEnv, mode))
           } catch (err) {
             failures.push(`${label}: ${err instanceof Error ? err.message : err}`)
           }

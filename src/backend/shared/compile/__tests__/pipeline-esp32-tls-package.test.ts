@@ -22,19 +22,44 @@ import {
   type TestPackageBuild,
 } from '../../../editor/package-trust/__tests__/fixtures/test-package-build'
 import { mqttDemo } from '../../library/__tests__/fixtures/mqtt-demo'
-import type { PLCProjectData } from '../../types/PLC/open-plc'
+import type { PLCServer } from '../../types/PLC/open-plc'
 
-/** An enabled OPC-UA server with no node. */
-const OPCUA_SERVER = {
+/** An enabled OPC-UA server with no node, complete per the project schema. */
+const OPCUA_SERVER: PLCServer = {
   name: 'OPCUA1',
   protocol: 'opcua',
   opcuaServerConfig: {
-    server: { enabled: true, name: 'OpenPLC OPC UA Server', port: 4840, endpointPath: '/openplc/opcua' },
-    securityProfiles: [],
+    server: {
+      enabled: true,
+      name: 'OpenPLC OPC UA Server',
+      applicationUri: 'urn:openplc:opcua:server',
+      productUri: 'urn:openplc:runtime',
+      bindAddress: '0.0.0.0',
+      port: 4840,
+      endpointPath: '/openplc/opcua',
+    },
+    securityProfiles: [
+      {
+        id: 'default-insecure',
+        name: 'insecure',
+        enabled: true,
+        securityPolicy: 'None',
+        securityMode: 'None',
+        authMethods: ['Anonymous'],
+        anonymousRole: 'viewer',
+      },
+    ],
+    security: {
+      serverCertificateStrategy: 'auto_self_signed',
+      serverCertificateCustom: null,
+      serverPrivateKeyCustom: null,
+      trustedClientCertificates: [],
+    },
     users: [],
+    cycleTimeMs: 100,
     addressSpace: { namespaceUri: 'urn:openplc:opcua:namespace', nodes: [] },
   },
-} as unknown as NonNullable<PLCProjectData['servers']>[number]
+}
 
 /** The content of the firmware file at `path`, or null. */
 function fileAt(build: TestPackageBuild, path: string): string | null {
