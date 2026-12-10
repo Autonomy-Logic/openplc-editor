@@ -6,9 +6,10 @@ the class S profile (one connection, two subscriptions, queue depth 1, 256-byte
 payloads): a wildcard subscription hands over the payload and the actual topic
 for one call (TC56), filters match by level, an over-long message is refused
 with TOO_LONG and never cut, on publish and on receive (TC57), an unsubscribe
-drops its subscription, and an unsubscribe the connection has no free job for
-gets LIMIT_REACHED. Built for the ENC28J60 environment; the scripted broker is
-10.0.0.5:1883.
+drops its subscription, an unsubscribe the connection has no free job for
+gets LIMIT_REACHED, and a topic filter over the text limit is refused with
+TOO_LONG on subscribe and unsubscribe, never sent. Built for the ENC28J60
+environment; the scripted broker is 10.0.0.5:1883.
 */
 
 #include "harness.h"
@@ -45,6 +46,12 @@ void read_for(MqttClient &client, const std::vector<MqttSubscribe *> &subs, uint
 
 /** Unsubscribe starts tried before giving up on finding the connection's job limit. */
 const size_t MAX_UNSUBSCRIBE_STARTS = 64;
+
+/** A well-formed topic filter of `length` characters: "plant/" and then 't' up to the length. */
+std::string filter_of(size_t length)
+{
+    return "plant/" + std::string(length - 6, 't');
+}
 
 /** The payloads of `messages`, in order, comma separated, for failure messages. */
 std::string payloads(const std::vector<Message> &messages)
@@ -289,4 +296,76 @@ HARNESS_ROW(unsubscribe, no_free_job_limit_reached)
                "unsubscribe " + std::to_string(i + 1) + " in flight went through \"" + jobs[i].states + "\"");
     EXPECT(client.status.connected && b.connections.size() == 1 && !b.connections[0].closed_by_client,
            "the connection did not stay open: " + code_names(client.codes));
+}
+
+HARNESS_ROW(filter_over_max_string_too_long_never_sent, subscribe)
+{
+    EXPECT(MQTT_STRING_LEN == CLASS_S_MAX_STRING, "this program is not built with the class S profile");
+    MqttClient client;
+    Peer *b = connected_broker(client);
+    EXPECT(b != nullptr, "MQTT_CLIENT never connected: " + code_names(client.codes));
+
+    MqttSubscribe too_long;
+    pass([&] {
+        client.scan();
+        too_long.start(client, filter_of(CLASS_S_MAX_STRING + 1), 1);
+        too_long.scan();
+    });
+    EXPECT(too_long.started == OPENPLC_MQTT_ERR_TOO_LONG,
+           std::string("subscribe_start with a 255-character filter returned ") + code_name(too_long.started) +
+               ", not OPENPLC_MQTT_ERR_TOO_LONG");
+    read_for(client, {&too_long}, 500);
+    EXPECT(packets_of(*b, 8).empty(), "the broker received a SUBSCRIBE of the 255-character filter");
+
+    MqttSubscribe at_max;
+    EXPECT(subscribe(client, at_max, filter_of(CLASS_S_MAX_STRING), 1),
+           "the 254-character filter never became active: " + code_names(at_max.codes));
+    const std::vector<Packet> sent = packets_of(*b, 8);
+    EXPECT(sent.size() == 1 &&
+               parse_subscribe(sent[0]).filters == std::vector<std::string>{filter_of(CLASS_S_MAX_STRING)},
+           "the broker did not get one SUBSCRIBE of the 254-character filter");
+}
+
+HARNESS_ROW(filter_over_max_string_too_long_never_sent, unsubscribe)
+{
+    EXPECT(MQTT_STRING_LEN == CLASS_S_MAX_STRING, "this program is not built with the class S profile");
+    MqttClient client;
+    Peer *b = connected_broker(client);
+    EXPECT(b != nullptr, "MQTT_CLIENT never connected: " + code_names(client.codes));
+    Stats stats;
+
+    MqttUnsubscribe too_long;
+    pass([&] {
+        client.scan();
+        too_long.start(client, filter_of(CLASS_S_MAX_STRING + 1));
+        too_long.scan();
+    });
+    EXPECT(too_long.started == OPENPLC_MQTT_ERR_TOO_LONG,
+           std::string("unsubscribe_start with a 255-character filter returned ") + code_name(too_long.started) +
+               ", not OPENPLC_MQTT_ERR_TOO_LONG");
+    run_for([&] {
+        client.scan();
+        too_long.scan();
+    },
+            500, stats);
+    EXPECT(packets_of(*b, 10).empty(), "the broker received an UNSUBSCRIBE of the 255-character filter");
+
+    MqttUnsubscribe at_max;
+    pass([&] {
+        client.scan();
+        at_max.start(client, filter_of(CLASS_S_MAX_STRING));
+        at_max.scan();
+    });
+    run_until([&] {
+        client.scan();
+        at_max.scan();
+    },
+              [&] { return at_max.status.done || at_max.status.error; }, 2000, stats);
+    EXPECT(at_max.started == OPENPLC_MQTT_ERR_OK && at_max.status.done && !at_max.status.error,
+           std::string("the unsubscribe of the 254-character filter returned ") + code_name(at_max.started) +
+               " and went through \"" + at_max.states + "\"");
+    const std::vector<Packet> sent = packets_of(*b, 10);
+    EXPECT(sent.size() == 1 &&
+               parse_subscribe(sent[0]).filters == std::vector<std::string>{filter_of(CLASS_S_MAX_STRING)},
+           "the broker did not get one UNSUBSCRIBE of the 254-character filter");
 }

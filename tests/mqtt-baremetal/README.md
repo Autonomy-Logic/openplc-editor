@@ -65,8 +65,9 @@ The broker run (`--broker`) reuses `tests/mqtt-tls/broker/run.sh` and `tests/mqt
 Docker, the OpenSSL CLI and the Mosquitto clients (`mosquitto_sub`, `mosquitto_pub`). It publishes the broker on
 three free host ports and builds the programs for the plain one, so a broker already listening on 1883 is left alone.
 It runs three programs against Mosquitto 2.0: "mqtt-demo" publishes "tick", the class S "mqtt-limits" echoes a
-message from `plant/line2/cmd` to `plant/echo/1` before and after `docker restart` of the broker, which proves it
-reconnects and restores its subscription on its own, and "mqtt-demo" over TLS, built by the real pipeline for
+message from `plant/line2/cmd` to `plant/echo/1` before and after each of two `docker restart`s of the broker, which
+proves it reconnects and restores its subscription on its own while its MQTT_SUBSCRIBE blocks follow `CONNECTED`, and
+"mqtt-demo" over TLS, built by the real pipeline for
 ESP32-WROOM at class M with its one connection over TLS, with `project_certs.h` and the TLS worker on a pthread,
 publishes "tick" through the broker's TLS listener.
 

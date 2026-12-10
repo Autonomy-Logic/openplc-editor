@@ -10,7 +10,7 @@ PROGRAM main
     error1 : DINT;
   END_VAR
   client1(ENABLE := TRUE, BROKER := '10.0.0.5', CLIENT_ID := 'limits-1', TLS := FALSE);
-  subscribe1 := subscribe1 OR client1.CONNECTED;
+  subscribe1 := client1.CONNECTED;
   sub1_1(CLIENT := client1.CONNECTION, EXECUTE := subscribe1, TOPIC_FILTER := 'plant/+/cmd', QOS := 1);
   sub1_2(CLIENT := client1.CONNECTION, EXECUTE := subscribe1, TOPIC_FILTER := 'plant/line1/#', QOS := 0);
   echo1 := sub1_1.RECEIVED;

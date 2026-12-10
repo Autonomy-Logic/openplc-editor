@@ -25,8 +25,8 @@
  * --broker also builds "mqtt-demo", the class S "mqtt-limits" and "mqtt-demo" over TLS for the computer, with the lwIP
  * branch over POSIX sockets, and runs each against Eclipse Mosquitto 2.0 in Docker (tests/mqtt-tls/broker/run.sh)
  * published on free host ports, so a broker already listening on 1883 is left alone: a subscriber receives
- * mqtt-demo's message, mqtt-limits echoes a message it subscribed to, before and after the broker restarts, and the TLS
- * mqtt-demo publishes through the broker's TLS listener.
+ * mqtt-demo's message, mqtt-limits echoes a message it subscribed to, before and after each of two broker restarts,
+ * and the TLS mqtt-demo publishes through the broker's TLS listener.
  * Needs STruC++ installed (`npm run setup:strucpp`), the OpenSSL CLI and, once, network access for the mbedTLS archive;
  * --broker needs Docker, mosquitto_sub and mosquitto_pub.
  *
@@ -219,8 +219,10 @@ const TLS_ERROR_ROWS = [
 const LIMITS_COMMAND = 'plant/line2/cmd'
 const LIMITS_ECHO = 'plant/echo/1'
 /** How long the computer build of mqtt-limits runs, and how long each echo may take, in seconds. */
-const LIMITS_RUN_S = 120
+const LIMITS_RUN_S = 180
 const LIMITS_ECHO_S = 40
+/** Broker restarts the mqtt-limits run makes, each followed by an echo. */
+const LIMITS_RESTARTS = 2
 
 function parseArgs(argv) {
   const opts = { cc: ['cc'], sanitize: false, broker: false }
@@ -584,9 +586,11 @@ function listenForEchoes(echoes, plain) {
 }
 
 /**
- * The computer build of the class S "mqtt-limits" subscribes to plant/+/cmd and echoes each
- * message it receives to plant/echo/1. The broker then restarts and forgets every subscription; the program must
- * reconnect and restore its subscription with no program action, and echo the next message. Returns the failures.
+ * The computer build of the class S "mqtt-limits", whose MQTT_SUBSCRIBE blocks follow MQTT_CLIENT's CONNECTED,
+ * subscribes to plant/+/cmd and echoes each message it receives to plant/echo/1. The broker then restarts
+ * LIMITS_RESTARTS times and forgets every subscription; after each restart the program must reconnect and restore its
+ * subscription with no program action, ignoring the rising edge of CONNECTED, and echo the next message. Returns the
+ * failures.
  */
 async function runLimitsBroker(cc, work, gen, extra, ports) {
   const exe = buildComputerProgram(cc, work, gen, 'limits', extra)
@@ -598,15 +602,19 @@ async function runLimitsBroker(cc, work, gen, extra, ports) {
   try {
     if (!(await echoed('before-restart', echoes, plain)))
       return [`mqtt-limits echoed nothing to ${LIMITS_ECHO} within ${LIMITS_ECHO_S} s of its first command`]
-    must(run('docker', ['restart', 'mqtt-tls-bench']), 'broker restart')
-    await pause(2000)
-    subscribers.push(listenForEchoes(echoes, plain))
-    if (!(await echoed('after-restart', echoes, plain)))
-      return [
-        `mqtt-limits echoed nothing within ${LIMITS_ECHO_S} s after the broker restarted: ` +
-          'it did not reconnect and restore its subscription',
-      ]
-    console.log(`${basename(cc)}: mqtt-limits subscribed, received and echoed before and after a broker restart`)
+    for (let restart = 1; restart <= LIMITS_RESTARTS; restart++) {
+      must(run('docker', ['restart', 'mqtt-tls-bench']), 'broker restart')
+      await pause(2000)
+      subscribers.push(listenForEchoes(echoes, plain))
+      if (!(await echoed(`after-restart-${restart}`, echoes, plain)))
+        return [
+          `mqtt-limits echoed nothing within ${LIMITS_ECHO_S} s after broker restart ${restart}: ` +
+            'it did not reconnect and restore its subscription',
+        ]
+    }
+    console.log(
+      `${basename(cc)}: mqtt-limits subscribed, received and echoed before and after each of ${LIMITS_RESTARTS} broker restarts`,
+    )
     return []
   } finally {
     for (const subscriber of subscribers) subscriber.kill()
