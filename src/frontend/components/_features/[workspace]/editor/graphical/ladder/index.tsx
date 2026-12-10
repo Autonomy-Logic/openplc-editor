@@ -408,8 +408,11 @@ export default function LadderEditor() {
     else if (mod && key === 'd')
       selected.forEach((each) => ladderFlowActions.duplicateRung({ editorName: pouName, rungId: each.id }))
     else if (rung === undefined) return
-    else if ((event.key === 'Delete' || event.key === 'Backspace') && !mod) openModal('confirm-delete-element', rung)
-    else if (mod && key === '/') setEditingCommentRungId(rung.id)
+    else if ((event.key === 'Delete' || event.key === 'Backspace') && event.shiftKey && !mod) {
+      // Keeps React Flow's document-level delete key from also deleting the selected elements.
+      event.stopPropagation()
+      openModal('confirm-delete-element', rung)
+    } else if (mod && key === '/') setEditingCommentRungId(rung.id)
     else return
     event.preventDefault()
   }
