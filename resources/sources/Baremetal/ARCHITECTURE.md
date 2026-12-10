@@ -466,6 +466,12 @@ The bare-metal MQTT client serves the program's MQTT blocks through the C1 API o
 `mqtt_config.h` (`generate-mqtt-config-header.ts`) for a program using the MQTT
 blocks on a board declaring `mqttClient`, sized from the board's MQTT profile.
 
+This folder's `openplc_mqtt.h` is the canonical copy. A board's build tree also
+carries `src/openplc_mqtt.h`, a copy of it made by the composer
+(`VENDOR_FACING_CONTRACT_HEADERS` in `compose-firmware-bundle.ts`), because
+arduino-cli compiles the generated program in `src/` as a library and only the
+esp32 core puts the sketch folder on that include path.
+
 ## Layers
 
 ```

@@ -146,8 +146,8 @@ export function buildCBlocksFromPous(
   }
 }
 
-// Included from src/ units (runtime glue, HALs); arduino-cli hides the sketch dir from library builds.
-const VENDOR_FACING_CONTRACT_HEADERS = ['openplc_retain.h'] as const
+// Included from src/ units (runtime glue, HALs, STruC++ output); arduino-cli hides the sketch dir from library builds.
+const VENDOR_FACING_CONTRACT_HEADERS = ['openplc_retain.h', 'openplc_mqtt.h'] as const
 
 /**
  * Assemble the firmware file tree.
@@ -157,6 +157,7 @@ const VENDOR_FACING_CONTRACT_HEADERS = ['openplc_retain.h'] as const
  *  - `src/c_blocks_code.cpp`                         — written when `cBlocks.code !== null`
  *  - `src/arduino.cpp`                               — from skeleton (HAL adapter, simulator-specific)
  *  - `src/openplc_retain.h`                          — mirrored from `examples/Baremetal/` (vendor-facing contract)
+ *  - `src/openplc_mqtt.h`                            — mirrored from `examples/Baremetal/` (MQTT C API)
  *  - `src/c_blocks.h`                                — written verbatim from `cBlocks.header`
  *  - `src/defines.h`                                 — written verbatim from `definesH`
  *  - `src/program_md5.h`                             — written verbatim from `programMd5H`
