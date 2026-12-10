@@ -27,7 +27,12 @@ interface BlockEntry {
 }
 
 interface MqttArchive {
-  manifest: { name: string; headerVersions?: Record<string, string>; functionBlocks: BlockEntry[] }
+  manifest: {
+    name: string
+    headerVersions?: Record<string, string>
+    functionBlocks: BlockEntry[]
+    types?: unknown[]
+  }
 }
 
 const BLOCKS = ['MQTT_CLIENT', 'MQTT_PUBLISH', 'MQTT_SUBSCRIBE', 'MQTT_UNSUBSCRIBE']
@@ -57,7 +62,7 @@ const DINT = { type: 'DINT' }
 const S = { type: 'STRING', maxLength: LENGTHS.stringLength }
 const P = { type: 'STRING', maxLength: LENGTHS.payloadLength }
 const K = { type: 'STRING', maxLength: LENGTHS.privateKeyLength }
-const CLIENT_INOUT = { CLIENT: { type: 'MQTT_CLIENT' } }
+const HANDLE = { type: 'MQTT_CONNECTION' }
 
 /** The C3 interface for the length set `LENGTHS`: inputs, outputs and in-outs of each block. */
 const C3: Record<string, { inputs: object; outputs: object; inouts: object }> = {
@@ -80,16 +85,16 @@ const C3: Record<string, { inputs: object; outputs: object; inouts: object }> = 
       WILL_QOS: { type: 'USINT' },
       WILL_RETAIN: BOOL,
     },
-    outputs: { CONNECTED: BOOL, BUSY: BOOL, ERROR: BOOL, ERROR_ID: DINT },
+    outputs: { CONNECTED: BOOL, BUSY: BOOL, ERROR: BOOL, ERROR_ID: DINT, CONNECTION: HANDLE },
     inouts: {},
   },
   MQTT_PUBLISH: {
-    inputs: { EXECUTE: BOOL, TOPIC: S, PAYLOAD: P, QOS: { type: 'USINT' }, RETAIN_FLAG: BOOL },
+    inputs: { CLIENT: HANDLE, EXECUTE: BOOL, TOPIC: S, PAYLOAD: P, QOS: { type: 'USINT' }, RETAIN_FLAG: BOOL },
     outputs: { DONE: BOOL, BUSY: BOOL, ERROR: BOOL, ERROR_ID: DINT },
-    inouts: CLIENT_INOUT,
+    inouts: {},
   },
   MQTT_SUBSCRIBE: {
-    inputs: { EXECUTE: BOOL, TOPIC_FILTER: S, QOS: { type: 'USINT' } },
+    inputs: { CLIENT: HANDLE, EXECUTE: BOOL, TOPIC_FILTER: S, QOS: { type: 'USINT' } },
     outputs: {
       SUBSCRIBED: BOOL,
       RECEIVED: BOOL,
@@ -99,12 +104,12 @@ const C3: Record<string, { inputs: object; outputs: object; inouts: object }> = 
       ERROR: BOOL,
       ERROR_ID: DINT,
     },
-    inouts: CLIENT_INOUT,
+    inouts: {},
   },
   MQTT_UNSUBSCRIBE: {
-    inputs: { EXECUTE: BOOL, TOPIC_FILTER: S },
+    inputs: { CLIENT: HANDLE, EXECUTE: BOOL, TOPIC_FILTER: S },
     outputs: { DONE: BOOL, BUSY: BOOL, ERROR: BOOL, ERROR_ID: DINT },
-    inouts: CLIENT_INOUT,
+    inouts: {},
   },
 }
 
@@ -131,11 +136,16 @@ const C9_CODES: Record<string, number[]> = {
 }
 
 describe('the embedded MQTT library', () => {
-  it('declares the C3 interface of its four blocks, every STRING sized from the length set', () => {
+  it('declares the C3 interface of its four blocks and the MQTT_CONNECTION handle, every STRING sized from the length set', () => {
     const archive = archiveOf(LENGTHS)
 
     expect(archive.manifest.name).toBe('MQTT')
     expect(archive.manifest.headerVersions).toEqual({ 'openplc_mqtt.h': String(MQTT_API_VERSION) })
+    expect(archive.manifest.types).toContainEqual({
+      name: 'MQTT_CONNECTION',
+      kind: 'struct',
+      fields: [{ name: 'SLOT', type: 'USINT' }],
+    })
     for (const name of BLOCKS) {
       const fb = block(archive, name)
       expect({ name, inputs: byName(fb.inputs), outputs: byName(fb.outputs), inouts: byName(fb.inouts) }).toEqual({
@@ -161,7 +171,7 @@ describe('the embedded MQTT library', () => {
     expect(byName(block(other, 'MQTT_PUBLISH').inputs).PAYLOAD).toEqual({ type: 'STRING', maxLength: 400 })
   })
 
-  it("documents each block's interface, error codes, TLS default, STRING cut, credentials and the simulator", () => {
+  it("documents each block's interface, CLIENT wiring, error codes, TLS default, STRING cut, credentials and the simulator", () => {
     const archive = archiveOf(LENGTHS)
 
     for (const name of BLOCKS) {
@@ -179,6 +189,7 @@ describe('the embedded MQTT library', () => {
           ['the credentials warning', /password[\s\S]*\bAI\b|\bAI\b[\s\S]*password/i],
           ['the simulator note', /not available in the simulator/],
           ['the Runtime v4 hint', /Runtime v4/],
+          ...(name === 'MQTT_CLIENT' ? [] : [['the CLIENT wiring', /CLIENT := client1\.CONNECTION/]]),
         ]
           .filter(([, pattern]) => !(pattern as RegExp).test(doc))
           .map(([label]) => label as string),

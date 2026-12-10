@@ -188,15 +188,60 @@ const local = (name: string, type: string, derived = false): TranspileVariable =
   type: derived ? { definition: 'derived', value: type } : { definition: 'base-type', value: type },
 })
 
-/** The program's variables for TC51: a client, a publish bound to it, its trigger and its texts. */
+/** The program's variables for TC51: a client and its enable, a publish bound to it, its trigger and its texts. */
 const PUBLISH_VARIABLES = [
   local('client', 'MQTT_CLIENT', true),
   local('pub', 'MQTT_PUBLISH', true),
+  local('connect', 'BOOL'),
   local('go', 'BOOL'),
   local('done', 'BOOL'),
   local('topic', 'STRING'),
   local('payload', 'STRING'),
 ]
+
+const BOOL_TYPE = { definition: 'base-type', value: 'BOOL' } as const
+const HANDLE_TYPE = { definition: 'derived', value: 'MQTT_CONNECTION' } as const
+
+/** MQTT_CLIENT as the block picker hands it to a graphical body. */
+const clientBlock = (id: string, x: number, y: number): RFNode => ({
+  id,
+  type: 'block',
+  position: { x, y },
+  data: {
+    numericId: '200',
+    executionOrder: 0,
+    executionControl: false,
+    variable: { name: 'client' },
+    variant: {
+      name: 'MQTT_CLIENT',
+      type: 'function-block',
+      extensible: false,
+      variables: [
+        { name: 'ENABLE', class: 'input', type: BOOL_TYPE },
+        { name: 'BROKER', class: 'input', type: { definition: 'base-type', value: 'STRING' } },
+        { name: 'PORT', class: 'input', type: { definition: 'base-type', value: 'UINT' } },
+        { name: 'CLIENT_ID', class: 'input', type: { definition: 'base-type', value: 'STRING' } },
+        { name: 'USERNAME', class: 'input', type: { definition: 'base-type', value: 'STRING' } },
+        { name: 'PASSWORD', class: 'input', type: { definition: 'base-type', value: 'STRING' } },
+        { name: 'TLS', class: 'input', type: BOOL_TYPE },
+        { name: 'CA_CERT', class: 'input', type: { definition: 'base-type', value: 'STRING' } },
+        { name: 'CLIENT_CERT', class: 'input', type: { definition: 'base-type', value: 'STRING' } },
+        { name: 'CLIENT_KEY', class: 'input', type: { definition: 'base-type', value: 'STRING' } },
+        { name: 'KEEP_ALIVE', class: 'input', type: { definition: 'base-type', value: 'TIME' } },
+        { name: 'CONNECT_TIMEOUT', class: 'input', type: { definition: 'base-type', value: 'TIME' } },
+        { name: 'WILL_TOPIC', class: 'input', type: { definition: 'base-type', value: 'STRING' } },
+        { name: 'WILL_PAYLOAD', class: 'input', type: { definition: 'base-type', value: 'STRING' } },
+        { name: 'WILL_QOS', class: 'input', type: { definition: 'base-type', value: 'USINT' } },
+        { name: 'WILL_RETAIN', class: 'input', type: BOOL_TYPE },
+        { name: 'CONNECTED', class: 'output', type: BOOL_TYPE },
+        { name: 'BUSY', class: 'output', type: BOOL_TYPE },
+        { name: 'ERROR', class: 'output', type: BOOL_TYPE },
+        { name: 'ERROR_ID', class: 'output', type: { definition: 'base-type', value: 'DINT' } },
+        { name: 'CONNECTION', class: 'output', type: HANDLE_TYPE },
+      ],
+    },
+  },
+})
 
 /** MQTT_PUBLISH as the block picker hands it to a graphical body. */
 const publishBlock = (id: string, x: number, y: number): RFNode => ({
@@ -213,7 +258,7 @@ const publishBlock = (id: string, x: number, y: number): RFNode => ({
       type: 'function-block',
       extensible: false,
       variables: [
-        { name: 'CLIENT', class: 'inOut', type: { definition: 'derived', value: 'MQTT_CLIENT' } },
+        { name: 'CLIENT', class: 'input', type: HANDLE_TYPE },
         { name: 'EXECUTE', class: 'input', type: { definition: 'base-type', value: 'BOOL' } },
         { name: 'TOPIC', class: 'input', type: { definition: 'base-type', value: 'STRING' } },
         { name: 'PAYLOAD', class: 'input', type: { definition: 'base-type', value: 'STRING' } },
@@ -237,7 +282,10 @@ const edge = (source: string, target: string, sourceHandle: string | null, targe
   targetHandle,
 })
 
-/** One rung: contact `go` powers MQTT_PUBLISH, `client` feeds its CLIENT in-out, DONE drives coil `done`. */
+/**
+ * One rung: contact `connect` powers MQTT_CLIENT, a wire runs from its CONNECTION to MQTT_PUBLISH's CLIENT, `go` is
+ * EXECUTE and DONE drives coil `done`.
+ */
 const LD_BODY: TranspileBody = {
   language: 'ld',
   value: {
@@ -250,27 +298,28 @@ const LD_BODY: TranspileBody = {
             id: 'C',
             type: 'contact',
             position: { x: 60, y: 30 },
-            data: { variant: 'default', variable: { name: 'go' }, executionOrder: 0, numericId: '10' },
+            data: { variant: 'default', variable: { name: 'connect' }, executionOrder: 0, numericId: '10' },
           },
+          clientBlock('CLI', 120, 30),
           {
             id: 'V1',
             type: 'variable',
-            position: { x: 60, y: 80 },
-            data: { variant: 'input', variable: { name: 'client' }, executionOrder: 0, numericId: '11' },
+            position: { x: 160, y: 80 },
+            data: { variant: 'input', variable: { name: 'go' }, executionOrder: 0, numericId: '11' },
           },
           {
             id: 'V2',
             type: 'variable',
-            position: { x: 60, y: 120 },
+            position: { x: 160, y: 120 },
             data: { variant: 'input', variable: { name: 'topic' }, executionOrder: 0, numericId: '12' },
           },
           {
             id: 'V3',
             type: 'variable',
-            position: { x: 60, y: 160 },
+            position: { x: 160, y: 160 },
             data: { variant: 'input', variable: { name: 'payload' }, executionOrder: 0, numericId: '13' },
           },
-          publishBlock('PUB', 200, 30),
+          publishBlock('PUB', 260, 30),
           {
             id: 'K',
             type: 'coil',
@@ -281,8 +330,9 @@ const LD_BODY: TranspileBody = {
         ],
         edges: [
           edge('L', 'C', 'left-rail', null),
-          edge('C', 'PUB', null, 'EXECUTE'),
-          edge('V1', 'PUB', null, 'CLIENT'),
+          edge('C', 'CLI', null, 'ENABLE'),
+          edge('CLI', 'PUB', 'CONNECTION', 'CLIENT'),
+          edge('V1', 'PUB', null, 'EXECUTE'),
           edge('V2', 'PUB', null, 'TOPIC'),
           edge('V3', 'PUB', null, 'PAYLOAD'),
           edge('PUB', 'K', 'DONE', null),
@@ -300,7 +350,10 @@ const fbdVariable = (id: string, kind: 'input-variable' | 'output-variable', nam
   data: { variant: kind, variable: { id: '', name }, executionOrder: 0, numericId: id },
 })
 
-/** The same network in FBD: `go`, `client`, `topic` and `payload` into MQTT_PUBLISH, DONE into `done`. */
+/**
+ * The same network in FBD: `connect` into MQTT_CLIENT, a wire from its CONNECTION to MQTT_PUBLISH's CLIENT, `go`,
+ * `topic` and `payload` into MQTT_PUBLISH, DONE into `done`.
+ */
 const FBD_BODY: TranspileBody = {
   language: 'fbd',
   value: {
@@ -308,15 +361,17 @@ const FBD_BODY: TranspileBody = {
       reactFlowViewport: [800, 300],
       nodes: [
         fbdVariable('1', 'input-variable', 'go', 0),
-        fbdVariable('2', 'input-variable', 'client', 40),
+        fbdVariable('2', 'input-variable', 'connect', 40),
         fbdVariable('3', 'input-variable', 'topic', 80),
         fbdVariable('4', 'input-variable', 'payload', 120),
+        clientBlock('CLI', 120, 40),
         publishBlock('PUB', 250, 0),
         fbdVariable('5', 'output-variable', 'done', 0),
       ],
       edges: [
         edge('1', 'PUB', 'output', 'EXECUTE'),
-        edge('2', 'PUB', 'output', 'CLIENT'),
+        edge('2', 'CLI', 'output', 'ENABLE'),
+        edge('CLI', 'PUB', 'CONNECTION', 'CLIENT'),
         edge('3', 'PUB', 'output', 'TOPIC'),
         edge('4', 'PUB', 'output', 'PAYLOAD'),
         edge('PUB', '5', 'DONE', 'input'),
@@ -327,7 +382,9 @@ const FBD_BODY: TranspileBody = {
 
 const IL_BODY: TranspileBody = {
   language: 'il',
-  value: 'CAL pub(CLIENT := client, EXECUTE := go, TOPIC := topic, PAYLOAD := payload)\nLD pub.DONE\nST done\n',
+  value:
+    'CAL client(ENABLE := connect)\n' +
+    'CAL pub(CLIENT := client.CONNECTION, EXECUTE := go, TOPIC := topic, PAYLOAD := payload)\nLD pub.DONE\nST done\n',
 }
 
 /** A version one release below `min`: the patch before it, or the last patch of the minor before it. */
@@ -344,17 +401,17 @@ const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\
 const needsMinVersion = (): RegExp =>
   new RegExp(`MQTT blocks need Runtime v4 version [\`'"]?v?${escape(MIN_MQTT_RUNTIME_VERSION)}[\`'"]? or later`)
 
-describe('TC51: the MQTT blocks bind their client in every IEC language', () => {
+describe("TC51: the MQTT blocks take MQTT_CLIENT's CONNECTION as CLIENT in every IEC language", () => {
   it.each<[string, TranspileBody]>([
     ['IL', IL_BODY],
     ['LD', LD_BODY],
     ['FBD', FBD_BODY],
-  ])('builds a %s program binding MQTT_PUBLISH to an MQTT_CLIENT instance for Runtime v4', async (_, body) => {
+  ])("builds a %s program wiring MQTT_CLIENT's CONNECTION to MQTT_PUBLISH's CLIENT for Runtime v4", async (_, body) => {
     const { result, errors, seen } = await build(transpiled(PUBLISH_VARIABLES, body))
 
     expect(errors).toEqual([])
     expect(result.success).toBe(true)
-    expect(String(seen.bundle?.['program.st'] ?? '')).toMatch(/\bpub\s*\(\s*CLIENT\s*:=\s*client\b/i)
+    expect(String(seen.bundle?.['program.st'] ?? '')).toMatch(/\bpub\s*\(\s*CLIENT\s*:=\s*client\.CONNECTION\b/i)
   })
 })
 
