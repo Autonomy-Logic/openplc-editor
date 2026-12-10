@@ -16,25 +16,3 @@ export const MQTT_ENABLED_DEFINE = 'MQTT_ENABLED'
 
 /** Firmware define for the TLS connection limit. */
 export const MQTT_MAX_TLS_CONNECTIONS_DEFINE = 'MQTT_MAX_TLS_CONNECTIONS'
-
-/** Values the generator sizes from one profile length. */
-export type MqttLengthRole =
-  | 'topic'
-  | 'filter'
-  | 'broker'
-  | 'clientId'
-  | 'username'
-  | 'password'
-  | 'certificateName'
-  | 'payload'
-  | 'willPayload'
-  | 'clientPrivateKey'
-
-/** The profile values that bound a length and the values each one bounds. */
-export const MQTT_LENGTH_ROLES: Readonly<
-  Record<'stringLength' | 'maxPayloadBytes' | 'privateKeyLength', readonly MqttLengthRole[]>
-> = {
-  stringLength: ['topic', 'filter', 'broker', 'clientId', 'username', 'password', 'certificateName'],
-  maxPayloadBytes: ['payload', 'willPayload'],
-  privateKeyLength: ['clientPrivateKey'],
-}

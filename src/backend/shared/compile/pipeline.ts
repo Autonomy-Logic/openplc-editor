@@ -841,6 +841,7 @@ async function runCompilePipelineInner(
     hasCBlocks,
     separateLibraryFiles: isSimulator,
     providedHeaders: plcLibraries.providedHeaders,
+    globalConstants: plcLibraries.globalConstants,
   })
   if (strucppResult.splitterFallbackMessage) {
     emit({ stage: 'st', message: strucppResult.splitterFallbackMessage, level: 'info' })

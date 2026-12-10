@@ -1,7 +1,5 @@
 import type { CompilationUnit, Expression, ProjectModel, TypeDeclaration, TypeReference, VarBlock } from 'strucpp'
 
-import { MQTT_CLIENT } from './library/blocks'
-
 /** A variable declaration of STruC++'s project model. */
 type ModelVariable = ProjectModel['configurations'][number]['globalVars'][number]
 
@@ -11,7 +9,8 @@ type TypeDefinition = TypeDeclaration['definition']
 /** The parts of STruC++'s compiled unit the count reads: named types and global constants. */
 export type InstanceCountUnit = Pick<CompilationUnit, 'types' | 'globalVarBlocks' | 'configurations'>
 
-const CLIENT_TYPE = MQTT_CLIENT.name.toUpperCase()
+/** The MQTT library's client function block, whose instances the count finds. */
+const CLIENT_TYPE = 'MQTT_CLIENT'
 
 /** Prefix of STruC++'s synthetic type name for an inline fixed-size array. */
 const INLINE_ARRAY_PREFIX = '__INLINE_ARRAY_'

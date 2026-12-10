@@ -877,6 +877,8 @@ class CompilerModule {
       missingLibraries?: string[]
       /** Headers the build provides to library code (`plcBuildLibraries`). */
       providedHeaders?: readonly ProvidedHeader[]
+      /** Library constants the build compiles with (`plcBuildLibraries`). */
+      globalConstants?: Readonly<Record<string, number>>
     },
   ): Promise<{ md5Hash: string; strucppFiles: Record<string, string> }> {
     const stFilePath = join(sourceTargetFolderPath, 'program.st')
@@ -905,6 +907,7 @@ class CompilerModule {
       missingLibraries: options.missingLibraries ?? [],
       hasCBlocks: options.hasCBlocks ?? false,
       providedHeaders: options.providedHeaders,
+      globalConstants: options.globalConstants,
     })
 
     if (result.splitterFallbackMessage) {
@@ -2811,10 +2814,11 @@ class CompilerModule {
       const enabledLibraryNames = (projectData.libraries ?? []).map((ref) => ref.name)
       const { archives: enabledArchives, missing: missingLibraries } =
         mainProcessBridge.loadEnabledArchives(enabledLibraryNames)
-      const { archives: libraries, providedHeaders } = plcBuildLibraries(
-        enabledArchives,
-        resolveTargetCapabilities(debugBoard),
-      )
+      const {
+        archives: libraries,
+        providedHeaders,
+        globalConstants,
+      } = plcBuildLibraries(enabledArchives, resolveTargetCapabilities(debugBoard))
       await this.handleCompileSTtoCpp(
         sourceTargetFolderPath,
         (data, logLevel, compileError) => {
@@ -2824,7 +2828,7 @@ class CompilerModule {
             ...(compileError ? { compileError } : {}),
           })
         },
-        { hasCBlocks, pous: knownPous, libraries, missingLibraries, providedHeaders },
+        { hasCBlocks, pous: knownPous, libraries, missingLibraries, providedHeaders, globalConstants },
       )
     } catch (error) {
       _mainProcessPort.postMessage({

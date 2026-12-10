@@ -755,20 +755,24 @@ load does not. A run keeps at most as many interpreters as fit in half of the co
   the target has, `openplc_mqtt.h` at `MQTT_API_VERSION` for `mqttClient`), every HMI build (preview, thumbnails,
   Runtime v4 `hmi.wasm`, panel firmware) `HMI_PROVIDED_HEADERS` (`hmi_core.h` at `HMI_CORE_API_VERSION`), and STruC++
   fails a POU the unit uses whose requirements are not met, naming it.
-- **Embedded MQTT library:** `src/backend/shared/mqtt/library/` generates the `MQTT` library (`MQTT_CLIENT`,
-  `MQTT_PUBLISH`, `MQTT_SUBSCRIBE`, `MQTT_UNSUBSCRIBE`, help in each block's documentation) and compiles it in-process
-  with `compileStlib`. Its type `MQTT_CONNECTION` (`STRUCT SLOT : USINT`) is the connection handle: MQTT_CLIENT's
-  `CONNECTION` output carries its connection slot (0 while it holds none), and the job blocks take it as the `VAR_INPUT`
-  `CLIENT` (`CLIENT := client1.CONNECTION`; unbound, slot 0, they report `NOT_CONNECTED`) and keep the slot their job
-  started on; no block holds or copies an MQTT_CLIENT. Its STRINGs are sized from the target's MQTT profile
-  (`mqttLibraryLengths`: `stringLength`, `maxPayloadBytes` + 1 for the payload, `privateKeyLength`; the default
-  profile's without one). Archives are cached for the process by length set,
-  `MQTT_API_VERSION`, STruC++ version and a hash of the generated sources. The library pool lists it as bundled
-  (default length set; `embeddedLibraryArchives`), and every PLC build replaces it with its target's archive
-  (`plcBuildLibraries`); a target without `mqttClient` hides its blocks and refuses a program using one, and Runtime v4
-  refuses build and upload below `MIN_MQTT_RUNTIME_VERSION`. The simulator leaves out the MQTT client, coreMQTT,
-  streams and TLS units and links `wasm-sim/sim_mqtt.cpp`, which answers `OPENPLC_MQTT_ERR_NOT_AVAILABLE_IN_SIMULATOR`
-  (18) while the client is enabled.
+- **MQTT library:** a bundled STruC++ library, `MQTT` (`node_modules/strucpp/libs/mqtt.stlib`, source and tests in
+  STruCpp `libs/sources/mqtt/`), listed by the bundled scan like the IEC libraries: never in `project.json`, never
+  removable. It holds `MQTT_CLIENT`, `MQTT_PUBLISH`, `MQTT_SUBSCRIBE`, `MQTT_UNSUBSCRIBE` (help in each block's
+  documentation) and the handle type `MQTT_CONNECTION` (`STRUCT SLOT : USINT`): MQTT_CLIENT's `CONNECTION` output
+  carries its connection slot (0 while it holds none), and the job blocks take it as the `VAR_INPUT` `CLIENT`
+  (`CLIENT := client1.CONNECTION`; unbound, slot 0, they report `NOT_CONNECTED`) and keep the slot their job started on.
+  Its `{external}` code requires `openplc_mqtt.h` at `MQTT_API_VERSION`; STruCpp's `libs/sources/mqtt/openplc_mqtt.h`
+  is a test copy of `resources/sources/Baremetal/openplc_mqtt.h`, which stays canonical (a drift test compares them).
+  Its STRINGs are sized by the library constants `MQTT_STRING_LENGTH`, `MQTT_PAYLOAD_LENGTH` and `MQTT_KEY_LENGTH`:
+  every PLC build (`plcBuildLibraries`, `src/backend/shared/mqtt/library/`) passes `mqttLibraryConstants` of the
+  target's MQTT profile (`src/middleware/shared/utils/mqtt/library-lengths.ts`: `stringLength` + 1,
+  `maxPayloadBytes` + 1, `privateKeyLength`; the default profile's without one) as STruC++ `globalConstants`, so a text
+  or payload one byte over the target's limit reaches `openplc_mqtt.h` and is refused there, never cut. The archive's
+  own `globalConstants` are the Runtime v4 and simulator values, which the simulator's library unit uses. A build
+  whose libraries lack `MQTT` fails ("The MQTT library is missing from this installation"). A target without
+  `mqttClient` hides its blocks and refuses a program using one, and Runtime v4 refuses build and upload below
+  `MIN_MQTT_RUNTIME_VERSION`. The simulator leaves out the MQTT client, coreMQTT, streams and TLS units and links
+  `wasm-sim/sim_mqtt.cpp`, which answers `OPENPLC_MQTT_ERR_NOT_AVAILABLE_IN_SIMULATOR` (18) while the client is enabled.
 - **Project certificate list:** `project.json` `data.certificates` (name and PEM, as typed), edited in Device >
   Certificates, shown only when the target's MQTT client has TLS (`showsProjectCertificates`). The rules (name, PEM
   with CERTIFICATE blocks only, no private key, 16 entries, 8 blocks and 16 KiB per entry, 64 KiB in total) live in

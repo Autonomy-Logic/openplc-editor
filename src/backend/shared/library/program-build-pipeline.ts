@@ -69,6 +69,8 @@ export interface ProgramBuildPipelineOptions {
   separateLibraryFiles?: boolean
   /** Headers the build provides to library code (`plcProvidedHeaders` of the target); `PLC_PROVIDED_HEADERS` when absent. */
   providedHeaders?: readonly ProvidedHeader[]
+  /** Library constants the build compiles with (`plcBuildLibraries`); the archives' defaults when absent. */
+  globalConstants?: Readonly<Record<string, number>>
 }
 
 /** A single artefact the editor should persist (Electron) or pack
@@ -199,6 +201,7 @@ export function runProgramBuildPipeline(opts: ProgramBuildPipelineOptions): Prog
     lineMapping: true,
     libraries: libraries.filter(isStrucppArchive),
     providedHeaders: [...providedHeaders],
+    ...(opts.globalConstants ? { globalConstants: { ...opts.globalConstants } } : {}),
     md5,
     pouIncludes,
     ...(separateLibraryFiles ? { separateLibraryFiles: true } : {}),

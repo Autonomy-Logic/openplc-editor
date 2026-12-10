@@ -1,89 +1,17 @@
 /**
- * The embedded MQTT library: the four MQTT client function blocks, compiled in-process from sources generated with a
- * target's string lengths. Every PLC build compiles against it; it is never listed in a project and never removed.
+ * The MQTT library STruC++ bundles (`libs/mqtt.stlib`): the four MQTT client function blocks, their STRINGs sized by
+ * the build's length constants. Every PLC build compiles against it; it is never listed in a project and never removed.
  */
-import type { StlibArchiveDTO } from '../../../../middleware/shared/ports/library-port'
 import type { ProvidedHeader } from '../../../../middleware/shared/utils/hmi/widget-libraries'
 import { libraryPouRequirements, unusablePous } from '../../../../middleware/shared/utils/library/pou-requirements'
 import { plcProvidedHeaders } from '../../../../middleware/shared/utils/library/provided-headers'
-import { MQTT_API_VERSION, MQTT_HEADER } from '../../../../middleware/shared/utils/mqtt/api-version'
-import { DEFAULT_MQTT_PROFILE, type TargetCapabilities } from '../../../../middleware/shared/utils/target-capabilities'
-import { compileStlib } from '../../library/compile-stlib'
+import { MQTT_HEADER } from '../../../../middleware/shared/utils/mqtt/api-version'
+import { mqttLibraryConstants } from '../../../../middleware/shared/utils/mqtt/library-lengths'
+import type { TargetCapabilities } from '../../../../middleware/shared/utils/target-capabilities'
 import type { ProgramBuildDiagnostic } from '../../library/program-build-pipeline'
-import { isStlibArchiveDTO } from '../../library/stlib-archive-json'
-import { loadStrucpp } from '../../library/strucpp-runtime'
-import { ContentHash } from '../../wasm-toolchain/content-hash'
-import type { MqttLibraryLengths } from './blocks'
-import { mqttLibrarySources } from './sources'
-
-export type { MqttLibraryLengths } from './blocks'
-export { mqttBlockDocumentation, mqttLibrarySources } from './sources'
 
 /** The library's name, as its manifest and the library tree give it. */
 export const MQTT_LIBRARY_NAME = 'MQTT'
-
-/** The library's version: the MQTT client API version it is built against, as `<api>.0.0`. */
-export const MQTT_LIBRARY_VERSION = `${MQTT_API_VERSION}.0.0`
-
-/** Archives compiled in this process, by length set, API version, STruC++ version and sources hash. */
-const archives = new Map<string, unknown>()
-
-/**
- * The library's archive for `lengths`, as `compileStlib` produced it: compiled once per length set, MQTT client API
- * version, STruC++ version and generated sources, then the same object. Throws naming STruC++'s first error.
- */
-export function mqttLibraryArchive(lengths: MqttLibraryLengths): unknown {
-  const sources = mqttLibrarySources(lengths)
-  const hash = new ContentHash()
-  for (const source of sources)
-    hash
-      .update(source.fileName)
-      .update(source.source)
-      .update(source.documentation ?? '')
-  const key = [
-    lengths.stringLength,
-    lengths.payloadLength,
-    lengths.privateKeyLength,
-    MQTT_API_VERSION,
-    loadStrucpp().getVersion(),
-    hash.digest(),
-  ].join('|')
-  const cached = archives.get(key)
-  if (cached !== undefined) return cached
-  const result = compileStlib(sources, {
-    name: MQTT_LIBRARY_NAME,
-    version: MQTT_LIBRARY_VERSION,
-    namespace: 'openplc_mqtt',
-    headers: [{ name: MQTT_HEADER, version: String(MQTT_API_VERSION) }],
-  })
-  if (!result.success || result.archive === undefined) {
-    const first = result.errors?.[0]
-    throw new Error(
-      `The MQTT library did not compile: ${first ? `${first.file ?? ''}:${first.line ?? 0}: ${first.message}` : 'no archive'}`,
-    )
-  }
-  archives.set(key, result.archive)
-  return result.archive
-}
-
-/**
- * The string lengths the MQTT blocks take on a target, from its MQTT profile or the default profile without one: the
- * profile's `stringLength` and `privateKeyLength`, and a payload length of `maxPayloadBytes` + 1.
- */
-export function mqttLibraryLengths(capabilities: Pick<TargetCapabilities, 'mqtt'>): MqttLibraryLengths {
-  const { stringLength, maxPayloadBytes, privateKeyLength } = capabilities.mqtt ?? DEFAULT_MQTT_PROFILE
-  return { stringLength, payloadLength: maxPayloadBytes + 1, privateKeyLength }
-}
-
-/**
- * The embedded libraries as the library pool lists them, beside the bundled ones: the MQTT library for the default
- * length set. A build replaces it with the archive for its target (`plcBuildLibraries`).
- */
-export function embeddedLibraryArchives(): StlibArchiveDTO[] {
-  const archive = mqttLibraryArchive(mqttLibraryLengths({}))
-  if (!isStlibArchiveDTO(archive)) throw new Error('The MQTT library archive does not have the shape of a library')
-  return [archive]
-}
 
 const isNamed = (archive: unknown, name: string): boolean =>
   typeof archive === 'object' &&
@@ -94,27 +22,32 @@ const isNamed = (archive: unknown, name: string): boolean =>
   'name' in archive.manifest &&
   archive.manifest.name === name
 
-/** A PLC build's library archives and the headers it provides to their code, for one target. */
+/** A PLC build's library archives, the headers it provides to their code and the constants it compiles with. */
 export interface PlcBuildLibraries {
   archives: unknown[]
   providedHeaders: readonly ProvidedHeader[]
   /** The MQTT library's archive among `archives`. */
   mqtt: unknown
+  /** The MQTT library's length constants for the target (`mqttLibraryConstants`). */
+  globalConstants: Readonly<Record<string, number>>
 }
 
 /**
- * The libraries a PLC build for a target with `capabilities` compiles against: `archives` without any other MQTT
- * archive, then the MQTT library sized for the target; and the headers the target provides (`plcProvidedHeaders`).
+ * The libraries a PLC build for a target with `capabilities` compiles against: `archives`, which hold the bundled
+ * MQTT library; the headers the target provides (`plcProvidedHeaders`); and the MQTT library's length constants for
+ * the target's MQTT profile. Throws when `archives` holds no MQTT library.
  */
 export function plcBuildLibraries(
   archives: readonly unknown[],
   capabilities: Pick<TargetCapabilities, 'mqtt' | 'mqttClient'>,
 ): PlcBuildLibraries {
-  const mqtt = mqttLibraryArchive(mqttLibraryLengths(capabilities))
+  const mqtt = archives.find((archive) => isNamed(archive, MQTT_LIBRARY_NAME))
+  if (mqtt === undefined) throw new Error(`The ${MQTT_LIBRARY_NAME} library is missing from this installation`)
   return {
-    archives: [...archives.filter((archive) => !isNamed(archive, MQTT_LIBRARY_NAME)), mqtt],
+    archives: [...archives],
     providedHeaders: plcProvidedHeaders(capabilities),
     mqtt,
+    globalConstants: mqttLibraryConstants(capabilities.mqtt),
   }
 }
 
