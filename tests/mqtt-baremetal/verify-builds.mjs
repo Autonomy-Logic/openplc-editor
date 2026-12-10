@@ -16,7 +16,8 @@
  * 128 KB, and every MQTT carrier device whose figure comes from the manifest (`manifestRam`). A board from 32 KB to
  * under 128 KB passes when free RAM (`maximum_data_size` - static data) is at least 25 % of `maximum_data_size` and at
  * least 8,192 bytes; a board with a manifest figure must keep its static data below it; every other board must build
- * and fit flash or its app partition.
+ * and fit flash or its app partition. A device in the packages' class override map (`mqtt-class-overrides.json`) takes
+ * the listed class, and its free RAM is reported against the listed `staticLimit`.
  *
  * arduino-cli is the editor's (`resources/bin/<platform>/<arch>/arduino-cli`); cores come from `--arduino-data`
  * (default ~/.arduino15) and libraries from `--arduino-user` (default the editor's
@@ -24,9 +25,10 @@
  * and that board is not built; nothing is installed.
  *
  *   node tests/mqtt-baremetal/verify-builds.mjs [--json] [--packages <dir>] [--only <id,...>]
- *     [--arduino-data <dir>] [--arduino-user <dir>] [--log <dir>]
+ *     [--arduino-data <dir>] [--arduino-user <dir>] [--log <dir>] [--string-length <n>]
  *
- * `--log <dir>` keeps each board's arduino-cli command and output in `<dir>/<board>.log`.
+ * `--log <dir>` keeps each board's arduino-cli command and output in `<dir>/<board>.log`. `--string-length <n>` builds
+ * every board with `stringLength` n in its MQTT profile instead of the one its manifest gives.
  */
 import { spawnSync } from 'node:child_process'
 import {
@@ -94,6 +96,7 @@ function parseArgs(argv) {
     arduinoData: join(homedir(), '.arduino15'),
     arduinoUser: join(homedir(), '.config', 'open-plc-editor', 'arduino', 'user'),
     log: null,
+    stringLength: null,
   }
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--json') opts.json = true
@@ -102,6 +105,7 @@ function parseArgs(argv) {
     else if (argv[i] === '--arduino-data') opts.arduinoData = resolve(argv[++i])
     else if (argv[i] === '--arduino-user') opts.arduinoUser = resolve(argv[++i])
     else if (argv[i] === '--log') opts.log = resolve(argv[++i])
+    else if (argv[i] === '--string-length') opts.stringLength = Number(argv[++i])
     else throw new Error(`unknown argument ${argv[i]}`)
   }
   return opts
@@ -189,7 +193,14 @@ function figureBytes(value) {
   return match ? Number(match[1]) * KIB : null
 }
 
-const classOf = (figure) => (figure === null ? null : figure < CLASS_M_FROM ? 'S' : figure < CLASS_L_FROM ? 'M' : 'L')
+/** The class of a board: its class override entry's, else the one of its RAM figure; null without either. */
+function classOf(override, figure) {
+  if (override) return override.class
+  return figure === null ? null : figure < CLASS_M_FROM ? 'S' : figure < CLASS_L_FROM ? 'M' : 'L'
+}
+
+/** The board's entry in the class override map, or undefined when the map does not list its device id. */
+const overrideOf = (overrides, board) => (Object.hasOwn(overrides, board.id) ? overrides[board.id] : undefined)
 
 /** The carrier gate of the packages' data checks: a `Network` screen and `networkInterfaces` not explicitly empty. */
 function hasCarrier(device) {
@@ -388,6 +399,12 @@ async function buildBoard(editor, ctx, board, projectDir) {
   const { resolver, config, work } = ctx
   const selection = editor.resolveBoardSelection(resolver, board.name)
   if (!selection.ok) return { ok: false, error: selection.error, output: '' }
+  const capabilities = selection.boardEntry.capabilities
+  if (ctx.stringLength !== null && capabilities?.mqttClient === true)
+    selection.boardEntry.capabilities = {
+      ...capabilities,
+      mqtt: { ...capabilities.mqtt, stringLength: ctx.stringLength },
+    }
   const integrity = ctx.packageManager.verifyBoardPackageIntegrity(board.name)
   if (!integrity.ok) return { ok: false, error: `package integrity: ${integrity.error ?? 'refused'}`, output: '' }
   const info = resolver.resolve(board.name)
@@ -489,7 +506,13 @@ async function buildBoard(editor, ctx, board, projectDir) {
     : seen.status === null
       ? errors.join(' | ') || 'the pipeline never reached arduino-cli'
       : compilerErrors(seen.output)
-  return { ok, error, output: seen.output, socketWarnings: warnings.filter((w) => /sockets needed/.test(w)) }
+  return {
+    ok,
+    error,
+    output: seen.output,
+    socketWarnings: warnings.filter((w) => /sockets needed/.test(w)),
+    elf: ok ? exportedElf(compilationPath) : null,
+  }
 }
 
 /** The first compiler errors of a failed arduino-cli run, or its last lines when it names none. */
@@ -499,26 +522,66 @@ function compilerErrors(output) {
   return (errors.length > 0 ? errors.slice(0, 4) : lines.filter(Boolean).slice(-3)).join(' | ')
 }
 
-/** The size report of a build: static data and its maximum, flash use and its maximum (the app partition on ESP32). */
+/**
+ * The size report of a build: static data and its maximum, flash use and its maximum (the app partition on ESP32).
+ * Reads arduino-cli's report and, where a core prints its own (ESP8266 `sizes.py`), that one.
+ */
 function sizeReport(output) {
   const text = output.replace(/\r?\n/g, ' ')
-  const ram = /Global variables use (\d+) bytes[^.]*?(?:\.[^M]*?Maximum is (\d+) bytes)?/i.exec(text)
-  const flash = /Sketch uses (\d+) bytes \(\d+%\) of program storage space\. Maximum is (\d+) bytes/i.exec(text)
+  const ram =
+    /Global variables use (\d+) bytes[^.]*\.(?: Maximum is (\d+) bytes)?/i.exec(text) ??
+    /Variables and constants in RAM \(global, static\), used (\d+) \/ (\d+) bytes/i.exec(text)
+  const flash =
+    /Sketch uses (\d+) bytes \(\d+%\) of program storage space\. Maximum is (\d+) bytes/i.exec(text) ??
+    /Code in flash \(default, ICACHE_FLASH_ATTR\), used (\d+) \/ (\d+) bytes/i.exec(text)
   return {
     staticData: ram ? Number(ram[1]) : null,
+    staticDataSource: ram ? 'size report' : null,
     maxData: ram?.[2] ? Number(ram[2]) : null,
     flash: flash ? Number(flash[1]) : null,
     flashMax: flash ? Number(flash[2]) : null,
   }
 }
 
+/** Sizes of the `.data` and `.bss` sections of an ELF32 little-endian image, as the SAMD cores' size recipe counts them. */
+function elfStaticData(file) {
+  const elf = readFileSync(file)
+  if (elf.readUInt32BE(0) !== 0x7f454c46 || elf[4] !== 1 || elf[5] !== 1) return null
+  const shoff = elf.readUInt32LE(0x20)
+  const shentsize = elf.readUInt16LE(0x2e)
+  const shnum = elf.readUInt16LE(0x30)
+  const names = shoff + elf.readUInt16LE(0x32) * shentsize + 16
+  const namesOffset = elf.readUInt32LE(names)
+  let total = 0
+  for (let i = 0; i < shnum; i++) {
+    const header = shoff + i * shentsize
+    const nameStart = namesOffset + elf.readUInt32LE(header)
+    const name = elf.toString('latin1', nameStart, elf.indexOf(0, nameStart))
+    if (name === '.data' || name === '.bss') total += elf.readUInt32LE(header + 20)
+  }
+  return total
+}
+
+/** The ELF arduino-cli exported (`--export-binaries`) next to the sketch of `compilationPath`, or null. */
+function exportedElf(compilationPath) {
+  const dir = join(compilationPath, 'examples', 'Baremetal', 'build')
+  if (!existsSync(dir)) return null
+  for (const board of readdirSync(dir)) {
+    const file = join(dir, board, 'Baremetal.ino.elf')
+    if (existsSync(file)) return file
+  }
+  return null
+}
+
 /** One results row: figures, class and the headroom verdict of one built board. */
-function judge(board, table, build) {
+function judge(board, table, override, build) {
   const recorded = figureBytes(table.maxDataSize[board.fqbn] ?? table.manifestRam[board.fqbn])
   const toolchain = build.maxData
   const figure = toolchain ?? recorded
   const source = toolchain !== null ? 'toolchain' : table.manifestRam[board.fqbn] !== undefined ? 'manifest' : 'table'
-  const free = figure !== null && build.staticData !== null ? figure - build.staticData : null
+  const staticLimit = override?.staticLimit ?? null
+  const limit = staticLimit ?? figure
+  const free = limit !== null && build.staticData !== null ? limit - build.staticData : null
   let headroom = 'n/a'
   if (!build.ok) headroom = 'build failed'
   else if (figure !== null && figure >= HEADROOM_LOW && figure < HEADROOM_HIGH)
@@ -534,8 +597,10 @@ function judge(board, table, build) {
     figure,
     figureSource: source,
     figureChanged: toolchain !== null && recorded !== null && toolchain !== recorded,
-    class: classOf(figure),
+    class: classOf(override, figure),
+    staticLimit,
     staticData: build.staticData,
+    staticDataSource: build.staticDataSource,
     freeRam: free,
     headroom,
     flash: build.flash,
@@ -559,6 +624,7 @@ function printTable(result) {
     'figure',
     'figureSource',
     'class',
+    'staticLimit',
     'staticData',
     'freeRam',
     'headroom',
@@ -576,6 +642,7 @@ function printTable(result) {
 async function main() {
   const opts = parseArgs(process.argv.slice(2))
   const table = readJson(join(opts.packages, 'scripts', 'data', 'max-data-size.json'))
+  const overrides = readJson(join(opts.packages, 'scripts', 'data', 'mqtt-class-overrides.json'))
   const result = { gaps: [], packageFailures: [], missing: [], rows: [] }
   if (!existsSync(ARDUINO_CLI)) {
     result.gaps.push(`no arduino-cli at ${ARDUINO_CLI}: run npm run setup:binaries`)
@@ -618,22 +685,28 @@ async function main() {
       readPackageFile: editor.readPackageFile,
     })
     if (opts.log) mkdirSync(opts.log, { recursive: true })
-    const ctx = { resolver, packageManager, config, work, log: opts.log }
+    const ctx = { resolver, packageManager, config, work, log: opts.log, stringLength: opts.stringLength }
 
     for (const board of buildable.filter((b) => built.vpps.has(b.pkg))) {
       const figure = figureBytes(table.maxDataSize[board.fqbn] ?? table.manifestRam[board.fqbn])
-      const projectDir = projectFor(board, classOf(figure) ?? 'S', work)
+      const override = overrideOf(overrides, board)
+      const projectDir = projectFor(board, classOf(override, figure) ?? 'S', work)
       if (!opts.json)
         console.error(
           `building ${board.name} (${board.net.interface}${board.net.eth_driver ? `, ${board.net.eth_driver}` : ''})`,
         )
       const outcome = await buildBoard(editor, ctx, board, projectDir)
+      const report = sizeReport(outcome.output)
+      if (report.staticData === null && outcome.elf) {
+        report.staticData = elfStaticData(outcome.elf)
+        report.staticDataSource = report.staticData === null ? null : 'elf'
+      }
       const build = {
         ...outcome,
-        ...sizeReport(outcome.output),
+        ...report,
         ramOverflow: outcome.ok ? null : editor.staticRamOverflowBytes(outcome.output),
       }
-      result.rows.push(judge(board, table, build))
+      result.rows.push(judge(board, table, override, build))
       rmSync(join(projectDir, 'build'), { recursive: true, force: true })
     }
     const failed = result.rows.some((r) => r.headroom === 'fail' || r.headroom === 'build failed')

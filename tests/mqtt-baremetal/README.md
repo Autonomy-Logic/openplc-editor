@@ -53,6 +53,7 @@ node tests/mqtt-baremetal/verify-builds.mjs                     # results table
 node tests/mqtt-baremetal/verify-builds.mjs --json              # the same as JSON
 node tests/mqtt-baremetal/verify-builds.mjs --only p1am-100,esp32-wroom   # some devices only
 node tests/mqtt-baremetal/verify-builds.mjs --log <dir>         # also keep each board's arduino-cli command and output
+node tests/mqtt-baremetal/verify-builds.mjs --string-length 128  # build with stringLength 128 in every board's MQTT profile
 ```
 
 It needs the openplc-packages checkout next to this repository (`--packages <dir>` for another), the editor's
@@ -74,24 +75,29 @@ scratch user data folder. In a scratch folder it removes at the end, it:
    user data;
 6. checks the packages with `PackageManagerModule` and a trust module generated for that key by the trust test kit
    (`generateTestModule`, `loadModule`); the product's trust anchor is not used and not changed;
-7. for each board, copies the class project (`projects/mqtt-limits/class-<s|m|l>`, by the board's recorded figure: S
-   under 64 KB, M under 256 KB, L from 256 KB), sets its Network screen (Wi-Fi, Ethernet, or the SPI module's driver),
+7. for each board, copies the class project (`projects/mqtt-limits/class-<s|m|l>`: the class of the device's entry in
+   the packages' `scripts/data/mqtt-class-overrides.json`, else by the board's recorded figure: S under 64 KB, M under
+   256 KB, L from 256 KB), sets its Network screen (Wi-Fi, Ethernet, or the SPI module's driver),
    resolves the board with `BoardInfoResolver` and `resolveBoardSelection`, checks the package's integrity, and runs
    `runCompilePipeline` with the project's program, pin mapping, servers and Network state, the firmware skeleton,
    the STruC++ runtime headers and the board's HAL;
 8. compiles the files the pipeline hands to arduino-cli with the editor's arguments (`buildArduinoCliCompileArgs`,
    `mergeStandardFlags`, the platform options, `--clean`);
 9. reads the size report: static data and `upload.maximum_data_size` ("Global variables use N bytes ... Maximum is M
-   bytes"), flash use and its maximum (the app partition on ESP32), and the RAM overflow of a failed build.
+   bytes"), flash use and its maximum (the app partition on ESP32), and the RAM overflow of a failed build. On ESP8266
+   it reads the core's own report ("Variables and constants in RAM ... used N / M bytes", "Code in flash ... used N /
+   M bytes"); a core that reports no static data (FACTS SAMD) gets the sizes of `.data` and `.bss` from the ELF
+   arduino-cli exported next to the sketch, and the row says so (`staticDataSource`).
 
 The board set is the representatives listed in the script, every carrier device whose `maxDataSize` figure is from
 32 KB to under 128 KB, and every MQTT carrier device whose figure comes from `manifestRam`. Headroom: from 32 KB to
 under 128 KB, free RAM (`maximum_data_size` - static data) must be at least 25 % of `maximum_data_size` and at least
 8,192 bytes; a board with a manifest figure must keep its static data below it; every other board must build and fit
-flash.
+flash. A device in the class override map reports its free RAM against the map's `staticLimit` instead of
+`maximum_data_size`.
 
 The table gives the board, its Network choice, FQBN, the recorded figure, the figure used and its source
-(`toolchain`, `manifest` or `table`), the class, static data, free RAM, the headroom verdict, flash and whether it
+(`toolchain`, `manifest` or `table`), the class, the override's `staticLimit`, static data, free RAM, the headroom verdict, flash and whether it
 fits; the socket warnings of a build follow it. Exit code 0 when every board passes, 1 when one fails or does not
 build, 2 on a setup error, and 3 when a board could not be tried (a core, a library or arduino-cli missing, or a
 package that did not build).

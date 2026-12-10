@@ -139,8 +139,8 @@ export const DEFAULT_MQTT_PROFILE: MqttTargetProfile = {
   queueDepth: 1,
   maxPayloadBytes: 256,
   stringLength: 254,
-  payloadLength: 1024,
-  privateKeyLength: 2048,
+  payloadLength: 257,
+  privateKeyLength: 64,
   tls: false,
 }
 
