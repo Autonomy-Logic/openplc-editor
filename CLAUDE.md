@@ -136,12 +136,32 @@ the ESI repository. Shared: the format-independent core
 dedup, ids, re-reading stale summaries, XML cache) with
 `ports/device-description-repository.ts`, built on by
 `backend/shared/ethercat/esi-repository-port.ts` (ESI summaries, device cache,
-module lookup), `esi-file-store.ts` (index format, legacy versions, validation,
-write order), `esi-parse-ops.ts`, and `ports/esi-repository-mechanisms.ts`. Mechanisms: desktop
+module lookup), `device-description/description-file-store.ts` (index file, validation, write
+order, for every format) with `esi-file-store.ts` (ESI summary check and legacy index versions), `esi-parse-ops.ts`, and `ports/esi-repository-mechanisms.ts`. Mechanisms: desktop
 `adapters/editor/esi-adapter.ts` + `backend/editor/ethercat/esi-project-files.ts`
 (file read, write, list, remove); web `adapters/web/esi-adapter.ts` (Edge HTTP)
 + `services/esi/esi.worker.ts`. Test the behaviour once, in a shared test, with
 the real shared code and an in-memory mechanism.
+
+**PROFINET device catalog (GSDML).** The same pattern: `createGsdmlRepositoryPort`
+(`backend/shared/profinet/gsdml-repository-port.ts`) over the shared parser (`parseGsdml`, `runGsdmlParseOp`) and
+`createFileGsdmlRowStore`. The parser marks submodules and modules of PROFIsafe (`PROFIsafeSupported`, an
+`F_ParameterRecordDataItem`) and PROFIdrive (API `0x3A00`) with `unsupportedProfile` and an `unsupported-profile`
+notice each; the repository summary lists the modules. The import loop, the grouping of a device's descriptions and
+`findGsdmlItem` (newest description of a vendor and device ident) are in `middleware/shared/utils/profinet/`. The
+UI never shows the name PROFINET alone: the protocol option reads "OpenNET - PROFINET compatible" and every other
+label, title and message says OpenNET; identifiers keep `profinet`. The UI follows EtherCAT: an OpenNET bus is a
+remote device (`protocol: 'profinet'`, offered in the + menu where
+`capabilities.hasProfinet` is set) whose editor (`_features/[workspace]/editor/device/profinet/`) has a Bus tab
+(configured devices, Add Device from Repository) and a Repository tab (GSDML import, sharing its drop zone and
+rejected-files panel with the ESI upload, `device/description-import/`). A device is an access point of a stored
+description (`PLCRemoteDevice.profinetConfig.devices`, built by `newProfinetDevice`); it is a leaf under its bus in
+the project tree and opens `ProfinetDeviceEditor` (editor model `plc-profinet-device`, file type `profinet-device`,
+saved inside the bus file). `profinetDeviceActions` rename and delete it; its name shares the workspace namespace
+(`profinet-device` in `name-collision.ts`). The summary carries each description's access points. Mechanisms on the desktop: `gsdml:parse` runs the parser in the main process and `gsdml:file-*` read and write
+`userData/profinet/gsdml/` (`repository.json` plus `<id>.xml`) through `DescriptionFiles`
+(`backend/editor/device-description/`), so the catalog is per computer, not per project.
+`e2e/profinet-gsdml-catalog.spec.ts` covers import, rejection, unsupported modules and the restart.
 
 **Why.** When each platform kept its own copy of the ESI repository logic, the
 desktop copy dropped `modules` and modular EtherCAT couplers lost their modules

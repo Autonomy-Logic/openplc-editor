@@ -13,6 +13,7 @@ import {
   readModuleInfo,
   targetIdsOf,
 } from './gsdml-catalog-context'
+import { firstProfile } from './gsdml-catalog-profiles'
 import { readSystemDefinedSubmodules, readVirtualSubmodules } from './gsdml-catalog-submodules'
 import {
   optionalSlotSet,
@@ -131,6 +132,7 @@ function readModule(item: GsdmlXmlElement, context: GsdmlCatalogContext): GsdmlM
   const id = requireAttribute(item, 'ModuleItem', 'ID')
   const identNumber = requireIdent(item, 'ModuleItem', 'ModuleIdentNumber', UNSIGNED32_HEX_DIGITS)
   const info = readModuleInfo(item, context)
+  const virtualSubmodules = readVirtualSubmodules(item, context)
   return {
     id,
     identNumber,
@@ -140,8 +142,9 @@ function readModule(item: GsdmlXmlElement, context: GsdmlCatalogContext): GsdmlM
     hardwareRelease: info.hardwareRelease,
     softwareRelease: info.softwareRelease,
     requiredSchemaVersion: attributeValue(item, 'RequiredSchemaVersion') ?? null,
-    virtualSubmodules: readVirtualSubmodules(item, context),
+    virtualSubmodules,
     useableSubmodules: readSubmodulePlacements(item, id, context),
+    unsupportedProfile: firstProfile(virtualSubmodules.map((submodule) => submodule.unsupportedProfile)),
   }
 }
 

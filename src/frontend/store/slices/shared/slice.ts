@@ -163,7 +163,35 @@ function duplicateRemoteDeviceIdentity(device: PLCRemoteDevice, slaveNameTaken: 
     }
   }
 
+  if (next.profinetConfig) {
+    const copied = new Set<string>()
+    next.profinetConfig = {
+      devices: next.profinetConfig.devices.map((child) => {
+        const name = generateUniqueSlaveName(
+          child.name,
+          (candidate) => copied.has(candidate) || slaveNameTaken(candidate),
+        )
+        copied.add(name)
+        return { ...child, id: newUuid(), name }
+      }),
+    }
+  }
+
   return next
+}
+
+/** Rekeys the file entry of a bus child after its rename; its path stays the bus name, which the save reads. */
+function renameBusChildFile(state: SharedRootState, busName: string, oldName: string, newName: string) {
+  state.fileActions.updateFile({ name: oldName, newName })
+  state.fileActions.updateFile({ name: newName, filePath: busName })
+}
+
+/** Moves the file entries, tabs and editor models of a bus's devices to the bus's new name. */
+function moveBusChildren(state: SharedRootState, bus: PLCRemoteDevice | undefined, oldBus: string, newBus: string) {
+  const children = [...(bus?.ethercatConfig?.devices ?? []), ...(bus?.profinetConfig?.devices ?? [])]
+  for (const child of children) state.fileActions.updateFile({ name: child.name, filePath: newBus })
+  state.tabsActions.updateTabBusName(oldBus, newBus)
+  state.editorActions.updateEditorBusName(oldBus, newBus)
 }
 
 function renameElement(
@@ -711,6 +739,9 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
       for (const childId of children.map((d) => d.id)) {
         state.ethercatDeviceActions.delete(name, childId)
       }
+      for (const childId of (bus?.profinetConfig?.devices ?? []).map((d) => d.id)) {
+        state.profinetDeviceActions.delete(name, childId)
+      }
       return deleteElement(getState(), name, (n) => getState().projectActions.deleteRemoteDevice(n))
     },
 
@@ -722,7 +753,14 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
       const collision = elementNameCollision(state, newName, 'remote-device', oldName)
       if (collision) return { ok: false, message: collision }
 
-      return renameElement(state, oldName, newName, (o, n) => state.projectActions.updateRemoteDeviceName(o, n))
+      const bus = state.project.data.remoteDevices?.find((d) => d.name === oldName)
+      return renameElement(
+        state,
+        oldName,
+        newName,
+        (o, n) => state.projectActions.updateRemoteDeviceName(o, n),
+        (o, n) => moveBusChildren(state, bus, o, n),
+      )
     },
 
     duplicate: (sourceName, newName) => {
@@ -750,6 +788,12 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
       const editorModel = CreateRemoteDeviceEditor(newName, source.protocol)
       state.editorActions.addModel(editorModel)
       state.fileActions.addFile({ name: newName, type: 'remote-device', filePath: newName, isNew: true })
+      for (const child of copy.ethercatConfig?.devices ?? []) {
+        state.fileActions.addFile({ name: child.name, type: 'ethercat-device', filePath: newName })
+      }
+      for (const child of copy.profinetConfig?.devices ?? []) {
+        state.fileActions.addFile({ name: child.name, type: 'profinet-device', filePath: newName })
+      }
 
       // Persist only on save, exactly as the data type duplicate does.
       state.sharedWorkspaceActions.handleFileAndWorkspaceSavedState(newName)
@@ -864,10 +908,56 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
       })
       state.editorActions.updateEditorName(oldName, newName)
       state.tabsActions.updateTabName(oldName, newName)
-      // Rekey the file slice entry so save-state tracking follows the rename
-      // instead of orphaning the old name when the slave is first-class.
-      state.fileActions.updateFile({ name: oldName, newName })
+      renameBusChildFile(state, busName, oldName, newName)
 
+      return { ok: true }
+    },
+  },
+
+  profinetDeviceActions: {
+    delete: (busName, deviceId) => {
+      const state = getState()
+      const bus = state.project.data.remoteDevices?.find((d) => d.name === busName)
+      if (!bus) return { ok: false, message: 'Bus not found' }
+      const devices = bus.profinetConfig?.devices ?? []
+      const device = devices.find((d) => d.id === deviceId)
+      if (!device) return { ok: false, message: 'OpenNET device not found' }
+
+      const deviceName = device.name
+      state.projectActions.updateProfinetConfig(busName, { devices: devices.filter((d) => d.id !== deviceId) })
+      state.editorActions.removeModel(deviceName)
+      state.tabsActions.removeTab(deviceName)
+      state.fileActions.removeFile({ name: deviceName })
+      const currentEditor = getState().editor
+      if (currentEditor.type !== 'available' && currentEditor.meta.name === deviceName) {
+        state.editorActions.clearEditor()
+      }
+      state.sharedWorkspaceActions.handleFileAndWorkspaceSavedState(busName)
+      return { ok: true }
+    },
+
+    rename: (busName, deviceId, newName) => {
+      const state = getState()
+      const bus = state.project.data.remoteDevices?.find((d) => d.name === busName)
+      if (!bus) return { ok: false, message: 'Bus not found' }
+      const devices = bus.profinetConfig?.devices ?? []
+      const device = devices.find((d) => d.id === deviceId)
+      if (!device) return { ok: false, message: 'OpenNET device not found' }
+
+      const oldName = device.name
+      if (oldName === newName) return { ok: true }
+      const nameCheck = validateElementName(newName)
+      if (!nameCheck.ok) return nameCheck
+      const collision = elementNameCollision(state, newName, 'profinet-device', oldName)
+      if (collision) return { ok: false, message: collision }
+
+      state.projectActions.updateProfinetConfig(busName, {
+        devices: devices.map((d) => (d.id === deviceId ? { ...d, name: newName } : d)),
+      })
+      state.editorActions.updateEditorName(oldName, newName)
+      state.tabsActions.updateTabName(oldName, newName)
+      renameBusChildFile(state, busName, oldName, newName)
+      state.sharedWorkspaceActions.handleFileAndWorkspaceSavedState(newName)
       return { ok: true }
     },
   },
@@ -1384,6 +1474,9 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
             for (const slave of d.ethercatConfig.devices) {
               files[slave.name] = { type: 'ethercat-device', filePath: d.name, saved: true }
             }
+          }
+          for (const child of d.profinetConfig?.devices ?? []) {
+            files[child.name] = { type: 'profinet-device', filePath: d.name, saved: true }
           }
         })
       }

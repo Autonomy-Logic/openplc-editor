@@ -24,6 +24,7 @@ import {
   EtherCATEditor,
   EtherCATModuleEditor,
 } from '../components/_features/[workspace]/editor/device/ethercat'
+import { ProfinetDeviceEditor, ProfinetEditor } from '../components/_features/[workspace]/editor/device/profinet'
 import { RemoteDeviceEditor } from '../components/_features/[workspace]/editor/device/remote-device'
 import { DiagnosticsEditor } from '../components/_features/[workspace]/editor/diagnostics'
 import { DiffViewerEditor } from '../components/_features/[workspace]/editor/diff-viewer'
@@ -622,9 +623,12 @@ const WorkspaceScreen = () => {
                         {editor['type'] === 'plc-remote-device' && editor.meta.protocol === 'ethercat' && (
                           <EtherCATEditor />
                         )}
-                        {editor['type'] === 'plc-remote-device' && editor.meta.protocol !== 'ethercat' && (
-                          <RemoteDeviceEditor />
+                        {editor['type'] === 'plc-remote-device' && editor.meta.protocol === 'profinet' && (
+                          <ProfinetEditor />
                         )}
+                        {editor['type'] === 'plc-remote-device' &&
+                          editor.meta.protocol !== 'ethercat' &&
+                          editor.meta.protocol !== 'profinet' && <RemoteDeviceEditor />}
                         {editor['type'] === 'plc-server' && editor.meta.protocol === 'modbus-tcp' && (
                           <ModbusServerEditor />
                         )}
@@ -657,6 +661,18 @@ const WorkspaceScreen = () => {
                             return (
                               <div key={model.meta.deviceId} className={cn('h-full w-full', !isActive && 'hidden')}>
                                 <EtherCATDeviceEditor busName={model.meta.busName} deviceId={model.meta.deviceId} />
+                              </div>
+                            )
+                          })}
+
+                        {editors
+                          .filter((m) => m.type === 'plc-profinet-device')
+                          .map((model) => {
+                            const isActive =
+                              editor.type === 'plc-profinet-device' && editor.meta.deviceId === model.meta.deviceId
+                            return (
+                              <div key={model.meta.deviceId} className={cn('h-full w-full', !isActive && 'hidden')}>
+                                <ProfinetDeviceEditor busName={model.meta.busName} deviceId={model.meta.deviceId} />
                               </div>
                             )
                           })}

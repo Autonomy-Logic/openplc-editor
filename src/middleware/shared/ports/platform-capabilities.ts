@@ -70,6 +70,9 @@ export interface PlatformCapabilities {
   /** True if the app supports EtherCAT device configuration and ESI repository. */
   hasEthercat: boolean
 
+  /** True if the app supports the PROFINET device catalog (GSDML repository). */
+  hasProfinet: boolean
+
   /** Polling interval in milliseconds for the debugger's HTTP fallback transport. */
   debugRelayPollIntervalMs: number
 
@@ -103,6 +106,7 @@ export const EDITOR_CAPABILITIES: PlatformCapabilities = {
   hasDirectProgramUpload: false,
   hasPackageManager: true,
   hasEthercat: true,
+  hasProfinet: true,
   debugRelayPollIntervalMs: 1000,
   isDevMode: false,
 }
@@ -134,6 +138,7 @@ export const WEB_CAPABILITIES: PlatformCapabilities = {
   hasDirectProgramUpload: true,
   hasPackageManager: false,
   hasEthercat: false,
+  hasProfinet: false,
   debugRelayPollIntervalMs: 1000,
   isDevMode: false,
 }

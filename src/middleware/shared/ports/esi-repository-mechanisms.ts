@@ -1,4 +1,4 @@
-import type { DescriptionRowStore, DescriptionStoredRow } from './device-description-repository'
+import type { DescriptionFileStore, DescriptionRowStore, DescriptionStoredRow } from './device-description-repository'
 import type { ESIDevice, ESIModule, ESIRepositoryItemLight } from './esi-types'
 
 /** What an ESI file contributes to its repository row, as the light parse returns it. */
@@ -51,15 +51,4 @@ export type EsiStoredRow = DescriptionStoredRow<ESIRepositorySummary>
 export type EsiRowStore = DescriptionRowStore<ESIRepositorySummary>
 
 /** Text files in one folder (the project's `devices/esi` on the desktop). */
-export interface EsiFileStore {
-  /** The file's text, or null when it does not exist. */
-  read(name: string): Promise<string | null>
-  /** Replace the file atomically. */
-  write(name: string, text: string): Promise<void>
-  /** Delete the file; a missing file is not an error. */
-  remove(name: string): Promise<void>
-  /** Names of the files in the folder. */
-  list(): Promise<string[]>
-  /** Subscribe to a change of which folder this is (project switch). */
-  onScopeChanged?(listener: () => void): () => void
-}
+export type EsiFileStore = DescriptionFileStore

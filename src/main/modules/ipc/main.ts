@@ -1,3 +1,4 @@
+import { DescriptionFiles } from '@root/backend/editor/device-description'
 import {
   fetchPlanCaption as fetchEdgePlanCaption,
   fetchUser as fetchEdgeUser,
@@ -73,6 +74,7 @@ import { runEsiParseOp } from '@root/backend/shared/ethercat/esi-parse-ops'
 import { buildNeedsArduinoComponents } from '@root/backend/shared/firmware/board-toolchain'
 import { getHalsFile } from '@root/backend/shared/firmware/hals-loader'
 import { listPublicLibraries, PublicLibrarySchema } from '@root/backend/shared/library/public-catalog-client'
+import { runGsdmlParseOp } from '@root/backend/shared/profinet/gsdml-parse-ops'
 import type { SnapshotMetadata } from '@root/backend/shared/project/project-snapshot-archive'
 import { PlcRuntimeState } from '@root/backend/shared/simulator/types'
 import { PLCProjectData } from '@root/backend/shared/types/PLC/open-plc'
@@ -97,6 +99,7 @@ import type {
   EtherCATValidateResponse,
   NetworkInterface,
 } from '@root/middleware/shared/ports/ethercat-types'
+import type { GsdmlParseRequest } from '@root/middleware/shared/ports/gsdml-repository-mechanisms'
 import type {
   CloudFoldersResult,
   CloudProjectsResult,
@@ -279,6 +282,9 @@ function toAiTelemetryEvent(value: unknown): AITelemetryEventName | undefined {
 
 const retrievedProjectsRoot = (): string => join(app.getPath('userData'), 'retrieved-projects')
 
+/** The user-level folder of imported GSDML files, shared by every project on this machine. */
+const gsdmlDir = (): string => join(app.getPath('userData'), 'profinet', 'gsdml')
+
 /** True for the scratch root (inclusive) or anything inside it; `relative` rather than `startsWith`, so a same-prefixed sibling isn't caught. */
 const isRetrievedProjectPath = (projectPath: string): boolean => {
   const rel = relative(retrievedProjectsRoot(), projectPath)
@@ -344,6 +350,7 @@ class MainProcessBridge implements MainIpcModule {
   private catalogTransport = createDesktopCatalogTransport()
   // ESI repository service for EtherCAT device descriptions
   private esiFiles = new EsiProjectFiles()
+  private gsdmlFiles = new DescriptionFiles('GSDML')
 
   constructor({
     ipcMain,
@@ -1102,6 +1109,13 @@ class MainProcessBridge implements MainIpcModule {
     this.registerHandle('esi:file-write', this.handleESIFileWrite)
     this.registerHandle('esi:file-remove', this.handleESIFileRemove)
     this.registerHandle('esi:file-list', this.handleESIFileList)
+
+    // ===================== GSDML REPOSITORY =====================
+    this.registerHandle('gsdml:parse', this.handleGsdmlParse)
+    this.registerHandle('gsdml:file-read', this.handleGsdmlFileRead)
+    this.registerHandle('gsdml:file-write', this.handleGsdmlFileWrite)
+    this.registerHandle('gsdml:file-remove', this.handleGsdmlFileRemove)
+    this.registerHandle('gsdml:file-list', this.handleGsdmlFileList)
 
     // ===================== SIMULATOR =====================
     this.registerHandle('simulator:load-firmware', this.handleSimulatorLoadFirmware)
@@ -3420,7 +3434,9 @@ class MainProcessBridge implements MainIpcModule {
   // The main process only runs the shared parser off the renderer thread and does file I/O.
 
   /** Run a file call and hand its outcome over IPC; the renderer rethrows the message. */
-  private async esiFileCall<T>(fn: () => Promise<T>): Promise<{ ok: true; value: T } | { ok: false; error: string }> {
+  private async descriptionFileCall<T>(
+    fn: () => Promise<T>,
+  ): Promise<{ ok: true; value: T } | { ok: false; error: string }> {
     try {
       return { ok: true, value: await fn() }
     } catch (error) {
@@ -3431,16 +3447,33 @@ class MainProcessBridge implements MainIpcModule {
   handleESIParse = (_event: IpcMainInvokeEvent, request: EsiParseOp) => runEsiParseOp(request)
 
   handleESIFileRead = (_event: IpcMainInvokeEvent, projectPath: string, name: string) =>
-    this.esiFileCall(() => this.esiFiles.read(projectPath, name))
+    this.descriptionFileCall(() => this.esiFiles.read(projectPath, name))
 
   handleESIFileWrite = (_event: IpcMainInvokeEvent, projectPath: string, name: string, text: string) =>
-    this.esiFileCall(() => this.esiFiles.write(projectPath, name, text))
+    this.descriptionFileCall(() => this.esiFiles.write(projectPath, name, text))
 
   handleESIFileRemove = (_event: IpcMainInvokeEvent, projectPath: string, name: string) =>
-    this.esiFileCall(() => this.esiFiles.remove(projectPath, name))
+    this.descriptionFileCall(() => this.esiFiles.remove(projectPath, name))
 
   handleESIFileList = (_event: IpcMainInvokeEvent, projectPath: string) =>
-    this.esiFileCall(() => this.esiFiles.list(projectPath))
+    this.descriptionFileCall(() => this.esiFiles.list(projectPath))
+
+  // ===================== GSDML REPOSITORY MECHANISMS =====================
+  // The GSDML repository logic is shared (backend/shared/profinet/gsdml-repository-port.ts).
+  // The main process only runs the shared parser off the renderer thread and does file I/O.
+
+  handleGsdmlParse = (_event: IpcMainInvokeEvent, request: GsdmlParseRequest) => runGsdmlParseOp(request)
+
+  handleGsdmlFileRead = (_event: IpcMainInvokeEvent, name: string) =>
+    this.descriptionFileCall(() => this.gsdmlFiles.read(gsdmlDir(), name))
+
+  handleGsdmlFileWrite = (_event: IpcMainInvokeEvent, name: string, text: string) =>
+    this.descriptionFileCall(() => this.gsdmlFiles.write(gsdmlDir(), name, text))
+
+  handleGsdmlFileRemove = (_event: IpcMainInvokeEvent, name: string) =>
+    this.descriptionFileCall(() => this.gsdmlFiles.remove(gsdmlDir(), name))
+
+  handleGsdmlFileList = (_event: IpcMainInvokeEvent) => this.descriptionFileCall(() => this.gsdmlFiles.list(gsdmlDir()))
 
   /**
    * Start the emulator, then open its session.

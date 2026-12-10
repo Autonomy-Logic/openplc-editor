@@ -19,6 +19,7 @@ export type TabsProps = {
     | { type: 'diagnostics' }
     | { type: 'package-manager' }
     | { type: 'library-manager' }
+    | { type: 'profinet-device'; busName: string; deviceId: string }
     | { type: 'library-manifest' }
     | { type: 'user-management' }
     | { type: 'persistent-storage' }
@@ -43,6 +44,8 @@ export type TabsActions = {
   sortTabs: (tabs: TabsProps[]) => void
   removeTab: (tabToRemove: string) => void
   updateTabName: (oldName: string, newName: string) => void
+  /** Points every tab that belongs to the bus `oldBus` at `newBus`. */
+  updateTabBusName: (oldBus: string, newBus: string) => void
   clearTabs: () => void
   setSelectedTab: (tabName: string) => void
   getSelectedTab: () => string | null

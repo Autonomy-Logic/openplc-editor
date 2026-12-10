@@ -48,6 +48,11 @@ const seed = () => {
             devices: [{ id: 'slave-1', name: 'Axis1' }] as never,
           },
         },
+        {
+          name: 'PnBus',
+          protocol: 'profinet',
+          profinetConfig: { devices: [{ id: 'pn-1', name: 'Head1' }] as never },
+        },
       ],
       libraries: [],
     },
@@ -65,6 +70,7 @@ const KINDS: NamedElementKind[] = [
   'server',
   'remote-device',
   'ethercat-slave',
+  'profinet-device',
   'resource-global',
 ]
 const OWNER: Record<NamedElementKind, string> = {
@@ -74,6 +80,7 @@ const OWNER: Record<NamedElementKind, string> = {
   server: 'Modbus',
   'remote-device': 'Drive',
   'ethercat-slave': 'Axis1',
+  'profinet-device': 'Head1',
   'resource-global': 'Setpoint',
 }
 const LABEL: Record<NamedElementKind, string> = {
@@ -83,10 +90,16 @@ const LABEL: Record<NamedElementKind, string> = {
   server: 'a server',
   'remote-device': 'a remote device',
   'ethercat-slave': 'an EtherCAT slave',
+  'profinet-device': 'an OpenNET device',
   'resource-global': 'a global variable',
 }
 // Compiler namespace: pou, data type, list, global. Workspace registry: pou, data type, list, server, device, slave.
-const DISJOINT = new Set(['server:resource-global', 'remote-device:resource-global', 'ethercat-slave:resource-global'])
+const DISJOINT = new Set([
+  'server:resource-global',
+  'remote-device:resource-global',
+  'ethercat-slave:resource-global',
+  'profinet-device:resource-global',
+])
 const shares = (a: NamedElementKind, b: NamedElementKind) => !DISJOINT.has(`${a}:${b}`) && !DISJOINT.has(`${b}:${a}`)
 
 beforeEach(seed)

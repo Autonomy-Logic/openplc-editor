@@ -923,11 +923,30 @@ const EthercatConfigSchema = z.object({
 })
 type EthercatConfig = z.infer<typeof EthercatConfigSchema>
 
+const ConfiguredProfinetDeviceSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  gsdmlRef: z.object({ repositoryItemId: z.string(), accessPointId: z.string() }),
+  vendorId: z.string(),
+  deviceId: z.string(),
+  vendorName: z.string(),
+  accessPointName: z.string(),
+  accessPointIdentNumber: z.string(),
+  gsdmlFilename: z.string(),
+})
+type ConfiguredProfinetDevice = z.infer<typeof ConfiguredProfinetDeviceSchema>
+
+const ProfinetConfigSchema = z.object({
+  devices: z.array(ConfiguredProfinetDeviceSchema),
+})
+type ProfinetConfig = z.infer<typeof ProfinetConfigSchema>
+
 const PLCRemoteDeviceSchema = z.object({
   name: z.string(),
   protocol: PLCRemoteDeviceProtocolSchema,
   modbusTcpConfig: ModbusTcpConfigSchema.optional(),
   ethercatConfig: EthercatConfigSchema.optional(),
+  profinetConfig: ProfinetConfigSchema.optional(),
 })
 type PLCRemoteDevice = z.infer<typeof PLCRemoteDeviceSchema>
 
@@ -1062,6 +1081,7 @@ export {
   baseTypeSchema,
   bodySchema,
   ConfiguredEtherCATDeviceSchema,
+  ConfiguredProfinetDeviceSchema,
   EthercatConfigSchema,
   EtherCATMasterConfigSchema,
   ModbusErrorHandlingSchema,
@@ -1111,6 +1131,7 @@ export {
   PLCStructureVariableSchema,
   PLCTaskSchema,
   PLCVariableSchema,
+  ProfinetConfigSchema,
   S7CommBufferMappingSchema,
   S7CommBufferTypeSchema,
   S7CommDataBlockSchema,
@@ -1126,6 +1147,7 @@ export {
 export type {
   BaseType,
   BodySchema,
+  ConfiguredProfinetDevice,
   EthercatConfig,
   EtherCATMasterConfig,
   ModbusErrorHandling,
@@ -1174,6 +1196,7 @@ export type {
   PLCStructureVariable,
   PLCTask,
   PLCVariable,
+  ProfinetConfig,
   S7CommBufferMapping,
   S7CommBufferType,
   S7CommDataBlock,

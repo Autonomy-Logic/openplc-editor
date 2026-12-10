@@ -152,6 +152,11 @@ export type EtherCATDeviceActions = {
   deleteModule: (busName: string, deviceId: string, moduleId: string) => SharedResponse
 }
 
+export type ProfinetDeviceActions = {
+  delete: (busName: string, deviceId: string) => SharedResponse
+  rename: (busName: string, deviceId: string, newName: string) => SharedResponse
+}
+
 export type SnapshotActions = {
   pushToHistory: (pouName: string, snapshot: PouHistorySnapshot) => void
   renameHistory: (oldName: string, newName: string) => void
@@ -222,6 +227,7 @@ export type SharedSlice = {
   serverActions: ServerActions
   remoteDeviceActions: RemoteDeviceActions
   ethercatDeviceActions: EtherCATDeviceActions
+  profinetDeviceActions: ProfinetDeviceActions
   snapshotActions: SnapshotActions
   sharedWorkspaceActions: SharedWorkspaceActions
 }

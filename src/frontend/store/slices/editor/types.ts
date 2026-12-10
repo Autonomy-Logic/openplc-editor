@@ -221,6 +221,15 @@ export type EditorModel = EditorModelBase &
         }
       }
     | {
+        /** One device of a PROFINET bus, opened from the project tree as a leaf under its bus. */
+        type: 'plc-profinet-device'
+        meta: {
+          name: string
+          busName: string
+          deviceId: string
+        }
+      }
+    | {
         /** Runtime User Management screen. A device-scoped singleton shown
          *  under the Device tree branch while connected to a runtime. */
         type: 'plc-user-management'
@@ -297,6 +306,8 @@ export type EditorActions = {
   removeModel: (name: string) => void
   updateEditorModel: (currentEditor: string, newEditor: string) => void
   updateEditorName: (oldName: string, newName: string) => void
+  /** Points every model that belongs to the bus `oldBus` at `newBus`. */
+  updateEditorBusName: (oldBus: string, newBus: string) => void
   updateModelVariables: (variables: {
     display: 'code' | 'table'
     selectedRow?: number

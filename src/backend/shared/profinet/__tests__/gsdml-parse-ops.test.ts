@@ -17,9 +17,17 @@ describe('summarizeGsdmlCatalog', () => {
       deviceInfoText: 'Example modular device',
       schemaVersion: catalog.schemaVersion,
       deviceAccessPointCount: 3,
+      deviceAccessPoints: catalog.deviceAccessPoints.map(({ id, identNumber, name, orderNumber }) => ({
+        id,
+        identNumber,
+        name,
+        orderNumber,
+      })),
       moduleCount: 7,
       submoduleCount: catalog.submodules.length,
       noticeCount: 0,
+      unsupportedModuleCount: 0,
+      unsupportedModules: [],
     })
     expect(catalog.submodules).toHaveLength(4)
   })

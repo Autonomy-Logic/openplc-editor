@@ -1,10 +1,14 @@
 import { errorMessage } from '@root/backend/shared/device-description/error-message'
-import type { GsdmlRepositorySummary } from '@root/middleware/shared/ports/gsdml-repository-mechanisms'
+import {
+  GSDML_SUMMARY_MAX_UNSUPPORTED_MODULES,
+  type GsdmlRepositorySummary,
+} from '@root/middleware/shared/ports/gsdml-repository-mechanisms'
 import type { GsdmlCatalog, GsdmlDeviceIdentity, GsdmlParseResult } from '@root/middleware/shared/ports/gsdml-types'
 
 import { type GsdmlCatalogContext, GsdmlValueList } from './gsdml-catalog-context'
 import { readChannelDiagnostics, readLogBookEntries, readUnitDiagnosticTypes } from './gsdml-catalog-diagnostics'
 import { moduleListIds, readDeviceAccessPoints, readModules } from './gsdml-catalog-modules'
+import { resolveModuleProfiles } from './gsdml-catalog-profiles'
 import { readPluggableSubmodules, submoduleListIds } from './gsdml-catalog-submodules'
 import { gsdmlNotice, GsdmlNoticeLog } from './gsdml-notices'
 import { containsDoctype, GsdmlStructureError, requireIdent, UNSIGNED16_HEX_DIGITS } from './gsdml-structure'
@@ -123,8 +127,9 @@ function buildCatalog(document: GsdmlXmlElement): GsdmlCatalog {
     compatibilityMode,
   }
   const deviceAccessPoints = readDeviceAccessPoints(applicationProcess, context)
-  const modules = readModules(applicationProcess, context)
+  const readModuleItems = readModules(applicationProcess, context)
   const submodules = readPluggableSubmodules(applicationProcess, context)
+  const modules = resolveModuleProfiles(readModuleItems, submodules, notices)
   const channelDiagnostics = readChannelDiagnostics(applicationProcess, context)
   const unitDiagnosticTypes = readUnitDiagnosticTypes(applicationProcess, context)
   const logBookEntries = readLogBookEntries(applicationProcess, context)
@@ -186,9 +191,15 @@ export function parseGsdml(xml: string): GsdmlParseResult {
  * The repository summary of a parsed catalog.
  *
  * @param catalog - A catalog returned by {@link parseGsdml}.
- * @returns Its identity, schema version and the counts of its device access points, modules, submodules and notices.
+ * @returns Its identity, schema version, the counts of its device access points, modules, submodules and notices, and
+ *   its unsupported modules.
  */
 export function summarizeGsdmlCatalog(catalog: GsdmlCatalog): GsdmlRepositorySummary {
+  const unsupported = catalog.modules.flatMap((module) =>
+    module.unsupportedProfile === null
+      ? []
+      : [{ id: module.id, name: module.name, profile: module.unsupportedProfile }],
+  )
   return {
     vendorId: catalog.identity.vendorId,
     deviceId: catalog.identity.deviceId,
@@ -196,8 +207,16 @@ export function summarizeGsdmlCatalog(catalog: GsdmlCatalog): GsdmlRepositorySum
     deviceInfoText: catalog.identity.infoText,
     schemaVersion: catalog.schemaVersion,
     deviceAccessPointCount: catalog.deviceAccessPoints.length,
+    deviceAccessPoints: catalog.deviceAccessPoints.map(({ id, identNumber, name, orderNumber }) => ({
+      id,
+      identNumber,
+      name,
+      orderNumber,
+    })),
     moduleCount: catalog.modules.length,
     submoduleCount: catalog.submodules.length,
     noticeCount: catalog.notices.length,
+    unsupportedModuleCount: unsupported.length,
+    unsupportedModules: unsupported.slice(0, GSDML_SUMMARY_MAX_UNSUPPORTED_MODULES),
   }
 }

@@ -276,6 +276,17 @@ export const createEditorSlice: StateCreator<EditorSlice, [], [], EditorSlice> =
       )
     },
 
+    updateEditorBusName: (oldBus, newBus) => {
+      if (oldBus === newBus) return
+      setState(
+        produce((state: EditorState) => {
+          for (const model of [state.editor, ...state.editors]) {
+            if ('busName' in model.meta && model.meta.busName === oldBus) model.meta.busName = newBus
+          }
+        }),
+      )
+    },
+
     setEditor: (newEditor) =>
       setState(
         produce((state: EditorState) => {

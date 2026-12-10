@@ -157,8 +157,8 @@ const Breadcrumbs = () => {
     )
   }
 
-  // EtherCAT slave device breadcrumbs
-  if (editor.type === 'plc-ethercat-device') {
+  // Breadcrumbs of a device under an EtherCAT or PROFINET bus
+  if (editor.type === 'plc-ethercat-device' || editor.type === 'plc-profinet-device') {
     return (
       <ol className='flex h-1/2 cursor-default select-none items-center p-2'>
         <li>

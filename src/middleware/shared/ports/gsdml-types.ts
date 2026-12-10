@@ -107,6 +107,9 @@ export interface GsdmlParameterRecord {
   readonly fields: readonly GsdmlParameterField[]
 }
 
+/** A PROFINET profile whose modules and submodules are imported but cannot be used. */
+export type GsdmlUnsupportedProfile = 'PROFIsafe' | 'PROFIdrive'
+
 /** The fields every submodule kind shares. */
 export interface GsdmlSubmoduleBase {
   readonly id: string
@@ -116,6 +119,10 @@ export interface GsdmlSubmoduleBase {
   readonly io: GsdmlIoData
   readonly parameterRecords: readonly GsdmlParameterRecord[]
   readonly requiredSchemaVersion: string | null
+  /** The Application Process Identifier; 0 when the attribute is absent. */
+  readonly api: number
+  /** The unsupported profile the submodule declares; null when it can be used. */
+  readonly unsupportedProfile: GsdmlUnsupportedProfile | null
 }
 
 /** A VirtualSubmoduleItem of a device access point or module. */
@@ -215,6 +222,8 @@ export interface GsdmlModule {
   readonly requiredSchemaVersion: string | null
   readonly virtualSubmodules: readonly GsdmlVirtualSubmodule[]
   readonly useableSubmodules: readonly GsdmlSubmodulePlacement[]
+  /** The unsupported profile that keeps the module from being used; null when it can be used. */
+  readonly unsupportedProfile: GsdmlUnsupportedProfile | null
 }
 
 /** A ChannelDiagItem. */
@@ -259,6 +268,7 @@ export type GsdmlNoticeKind =
   | 'no-device-access-point'
   | 'notices-truncated'
   | 'unknown-token'
+  | 'unsupported-profile'
 
 /** Something the parser noticed while reading a file it accepted. */
 export interface GsdmlNotice {
@@ -266,7 +276,7 @@ export interface GsdmlNotice {
   readonly message: string
   /** The ID of the element the notice is about, when it has one. */
   readonly elementId?: string
-  /** The value the notice is about, such as a text id, a reference target, a data type or an ignored token. */
+  /** The value the notice is about, such as a text id, a reference target, a data type, an ignored token or a profile. */
   readonly detail?: string
 }
 

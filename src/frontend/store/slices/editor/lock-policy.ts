@@ -27,6 +27,7 @@ export function editorLockPolicy(type: EditorModel['type']): EditorLockPolicy {
     case 'plc-vendor-screen':
     case 'plc-package-manager':
     case 'plc-library-manager':
+    case 'plc-profinet-device':
     case 'plc-library-manifest':
     case 'plc-ethercat-device':
     case 'plc-ethercat-module':

@@ -47,6 +47,18 @@ export const createTabsSlice: StateCreator<TabsSlice, [], [], TabsSlice> = (setS
       )
     },
 
+    updateTabBusName: (oldBus, newBus) => {
+      if (oldBus === newBus) return
+      setState(
+        produce((state: TabsSlice) => {
+          for (const tab of state.tabs) {
+            const element = tab.elementType
+            if ('busName' in element && element.busName === oldBus) element.busName = newBus
+          }
+        }),
+      )
+    },
+
     updateTabName: (oldName, newName) => {
       setState(
         produce((state: TabsSlice) => {

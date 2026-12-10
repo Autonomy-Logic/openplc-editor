@@ -2,7 +2,8 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 import type { OpenPLCStore } from '@root/frontend/store'
-import { createStoreWrapper, createTestStore } from '@root/frontend/store/testing'
+import { createStoreWrapper, createTestPorts, createTestStore } from '@root/frontend/store/testing'
+import { EDITOR_CAPABILITIES } from '@root/middleware/shared/ports/platform-capabilities'
 import { getMemoryState } from '@root/frontend/utils/toast'
 
 import { ElementCard } from '../element-card'
@@ -22,7 +23,9 @@ const latestToast = () => getMemoryState().toasts[0]
 /** Open the card, fill the form and submit it. */
 async function createDataType(name: string) {
   const user = userEvent.setup()
-  render(<ElementCard target='data-type' closeContainer={() => undefined} />, { wrapper: createStoreWrapper(store) })
+  render(<ElementCard target='data-type' closeContainer={() => undefined} />, {
+    wrapper: createStoreWrapper(store, createTestPorts({ capabilities: EDITOR_CAPABILITIES })),
+  })
 
   // The Popover trigger opens on a plain click; user-event's full pointer sequence
   // leaves it closed. The derivation Select is the reverse — it needs the real
