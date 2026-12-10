@@ -1,5 +1,5 @@
 {
-  "deviceBoard": "ESP32 WROOM",
+  "deviceBoard": "ESP32-S3",
   "communicationPort": "",
   "runtimeIpAddress": "",
   "selectedPlatformOptions": {},
@@ -17,7 +17,7 @@
     }
   },
   "vendorScreenDataByBoard": {
-    "ESP32 WROOM": {
+    "ESP32-S3": {
       "network": {
         "enabled": true,
         "interface": "Wi-Fi",

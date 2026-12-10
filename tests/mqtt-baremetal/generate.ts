@@ -1,7 +1,8 @@
 /**
  * Generates what run.mjs builds the bare-metal MQTT host harness with, through the real build steps:
- *   - `class-s/mqtt_config.h` and `class-l/mqtt_config.h`, by the MQTT config generator, from the profiles a board
- *     declaring `mqttClient` resolves to with no `mqtt` block (class S) and with the class L block of the packages;
+ *   - `class-s/mqtt_config.h`, `class-m/mqtt_config.h` and `class-l/mqtt_config.h`, by the MQTT config generator,
+ *     from the profiles a board declaring `mqttClient` resolves to with no `mqtt` block (class S) and with the class M
+ *     and class L blocks of the packages;
  *   - `one-endpoint/modbus_master_config.h` (192.168.1.50:502) and `two-endpoints/modbus_master_config.h` (and
  *     192.168.1.51:503), the Modbus TCP master's tables for the projects the harness tests run beside MQTT;
  *   - `demo/`, the firmware files the shared compile pipeline hands to arduino-cli when project "mqtt-demo", its broker
@@ -41,12 +42,22 @@ const BOARD: BoardInfo = {
   capabilities: { modbusTcpMaster: true, networkSockets: 8, mqttClient: true },
 }
 
+/** The class M `mqtt` block of the packages' rule (docs/package-format.md, "MQTT client"). */
+const CLASS_M: Partial<MqttTargetProfile> = {
+  maxConnections: 1,
+  maxSubscriptionsPerConnection: 4,
+  queueDepth: 2,
+  maxPayloadBytes: 512,
+  payloadLength: 513,
+}
+
 /** The class L `mqtt` block of the packages' rule (docs/package-format.md, "MQTT client"). */
 const CLASS_L: Partial<MqttTargetProfile> = {
   maxConnections: 2,
   maxSubscriptionsPerConnection: 4,
   queueDepth: 4,
   maxPayloadBytes: 1024,
+  payloadLength: 1024,
 }
 
 /** The class S program of project "mqtt-limits"; its broker is the IPv4 literal 10.0.0.5. */
@@ -160,6 +171,7 @@ async function main(): Promise<void> {
     throw new Error('usage: generate.ts <out-dir> [broker-port]')
   for (const [dir, mqtt] of [
     ['class-s', undefined],
+    ['class-m', CLASS_M],
     ['class-l', CLASS_L],
   ] as const) {
     const profile = resolveTargetCapabilities({ ...BOARD, capabilities: { ...BOARD.capabilities, mqtt } }).mqtt

@@ -1,7 +1,10 @@
 import { type BoardInfoLike, resolveTargetCapabilities } from '../resolve'
 
-/** The string, payload and private-key lengths every MQTT profile carries. */
+/** The string, payload and private-key lengths of Runtime v4 and the simulator. */
 const LENGTHS = { stringLength: 254, payloadLength: 1024, privateKeyLength: 2048 }
+
+/** The string, payload and private-key lengths of the default (class S) profile. */
+const CLASS_S_LENGTHS = { stringLength: 254, payloadLength: 257, privateKeyLength: 64 }
 
 /** A package board on the baremetal family carrying the given capability block. */
 const packageBoard = (capabilities: BoardInfoLike['capabilities']): BoardInfoLike => ({
@@ -11,7 +14,7 @@ const packageBoard = (capabilities: BoardInfoLike['capabilities']): BoardInfoLik
 })
 
 describe('resolveTargetCapabilities — MQTT client', () => {
-  it('gives a board declaring mqttClient the class S profile, without TLS', () => {
+  it('gives a board declaring mqttClient the class S profile, payload length 257 and key length 64, without TLS', () => {
     const caps = resolveTargetCapabilities(packageBoard({ mqttClient: true }))
 
     expect(caps.mqttClient).toBe(true)
@@ -20,7 +23,7 @@ describe('resolveTargetCapabilities — MQTT client', () => {
       maxSubscriptionsPerConnection: 2,
       queueDepth: 1,
       maxPayloadBytes: 256,
-      ...LENGTHS,
+      ...CLASS_S_LENGTHS,
       tls: false,
     })
   })
@@ -37,7 +40,7 @@ describe('resolveTargetCapabilities — MQTT client', () => {
       maxPayloadBytes: 256,
       stringLength: 254,
       payloadLength: 512,
-      privateKeyLength: 2048,
+      privateKeyLength: 64,
       tls: false,
     })
   })

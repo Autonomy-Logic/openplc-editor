@@ -15,9 +15,11 @@ real `bm_net::Connection` of each branch, the real per-pass connect token and th
 time only where the real library would block the loop, so a test reads how long each pass held the loop.
 
 Each environment builds with one MQTT profile: `client`, `w5x00`, `lwip` and `mbed` with class S (one connection, two
-subscriptions, queue depth 1, 256-byte payloads), and `client_l`, the ENC28J60 branch again, with class L (two
-connections, four subscriptions, queue depth 4, 1,024-byte payloads). `violation_test.cpp` is built in both `client`
-and `client_l`, so the malformed-packet rows run under both profiles.
+subscriptions, queue depth 1, 256-byte payloads), `client_m`, the ENC28J60 branch again, with class M, the profile of
+ESP32-WROOM (one connection, four subscriptions, queue depth 2, 512-byte payloads), for `limits_test.cpp`, and
+`client_l`, the ENC28J60 branch again, with class L (two connections, four subscriptions, queue depth 4, 1,024-byte
+payloads). `violation_test.cpp` is built in both `client` and `client_l`, so the malformed-packet rows run under both
+profiles.
 
 | Path                     | What it is                                                                                                   |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------ |

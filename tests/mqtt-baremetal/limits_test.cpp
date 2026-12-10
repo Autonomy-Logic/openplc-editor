@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (c) 2026 Autonomy®
 /*
-limits_test.cpp - the class L limits of ESP32-WROOM without TLS (two
-connections, four subscriptions per connection, queue depth 4): one connection
+limits_test.cpp - the class M limits of ESP32-WROOM without TLS (one
+connection, four subscriptions per connection, queue depth 2): one connection
 or subscription over the maximum ends with LIMIT_REACHED and the others stay
 active (TC65), and a full queue refuses new messages with QUEUE_OVERFLOW and
 counts them in LOST_COUNT, acknowledging each at QoS 1 (TC58). Built for the
-ENC28J60 environment with the class L profile.
+ENC28J60 environment with the class M profile.
 */
 
 #include "harness.h"
@@ -16,10 +16,10 @@ using namespace harness;
 
 namespace {
 
-/** The class L profile of the packages. */
-const uint32_t CLASS_L_CONNECTIONS = 2;
-const uint32_t CLASS_L_SUBSCRIPTIONS = 4;
-const uint32_t CLASS_L_QUEUE_DEPTH = 4;
+/** The class M profile of the packages, which ESP32-WROOM declares through the class override map. */
+const uint32_t CLASS_M_CONNECTIONS = 1;
+const uint32_t CLASS_M_SUBSCRIPTIONS = 4;
+const uint32_t CLASS_M_QUEUE_DEPTH = 2;
 
 /** Runs passes with every client in `clients` scanned for `ms` of harness time. */
 void scan_clients(const std::vector<MqttClient *> &clients, uint32_t ms)
@@ -35,14 +35,14 @@ void scan_clients(const std::vector<MqttClient *> &clients, uint32_t ms)
 /** TC58: D + 4 messages at `qos` into a queue of depth D with no reads leave m1..mD, LOST_COUNT 4 and QUEUE_OVERFLOW. */
 void full_queue_refuses_and_counts(uint8_t qos)
 {
-    EXPECT(MQTT_QUEUE_DEPTH == CLASS_L_QUEUE_DEPTH, "this program is not built with the class L profile");
+    EXPECT(MQTT_QUEUE_DEPTH == CLASS_M_QUEUE_DEPTH, "this program is not built with the class M profile");
     Peer &b = broker(10, 0, 0, 5, 1883);
     MqttClient client;
     EXPECT(connect(client), "MQTT_CLIENT never connected: " + code_names(client.codes));
     MqttSubscribe sub;
     EXPECT(subscribe(client, sub, "plant/line1/cmd", qos), "MQTT_SUBSCRIBE never reported subscribed");
 
-    const uint32_t sent = CLASS_L_QUEUE_DEPTH + 4;
+    const uint32_t sent = CLASS_M_QUEUE_DEPTH + 4;
     for (uint32_t i = 1; i <= sent; i++)
         broker_publish(b, "plant/line1/cmd", "m" + std::to_string(i), qos, (uint16_t)i);
     Stats stats;
@@ -61,10 +61,10 @@ void full_queue_refuses_and_counts(uint8_t qos)
         sub.scan();
     },
             1000, stats);
-    bool in_order = sub.messages.size() == CLASS_L_QUEUE_DEPTH;
+    bool in_order = sub.messages.size() == CLASS_M_QUEUE_DEPTH;
     for (size_t i = 0; in_order && i < sub.messages.size(); i++)
         in_order = sub.messages[i].payload == "m" + std::to_string(i + 1);
-    EXPECT(in_order, "the program read " + std::to_string(sub.messages.size()) + " messages, not m1 to m4 in order");
+    EXPECT(in_order, "the program read " + std::to_string(sub.messages.size()) + " messages, not m1 to m" + std::to_string(CLASS_M_QUEUE_DEPTH) + " in order");
     if (qos == 1)
     {
         for (uint32_t i = 1; i <= sent; i++)
@@ -76,43 +76,32 @@ void full_queue_refuses_and_counts(uint8_t qos)
 
 HARNESS_TEST(tc65_connection_over_limit_gets_limit_code)
 {
-    EXPECT(MQTT_MAX_CONNECTIONS == CLASS_L_CONNECTIONS, "this program is not built with the class L profile");
+    EXPECT(MQTT_MAX_CONNECTIONS == CLASS_M_CONNECTIONS, "this program is not built with the class M profile");
     broker(10, 0, 0, 5, 1883);
-    broker(10, 0, 0, 6, 1883);
-    Peer &third_broker = broker(10, 0, 0, 7, 1883);
+    Peer &second_broker = broker(10, 0, 0, 6, 1883);
     MqttClient first;
+    EXPECT(connect(first), "the first MQTT_CLIENT never connected: " + code_names(first.codes));
+
     MqttClient second;
     second.set_broker("10.0.0.6");
-    first.enable = true;
     second.enable = true;
-    Stats stats;
-    const bool both = run_until([&] {
-        first.scan();
-        second.scan();
-    },
-                                [&] { return first.status.connected && second.status.connected; }, 10000, stats);
-    EXPECT(both, "the two MQTT_CLIENT instances did not both connect");
+    scan_clients({&first, &second}, 2000);
 
-    MqttClient third;
-    third.set_broker("10.0.0.7");
-    third.enable = true;
-    scan_clients({&first, &second, &third}, 2000);
-
-    EXPECT(third.returned == OPENPLC_MQTT_ERR_LIMIT_REACHED || reported(third.codes, OPENPLC_MQTT_ERR_LIMIT_REACHED),
-           "the third MQTT_CLIENT reported " + code_names(third.codes) + ", not OPENPLC_MQTT_ERR_LIMIT_REACHED");
-    EXPECT(third.slot == 0 && !third.ever_connected, "the third MQTT_CLIENT holds a slot or connected");
-    EXPECT(third_broker.attempts == 0, "the third MQTT_CLIENT reached its broker 10.0.0.7");
-    EXPECT(first.status.connected && second.status.connected, "the two others did not stay connected");
+    EXPECT(second.returned == OPENPLC_MQTT_ERR_LIMIT_REACHED || reported(second.codes, OPENPLC_MQTT_ERR_LIMIT_REACHED),
+           "the second MQTT_CLIENT reported " + code_names(second.codes) + ", not OPENPLC_MQTT_ERR_LIMIT_REACHED");
+    EXPECT(second.slot == 0 && !second.ever_connected, "the second MQTT_CLIENT holds a slot or connected");
+    EXPECT(second_broker.attempts == 0, "the second MQTT_CLIENT reached its broker 10.0.0.6");
+    EXPECT(first.status.connected, "the first MQTT_CLIENT did not stay connected");
 }
 
 HARNESS_TEST(tc65_subscription_over_limit_gets_limit_code)
 {
-    EXPECT(MQTT_MAX_SUBSCRIPTIONS == CLASS_L_SUBSCRIPTIONS, "this program is not built with the class L profile");
+    EXPECT(MQTT_MAX_SUBSCRIPTIONS == CLASS_M_SUBSCRIPTIONS, "this program is not built with the class M profile");
     Peer &b = broker(10, 0, 0, 5, 1883);
     MqttClient client;
     EXPECT(connect(client), "MQTT_CLIENT never connected: " + code_names(client.codes));
-    std::vector<MqttSubscribe> subs(CLASS_L_SUBSCRIPTIONS);
-    for (uint32_t i = 0; i < CLASS_L_SUBSCRIPTIONS; i++)
+    std::vector<MqttSubscribe> subs(CLASS_M_SUBSCRIPTIONS);
+    for (uint32_t i = 0; i < CLASS_M_SUBSCRIPTIONS; i++)
         EXPECT(subscribe(client, subs[i], "plant/s" + std::to_string(i + 1) + "/cmd", 0),
                "subscription " + std::to_string(i + 1) + " never became active");
 

@@ -1,11 +1,12 @@
 /**
  * @file run.mjs
  * The bare-metal MQTT client and the network seam it shares with the Modbus TCP master, on native compilers. Generates
- * the class S and class L mqtt_config.h, the master's tables and the "mqtt-demo" and "mqtt-limits" firmware with the
+ * the class S, M and L mqtt_config.h, the master's tables and the "mqtt-demo" and "mqtt-limits" firmware with the
  * real build steps (generate.ts), then builds
  * the real firmware units (baremetal_net.cpp, the MQTT client, its stream, coreMQTT, the Modbus TCP master) against
  * fake network libraries in harness time, one program per network environment and MQTT profile:
  *   - client:   EthernetENC, the CLIENT branch with a blocking connect (BR44 paths), class S;
+ *   - client_m: the same branch with the class M profile of ESP32-WROOM, for its limits;
  *   - client_l: the same branch with the class L profile;
  *   - w5x00:    Arduino Ethernet over a fake W5100 register map, the W5X00 branch, class S;
  *   - lwip:   the ESP32 lwIP sockets;
@@ -84,13 +85,21 @@ const ENVIRONMENTS = {
       'violation_test.cpp',
     ],
   },
+  client_m: {
+    defines: ['MBTCP_ETHERNET', 'MBETH_SPI', 'MBTCP_ETH_ENC28J60'],
+    flags: [],
+    fakes: ['enc28j60'],
+    master: 'one-endpoint',
+    profile: 'class-m',
+    tests: ['limits_test.cpp'],
+  },
   client_l: {
     defines: ['MBTCP_ETHERNET', 'MBETH_SPI', 'MBTCP_ETH_ENC28J60'],
     flags: [],
     fakes: ['enc28j60'],
     master: 'one-endpoint',
     profile: 'class-l',
-    tests: ['limits_test.cpp', 'topic_test.cpp', 'reconnect_test.cpp', 'violation_test.cpp'],
+    tests: ['topic_test.cpp', 'reconnect_test.cpp', 'violation_test.cpp'],
   },
   w5x00: {
     defines: ['MBTCP_ETHERNET', 'MBETH_SPI'],
