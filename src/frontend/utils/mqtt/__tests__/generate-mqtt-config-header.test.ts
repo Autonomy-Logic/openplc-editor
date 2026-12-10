@@ -1,4 +1,8 @@
-import { MQTT_ENABLED_DEFINE, MQTT_PROFILE_DEFINES } from '@root/middleware/shared/utils/mqtt/profile-names'
+import {
+  MQTT_ENABLED_DEFINE,
+  MQTT_MAX_TLS_CONNECTIONS_DEFINE,
+  MQTT_PROFILE_DEFINES,
+} from '@root/middleware/shared/utils/mqtt/profile-names'
 import type { MqttTargetProfile } from '@root/middleware/shared/utils/target-capabilities/types'
 
 import { readMqttDefines } from '../../__tests__/fixtures/mqtt-config-defines'
@@ -12,11 +16,12 @@ const PROFILE: MqttTargetProfile = {
   maxPayloadBytes: 300,
   stringLength: 64,
   privateKeyLength: 1500,
-  tls: false,
+  tls: true,
+  maxTlsConnections: 2,
 }
 
 describe('generateMqttConfigHeader', () => {
-  it('writes MQTT_ENABLED and every profile value under the define MQTT_PROFILE_DEFINES names, with TLS off and no MQTT_PAYLOAD_LEN', () => {
+  it('writes MQTT_ENABLED and every profile value under the define MQTT_PROFILE_DEFINES names, TLS included, and no MQTT_PAYLOAD_LEN', () => {
     const header = generateMqttConfigHeader(PROFILE)
 
     expect({ defines: readMqttDefines(header), namesPayloadLength: header.includes('MQTT_PAYLOAD_LEN') }).toEqual({
@@ -28,7 +33,8 @@ describe('generateMqttConfigHeader', () => {
         [MQTT_PROFILE_DEFINES.maxPayloadBytes]: 300,
         [MQTT_PROFILE_DEFINES.stringLength]: 64,
         [MQTT_PROFILE_DEFINES.privateKeyLength]: 1500,
-        [MQTT_PROFILE_DEFINES.tls]: 0,
+        [MQTT_PROFILE_DEFINES.tls]: 1,
+        [MQTT_MAX_TLS_CONNECTIONS_DEFINE]: 2,
       },
       namesPayloadLength: false,
     })

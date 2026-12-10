@@ -94,12 +94,12 @@ describe('openplc-cli compile --hmi-test-readout', () => {
 
   it('asks the compile transport for the test readout when the flag is given', async () => {
     await compile(['--hmi-test-readout'])
-    expect(createCliCompileTransport).toHaveBeenCalledWith(null, { hmiTestReadout: true })
+    expect(createCliCompileTransport).toHaveBeenCalledWith(null, { hmiTestReadout: true, loopTestReadout: false })
   })
 
   it('leaves it out without the flag', async () => {
     await compile([])
-    expect(createCliCompileTransport).toHaveBeenCalledWith(null, { hmiTestReadout: false })
+    expect(createCliCompileTransport).toHaveBeenCalledWith(null, { hmiTestReadout: false, loopTestReadout: false })
   })
 })
 
@@ -124,11 +124,19 @@ describe('createCliCompileTransport', () => {
 
   it('builds the compiler with the test readout it was given', () => {
     realTransport(null, { hmiTestReadout: true }).runCompileProgram(args, () => undefined)
-    expect(CompilerModule).toHaveBeenCalledWith({ dependencyHintSurface: 'cli', hmiTestReadout: true })
+    expect(CompilerModule).toHaveBeenCalledWith({
+      dependencyHintSurface: 'cli',
+      hmiTestReadout: true,
+      loopTestReadout: false,
+    })
   })
 
   it('builds the compiler without it by default', () => {
     realTransport(null).runCompileProgram(args, () => undefined)
-    expect(CompilerModule).toHaveBeenCalledWith({ dependencyHintSurface: 'cli', hmiTestReadout: false })
+    expect(CompilerModule).toHaveBeenCalledWith({
+      dependencyHintSurface: 'cli',
+      hmiTestReadout: false,
+      loopTestReadout: false,
+    })
   })
 })

@@ -15,6 +15,8 @@ on:
       - 'resources/sources/Baremetal/modbus_master_tcp.cpp'
       - 'resources/sources/Baremetal/Baremetal.ino'
       - 'src/frontend/utils/mqtt/**'
+      - 'src/frontend/utils/certificates/**'
+      - 'tests/mqtt-tls/pki/**'
       - 'tests/mqtt-baremetal/**'
       - '.github/workflows/ci-mqtt-baremetal.yml'
 
@@ -35,6 +37,13 @@ jobs:
       - name: Install dependencies
         run: npm ci --ignore-scripts
 
+      # The pinned host mbedTLS (archive and one library per compiler and sanitizer) the TLS programs link.
+      - name: Cache the host mbedTLS
+        uses: actions/cache@v4
+        with:
+          path: node_modules/.cache/mqtt-baremetal
+          key: mqtt-baremetal-mbedtls-3.6.5-${{ runner.os }}-${{ hashFiles('tests/mqtt-baremetal/harness/tls/harness_mbedtls_user_config.h') }}
+
       # STruC++ builds projects "mqtt-demo" and "mqtt-limits" for the broker run.
       - name: Install STruC++
         run: npm run setup:strucpp
@@ -43,7 +52,8 @@ jobs:
       - name: Install the Mosquitto clients
         run: sudo apt-get update && sudo apt-get install -y mosquitto-clients
 
-      # The client, the network seam and the Modbus TCP master against fake network libraries in harness time on gcc
-      # and clang, sanitized, then "mqtt-demo" and "mqtt-limits" built for the computer against Mosquitto 2.0.
+      # The client, the network seam, the Modbus TCP master and the ESP32 TLS client (TLS worker inline, and on a
+      # pthread under ThreadSanitizer and AddressSanitizer) against fake network libraries on gcc and clang, sanitized,
+      # then "mqtt-demo", "mqtt-limits" and "mqtt-demo" over TLS built for the computer against Mosquitto 2.0.
       - name: Test the bare-metal MQTT client
         run: npm run test:mqtt-baremetal

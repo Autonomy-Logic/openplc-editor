@@ -57,6 +57,7 @@ void advance(Socket *k)
 
 extern "C" int lwip_socket(int domain, int type, int)
 {
+    harness::Lock lock;
     if (domain != AF_INET || type != SOCK_STREAM)
     {
         errno = EINVAL;
@@ -77,6 +78,7 @@ extern "C" int lwip_socket(int domain, int type, int)
 
 extern "C" int lwip_connect(int s, const struct sockaddr *name, socklen_t)
 {
+    harness::Lock lock;
     Socket *k = socket_of(s);
     if (k == nullptr || k->state != OPEN)
     {
@@ -97,6 +99,7 @@ extern "C" int lwip_connect(int s, const struct sockaddr *name, socklen_t)
 
 extern "C" int lwip_select(int maxfdp1, fd_set *readset, fd_set *writeset, fd_set *exceptset, struct timeval *)
 {
+    harness::Lock lock;
     int ready = 0;
     for (int fd = 0; fd < maxfdp1; fd++)
     {
@@ -132,6 +135,7 @@ extern "C" int lwip_select(int maxfdp1, fd_set *readset, fd_set *writeset, fd_se
 
 extern "C" int lwip_getsockopt(int s, int level, int optname, void *optval, socklen_t *optlen)
 {
+    harness::Lock lock;
     Socket *k = socket_of(s);
     if (k == nullptr || level != SOL_SOCKET || optname != SO_ERROR || *optlen < (socklen_t)sizeof(int))
     {
@@ -147,6 +151,7 @@ extern "C" int lwip_getsockopt(int s, int level, int optname, void *optval, sock
 
 extern "C" ssize_t lwip_recv(int s, void *mem, size_t len, int)
 {
+    harness::Lock lock;
     Socket *k = socket_of(s);
     if (k == nullptr || k->state != CONNECTED)
     {
@@ -164,6 +169,7 @@ extern "C" ssize_t lwip_recv(int s, void *mem, size_t len, int)
 
 extern "C" ssize_t lwip_send(int s, const void *dataptr, size_t size, int)
 {
+    harness::Lock lock;
     Socket *k = socket_of(s);
     if (k == nullptr || k->state != CONNECTED)
     {
@@ -189,6 +195,7 @@ extern "C" ssize_t lwip_send(int s, const void *dataptr, size_t size, int)
 
 extern "C" int lwip_close(int s)
 {
+    harness::Lock lock;
     Socket *k = socket_of(s);
     if (k == nullptr)
     {
@@ -203,6 +210,7 @@ extern "C" int lwip_close(int s)
 
 extern "C" int harness_lwip_fcntl(int s, int cmd, ...)
 {
+    harness::Lock lock;
     Socket *k = socket_of(s);
     if (k == nullptr)
     {

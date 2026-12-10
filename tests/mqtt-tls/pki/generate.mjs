@@ -10,7 +10,7 @@ const DEFAULT_BROKER_HOST = 'broker.plant.local'
 const HOST_NAME = /^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/i
 
 const CA_FROM = '2026-01-01T00:00:00Z'
-const CA_UNTIL = '2027-12-31T23:59:59Z'
+const CA_UNTIL = laterOf('2027-12-31T23:59:59Z', oneYearFromNow())
 const INTERMEDIATE_UNTIL = '2026-06-30T23:59:59Z'
 const EXPIRED_FROM = '2025-01-01T00:00:00Z'
 const EXPIRED_UNTIL = '2026-01-01T23:59:59Z'
@@ -29,6 +29,26 @@ const INTERMEDIATE_EXTENSIONS = [
   'subjectKeyIdentifier = hash',
   'authorityKeyIdentifier = keyid',
 ]
+
+/**
+ * The later of two ISO 8601 UTC instants.
+ * @param {string} a an instant
+ * @param {string} b another instant
+ * @returns {string} the later one
+ */
+function laterOf(a, b) {
+  return Date.parse(a) >= Date.parse(b) ? a : b
+}
+
+/**
+ * One year after the run, to the second.
+ * @returns {string} the instant, ISO 8601 UTC (`YYYY-MM-DDTHH:MM:SSZ`)
+ */
+function oneYearFromNow() {
+  const instant = new Date()
+  instant.setUTCFullYear(instant.getUTCFullYear() + 1)
+  return instant.toISOString().replace(/\.\d{3}Z$/, 'Z')
+}
 
 /**
  * Prints the usage and an error, then exits with code 2.

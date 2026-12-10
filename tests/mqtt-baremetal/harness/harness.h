@@ -9,6 +9,10 @@ libraries. Every fake talks to scripted peers declared here, so a test says
 what the broker or the Modbus slave does and reads back what the firmware did:
 the bytes it sent, the connection attempts and closes of each pass, and how
 long each pass held the loop, in harness time.
+
+The TLS worker's thread variant calls the fakes from a second thread: every
+fake and every peer function takes the harness lock, harness time is atomic,
+and a test reads peers from the loop thread under a Lock.
 */
 
 #ifndef MQTT_BM_HARNESS_H
@@ -37,6 +41,30 @@ uint64_t now_ms();
 
 /** Moves harness time forward, as a call that blocks the loop would. */
 void advance_ms(uint32_t ms);
+
+/** Holds the harness lock, recursive, for its lifetime: what the fakes and the peers share with a worker thread. */
+struct Lock
+{
+    Lock();
+    ~Lock();
+    Lock(const Lock &) = delete;
+    Lock &operator=(const Lock &) = delete;
+};
+
+/** Marks the calling thread as the loop thread; harness_main calls it before a test runs. */
+void set_loop_thread();
+
+/** Whether the caller runs on the loop thread, the thread that started the test. */
+bool on_loop_thread();
+
+/** Passes pass() has completed since the test started. */
+uint64_t passes_run();
+
+/**
+ * Waits, off the loop thread, until passes_run() reaches `target` or `real_timeout_ms` of real time pass; true when
+ * it reached it.
+ */
+bool wait_for_passes(uint64_t target, uint32_t real_timeout_ms);
 
 /** PLC state the stand-in runtime_get_plc_state() reports; PLC_STATE_RUNNING by default. */
 extern uint8_t plc_state;
@@ -95,13 +123,37 @@ struct Chunk
     std::vector<uint8_t> bytes;
 };
 
-/** One TCP connection a peer accepted: what the client sent on it and the packets parsed from it. */
+/**
+ * One TCP connection a peer accepted: every byte the client put on the wire (`raw`), the application bytes the peer
+ * read (`received`, the same bytes unless the peer decrypts them) and the packets parsed from them.
+ */
 struct PeerConnection
 {
+    std::vector<uint8_t> raw;
     std::vector<uint8_t> received;
     std::vector<Packet> packets;
     size_t parsed = 0;
     bool closed_by_client = false;
+    /** Harness time the client closed it, in ms; 0 while it did not. */
+    uint64_t client_closed_ms = 0;
+    /** Harness time the peer ended it (FIN or reset), in ms; 0 while it did not. */
+    uint64_t peer_closed_ms = 0;
+};
+
+struct Peer;
+
+/** What a peer that is more than plain TCP (the recording TLS server) does on top of the scripted broker. */
+struct PeerLayer
+{
+    virtual ~PeerLayer() {}
+    /** A new connection was established. */
+    virtual void established(Peer &p) = 0;
+    /** The client put `len` bytes on the wire. */
+    virtual void wire_in(Peer &p, const uint8_t *buf, size_t len) = 0;
+    /** The broker script answers `len` application bytes, due `delay_ms` from now. */
+    virtual void app_out(Peer &p, const uint8_t *buf, size_t len, uint32_t delay_ms) = 0;
+    /** The client read bytes the peer had sent. */
+    virtual void taken(Peer &p) = 0;
 };
 
 /** One scripted TCP endpoint: a broker (with a script) or a silent Modbus slave. */
@@ -134,6 +186,8 @@ struct Peer
     size_t tx_room_per_pass = SIZE_MAX;
     std::deque<Chunk> to_client;
     std::vector<PeerConnection> connections;
+    /** The layer between the wire and the broker script; null for plain TCP. */
+    PeerLayer *layer = nullptr;
 };
 
 /** Declares a peer at `a.b.c.d:port`; the same address returns the same peer. */
@@ -177,8 +231,17 @@ bool peer_eof(const Peer *p);
 /** The client closed its connection to `p`. */
 void peer_client_closed(Peer *p);
 
-/** Queues `len` bytes from `p` to the client, due `delay_ms` from now. */
+/** Queues `len` application bytes from `p` to the client, due `delay_ms` from now, through its layer if it has one. */
 void peer_send(Peer *p, const uint8_t *buf, size_t len, uint32_t delay_ms = 0);
+
+/** Queues `len` bytes from `p` on the wire to the client, due `delay_ms` from now, as they are. */
+void peer_send_raw(Peer *p, const uint8_t *buf, size_t len, uint32_t delay_ms = 0);
+
+/** Hands `len` application bytes the layer of `p` read to the broker script of its current connection. */
+void peer_app_in(Peer *p, const uint8_t *buf, size_t len);
+
+/** `p` ends its current connection now, as a reset. */
+void peer_reset(Peer *p);
 
 /** A connection attempt left the device (a fake library started a connect). */
 void note_attempt();
@@ -241,6 +304,8 @@ struct MqttClient
     void set_client_cert(const char *name);
     void set_client_key(const char *name);
     void set_tls(bool tls);
+    void set_ca_cert(const char *name);
+    void set_port(uint16_t port);
     /** One scan of the block. */
     void scan();
 };

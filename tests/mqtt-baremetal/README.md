@@ -21,6 +21,25 @@ ESP32-WROOM (one connection, four subscriptions, queue depth 2, 512-byte payload
 payloads). `violation_test.cpp` is built in both `client` and `client_l`, so the malformed-packet rows run under both
 profiles.
 
+Three environments build the ESP32 lwIP branch with TLS, on the class L dual-core profile of Nano ESP32 and ESP32-S3
+(two connections, both may use TLS), so two handshakes can contend for the one worker:
+
+- `tls`: the TLS worker inline (it runs its job inside `poll()`), with `project_certs.h` built on
+  2026-12-07 12:00 UTC from "plant-ca" and "line-ca" of the per-run PKI and "broken-ca", a block that is not DER;
+  it runs `tls_test.cpp` and `tls_worker_test.cpp`;
+- `tls_tc78`: the same, built on 2026-06-01 00:00 UTC; it runs `tls_expiry_test.cpp`;
+- `tls_thread`: the TLS worker on a pthread; it runs `tls_worker_test.cpp` and, under `--sanitize`, is built once
+  with ThreadSanitizer and once with AddressSanitizer.
+
+They link the host mbedTLS 3.6.5, the version the esp32:esp32 core 3.3.10 ships, built with
+`harness/tls/harness_mbedtls_user_config.h`, which turns off what that core's `sdkconfig` turns off (TLS 1.3, the
+certificate date check, mbedTLS threading). `run.mjs` downloads the release archive once, checks its SHA-256 and
+builds one library per compiler and sanitizer into `node_modules/.cache/mqtt-baremetal` (or `MQTT_BAREMETAL_CACHE`).
+The recording TLS servers (`harness/tls/tls_peer.*`) are mbedTLS servers inside the harness, presenting the per-run
+PKI of `tests/mqtt-tls/pki/generate.mjs` for 127.0.0.1. The firmware's handshake calls are linked through
+`-Wl,--wrap` to `harness/tls/tls_watch.*`, which counts handshakes in progress and the thread each call runs on.
+A TLS build for a board that is not an ESP32, or for a single-core ESP32, must stop at the `#error` of `bm_tls.h`.
+
 | Path                     | What it is                                                                                                   |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------ |
 | `run.mjs`                | Generates, builds one test program per network environment and runs each test in its own process.            |
@@ -32,6 +51,8 @@ profiles.
 | `harness/wifi/`, `lwip/` | The ESP32 Wi-Fi station and its lwIP sockets.                                                                |
 | `harness/mbed/`          | mbed's `TCPSocket` and the Ethernet network it opens on.                                                     |
 | `harness/posix/`         | lwIP sockets mapped onto POSIX sockets and the real clock, for the broker run.                               |
+| `harness/esp32/`         | The ESP32 hardware random number calls, deterministic.                                                       |
+| `harness/tls/`           | The mbedTLS configuration, the recording TLS servers and the handshake watch.                                |
 | `*_test.cpp`             | The tests; `send_some_test.cpp` is built for both the lwIP and the mbed environment.                         |
 | `demo_main.cpp`          | The loop of the computer builds of "mqtt-demo" and "mqtt-limits" for the broker run.                         |
 | `projects/mqtt-limits/`  | Project "mqtt-limits": every MQTT block at the class limits, per class.                                      |
@@ -39,9 +60,11 @@ profiles.
 The broker run (`--broker`) reuses `tests/mqtt-tls/broker/run.sh` and `tests/mqtt-tls/pki/generate.mjs`: it needs
 Docker, the OpenSSL CLI and the Mosquitto clients (`mosquitto_sub`, `mosquitto_pub`). It publishes the broker on
 three free host ports and builds the programs for the plain one, so a broker already listening on 1883 is left alone.
-It runs two programs against Mosquitto 2.0: "mqtt-demo" publishes "tick", and the class S "mqtt-limits" echoes a
+It runs three programs against Mosquitto 2.0: "mqtt-demo" publishes "tick", the class S "mqtt-limits" echoes a
 message from `plant/line2/cmd` to `plant/echo/1` before and after `docker restart` of the broker, which proves it
-reconnects and restores its subscription on its own.
+reconnects and restores its subscription on its own, and "mqtt-demo" over TLS, built by the real pipeline for
+ESP32-WROOM at class M with its one connection over TLS, with `project_certs.h` and the TLS worker on a pthread,
+publishes "tick" through the broker's TLS listener.
 
 ## Board builds (`verify-builds.mjs`)
 

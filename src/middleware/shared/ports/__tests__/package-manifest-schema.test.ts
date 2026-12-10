@@ -426,14 +426,34 @@ describe('PackageManifestSchema — capabilities.mqtt', () => {
     ],
   })
 
-  it.each(BOUNDS)('accepts %s at %s and at %s, and refuses tls beside it as an unknown key', (key, min, max) => {
+  it.each(BOUNDS)('accepts %s at %s and at %s', (key, min, max) => {
     expect(PackageManifestSchema.safeParse(withMqtt({ [key]: min })).success).toBe(true)
     expect(PackageManifestSchema.safeParse(withMqtt({ [key]: max })).success).toBe(true)
+  })
 
-    const result = PackageManifestSchema.safeParse(withMqtt({ [key]: min, tls: true }))
-    expect(result.success).toBe(false)
-    if (result.success) return
-    expect(result.error.issues[0].path).toEqual(['devices', 0, 'capabilities', 'mqtt'])
+  it('takes tls with 1 or 2 TLS connections up to maxConnections (1 when absent), and refuses one without the other', () => {
+    const outcome = (mqtt: Record<string, unknown>): string => {
+      const result = PackageManifestSchema.safeParse(withMqtt(mqtt))
+      return result.success ? 'accepted' : `refused at ${result.error.issues[0].path.slice(3).join('.')}`
+    }
+
+    expect({
+      twoOfTwo: outcome({ maxConnections: 2, tls: true, maxTlsConnections: 2 }),
+      oneOfDefault: outcome({ tls: true, maxTlsConnections: 1 }),
+      tlsAsText: outcome({ tls: 'true', maxTlsConnections: 1 }),
+      threeOfThree: outcome({ maxConnections: 3, tls: true, maxTlsConnections: 3 }),
+      twoOfDefault: outcome({ tls: true, maxTlsConnections: 2 }),
+      tlsAlone: outcome({ tls: true }).startsWith('refused'),
+      countAlone: outcome({ maxConnections: 2, maxTlsConnections: 1 }).startsWith('refused'),
+    }).toEqual({
+      twoOfTwo: 'accepted',
+      oneOfDefault: 'accepted',
+      tlsAsText: 'refused at mqtt.tls',
+      threeOfThree: 'refused at mqtt.maxTlsConnections',
+      twoOfDefault: 'refused at mqtt.maxTlsConnections',
+      tlsAlone: true,
+      countAlone: true,
+    })
   })
 
   it.each(

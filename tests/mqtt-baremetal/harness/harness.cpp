@@ -7,6 +7,11 @@
 #include <string.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
 #include <utility>
 
 #include "Arduino.h"
@@ -23,7 +28,12 @@ namespace harness {
 
 namespace {
 
-uint64_t g_now_us = 1000000;
+std::atomic<uint64_t> g_now_us(1000000);
+std::recursive_mutex g_lock;
+std::thread::id g_loop_thread;
+std::mutex g_passes_lock;
+std::condition_variable g_passes_changed;
+uint64_t g_passes = 0;
 uint32_t g_pass_attempts = 0;
 bool g_pass_closed = false;
 bool g_attempt_after_close = false;
@@ -53,13 +63,13 @@ void broker_react(Peer *p, const Packet &packet)
         const uint8_t connack[4] = {0x20, 0x02, 0x00, (uint8_t)s.connack_rc};
         peer_send(p, connack, sizeof connack, s.connack_delay_ms);
         if (s.close_after_connack_ms >= 0 && number == s.close_connection)
-            p->close_at_us = g_now_us + (uint64_t)(s.connack_delay_ms + (uint32_t)s.close_after_connack_ms) * 1000u;
+            p->close_at_us = now_us() + (uint64_t)(s.connack_delay_ms + (uint32_t)s.close_after_connack_ms) * 1000u;
     }
     else if (packet.type == 3)
     {
         if (s.drop_on_publish && number == s.drop_connection)
         {
-            p->close_at_us = g_now_us;
+            p->close_at_us = now_us();
             return;
         }
         const PublishInfo info = parse_publish(packet);
@@ -133,7 +143,7 @@ void parse_packets(Peer *p)
         packet.type = (uint8_t)(r[c->parsed] >> 4);
         packet.flags = (uint8_t)(r[c->parsed] & 0x0F);
         packet.body.assign(r.begin() + (long)at, r.begin() + (long)(at + remaining));
-        packet.at_ms = g_now_us / 1000u;
+        packet.at_ms = now_us() / 1000u;
         c->parsed = at + remaining;
         c->packets.push_back(packet);
         if (p->is_broker)
@@ -169,7 +179,7 @@ uint32_t name_lookups = 0;
 
 uint64_t now_us()
 {
-    return g_now_us;
+    return g_now_us.load();
 }
 
 uint64_t now_ms()
@@ -179,11 +189,45 @@ uint64_t now_ms()
 
 void advance_ms(uint32_t ms)
 {
-    g_now_us += (uint64_t)ms * 1000u;
+    g_now_us.fetch_add((uint64_t)ms * 1000u);
+}
+
+Lock::Lock()
+{
+    g_lock.lock();
+}
+
+Lock::~Lock()
+{
+    g_lock.unlock();
+}
+
+void set_loop_thread()
+{
+    g_loop_thread = std::this_thread::get_id();
+}
+
+bool on_loop_thread()
+{
+    return std::this_thread::get_id() == g_loop_thread;
+}
+
+uint64_t passes_run()
+{
+    std::lock_guard<std::mutex> guard(g_passes_lock);
+    return g_passes;
+}
+
+bool wait_for_passes(uint64_t target, uint32_t real_timeout_ms)
+{
+    std::unique_lock<std::mutex> guard(g_passes_lock);
+    return g_passes_changed.wait_for(guard, std::chrono::milliseconds(real_timeout_ms),
+                                     [&] { return g_passes >= target; });
 }
 
 Peer &peer(uint8_t a, uint8_t b, uint8_t c, uint8_t d, uint16_t port)
 {
+    Lock lock;
     const uint8_t ip[4] = {a, b, c, d};
     Peer *found = peer_at(ip, port);
     if (found != nullptr)
@@ -197,6 +241,7 @@ Peer &peer(uint8_t a, uint8_t b, uint8_t c, uint8_t d, uint16_t port)
 
 Peer &broker(uint8_t a, uint8_t b, uint8_t c, uint8_t d, uint16_t port, const BrokerScript &script)
 {
+    Lock lock;
     Peer &p = peer(a, b, c, d, port);
     p.is_broker = true;
     p.script = script;
@@ -205,6 +250,7 @@ Peer &broker(uint8_t a, uint8_t b, uint8_t c, uint8_t d, uint16_t port, const Br
 
 Peer *peer_at(const uint8_t ip[4], uint16_t port)
 {
+    Lock lock;
     for (Peer &p : g_peers)
     {
         if (p.port == port && memcmp(p.ip, ip, 4) == 0)
@@ -215,14 +261,16 @@ Peer *peer_at(const uint8_t ip[4], uint16_t port)
 
 ConnectOutcome peer_attempt(Peer *p)
 {
+    Lock lock;
     note_attempt();
     if (p == nullptr)
         return ConnectOutcome{true, 0};
+    const uint64_t now = now_us();
     p->attempts++;
-    p->attempt_ms.push_back(g_now_us / 1000u);
+    p->attempt_ms.push_back(now / 1000u);
     const bool refused = p->mode == REFUSE || p->attempts <= p->refuse_first ||
-                         (p->refuse_from_us != 0 && g_now_us >= p->refuse_from_us) ||
-                         (p->accept_from_us != 0 && g_now_us < p->accept_from_us);
+                         (p->refuse_from_us != 0 && now >= p->refuse_from_us) ||
+                         (p->accept_from_us != 0 && now < p->accept_from_us);
     if (refused)
         return ConnectOutcome{true, 0};
     p->open = true;
@@ -232,16 +280,33 @@ ConnectOutcome peer_attempt(Peer *p)
 
 void peer_established(Peer *p)
 {
+    Lock lock;
     p->open = true;
     p->established = true;
-    p->established_at_us = g_now_us;
+    p->established_at_us = now_us();
     p->close_at_us = 0;
     p->to_client.clear();
     p->connections.push_back(PeerConnection());
+    if (p->layer != nullptr)
+        p->layer->established(*p);
 }
 
 void peer_receive(Peer *p, const uint8_t *buf, size_t len)
 {
+    Lock lock;
+    PeerConnection *c = current(p);
+    if (c == nullptr || len == 0)
+        return;
+    c->raw.insert(c->raw.end(), buf, buf + len);
+    if (p->layer != nullptr)
+        p->layer->wire_in(*p, buf, len);
+    else
+        peer_app_in(p, buf, len);
+}
+
+void peer_app_in(Peer *p, const uint8_t *buf, size_t len)
+{
+    Lock lock;
     PeerConnection *c = current(p);
     if (c == nullptr || len == 0)
         return;
@@ -249,12 +314,23 @@ void peer_receive(Peer *p, const uint8_t *buf, size_t len)
     parse_packets(p);
 }
 
+void peer_reset(Peer *p)
+{
+    Lock lock;
+    p->close_at_us = now_us();
+    PeerConnection *c = current(p);
+    if (c != nullptr && c->peer_closed_ms == 0)
+        c->peer_closed_ms = now_us() / 1000u;
+}
+
 size_t peer_due(const Peer *p)
 {
+    Lock lock;
+    const uint64_t now = now_us();
     size_t due = 0;
     for (const Chunk &chunk : p->to_client)
     {
-        if (chunk.due_us > g_now_us)
+        if (chunk.due_us > now)
             break;
         due += chunk.bytes.size();
     }
@@ -263,8 +339,10 @@ size_t peer_due(const Peer *p)
 
 size_t peer_take(Peer *p, uint8_t *buf, size_t cap)
 {
+    Lock lock;
+    const uint64_t now = now_us();
     size_t taken = 0;
-    while (taken < cap && !p->to_client.empty() && p->to_client.front().due_us <= g_now_us)
+    while (taken < cap && !p->to_client.empty() && p->to_client.front().due_us <= now)
     {
         Chunk &chunk = p->to_client.front();
         const size_t n = std::min(cap - taken, chunk.bytes.size());
@@ -274,26 +352,34 @@ size_t peer_take(Peer *p, uint8_t *buf, size_t cap)
         if (chunk.bytes.empty())
             p->to_client.pop_front();
     }
+    if (taken > 0 && p->layer != nullptr)
+        p->layer->taken(*p);
     return taken;
 }
 
 bool peer_closed(const Peer *p)
 {
-    return p->close_at_us != 0 && g_now_us >= p->close_at_us;
+    Lock lock;
+    return p->close_at_us != 0 && now_us() >= p->close_at_us;
 }
 
 bool peer_eof(const Peer *p)
 {
+    Lock lock;
     return peer_closed(p) && peer_due(p) == 0;
 }
 
 void peer_client_closed(Peer *p)
 {
+    Lock lock;
     if (p->open)
         note_close();
     PeerConnection *c = current(p);
     if (c != nullptr && p->open)
+    {
         c->closed_by_client = true;
+        c->client_closed_ms = now_us() / 1000u;
+    }
     p->open = false;
     p->established = false;
     p->to_client.clear();
@@ -301,14 +387,25 @@ void peer_client_closed(Peer *p)
 
 void peer_send(Peer *p, const uint8_t *buf, size_t len, uint32_t delay_ms)
 {
+    Lock lock;
+    if (p->layer != nullptr)
+        p->layer->app_out(*p, buf, len, delay_ms);
+    else
+        peer_send_raw(p, buf, len, delay_ms);
+}
+
+void peer_send_raw(Peer *p, const uint8_t *buf, size_t len, uint32_t delay_ms)
+{
+    Lock lock;
     Chunk chunk;
-    chunk.due_us = g_now_us + (uint64_t)delay_ms * 1000u;
+    chunk.due_us = now_us() + (uint64_t)delay_ms * 1000u;
     chunk.bytes.assign(buf, buf + len);
     p->to_client.push_back(chunk);
 }
 
 void note_attempt()
 {
+    Lock lock;
     g_pass_attempts++;
     if (g_pass_closed)
         g_attempt_after_close = true;
@@ -316,6 +413,7 @@ void note_attempt()
 
 void note_close()
 {
+    Lock lock;
     g_pass_closed = true;
 }
 
@@ -330,15 +428,18 @@ void Stats::add(const PassLog &log)
 
 PassLog pass(const std::function<void()> &scan)
 {
-    for (Peer &p : g_peers)
     {
-        if (p.tx_room_per_pass != SIZE_MAX)
-            p.tx_room = p.tx_room_per_pass;
+        Lock lock;
+        for (Peer &p : g_peers)
+        {
+            if (p.tx_room_per_pass != SIZE_MAX)
+                p.tx_room = p.tx_room_per_pass;
+        }
+        g_pass_attempts = 0;
+        g_pass_closed = false;
+        g_attempt_after_close = false;
     }
-    g_pass_attempts = 0;
-    g_pass_closed = false;
-    g_attempt_after_close = false;
-    const uint64_t start = g_now_us;
+    const uint64_t start = now_us();
     bm_net::pass_begin();
     mb_master_commit_inputs();
     if (plc_state == PLC_STATE_RUNNING)
@@ -346,8 +447,17 @@ PassLog pass(const std::function<void()> &scan)
     mb_master_sample_outputs();
     mb_master_task();
     mqtt_task(SCAN_MS * 1000u);
-    const PassLog log = {(uint32_t)((g_now_us - start) / 1000u), g_pass_attempts, g_attempt_after_close};
-    g_now_us += (uint64_t)SCAN_MS * 1000u;
+    PassLog log;
+    {
+        Lock lock;
+        log = {(uint32_t)((now_us() - start) / 1000u), g_pass_attempts, g_attempt_after_close};
+    }
+    advance_ms(SCAN_MS);
+    {
+        std::lock_guard<std::mutex> guard(g_passes_lock);
+        g_passes++;
+    }
+    g_passes_changed.notify_all();
     return log;
 }
 
@@ -418,6 +528,17 @@ void MqttClient::set_client_key(const char *name)
 void MqttClient::set_tls(bool tls)
 {
     cfg.tls = tls;
+}
+
+void MqttClient::set_ca_cert(const char *name)
+{
+    cfg.ca_cert_name = name;
+    cfg.ca_cert_name_len = strlen(name);
+}
+
+void MqttClient::set_port(uint16_t port)
+{
+    cfg.port = port;
 }
 
 void MqttClient::scan()
@@ -873,6 +994,7 @@ void HarnessSerial::flush(void)
 
 size_t HarnessSerial::write(uint8_t byte)
 {
+    harness::Lock lock;
     harness::serial_output.push_back((char)byte);
     return 1;
 }
@@ -910,6 +1032,7 @@ int32_t mb_pdu_response_len(uint8_t fc, uint16_t quantity)
 /** Lists the tests with --list, or runs the one named; returns 0 when it passed. */
 int harness_main(int argc, char **argv)
 {
+    harness::set_loop_thread();
     if (argc == 2 && strcmp(argv[1], "--list") == 0)
     {
         for (const auto &test : harness::tests())

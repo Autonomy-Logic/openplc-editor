@@ -9,10 +9,22 @@
  *     set to 127.0.0.1 at <broker-port> (1883 when omitted), is built for a package board declaring `mqttClient`, for
  *     the broker run;
  *   - `limits/`, the same for the class S program of project "mqtt-limits", its broker literal 10.0.0.5 replaced by
- *     127.0.0.1 at <broker-port>; generation fails unless at least one literal was replaced and none is left.
- * Usage: ts-node -T -r tsconfig-paths/register tests/mqtt-baremetal/generate.ts <out-dir> [broker-port]
+ *     127.0.0.1 at <broker-port>; generation fails unless at least one literal was replaced and none is left;
+ *   - `tls/mqtt_config.h`, from the TLS profile of the harness: the class L dual-core profile of Nano ESP32 and ESP32-S3
+ *     (2 connections, both may use TLS);
+ *   - `certs-2026-12-07/project_certs.h` and `certs-2026-06-01/project_certs.h`, by the ESP32 certificate header
+ *     generator, for the project list "plant-ca" and "line-ca" of the per-run PKI in <pki-dir> and "broken-ca", a
+ *     block that is not DER, with the build time injected (2026-12-07 12:00:00 UTC and 2026-06-01 00:00:00 UTC);
+ *   - `demo-tls/`, the firmware files of project "mqtt-demo" over TLS (TLS at its default, CA "plant-ca", broker
+ *     127.0.0.1 at <tls-port>) built for the ESP32-WROOM package board at class M with 1 TLS connection, with
+ *     "plant-ca" in its list.
+ * When the TLS inputs cannot be generated, it says why in `tls-skipped.txt` (and `demo-tls-skipped.txt`) and writes
+ * the rest, so the other environments still run.
+ * Usage: ts-node -T -r tsconfig-paths/register tests/mqtt-baremetal/generate.ts <out-dir> <pki-dir> [broker-port]
+ *        [tls-port]
  */
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { Buffer } from 'node:buffer'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 import { mqttDemo, withConfiguration } from '../../src/backend/shared/library/__tests__/fixtures/mqtt-demo'
@@ -26,7 +38,12 @@ import {
 import { generateModbusMasterHeader } from '../../src/frontend/utils/modbus-master/generate-modbus-master-header'
 import { generateMqttConfigHeader } from '../../src/frontend/utils/mqtt/generate-mqtt-config-header'
 import type { CompilerPlatformPort } from '../../src/middleware/shared/ports/compiler-platform-port'
-import type { BoardInfo, ModbusIOGroup, PLCRemoteDevice } from '../../src/middleware/shared/ports/types'
+import type {
+  BoardInfo,
+  ModbusIOGroup,
+  PLCProjectCertificate,
+  PLCRemoteDevice,
+} from '../../src/middleware/shared/ports/types'
 import type { MqttTargetProfile } from '../../src/middleware/shared/utils/target-capabilities/types'
 import { resolveModbusMasterProfile } from '../../src/middleware/shared/utils/modbus-master-profile/profile'
 import { resolveTargetCapabilities } from '../../src/middleware/shared/utils/target-capabilities'
@@ -56,6 +73,36 @@ const CLASS_L: Partial<MqttTargetProfile> = {
   maxSubscriptionsPerConnection: 4,
   queueDepth: 4,
   maxPayloadBytes: 1024,
+}
+
+/** The TLS profile of the harness: the class L block of the dual-core ESP32 boards, both connections over TLS. */
+const TLS_PROFILE: Partial<MqttTargetProfile> = { ...CLASS_L, tls: true, maxTlsConnections: 2 }
+
+/** The `mqtt` block of ESP32-WROOM in the packages: class M with its 1 connection over TLS. */
+const ESP32_WROOM_TLS: Partial<MqttTargetProfile> = { ...CLASS_M, tls: true, maxTlsConnections: 1 }
+
+/** A CERTIFICATE block that passes the PEM rule but whose 48 bytes are not DER, so mbedTLS cannot parse it. */
+const NOT_DER_CERTIFICATE = `-----BEGIN CERTIFICATE-----\n${Buffer.alloc(48, 0x41).toString('base64')}\n-----END CERTIFICATE-----\n`
+
+/** The build times project_certs.h is generated with, by output folder, in UTC epoch seconds. */
+const BUILD_TIMES: ReadonlyArray<readonly [string, number]> = [
+  ['certs-2026-12-07', Date.UTC(2026, 11, 7, 12) / 1000],
+  ['certs-2026-06-01', Date.UTC(2026, 5, 1) / 1000],
+]
+
+/** The ESP32 certificate header generator, loaded when it exists. */
+type ProjectCertsHeaderGenerator = (list: readonly PLCProjectCertificate[], buildEpochSeconds: number) => string
+
+/** The generator of `project_certs.h`, or why it cannot be loaded. */
+async function loadCertsHeaderGenerator(): Promise<ProjectCertsHeaderGenerator | string> {
+  try {
+    const loaded: { generateProjectCertsHeader?: ProjectCertsHeaderGenerator } = await import(
+      '../../src/frontend/utils/certificates/generate-project-certs-header'
+    )
+    return loaded.generateProjectCertsHeader ?? 'generate-project-certs-header exports no generateProjectCertsHeader'
+  } catch (err: unknown) {
+    return `the ESP32 certificate header generator cannot be loaded: ${err instanceof Error ? err.message : err}`
+  }
 }
 
 /** The class S program of project "mqtt-limits"; its broker is the IPv4 literal 10.0.0.5. */
@@ -97,8 +144,18 @@ function masterHeader(devices: PLCRemoteDevice[]): string {
   return generated.header
 }
 
+/** What a package board build adds: the project certificate list and the board's `mqtt` block. */
+interface PackageBoardOptions {
+  certificates?: PLCProjectCertificate[]
+  mqtt?: Partial<MqttTargetProfile>
+}
+
 /** Builds the program `source` for a package board declaring `mqttClient`; the files arduino-cli gets. */
-async function packageBoardFirmware(name: string, source: string): Promise<Record<string, string>> {
+async function packageBoardFirmware(
+  name: string,
+  source: string,
+  options: PackageBoardOptions = {},
+): Promise<Record<string, string>> {
   const seen: { files: Record<string, string> | null } = { files: null }
   const refuse = () => Promise.reject(new Error('a step ran that this build does not take'))
   const port: CompilerPlatformPort = {
@@ -123,7 +180,7 @@ async function packageBoardFirmware(name: string, source: string): Promise<Recor
     vpp: true,
     platform: 'esp32:esp32:esp32',
     core: 'esp32:esp32',
-    capabilities: { pinMapping: true, mqttClient: true },
+    capabilities: { pinMapping: true, mqttClient: true, ...(options.mqtt ? { mqtt: options.mqtt } : {}) },
   }
   const errors: string[] = []
   await runCompilePipeline(
@@ -135,6 +192,7 @@ async function packageBoardFirmware(name: string, source: string): Promise<Recor
         servers: [],
         remoteDevices: [],
         libraries: [],
+        ...(options.certificates ? { certificates: options.certificates } : {}),
       },
       boardTarget: 'ESP32-WROOM',
       boardRuntime: 'arduino-cli',
@@ -162,11 +220,74 @@ async function packageBoardFirmware(name: string, source: string): Promise<Recor
   return seen.files
 }
 
+/** `files` written under `out`/`dir`. */
+function writeFiles(out: string, dir: string, files: Record<string, string>): void {
+  for (const [path, content] of Object.entries(files)) {
+    const target = join(out, dir, path)
+    mkdirSync(dirname(target), { recursive: true })
+    writeFileSync(target, content)
+  }
+}
+
+/** A port argument, or throws with the usage. */
+function portOf(arg: string): number {
+  const port = Number(arg)
+  if (!Number.isInteger(port) || port < 1 || port > 65535)
+    throw new Error('usage: generate.ts <out-dir> <pki-dir> [broker-port] [tls-port]')
+  return port
+}
+
+/** Writes the TLS inputs of the harness environments; returns why it could not, or null. */
+async function writeTlsInputs(out: string, list: PLCProjectCertificate[]): Promise<string | null> {
+  const profile = resolveTargetCapabilities({
+    ...BOARD,
+    capabilities: { ...BOARD.capabilities, mqtt: TLS_PROFILE },
+  }).mqtt
+  if (!profile) return 'the harness board resolved no MQTT profile for TLS'
+  const config = generateMqttConfigHeader(profile)
+  if (!/^#define MQTT_TLS_ENABLED 1$/m.test(config))
+    return 'the MQTT config generator writes no MQTT_TLS_ENABLED 1 for a profile with tls true'
+  const generator = await loadCertsHeaderGenerator()
+  if (typeof generator === 'string') return generator
+  mkdirSync(join(out, 'tls'), { recursive: true })
+  writeFileSync(join(out, 'tls', 'mqtt_config.h'), config)
+  for (const [dir, epoch] of BUILD_TIMES) {
+    mkdirSync(join(out, dir), { recursive: true })
+    writeFileSync(join(out, dir, 'project_certs.h'), generator(list, epoch))
+  }
+  return null
+}
+
+/**
+ * Writes `demo-tls/`, the pipeline's firmware of "mqtt-demo" over TLS; returns why it could not, or null. The build
+ * must carry project_certs.h and an mqtt_config.h with MQTT_TLS_ENABLED 1.
+ */
+async function writeDemoTls(out: string, plantCa: string, tlsPort: number): Promise<string | null> {
+  try {
+    const files = await packageBoardFirmware(
+      'mqtt-demo over TLS',
+      mqttDemo('127.0.0.1', tlsPort, { caCert: 'plant-ca' }),
+      {
+        certificates: [{ name: 'plant-ca', pem: plantCa }],
+        mqtt: ESP32_WROOM_TLS,
+      },
+    )
+    if (files['src/project_certs.h'] === undefined) return 'the ESP32 TLS build carries no src/project_certs.h'
+    if (!/^#define MQTT_TLS_ENABLED 1$/m.test(files['src/mqtt_config.h'] ?? ''))
+      return 'the ESP32 TLS build carries no src/mqtt_config.h with MQTT_TLS_ENABLED 1'
+    writeFiles(out, 'demo-tls', files)
+    return null
+  } catch (err: unknown) {
+    return err instanceof Error ? err.message : String(err)
+  }
+}
+
 async function main(): Promise<void> {
-  const [out, portArg = '1883'] = process.argv.slice(2)
-  const brokerPort = Number(portArg)
-  if (!out || !Number.isInteger(brokerPort) || brokerPort < 1 || brokerPort > 65535)
-    throw new Error('usage: generate.ts <out-dir> [broker-port]')
+  const [out, pki, portArg = '1883', tlsPortArg = '8883'] = process.argv.slice(2)
+  if (!out || !pki || !existsSync(join(pki, 'plant-ca.crt')))
+    throw new Error('usage: generate.ts <out-dir> <pki-dir> [broker-port] [tls-port]')
+  const brokerPort = portOf(portArg)
+  const tlsPort = portOf(tlsPortArg)
   for (const [dir, mqtt] of [
     ['class-s', undefined],
     ['class-m', CLASS_M],
@@ -193,12 +314,19 @@ async function main(): Promise<void> {
     ['demo', 'mqtt-demo', mqttDemo('127.0.0.1', brokerPort)],
     ['limits', 'mqtt-limits', limits],
   ] as const) {
-    for (const [path, content] of Object.entries(await packageBoardFirmware(name, source))) {
-      const target = join(out, dir, path)
-      mkdirSync(dirname(target), { recursive: true })
-      writeFileSync(target, content)
-    }
+    writeFiles(out, dir, await packageBoardFirmware(name, source))
   }
+
+  const plantCa = readFileSync(join(pki, 'plant-ca.crt'), 'utf8')
+  const list: PLCProjectCertificate[] = [
+    { name: 'plant-ca', pem: plantCa },
+    { name: 'line-ca', pem: readFileSync(join(pki, 'line-ca.crt'), 'utf8') },
+    { name: 'broken-ca', pem: NOT_DER_CERTIFICATE },
+  ]
+  const tlsSkipped = await writeTlsInputs(out, list)
+  if (tlsSkipped !== null) writeFileSync(join(out, 'tls-skipped.txt'), `${tlsSkipped}\n`)
+  const demoSkipped = await writeDemoTls(out, plantCa, tlsPort)
+  if (demoSkipped !== null) writeFileSync(join(out, 'demo-tls-skipped.txt'), `${demoSkipped}\n`)
 }
 
 main().catch((err: unknown) => {

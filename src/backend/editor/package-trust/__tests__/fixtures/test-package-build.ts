@@ -17,7 +17,7 @@ import {
   type RunCompilePipelineArgs,
 } from '../../../../shared/compile/pipeline'
 import { resolveBoardSelection } from '../../../../shared/compile/steps/resolve-board-selection'
-import type { PLCProjectData } from '../../../../shared/types/PLC/open-plc'
+import type { PLCProjectCertificate, PLCProjectData } from '../../../../shared/types/PLC/open-plc'
 import { PackageManagerModule } from '../../../package-manager/package-manager-module'
 import { installByHand, signTestPackage } from './sign-test-package'
 import { TEST_AUTONOMY_KEY, testVerifyTrustedPackage } from './trust-test-kit'
@@ -38,6 +38,10 @@ export interface TestPackageBuildOptions {
   servers?: NonNullable<PLCProjectData['servers']>
   remoteDevices?: NonNullable<PLCProjectData['remoteDevices']>
   vppModbusState?: RunCompilePipelineArgs['vppModbusState']
+  /** The project certificate list. */
+  certificates?: PLCProjectCertificate[]
+  /** Builds the loop test readout into the firmware, as `--loop-test-readout` asks. */
+  loopTestReadout?: boolean
 }
 
 /** What the build did: every event, the files arduino-cli would get, and whether the package verified. */
@@ -141,6 +145,7 @@ export async function buildForTestPackage(options: TestPackageBuildOptions): Pro
         servers: options.servers ?? [],
         remoteDevices: options.remoteDevices ?? [],
         libraries: [],
+        ...(options.certificates ? { certificates: options.certificates } : {}),
       },
       boardTarget: board,
       boardRuntime: 'arduino-cli',
@@ -158,6 +163,7 @@ export async function buildForTestPackage(options: TestPackageBuildOptions): Pro
       arduinoCliParallel: false,
       hmi: null,
       ...(options.vppModbusState ? { vppModbusState: options.vppModbusState } : {}),
+      ...(options.loopTestReadout !== undefined ? { loopTestReadout: options.loopTestReadout } : {}),
     },
     port,
     (event) => events.push(event),

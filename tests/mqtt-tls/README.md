@@ -30,15 +30,15 @@ repository, so a PKI generated inside the worktree by mistake is never committed
 
 | Files                                 | Issuer          | Distinguishing property                                                             |
 | ------------------------------------- | --------------- | ----------------------------------------------------------------------------------- |
-| `plant-ca.crt`, `.key`                | self            | CA "Plant CA 2026", 2026-01-01 to 2027-12-31                                        |
-| `line-ca.crt`, `.key`                 | self            | CA "Line CA 2026", 2026-01-01 to 2027-12-31                                         |
+| `plant-ca.crt`, `.key`                | self            | CA "Plant CA 2026", from 2026-01-01                                                 |
+| `line-ca.crt`, `.key`                 | self            | CA "Line CA 2026", from 2026-01-01                                                  |
 | `intermediate-ca.crt`, `.key`         | Plant CA        | CA, valid until 2026-06-30                                                          |
 | `server-ok.crt`, `.key`               | Plant CA        | IP SAN = broker address, DNS SAN = host name                                        |
 | `server-other-ip.crt`, `.key`         | Plant CA        | IP SAN 10.0.0.5 (10.0.0.6 when the broker is 10.0.0.5), DNS SAN `other.plant.local` |
 | `server-line-ca.crt`, `.key`          | Line CA         | IP SAN = broker address                                                             |
 | `server-self-signed.crt`, `.key`      | self            | Subject and issuer copied from Plant CA, its own key, IP SAN = broker address       |
 | `server-cn-only.crt`, `.key`          | Plant CA        | Broker address only in the common name, no SAN                                      |
-| `server-intermediate.crt`, `.key`     | intermediate CA | Valid until 2027-12-31 through an intermediate valid until 2026-06-30               |
+| `server-intermediate.crt`, `.key`     | intermediate CA | Signed through an intermediate valid until 2026-06-30                               |
 | `server-intermediate-chain.crt`       |                 | The `server-intermediate` leaf followed by `intermediate-ca.crt`                    |
 | `server-expired.crt`, `.key`          | Plant CA        | 2025-01-01 to 2026-01-01                                                            |
 | `server-until-2026-05-31.crt`, `.key` | Plant CA        | Until 2026-05-31, IP SAN = broker address                                           |
@@ -48,8 +48,9 @@ repository, so a PKI generated inside the worktree by mistake is never committed
 | `client-plc01-rsa.crt`, `.key`        | Plant CA        | Client `plc01`, RSA-2048, matching key                                              |
 | `client-plc01-mismatch.key`           |                 | EC P-256 key matching neither client certificate                                    |
 
-A date "until D" ends at D 23:59:59 UTC and "from D" starts at D 00:00:00 UTC. Every other certificate is valid from
-2026-01-01 to 2027-12-31.
+A date "until D" ends at D 23:59:59 UTC and "from D" starts at D 00:00:00 UTC. Every other certificate, the CAs
+included, is valid from 2026-01-01 to 2027-12-31 23:59:59 UTC, or to one year after the run when that is later, so a
+PKI generated on any day works with the real clock.
 
 ## Broker
 
