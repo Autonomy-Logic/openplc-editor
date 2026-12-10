@@ -306,7 +306,7 @@ test.describe('the monitoring screen through the test-only seam', () => {
       )
       await expect(panel.getByRole('row').filter({ hasText: 'main.motor' }).getByText('TRUE')).toBeVisible()
       await expect(panel.getByRole('row').filter({ hasText: 'main.speed' }).getByText('1200')).toBeVisible()
-      await expect(panel.getByRole('columnheader', { name: 'Type' })).toHaveCount(0)
+      await expect(panel.getByRole('columnheader', { name: 'Type' })).toBeVisible()
       await expect(panel.getByText('motor', { exact: true })).toBeVisible()
 
       await panel.getByLabel('Collapse Table 1').click()
