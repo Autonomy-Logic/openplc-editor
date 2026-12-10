@@ -67,7 +67,6 @@ const ForceMenu = ({
     }
   }, [anchor, onClose])
 
-  // Rendered outside the table: its body scrolls, and a menu inside it is clipped on the last rows.
   return createPortal(
     <div
       ref={container}

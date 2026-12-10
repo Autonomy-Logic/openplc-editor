@@ -55,6 +55,7 @@ const createWorkspaceSlice: StateCreator<WorkspaceSlice, [], [], WorkspaceSlice>
     debugLocalMd5: null,
     debugGraphList: [],
     debugMonitorKeys: [],
+    monitoringDock: { isPreferred: false, isOpen: false },
     debugDataStale: false,
     debugMd5Mismatch: null,
     debugTargetEndian: 'le',
@@ -397,6 +398,13 @@ const createWorkspaceSlice: StateCreator<WorkspaceSlice, [], [], WorkspaceSlice>
       setState(
         produce(({ workspace }: WorkspaceSlice) => {
           workspace.debugMonitorKeys = keys
+        }),
+      )
+    },
+    setMonitoringDock: (dock) => {
+      setState(
+        produce(({ workspace }: WorkspaceSlice) => {
+          workspace.monitoringDock = dock
         }),
       )
     },

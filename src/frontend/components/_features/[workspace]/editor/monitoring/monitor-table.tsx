@@ -2,12 +2,13 @@ import { useCallback, useRef, useState } from 'react'
 
 import type { MonitorTableRect, PLCMonitorTable } from '../../../../../../middleware/shared/ports/types'
 import { MONITOR_TABLE_MIN_SIZE } from '../../../../../../middleware/shared/utils/monitor-layout'
-import { ArrowIcon } from '../../../../../assets/icons/interface/Arrow'
 import { CloseIcon } from '../../../../../assets/icons/interface/Close'
 import { cn } from '../../../../../utils/cn'
-import type { MonitorRow } from '../../../../../utils/monitor-rows'
+import { type MonitorRow, monitorTableDensity } from '../../../../../utils/monitor-rows'
 import { MONITOR_TAG_MIME } from './drag-payload'
-import { ForceMenu } from './force-menu'
+import { MonitorRowsTable, type MonitorValues } from './monitor-rows-table'
+import { TableName } from './table-name'
+import { useTableRename } from './use-table-rename'
 
 export type MonitorTableProps = {
   table: PLCMonitorTable
@@ -15,9 +16,7 @@ export type MonitorTableProps = {
   expandedKeys: ReadonlySet<string>
   isSelected: boolean
   isSessionOpen: boolean
-  boolValues: ReadonlyMap<string, string>
-  nonBoolValues: ReadonlyMap<string, string>
-  forcedVariables: ReadonlyMap<string, boolean>
+  values: MonitorValues
   canForce: (row: MonitorRow) => boolean
   onSelect: (id: string) => void
   onToggleExpanded: (id: string, compositeKey: string) => void
@@ -31,8 +30,6 @@ export type MonitorTableProps = {
   onForceValue: (row: MonitorRow, draft: string) => void
   onRelease: (row: MonitorRow) => void
 }
-
-const headerCellClass = 'px-2 py-1 text-left font-medium text-neutral-500 dark:text-neutral-400'
 
 type ResizeEdge = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw'
 
@@ -73,22 +70,13 @@ function resizedRect(origin: MonitorTableRect, edge: ResizeEdge, dx: number, dy:
   }
 }
 
-function valueToneClass(value: string | undefined, isForced: boolean): string {
-  if (isForced) return 'text-amber-600 dark:text-amber-400'
-  if (value === 'TRUE') return 'text-green-600 dark:text-green-400'
-  if (value === 'FALSE') return 'text-red-600 dark:text-red-400'
-  return 'text-neutral-1000 dark:text-neutral-50'
-}
-
 const MonitorTable = ({
   table,
   rows,
   expandedKeys,
   isSelected,
   isSessionOpen,
-  boolValues,
-  nonBoolValues,
-  forcedVariables,
+  values,
   canForce,
   onSelect,
   onToggleExpanded,
@@ -102,19 +90,13 @@ const MonitorTable = ({
   onForceValue,
   onRelease,
 }: MonitorTableProps) => {
-  const [openForce, setOpenForce] = useState<{ key: string; anchor: HTMLElement } | null>(null)
-  const [isRenaming, setIsRenaming] = useState(false)
-  const [nameDraft, setNameDraft] = useState(table.name)
+  const rename = useTableRename(table.name, (name) => onRename(table.id, name))
+  const { isRenaming } = rename
   const [isDropTarget, setIsDropTarget] = useState(false)
   const [preview, setPreview] = useState<MonitorTableRect | null>(null)
   const pointer = useRef<{ x: number; y: number } | null>(null)
 
   const { x, y, width, height } = preview ?? table
-
-  const toggleExpanded = useCallback(
-    (compositeKey: string) => onToggleExpanded(table.id, compositeKey),
-    [onToggleExpanded, table.id],
-  )
 
   const startDrag = useCallback(
     (event: React.MouseEvent) => {
@@ -178,31 +160,6 @@ const MonitorTable = ({
     [onResize, onSelect, table.height, table.id, table.width, table.x, table.y],
   )
 
-  const commitRename = useCallback(() => {
-    setIsRenaming(false)
-    if (nameDraft.trim().length > 0 && nameDraft !== table.name) onRename(table.id, nameDraft)
-    else setNameDraft(table.name)
-  }, [nameDraft, onRename, table.id, table.name])
-
-  const renderValue = (row: MonitorRow) => {
-    const isForced = forcedVariables.has(row.compositeKey)
-    const open = expandedKeys.has(row.compositeKey)
-
-    if (row.isUnresolved) return <span className='text-neutral-400 dark:text-neutral-600'>-</span>
-
-    if (row.hasChildren) {
-      return <span className='text-neutral-400 dark:text-neutral-600'>{open ? '' : '...'}</span>
-    }
-
-    const value = boolValues.get(row.compositeKey) ?? nonBoolValues.get(row.compositeKey)
-
-    return (
-      <span className={cn('flex items-center justify-end font-medium', valueToneClass(value, isForced))}>
-        {value ?? (isSessionOpen ? '...' : '-')}
-      </span>
-    )
-  }
-
   return (
     <div
       aria-label={`Monitor table ${table.name}`}
@@ -230,32 +187,9 @@ const MonitorTable = ({
       <div
         className='flex cursor-move items-center gap-2 border-b border-neutral-200 bg-neutral-50 px-2 py-1 dark:border-neutral-800 dark:bg-neutral-900'
         onMouseDown={startDrag}
-        onDoubleClick={() => {
-          setNameDraft(table.name)
-          setIsRenaming(true)
-        }}
+        onDoubleClick={rename.begin}
       >
-        {isRenaming ? (
-          <input
-            autoFocus
-            aria-label={`Rename ${table.name}`}
-            className='h-5 flex-1 rounded border border-neutral-300 bg-white px-1 text-cp-sm text-neutral-1000 outline-none dark:border-neutral-600 dark:bg-neutral-900 dark:text-neutral-50'
-            value={nameDraft}
-            onChange={(event) => setNameDraft(event.target.value)}
-            onBlur={commitRename}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') commitRename()
-              if (event.key === 'Escape') {
-                setNameDraft(table.name)
-                setIsRenaming(false)
-              }
-            }}
-          />
-        ) : (
-          <span className='flex-1 truncate text-cp-sm font-medium text-neutral-1000 dark:text-neutral-50'>
-            {table.name}
-          </span>
-        )}
+        <TableName name={table.name} rename={rename} />
         <button
           type='button'
           aria-label={`Close ${table.name}`}
@@ -267,129 +201,20 @@ const MonitorTable = ({
       </div>
 
       <div className='min-h-0 flex-1 overflow-auto'>
-        <table className='w-full table-fixed border-collapse text-cp-sm'>
-          <thead className='sticky top-0 bg-white dark:bg-neutral-950'>
-            <tr className='border-b border-neutral-200 dark:border-neutral-800'>
-              <th className={headerCellClass}>Variable</th>
-              <th className={cn(headerCellClass, 'w-24 text-right')}>Value</th>
-              <th className={cn(headerCellClass, 'w-24')}>Type</th>
-              <th className={cn(headerCellClass, 'w-16 text-center')}>Force</th>
-              <th className='w-6' />
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row) => {
-              const isForced = forcedVariables.has(row.compositeKey)
-              const open = expandedKeys.has(row.compositeKey)
-              const forceable = canForce(row)
-              return (
-                <tr
-                  key={`${row.rootKey}:${row.compositeKey}`}
-                  className={cn(
-                    'group border-b border-neutral-100 dark:border-neutral-900',
-                    isForced && 'bg-amber-50 dark:bg-amber-950/30',
-                  )}
-                >
-                  <td className='truncate px-2 py-1' style={{ paddingLeft: `${8 + row.depth * 14}px` }}>
-                    <div className='flex items-center gap-1'>
-                      {row.hasChildren ? (
-                        <button
-                          type='button'
-                          aria-label={`Expand ${row.name}`}
-                          aria-expanded={open}
-                          className='flex h-4 w-4 shrink-0 items-center justify-center'
-                          onClick={() => toggleExpanded(row.compositeKey)}
-                        >
-                          <ArrowIcon
-                            direction='right'
-                            className={cn(
-                              'h-4 w-4 stroke-brand-light transition-all',
-                              open && 'rotate-270 stroke-brand',
-                            )}
-                          />
-                        </button>
-                      ) : (
-                        <span className='h-4 w-4 shrink-0' />
-                      )}
-                      <span
-                        title={row.isUnresolved ? 'This tag is not in the project the debugger knows' : undefined}
-                        className={cn(
-                          'truncate text-neutral-1000 dark:text-neutral-50',
-                          row.isRoot && 'font-medium',
-                          row.hasChildren && 'cursor-pointer',
-                          row.isUnresolved && 'italic text-neutral-400 dark:text-neutral-600',
-                        )}
-                        onClick={row.hasChildren ? () => toggleExpanded(row.compositeKey) : undefined}
-                      >
-                        {row.label}
-                      </span>
-                    </div>
-                  </td>
-                  <td className='px-2 py-1 text-right'>{renderValue(row)}</td>
-                  <td className='truncate px-2 py-1 uppercase text-neutral-500 dark:text-neutral-400'>{row.type}</td>
-                  <td className='relative px-2 py-1 text-center'>
-                    {forceable && (
-                      <>
-                        <button
-                          type='button'
-                          aria-label={`Force ${row.name}`}
-                          className={cn(
-                            'rounded-full border px-2 text-[10px] leading-4',
-                            isForced
-                              ? 'border-amber-400 bg-amber-100 text-amber-700 dark:border-amber-600 dark:bg-amber-900/40 dark:text-amber-300'
-                              : 'invisible border-neutral-300 text-neutral-500 group-hover:visible dark:border-neutral-700 dark:text-neutral-400',
-                          )}
-                          onClick={(event) =>
-                            setOpenForce(
-                              openForce?.key === row.compositeKey
-                                ? null
-                                : { key: row.compositeKey, anchor: event.currentTarget },
-                            )
-                          }
-                        >
-                          {isForced ? 'Forced' : 'Force'}
-                        </button>
-                        {openForce?.key === row.compositeKey && (
-                          <ForceMenu
-                            isBool={row.type.toUpperCase() === 'BOOL'}
-                            isForced={isForced}
-                            variableName={row.name}
-                            anchor={openForce.anchor}
-                            onClose={() => setOpenForce(null)}
-                            onForceBool={(value) => {
-                              setOpenForce(null)
-                              onForceBool(row, value)
-                            }}
-                            onForceValue={(draft) => {
-                              setOpenForce(null)
-                              onForceValue(row, draft)
-                            }}
-                            onRelease={() => {
-                              setOpenForce(null)
-                              onRelease(row)
-                            }}
-                          />
-                        )}
-                      </>
-                    )}
-                  </td>
-                  <td className='px-1 py-1 text-center'>
-                    {row.isRoot && (
-                      <button
-                        type='button'
-                        aria-label={`Remove ${row.label}`}
-                        className='invisible flex h-4 w-4 items-center justify-center group-hover:visible'
-                        onClick={() => onRemoveEntry(table.id, row.rootKey)}
-                      >
-                        <CloseIcon className='h-2.5 w-2.5 stroke-neutral-400 hover:stroke-neutral-1000 dark:hover:stroke-neutral-50' />
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
+        <MonitorRowsTable
+          tableId={table.id}
+          rows={rows}
+          expandedKeys={expandedKeys}
+          density={monitorTableDensity(width)}
+          isSessionOpen={isSessionOpen}
+          values={values}
+          canForce={canForce}
+          onToggleExpanded={onToggleExpanded}
+          onRemoveEntry={onRemoveEntry}
+          onForceBool={onForceBool}
+          onForceValue={onForceValue}
+          onRelease={onRelease}
+        />
         {rows.length === 0 && (
           <p className='p-3 text-center text-cp-sm text-neutral-400 dark:text-neutral-600'>
             Drag tags from the tree into this table.

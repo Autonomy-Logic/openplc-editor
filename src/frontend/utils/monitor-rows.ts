@@ -34,8 +34,8 @@ export function monitorScopeOf(compositeKey: string): string {
   return owner === GLOBAL_CONFIG_NAME ? GLOBAL_SCOPE_LABEL : owner
 }
 
-/** Compiler-generated output of a function call, addressable by the diagram but never a tag the user declared. */
-const isCompilerTemporary = (node: DebugTreeNode): boolean => node.name.toUpperCase().startsWith('_TMP_')
+const isMemberKey = (parentKey: string, key: string): boolean =>
+  key.startsWith(`${parentKey}.`) || key.startsWith(`${parentKey}[`)
 
 /**
  * Roots of the flat debug tree map, which holds every node, nested ones included.
@@ -44,9 +44,11 @@ const isCompilerTemporary = (node: DebugTreeNode): boolean => node.name.toUpperC
 export function rootMonitorNodes(treeMap: ReadonlyMap<string, DebugTreeNode>): DebugTreeNode[] {
   const childKeys = new Set<string>()
   for (const node of treeMap.values()) {
-    for (const child of node.children ?? []) childKeys.add(child.compositeKey)
+    for (const child of node.children ?? []) {
+      if (isMemberKey(node.compositeKey, child.compositeKey)) childKeys.add(child.compositeKey)
+    }
   }
-  return Array.from(treeMap.values()).filter((node) => !childKeys.has(node.compositeKey) && !isCompilerTemporary(node))
+  return Array.from(treeMap.values()).filter((node) => !childKeys.has(node.compositeKey) && !node.isCompilerGenerated)
 }
 
 /** The project's tags grouped by the scope that declares them, each scope's tags sorted by name. */
@@ -159,4 +161,47 @@ export function buildMonitorRows({ tree, entries, expandedKeys }: BuildMonitorRo
   }
 
   return rows
+}
+
+export type MonitorTableDensity = 'full' | 'compact' | 'narrow' | 'minimal'
+
+export const MONITOR_TABLE_FULL_WIDTH = 390
+export const MONITOR_TABLE_COMPACT_WIDTH = 290
+export const MONITOR_TABLE_NARROW_WIDTH = 180
+
+/** A narrowing table drops Type, then Value, then Force, so the variable name keeps its room. */
+export function monitorTableDensity(width: number): MonitorTableDensity {
+  if (width >= MONITOR_TABLE_FULL_WIDTH) return 'full'
+  if (width >= MONITOR_TABLE_COMPACT_WIDTH) return 'compact'
+  if (width >= MONITOR_TABLE_NARROW_WIDTH) return 'narrow'
+  return 'minimal'
+}
+
+const MONITORING_PANEL_CHROME_WIDTH = 40
+export const MONITORING_PANEL_MAX_SIZE = 45
+
+/** The share of its panel group the side panel opens with, wide enough for every column. */
+export function monitoringPanelDefaultSize(groupWidth: number): number {
+  if (groupWidth <= 0) return 22
+  const share = Math.ceil(((MONITOR_TABLE_FULL_WIDTH + MONITORING_PANEL_CHROME_WIDTH) / groupWidth) * 100)
+  return Math.min(MONITORING_PANEL_MAX_SIZE, Math.max(22, share))
+}
+
+export function monitorTableColumns(density: MonitorTableDensity): { type: boolean; value: boolean; force: boolean } {
+  return {
+    type: density === 'full',
+    value: density === 'full' || density === 'compact',
+    force: density !== 'minimal',
+  }
+}
+
+export function splitMonitorRowLabel(row: Pick<MonitorRow, 'label' | 'scope' | 'isRoot'>): {
+  prefix: string
+  name: string
+} {
+  const prefix = `${row.scope}.`
+  if (!row.isRoot || !row.label.startsWith(prefix) || row.label.length === prefix.length) {
+    return { prefix: '', name: row.label }
+  }
+  return { prefix, name: row.label.slice(prefix.length) }
 }

@@ -1219,6 +1219,8 @@ export interface DebugTreeNode {
   arrayIndices?: number[]
   /** Members of an enumerated type with their values; the wire still carries the integer. */
   enumValues?: DebugEnumMember[]
+  /** Set on a variable the compiler created, which no declaration of the project names. */
+  isCompilerGenerated?: boolean
 }
 
 /** Union type representing logs from either v3 (string) or v4 (array) runtime */

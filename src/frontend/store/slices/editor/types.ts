@@ -238,7 +238,7 @@ export type EditorModel = EditorModelBase &
         }
       }
     | {
-        /** Monitoring screen — the project's monitor tables, laid out on a canvas,
+        /** Monitoring screen: the project's monitor tables, laid out on a canvas,
          *  reading the values the debug session polls. */
         type: 'plc-monitoring'
         meta: {

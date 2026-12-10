@@ -1,8 +1,9 @@
 import { createStoreWrapper, createTestStore } from '@root/frontend/store/testing'
-import type { DebugTreeNode, PLCVariable } from '@root/middleware/shared/ports/types'
+import { getMemoryState } from '@root/frontend/utils/toast'
+import type { DebugTreeNode, PLCMonitorTable, PLCVariable } from '@root/middleware/shared/ports/types'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 
-import { MonitoringEditor } from '..'
+import { MonitoringEditor, MonitoringPanel } from '..'
 
 const variable = (name: string, type = 'BOOL'): PLCVariable => ({
   name,
@@ -33,7 +34,9 @@ const motor: DebugTreeNode = {
 
 type Forced = [string, string, string, string]
 
-function renderScreen(options: { sessionOpen?: boolean } = {}) {
+function renderScreen(
+  options: { sessionOpen?: boolean; docked?: boolean; tables?: PLCMonitorTable[]; forceAccepted?: boolean } = {},
+) {
   const store = createTestStore()
 
   store.getState().projectActions.setProject({
@@ -55,6 +58,8 @@ function renderScreen(options: { sessionOpen?: boolean } = {}) {
       configurations: { resource: { tasks: [], instances: [], globalVariables: [] } },
     },
   })
+
+  if (options.tables) store.getState().projectActions.setMonitorLayout({ tables: options.tables })
 
   store.getState().fileActions.setFiles({
     files: { Resource: { type: 'resource', filePath: 'Resource', saved: true } },
@@ -87,10 +92,11 @@ function renderScreen(options: { sessionOpen?: boolean } = {}) {
     lookupKey?: string,
   ) => {
     forced.push([compositeKey, variableType, String(value), lookupKey ?? ''])
-    return Promise.resolve()
+    return Promise.resolve(options.forceAccepted !== false)
   }
 
-  const view = render(<MonitoringEditor onForceVariable={onForceVariable} />, { wrapper: createStoreWrapper(store) })
+  const Screen = options.docked ? MonitoringPanel : MonitoringEditor
+  const view = render(<Screen onForceVariable={onForceVariable} />, { wrapper: createStoreWrapper(store) })
 
   return { store, forced, unmount: view.unmount }
 }
@@ -104,7 +110,7 @@ const canvas = (): HTMLElement => screen.getByLabelText('Monitoring canvas')
 const tableOf = (name: string): HTMLElement => screen.getByLabelText(`Monitor table ${name}`)
 
 const rowOf = (label: string): HTMLElement => {
-  const row = screen.getByText(label).closest('tr')
+  const row = document.querySelector(`tr[data-monitor-row="${label}"]`)
   if (!(row instanceof HTMLElement)) throw new Error(`no row for ${label}`)
   return row
 }
@@ -148,7 +154,7 @@ describe('MonitoringEditor', () => {
 
     act(() => dropTag(canvas(), 'main:motor'))
 
-    expect(screen.getByText('main.motor')).toBeTruthy()
+    expect(rowOf('main.motor').textContent).toContain('main.motor')
     expect(store.getState().project.data.monitor?.tables).toHaveLength(1)
     expect(store.getState().project.data.monitor?.tables[0].entries).toEqual(['main:motor'])
     expect(store.getState().files.Resource.saved).toBe(false)
@@ -170,6 +176,17 @@ describe('MonitoringEditor', () => {
     act(() => dropTag(canvas(), 'main:motor'))
     act(() => {
       fireEvent.doubleClick(screen.getByLabelText('Tag level'))
+    })
+
+    expect(store.getState().project.data.monitor?.tables[0].entries).toEqual(['main:motor', 'main:level'])
+  })
+
+  it('adds the tag in keyboard focus when Enter is pressed', () => {
+    const { store } = renderScreen()
+
+    act(() => dropTag(canvas(), 'main:motor'))
+    act(() => {
+      fireEvent.keyDown(screen.getByLabelText('Tag level'), { key: 'Enter' })
     })
 
     expect(store.getState().project.data.monitor?.tables[0].entries).toEqual(['main:motor', 'main:level'])
@@ -228,6 +245,35 @@ describe('MonitoringEditor', () => {
     })
 
     expect(within(rowOf('run')).getByText('FALSE').className).toContain('text-red-600')
+  })
+
+  it('polls its rows again after a session restart cleared what the debugger reads', () => {
+    const { store } = renderScreen()
+
+    act(() => dropTag(canvas(), 'main:level'))
+    expect(store.getState().workspace.debugMonitorKeys).toEqual(['main:level'])
+
+    act(() => store.getState().workspaceActions.setDebugMonitorKeys([]))
+
+    expect(store.getState().workspace.debugMonitorKeys).toEqual(['main:level'])
+  })
+
+  it('tells the user when the runtime refuses a force', async () => {
+    renderScreen({ forceAccepted: false })
+
+    act(() => dropTag(canvas(), 'main:motor'))
+    act(() => {
+      fireEvent.click(screen.getByLabelText('Expand motor'))
+    })
+    act(() => {
+      fireEvent.click(screen.getByLabelText('Force run'))
+    })
+    await act(async () => {
+      fireEvent.click(screen.getByText('Force TRUE'))
+      await Promise.resolve()
+    })
+
+    expect(getMemoryState().toasts.map((toast) => toast.title)).toContain('Cannot force value')
   })
 
   it('forces a BOOL from the menu of its own row', () => {
@@ -430,7 +476,7 @@ describe('MonitoringEditor', () => {
       })
     })
 
-    expect(screen.getByText('main.gone')).toBeTruthy()
+    expect(rowOf('main.gone').textContent).toContain('main.gone')
     expect(screen.getByLabelText('Remove main.gone')).toBeTruthy()
   })
 
@@ -449,5 +495,234 @@ describe('MonitoringEditor', () => {
     })
 
     expect(store.getState().project.data.monitor?.tables[0].name).toBe('Motors')
+  })
+
+  it('drops Type and then Value as a table narrows, keeping the variable name and Force', () => {
+    const { store } = renderScreen()
+    const table = { id: 't1', name: 'Motors', entries: ['main:level'], x: 0, y: 0, height: 260 }
+
+    act(() => {
+      store.getState().projectActions.setMonitorLayout({ tables: [{ ...table, width: 460 }] })
+    })
+    expect(within(tableOf('Motors')).getByText('Type')).toBeTruthy()
+    expect(within(rowOf('main.level')).getByText('INT')).toBeTruthy()
+
+    act(() => {
+      store.getState().projectActions.setMonitorLayout({ tables: [{ ...table, width: 300 }] })
+    })
+    expect(within(tableOf('Motors')).queryByText('Type')).toBeNull()
+    expect(rowOf('main.level').textContent).toContain('main.level')
+    expect(within(rowOf('main.level')).getByTitle('main.level : INT')).toBeTruthy()
+    expect(within(tableOf('Motors')).getByText('Value')).toBeTruthy()
+    expect(within(tableOf('Motors')).getByRole('columnheader', { name: 'Force' })).toBeTruthy()
+
+    act(() => {
+      store.getState().projectActions.setMonitorLayout({ tables: [{ ...table, width: 260 }] })
+    })
+    expect(within(tableOf('Motors')).queryByText('Value')).toBeNull()
+    expect(within(tableOf('Motors')).getByRole('columnheader', { name: 'Force' })).toBeTruthy()
+    expect(rowOf('main.level').textContent).toContain('main.level')
+  })
+
+  it('moves the tables to the side panel and closes its own tab', () => {
+    const { store } = renderScreen()
+    act(() => {
+      const tab = { name: 'Monitoring', path: '/data/monitoring', elementType: { type: 'monitoring' as const } }
+      store.getState().tabsActions.updateTabs(tab)
+      store.getState().editorActions.addModel({ type: 'plc-monitoring', meta: { name: 'Monitoring' } })
+    })
+
+    act(() => {
+      fireEvent.click(screen.getByText('Side panel view'))
+    })
+
+    expect(store.getState().workspace.monitoringDock).toEqual({ isPreferred: true, isOpen: true })
+    expect(store.getState().tabs.map((tab) => tab.name)).not.toContain('Monitoring')
+  })
+})
+
+const list = (): HTMLElement => screen.getByLabelText('Monitoring tables')
+
+describe('MonitoringPanel', () => {
+  let panelWidth: jest.SpyInstance<number, []>
+
+  beforeEach(() => {
+    panelWidth = jest.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(320)
+  })
+
+  afterEach(() => {
+    panelWidth.mockRestore()
+  })
+
+  it('opens with the tag list unfolded while nothing is monitored yet', () => {
+    renderScreen({ docked: true })
+
+    expect(screen.getByText('Drag a tag here to open a table.')).toBeTruthy()
+    expect(screen.getByLabelText('Tags').getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByLabelText('Tag motor')).toBeTruthy()
+  })
+
+  it('keeps the tag list folded when the project already monitors tags', () => {
+    renderScreen({
+      docked: true,
+      tables: [{ id: 't1', name: 'Levels', entries: ['main:level'], x: 0, y: 0, width: 460, height: 260 }],
+    })
+
+    expect(screen.getByLabelText('Tags').getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByLabelText('Tag motor')).toBeNull()
+    expect(rowOf('main.level')).toBeTruthy()
+
+    act(() => {
+      fireEvent.click(screen.getByLabelText('Tags'))
+    })
+    expect(screen.getByLabelText('Tag motor')).toBeTruthy()
+  })
+
+  it('opens a table from a tag dropped on the list and saves it with the project', () => {
+    const { store } = renderScreen({ docked: true })
+
+    act(() => dropTag(list(), 'main:level'))
+
+    expect(rowOf('main.level')).toBeTruthy()
+    expect(store.getState().project.data.monitor?.tables[0].entries).toEqual(['main:level'])
+    expect(store.getState().files.Resource.saved).toBe(false)
+  })
+
+  it('adds a tag dropped on a table, and a double-clicked one to the table in focus', () => {
+    const { store } = renderScreen({ docked: true })
+
+    act(() => {
+      fireEvent.click(screen.getByLabelText('New table'))
+    })
+    act(() => dropTag(tableOf('Table 1'), 'main:level'))
+    act(() => {
+      fireEvent.doubleClick(screen.getByLabelText('Tag motor'))
+    })
+
+    expect(store.getState().project.data.monitor?.tables).toHaveLength(1)
+    expect(store.getState().project.data.monitor?.tables[0].entries).toEqual(['main:level', 'main:motor'])
+  })
+
+  it('stacks the tables without a Type column, the type one hover away', () => {
+    renderScreen({ docked: true })
+
+    act(() => dropTag(list(), 'main:level'))
+
+    expect(within(tableOf('Table 1')).queryByText('Type')).toBeNull()
+    expect(within(tableOf('Table 1')).getByText('Value')).toBeTruthy()
+    expect(within(rowOf('main.level')).getByTitle('main.level : INT')).toBeTruthy()
+  })
+
+  it('gives up Value before Force when the panel is at its narrowest', () => {
+    panelWidth.mockReturnValue(200)
+    renderScreen({ docked: true })
+
+    act(() => dropTag(list(), 'main:level'))
+
+    expect(within(tableOf('Table 1')).queryByText('Value')).toBeNull()
+    expect(within(tableOf('Table 1')).getByRole('columnheader', { name: 'Force' })).toBeTruthy()
+    expect(rowOf('main.level').textContent).toContain('main.level')
+  })
+
+  it('folds a table to its header, and stops polling its tags until it is unfolded', () => {
+    const { store } = renderScreen({ docked: true })
+
+    act(() => dropTag(list(), 'main:level'))
+    act(() => {
+      fireEvent.click(screen.getByLabelText('Collapse Table 1'))
+    })
+
+    expect(screen.queryByText('Value')).toBeNull()
+    expect(screen.getByLabelText('Collapse Table 1').getAttribute('aria-expanded')).toBe('false')
+    expect(store.getState().workspace.debugMonitorKeys).toEqual([])
+
+    act(() => {
+      fireEvent.click(screen.getByLabelText('Collapse Table 1'))
+    })
+    expect(rowOf('main.level')).toBeTruthy()
+    expect(store.getState().workspace.debugMonitorKeys).toEqual(['main:level'])
+  })
+
+  it('reads live values and forces one from its row', () => {
+    const { store, forced } = renderScreen({ docked: true })
+
+    act(() => dropTag(list(), 'main:motor'))
+    act(() => {
+      fireEvent.click(screen.getByLabelText('Expand motor'))
+    })
+    act(() => {
+      store.getState().workspaceActions.setDebugValues({
+        boolValues: new Map([['main:motor.run', 'TRUE']]),
+        nonBoolValues: new Map([['main:motor.speed', '1200']]),
+      })
+    })
+
+    expect(within(rowOf('run')).getByText('TRUE').className).toContain('text-green-600')
+    expect(within(rowOf('speed')).getByText('1200')).toBeTruthy()
+
+    act(() => {
+      fireEvent.click(screen.getByLabelText('Force run'))
+    })
+    act(() => {
+      fireEvent.click(screen.getByText('Force FALSE'))
+    })
+    expect(forced).toEqual([['main:motor.run', 'BOOL', 'false', 'main.motor.run']])
+  })
+
+  it('polls the rows it shows and stops when the panel closes', () => {
+    const { store, unmount } = renderScreen({ docked: true })
+
+    act(() => dropTag(list(), 'main:level'))
+    expect(store.getState().workspace.debugMonitorKeys).toEqual(['main:level'])
+
+    act(() => unmount())
+    expect(store.getState().workspace.debugMonitorKeys).toEqual([])
+  })
+
+  it('renames and closes a table from its header', () => {
+    const { store } = renderScreen({ docked: true })
+
+    act(() => dropTag(list(), 'main:level'))
+    act(() => {
+      fireEvent.doubleClick(screen.getByText('Table 1'))
+    })
+    const input = screen.getByLabelText('Rename Table 1')
+    act(() => {
+      fireEvent.change(input, { target: { value: 'Levels' } })
+    })
+    act(() => {
+      fireEvent.keyDown(input, { key: 'Enter' })
+    })
+    expect(store.getState().project.data.monitor?.tables[0].name).toBe('Levels')
+
+    act(() => {
+      fireEvent.click(screen.getByLabelText('Close Levels'))
+    })
+    expect(store.getState().project.data.monitor?.tables).toEqual([])
+  })
+
+  it('hides on request and remembers the side panel as the place to open again', () => {
+    const { store } = renderScreen({ docked: true })
+
+    act(() => {
+      fireEvent.click(screen.getByLabelText('Hide monitoring panel'))
+    })
+
+    expect(store.getState().workspace.monitoringDock).toEqual({ isPreferred: true, isOpen: false })
+  })
+
+  it('goes back to a tab of its own on request', () => {
+    const { store } = renderScreen({ docked: true })
+    act(() => {
+      store.getState().workspaceActions.setMonitoringDock({ isPreferred: true, isOpen: true })
+    })
+
+    act(() => {
+      fireEvent.click(screen.getByLabelText('Side panel view'))
+    })
+
+    expect(store.getState().workspace.monitoringDock).toEqual({ isPreferred: false, isOpen: false })
+    expect(store.getState().tabs.map((tab) => tab.name)).toContain('Monitoring')
+    expect(store.getState().editor.type).toBe('plc-monitoring')
   })
 })

@@ -280,6 +280,13 @@ function toMonitorLayout(value: unknown): PLCMonitorLayout {
 
   const { tables } = { ...value } as Record<string, unknown>
   const parsed: PLCMonitorLayout['tables'] = []
+  const usedIds = new Set<string>()
+  const uniqueId = (id: string): string => {
+    let candidate = id
+    for (let copy = 2; usedIds.has(candidate); copy++) candidate = `${id}-${copy}`
+    usedIds.add(candidate)
+    return candidate
+  }
 
   if (Array.isArray(tables)) {
     for (const candidate of tables) {
@@ -289,7 +296,7 @@ function toMonitorLayout(value: unknown): PLCMonitorLayout {
       if (typeof id !== 'string' || typeof name !== 'string') continue
       if (!Array.isArray(entries) || !entries.every((entry) => typeof entry === 'string')) continue
       parsed.push({
-        id,
+        id: uniqueId(id),
         name,
         entries,
         x: Math.max(0, toNumber(record.x, 0)),

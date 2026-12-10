@@ -3,9 +3,16 @@ import {
   buildMonitorRows,
   buildMonitorScopes,
   filterMonitorScopes,
+  MONITOR_TABLE_COMPACT_WIDTH,
+  MONITOR_TABLE_FULL_WIDTH,
+  MONITOR_TABLE_NARROW_WIDTH,
   monitorRowLabel,
   monitorScopeOf,
+  monitoringPanelDefaultSize,
+  monitorTableColumns,
+  monitorTableDensity,
   rootMonitorNodes,
+  splitMonitorRowLabel,
 } from '../monitor-rows'
 
 const leaf = (compositeKey: string, name: string, type: string, debugIndex?: number): DebugTreeNode => ({
@@ -54,9 +61,32 @@ describe('monitor rows', () => {
   })
 
   it('leaves the compiler temporaries out of the tree', () => {
-    const roots = rootMonitorNodes(treeOf([motor, leaf('main:_TMP_ADD1_OUT', '_TMP_ADD1_OUT', 'INT', 9)]))
+    const generated = { ...leaf('main:_TMP_ADD1_OUT', '_TMP_ADD1_OUT', 'INT', 9), isCompilerGenerated: true }
+    const roots = rootMonitorNodes(treeOf([motor, generated]))
 
     expect(roots.map((node) => node.compositeKey)).toEqual(['main:motor'])
+  })
+
+  it('keeps a tag the user declared with the prefix the compiler uses', () => {
+    const roots = rootMonitorNodes(treeOf([leaf('main:_tmp_sensor', '_tmp_sensor', 'INT', 9)]))
+
+    expect(roots.map((node) => node.compositeKey)).toEqual(['main:_tmp_sensor'])
+  })
+
+  it('keeps a global among the roots when a function block also reaches it as an external', () => {
+    const global = leaf('Config0:level', 'level', 'INT', 7)
+    const block: DebugTreeNode = {
+      name: 'pump',
+      fullPath: 'main.pump',
+      compositeKey: 'main:pump',
+      type: 'PUMP',
+      isComplex: true,
+      children: [leaf('main:pump.run', 'run', 'BOOL', 8), global],
+    }
+
+    const roots = rootMonitorNodes(treeOf([block]))
+
+    expect(roots.map((node) => node.compositeKey)).toEqual(['main:pump', 'Config0:level'])
   })
 
   it('shows a dropped struct as one row until it is expanded', () => {
@@ -124,5 +154,34 @@ describe('monitor rows', () => {
       ['motor'],
     ])
     expect(filterMonitorScopes(scopes, 'nothing')).toEqual([])
+  })
+})
+
+describe('monitorTableDensity', () => {
+  it('drops Type first, then Value, then Force, as the table narrows', () => {
+    expect(monitorTableDensity(MONITOR_TABLE_FULL_WIDTH)).toBe('full')
+    expect(monitorTableDensity(MONITOR_TABLE_FULL_WIDTH - 1)).toBe('compact')
+    expect(monitorTableDensity(MONITOR_TABLE_COMPACT_WIDTH)).toBe('compact')
+    expect(monitorTableDensity(MONITOR_TABLE_COMPACT_WIDTH - 1)).toBe('narrow')
+    expect(monitorTableDensity(MONITOR_TABLE_NARROW_WIDTH)).toBe('narrow')
+    expect(monitorTableDensity(MONITOR_TABLE_NARROW_WIDTH - 1)).toBe('minimal')
+  })
+
+  it('names the columns each density keeps', () => {
+    expect(monitorTableColumns('full')).toEqual({ type: true, value: true, force: true })
+    expect(monitorTableColumns('compact')).toEqual({ type: false, value: true, force: true })
+    expect(monitorTableColumns('narrow')).toEqual({ type: false, value: false, force: true })
+    expect(monitorTableColumns('minimal')).toEqual({ type: false, value: false, force: false })
+  })
+})
+
+describe('monitoringPanelDefaultSize', () => {
+  it('opens the side panel wide enough for every column, within its bounds', () => {
+    expect((monitoringPanelDefaultSize(1440) / 100) * 1440).toBeGreaterThanOrEqual(MONITOR_TABLE_FULL_WIDTH + 40)
+    expect((monitoringPanelDefaultSize(1366) / 100) * 1366).toBeGreaterThanOrEqual(MONITOR_TABLE_FULL_WIDTH + 40)
+    expect(monitoringPanelDefaultSize(2560)).toBe(22)
+    expect(monitoringPanelDefaultSize(1024)).toBe(42)
+    expect(monitoringPanelDefaultSize(800)).toBe(45)
+    expect(monitoringPanelDefaultSize(0)).toBe(22)
   })
 })

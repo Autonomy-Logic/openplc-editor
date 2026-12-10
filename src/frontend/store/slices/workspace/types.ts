@@ -129,6 +129,8 @@ export type WorkspaceState = {
     debugGraphList: string[]
     /** Composite keys the monitoring screen currently shows, so the poller reads them. */
     debugMonitorKeys: string[]
+    /** Where the monitoring tables show: `isPreferred` picks the side panel over the tab, `isOpen` is that panel on screen. */
+    monitoringDock: { isPreferred: boolean; isOpen: boolean }
     debugDataStale: boolean
     debugMd5Mismatch: { runtimeMd5: string; localMd5: string } | null
     /** Target's native byte order for multi-byte variable values on
@@ -236,6 +238,7 @@ export type WorkspaceActions = {
   setDebugLocalMd5: (md5: string | null) => void
   setDebugGraphList: (list: string[]) => void
   setDebugMonitorKeys: (keys: string[]) => void
+  setMonitoringDock: (dock: { isPreferred: boolean; isOpen: boolean }) => void
   setDebugDataStale: (stale: boolean) => void
   setDebugMd5Mismatch: (mismatch: { runtimeMd5: string; localMd5: string } | null) => void
   setDebugTargetEndian: (endian: 'le' | 'be') => void

@@ -9,6 +9,7 @@ import { MONITOR_TAG_MIME } from './drag-payload'
 type TagTreeProps = {
   tree: ReadonlyMap<string, DebugTreeNode>
   onSendTag: (compositeKey: string) => void
+  className?: string
 }
 
 type TagNodeProps = {
@@ -27,14 +28,22 @@ const TagNode = ({ node, level, expanded, onToggle, onSendTag }: TagNodeProps) =
     <li>
       <div
         draggable
+        tabIndex={0}
         aria-label={`Tag ${node.name}`}
-        className='flex cursor-grab items-center gap-1 py-[2px] pr-2 hover:bg-neutral-100 dark:hover:bg-neutral-900'
+        title='Drag to a table, or press Enter to add'
+        className='flex cursor-grab items-center gap-1 py-[2px] pr-2 outline-none hover:bg-neutral-100 focus-visible:bg-neutral-100 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-brand dark:hover:bg-neutral-900 dark:focus-visible:bg-neutral-900'
         style={{ paddingLeft: `${8 + level * 12}px` }}
         onDragStart={(event) => {
           event.dataTransfer.setData(MONITOR_TAG_MIME, node.compositeKey)
           event.dataTransfer.effectAllowed = 'copy'
         }}
         onDoubleClick={() => onSendTag(node.compositeKey)}
+        onKeyDown={(event) => {
+          if (event.target !== event.currentTarget) return
+          if (event.key !== 'Enter' && event.key !== ' ') return
+          event.preventDefault()
+          onSendTag(node.compositeKey)
+        }}
       >
         {hasChildren ? (
           <button
@@ -75,7 +84,7 @@ const TagNode = ({ node, level, expanded, onToggle, onSendTag }: TagNodeProps) =
   )
 }
 
-const TagTree = ({ tree, onSendTag }: TagTreeProps) => {
+const TagTree = ({ tree, onSendTag, className }: TagTreeProps) => {
   const [query, setQuery] = useState('')
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [collapsedScopes, setCollapsedScopes] = useState<Set<string>>(new Set())
@@ -101,7 +110,12 @@ const TagTree = ({ tree, onSendTag }: TagTreeProps) => {
   }, [])
 
   return (
-    <div className='flex h-full w-60 shrink-0 flex-col overflow-hidden rounded-lg border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-950'>
+    <div
+      className={cn(
+        'flex flex-col overflow-hidden rounded-lg border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-950',
+        className,
+      )}
+    >
       <div className='border-b border-neutral-200 p-2 dark:border-neutral-800'>
         <input
           aria-label='Filter tags'

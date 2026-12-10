@@ -856,6 +856,16 @@ describe('parseProjectFiles — configuration fallback', () => {
     expect(result.projectData.monitor).toEqual({ tables: [table] })
   })
 
+  it('gives a table its own id when the file repeats one', () => {
+    const table = { id: 't1', name: 'Motors', entries: ['main:motor'], x: 8, y: 16, width: 500, height: 300 }
+    const projectJson = makeProjectJson({ monitor: { tables: [table, { ...table, name: 'Pumps' }] } })
+    const result = parseProjectFiles('/p', projectJson, makeDeviceConfig(), makePinMapping(), [], [], [])
+    expect(result.projectData.monitor?.tables.map(({ id, name }) => [id, name])).toEqual([
+      ['t1', 'Motors'],
+      ['t1-2', 'Pumps'],
+    ])
+  })
+
   it('fills a table whose geometry the file does not carry and drops one with no id', () => {
     const projectJson = makeProjectJson({
       monitor: {

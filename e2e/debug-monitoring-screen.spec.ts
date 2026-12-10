@@ -194,6 +194,8 @@ type SavedMonitor = { data?: { monitor?: { tables: { name: string; entries: stri
 const rowOf = (page: Page, name: string) => page.getByRole('row').filter({ hasText: name })
 
 test.describe('the monitoring screen through the test-only seam', () => {
+  test.describe.configure({ mode: 'serial' })
+
   test('opens from the project tree, takes tags into a table and keeps that table in the project file', async () => {
     test.setTimeout(180000)
     writeFixture()
@@ -229,7 +231,6 @@ test.describe('the monitoring screen through the test-only seam', () => {
         )
         .toEqual([['Table 1', ['main:motor', 'Config0:SystemOn']]])
 
-      // The row's remove button only shows while the pointer is on that row.
       await rowOf(page, 'main.motor').hover()
       await page.getByLabel('Remove main.motor').click()
       await expect(rowOf(page, 'main.motor')).toHaveCount(0)
@@ -272,6 +273,57 @@ test.describe('the monitoring screen through the test-only seam', () => {
 
       await expect(rowOf(page, 'main.motor').getByText('FALSE')).toBeVisible()
       await expect(rowOf(page, 'main.motor').locator('.text-red-600')).toHaveCount(1)
+    } finally {
+      app.process().kill('SIGKILL')
+    }
+  })
+
+  test('docks the tables beside the program, where they keep reading the PLC, and goes back to a tab', async () => {
+    test.setTimeout(180000)
+    writeFixture()
+    const { app, page } = await launch()
+    try {
+      await sizeWindow(app)
+      await openProject(page)
+      await openSession(page)
+
+      await page.getByText('Monitoring', { exact: true }).first().click({ timeout: 30000 })
+      await page.getByRole('button', { name: 'New table' }).click()
+      await page.getByLabel('Tag motor').dblclick()
+      await page.getByLabel('Tag speed').dblclick()
+
+      await page.getByRole('button', { name: 'Side panel view' }).click()
+      const panel = page.getByLabel('Monitoring panel', { exact: true })
+      await expect(panel).toBeVisible()
+      await expect(page.getByLabel('Monitoring canvas')).toHaveCount(0)
+      await expect(page.locator('.view-lines:visible').first()).toContainText('speed := speed;')
+
+      await page.evaluate(() =>
+        window.__OPENPLC_E2E_DEBUG_SESSION__?.publishValues({
+          boolValues: { 'main:motor': 'TRUE' },
+          nonBoolValues: { 'main:speed': '1200' },
+        }),
+      )
+      await expect(panel.getByRole('row').filter({ hasText: 'main.motor' }).getByText('TRUE')).toBeVisible()
+      await expect(panel.getByRole('row').filter({ hasText: 'main.speed' }).getByText('1200')).toBeVisible()
+      await expect(panel.getByRole('columnheader', { name: 'Type' })).toHaveCount(0)
+      await expect(panel.getByText('motor', { exact: true })).toBeVisible()
+
+      await panel.getByLabel('Collapse Table 1').click()
+      await expect(panel.getByRole('row').filter({ hasText: 'main.motor' })).toHaveCount(0)
+      await panel.getByLabel('Collapse Table 1').click()
+      await expect(panel.getByRole('row').filter({ hasText: 'main.motor' })).toHaveCount(1)
+
+      await panel.getByLabel('Hide monitoring panel').click()
+      await expect(panel).toHaveCount(0)
+      await page.getByText('Monitoring', { exact: true }).first().click()
+      await expect(panel).toBeVisible()
+      await expect(page.getByLabel('Monitoring canvas')).toHaveCount(0)
+
+      await panel.getByLabel('Side panel view').click()
+      await expect(panel).toHaveCount(0)
+      await expect(page.getByLabel('Monitoring canvas')).toBeVisible()
+      await expect(rowOf(page, 'main.motor')).toHaveCount(1)
     } finally {
       app.process().kill('SIGKILL')
     }

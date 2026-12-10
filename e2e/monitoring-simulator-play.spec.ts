@@ -90,7 +90,6 @@ test('reads live values from a running PLC and forces one through it', async () 
     await addTag(page, 'force_me')
     await addTag(page, 'mirror')
 
-    // The program counts every scan: the screen must show it moving, not a frozen first read.
     await waitForApp(page, async () => Number(await valueOf(page, 'main.counter')) > 0, {
       timeout: 60000,
       message: 'the screen never showed a live value',
@@ -101,7 +100,6 @@ test('reads live values from a running PLC and forces one through it', async () 
     expect(await valueOf(page, 'main.force_me')).toBe('FALSE')
     expect(await valueOf(page, 'main.mirror')).toBe('FALSE')
 
-    // `mirror := force_me` runs in the PLC, so mirror turning TRUE proves the force reached the program.
     await rowOf(page, 'main.force_me').hover()
     await page.getByLabel('Force force_me').click()
     await page.getByRole('menuitem', { name: 'Force TRUE' }).click()
@@ -112,7 +110,6 @@ test('reads live values from a running PLC and forces one through it', async () 
     })
     await expect(rowOf(page, 'main.mirror').locator('.text-green-600')).toHaveCount(1)
 
-    // A second write proves the channel stays open, and the program follows it back down.
     await rowOf(page, 'main.force_me').hover()
     await page.getByLabel('Force force_me').click()
     await page.getByRole('menuitem', { name: 'Force FALSE' }).click()
@@ -121,7 +118,6 @@ test('reads live values from a running PLC and forces one through it', async () 
       message: 'the second force never reached the program',
     })
 
-    // Releasing stops forcing; it does not restore a value nothing in the program writes.
     await rowOf(page, 'main.force_me').hover()
     await page.getByLabel('Force force_me').click()
     await page.getByRole('menuitem', { name: 'Release force' }).click()
