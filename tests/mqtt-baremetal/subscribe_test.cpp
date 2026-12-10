@@ -21,6 +21,9 @@ namespace {
 /** Largest payload of the class S profile, in bytes. */
 const size_t CLASS_S_MAX_PAYLOAD = 256;
 
+/** Longest text of the class S profile, topics included, in characters. */
+const size_t CLASS_S_MAX_STRING = 254;
+
 /** Connects `client` to the broker 10.0.0.5:1883; the broker, or nullptr when the client never connected. */
 Peer *connected_broker(MqttClient &client)
 {
@@ -113,7 +116,8 @@ HARNESS_TEST(tc56_filters_match_by_level)
 
 HARNESS_TEST(tc57_publish_over_max_payload_too_long_sends_nothing)
 {
-    EXPECT(MQTT_MAX_PAYLOAD == CLASS_S_MAX_PAYLOAD, "this program is not built with the class S profile");
+    EXPECT(MQTT_MAX_PAYLOAD == CLASS_S_MAX_PAYLOAD && MQTT_STRING_LEN == CLASS_S_MAX_STRING,
+           "this program is not built with the class S profile");
     MqttClient client;
     Peer *b = connected_broker(client);
     EXPECT(b != nullptr, "MQTT_CLIENT never connected: " + code_names(client.codes));
@@ -135,6 +139,25 @@ HARNESS_TEST(tc57_publish_over_max_payload_too_long_sends_nothing)
     EXPECT(refused, std::string("the 257-character publish gave ") + code_name(too_long.started) + " / " +
                         code_names(too_long.codes) + ", not OPENPLC_MQTT_ERR_TOO_LONG");
     EXPECT(publishes(*b, 1).empty(), "the broker received a PUBLISH of the 257-character payload");
+
+    const std::string long_topic(CLASS_S_MAX_STRING + 1, 't');
+    MqttPublish topic_too_long;
+    pass([&] {
+        client.scan();
+        topic_too_long.start(client, long_topic.c_str(), "p1", 1, false);
+        topic_too_long.scan();
+    });
+    run_for([&] {
+        client.scan();
+        topic_too_long.scan();
+    },
+            1000, stats);
+    const bool topic_refused = topic_too_long.started == OPENPLC_MQTT_ERR_TOO_LONG ||
+                               (topic_too_long.codes.size() == 1 && topic_too_long.codes[0] == OPENPLC_MQTT_ERR_TOO_LONG);
+    EXPECT(topic_refused, std::string("the publish of \"p1\" to a 255-character topic gave ") +
+                              code_name(topic_too_long.started) + " / " + code_names(topic_too_long.codes) +
+                              ", not OPENPLC_MQTT_ERR_TOO_LONG");
+    EXPECT(publishes(*b, 1).empty(), "the broker received a PUBLISH of \"p1\" to the 255-character topic");
 
     MqttPublish at_max;
     pass([&] {
