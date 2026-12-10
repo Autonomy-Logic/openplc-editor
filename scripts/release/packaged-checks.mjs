@@ -36,7 +36,7 @@ import {
 } from './lib/asar.mjs'
 import { CheckFailure, parseCli } from './lib/cli.mjs'
 import { versionFormProblem } from './lib/release-assets.mjs'
-import { parseTrustedKeys, scanPaths, trustNeedles } from './lib/trust-literals.mjs'
+import { dropAllowedBeginMarkers, parseTrustedKeys, scanPaths, trustNeedles } from './lib/trust-literals.mjs'
 import { UNTRUSTED_PACKAGE_ID, placePackageByHand, writeUntrustedVpp } from './lib/vpp-fixture.mjs'
 
 /** The packaged checks, in the order they run and are reported. */
@@ -810,8 +810,9 @@ async function checkLiterals(ctx) {
   const extracted = newDir(ctx, 'abuse-02-app-asar')
   extractAsar(ctx.app.archive, extracted)
   try {
-    const found = scanPaths([ctx.app.root, extracted], needles).filter(
-      (hit) => !(hit.needle.id === 'begin-marker' && hit.file === ctx.app.electronBinary),
+    const found = dropAllowedBeginMarkers(
+      scanPaths([ctx.app.root, extracted], needles),
+      ({ file }) => file === ctx.app.electronBinary,
     )
     const where = [
       ...new Set(found.map((hit) => `${hit.file === hit.root ? hit.file : hit.relative}: ${hit.needle.label}`)),
