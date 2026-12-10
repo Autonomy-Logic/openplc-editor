@@ -193,6 +193,28 @@ describe('darwin text editing', () => {
   })
 })
 
+describe('Delete POU accelerator', () => {
+  let platformBefore: NodeJS.Platform
+  beforeAll(() => {
+    platformBefore = process.platform
+  })
+  afterAll(() => setPlatform(platformBefore))
+
+  it.each([
+    ['darwin', 'Cmd+Shift+Backspace'],
+    ['win32', 'Ctrl+Shift+delete'],
+    ['linux', 'Ctrl+Shift+delete'],
+  ] as const)(
+    'on %s is %s, so Cmd or Ctrl with Delete stays free for the ladder rung delete',
+    async (platform, key) => {
+      setPlatform(platform)
+      await newBuilder().buildMenu()
+
+      expect(lastMenu().get('menu:edit.submenu.deletePou')?.accelerator).toBe(key)
+    },
+  )
+})
+
 describe('darwin app menu', () => {
   beforeEach(() => setPlatform('darwin'))
 

@@ -487,7 +487,7 @@ export default class MenuBuilder {
         },
         {
           label: i18n.t('menu:edit.submenu.deletePou'),
-          accelerator: 'Cmd+backspace',
+          accelerator: 'Cmd+Shift+Backspace',
           // role: 'delete',
           click: () => this.handleDeletePou(),
           enabled: this.editingAllowed,
