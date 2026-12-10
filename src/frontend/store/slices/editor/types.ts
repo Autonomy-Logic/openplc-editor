@@ -221,10 +221,12 @@ export type EditorModel = EditorModelBase &
         }
       }
     | {
-        /** The PROFINET device catalog of this computer; it has no project element behind it. */
-        type: 'plc-profinet-catalog'
+        /** One device of a PROFINET bus, opened from the project tree as a leaf under its bus. */
+        type: 'plc-profinet-device'
         meta: {
           name: string
+          busName: string
+          deviceId: string
         }
       }
     | {

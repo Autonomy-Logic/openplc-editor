@@ -19,7 +19,7 @@ export type TabsProps = {
     | { type: 'diagnostics' }
     | { type: 'package-manager' }
     | { type: 'library-manager' }
-    | { type: 'profinet-catalog' }
+    | { type: 'profinet-device'; busName: string; deviceId: string }
     | { type: 'library-manifest' }
     | { type: 'user-management' }
     | { type: 'persistent-storage' }

@@ -13,6 +13,7 @@ function item(id: string, overrides: Partial<GsdmlRepositoryItem>): GsdmlReposit
     deviceInfoText: '',
     schemaVersion: 'V2.35',
     deviceAccessPointCount: 1,
+    deviceAccessPoints: [],
     moduleCount: 0,
     submoduleCount: 0,
     noticeCount: 0,

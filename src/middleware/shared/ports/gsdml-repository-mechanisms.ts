@@ -12,6 +12,14 @@ export interface GsdmlUnsupportedModule {
 }
 
 /** What a GSDML file contributes to its repository row. */
+/** One device access point of a description, as the repository list shows it. */
+export interface GsdmlAccessPointSummary {
+  readonly id: string
+  readonly identNumber: string
+  readonly name: string
+  readonly orderNumber: string
+}
+
 export interface GsdmlRepositorySummary {
   readonly vendorId: string
   readonly deviceId: string
@@ -19,6 +27,8 @@ export interface GsdmlRepositorySummary {
   readonly deviceInfoText: string
   readonly schemaVersion: string
   readonly deviceAccessPointCount: number
+  /** The device access points, in document order. */
+  readonly deviceAccessPoints: readonly GsdmlAccessPointSummary[]
   readonly moduleCount: number
   readonly submoduleCount: number
   readonly noticeCount: number

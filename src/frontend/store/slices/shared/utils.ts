@@ -179,6 +179,13 @@ export function createEditorObjectForEtherCATDevice(name: string, busName: strin
   }
 }
 
+export function createEditorObjectForProfinetDevice(name: string, busName: string, deviceId: string): EditorModel {
+  return {
+    type: 'plc-profinet-device',
+    meta: { name, busName, deviceId },
+  }
+}
+
 export function createTabObject(
   name: string,
   pouType: 'program' | 'function' | 'function-block',

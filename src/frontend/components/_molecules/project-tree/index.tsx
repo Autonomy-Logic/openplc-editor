@@ -471,7 +471,7 @@ type IProjectTreeLeafProps = ComponentPropsWithoutRef<'li'> & {
     | 'softMotionDrive'
     | 'libraryManifest'
     | 'userManagement'
-    | 'profinetCatalog'
+    | 'profinetDevice'
     | 'persistentStorage'
   leafType: WorkspaceProjectTreeLeafType
   label?: string
@@ -519,7 +519,7 @@ const LeafSources = {
   // into a library project, so it earns a dedicated mark.
   libraryManifest: { LeafIcon: LibraryManifestIcon },
   userManagement: { LeafIcon: UsersIcon },
-  profinetCatalog: { LeafIcon: RemoteDeviceIcon },
+  profinetDevice: { LeafIcon: DeviceTransferIcon },
   persistentStorage: { LeafIcon: ConfigIcon },
 }
 const ProjectTreeLeaf = ({
@@ -558,6 +558,7 @@ const ProjectTreeLeaf = ({
       deleteModule: deleteEthercatModule,
       rename: renameEthercatDevice,
     },
+    profinetDeviceActions: { delete: deleteProfinetDevice, rename: renameProfinetDevice },
     fileActions: { getFile },
   } = useOpenPLCStore()
 
@@ -579,6 +580,7 @@ const ProjectTreeLeaf = ({
   // module, not the parent coupler — the module leaf carries `moduleId` for
   // exactly that reason.
   const isEthercatModule = useMemo(() => leafType === 'ethercat-module', [leafType])
+  const isProfinetDevice = useMemo(() => leafLang === 'profinetDevice', [leafLang])
 
   const { LeafIcon } = LeafSources[leafLang]
   const { file: associatedFile } = getFile({ name: label || '' })
@@ -606,7 +608,15 @@ const ProjectTreeLeaf = ({
     // Keep this list in step with the dispatch below — a type handled there but
     // missing here bails out at the guard, which makes its branch dead code and
     // the tree's own Rename entry a no-op.
-    if (!isAPou && !isDatatype && !isGlobalVariableList && !isServer && !isRemoteDevice && !isEthercatDevice) {
+    if (
+      !isAPou &&
+      !isDatatype &&
+      !isGlobalVariableList &&
+      !isServer &&
+      !isRemoteDevice &&
+      !isEthercatDevice &&
+      !isProfinetDevice
+    ) {
       toast({
         title: 'Error',
         description: 'Only POU, datatype, global variable list, server, or remote device files can be renamed.',
@@ -674,6 +684,12 @@ const ProjectTreeLeaf = ({
 
     if (isRemoteDevice) {
       const res = renameRemoteDevice(label, newLabel)
+      if (!res.ok) reportFailedRename(res)
+      return
+    }
+
+    if (isProfinetDevice && busName && deviceId) {
+      const res = renameProfinetDevice(busName, deviceId, newLabel)
       if (!res.ok) reportFailedRename(res)
       return
     }
@@ -766,7 +782,8 @@ const ProjectTreeLeaf = ({
       !isServer &&
       !isRemoteDevice &&
       !isEthercatDevice &&
-      !isEthercatModule
+      !isEthercatModule &&
+      !isProfinetDevice
     ) {
       toast({
         title: 'Error',
@@ -819,6 +836,11 @@ const ProjectTreeLeaf = ({
 
     if (isEthercatDevice && busName && deviceId) {
       deleteEthercatDevice(busName, deviceId)
+      return
+    }
+
+    if (isProfinetDevice && busName && deviceId) {
+      deleteProfinetDevice(busName, deviceId)
       return
     }
   }
@@ -900,7 +922,6 @@ const ProjectTreeLeaf = ({
       {leafLang === 'devPin' ||
       leafLang === 'devConfig' ||
       leafLang === 'userManagement' ||
-      leafLang === 'profinetCatalog' ||
       leafLang === 'persistentStorage' ? null : (
         <Popover.Root open={isPopoverOpen && !isDebuggerVisible} onOpenChange={setPopoverOpen}>
           <Popover.Trigger

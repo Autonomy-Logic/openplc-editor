@@ -149,9 +149,14 @@ the real shared code and an in-memory mechanism.
 `F_ParameterRecordDataItem`) and PROFIdrive (API `0x3A00`) with `unsupportedProfile` and an `unsupported-profile`
 notice each; the repository summary lists the modules. The import loop, the grouping of a device's descriptions and
 `findGsdmlItem` (newest description of a vendor and device ident) are in `middleware/shared/utils/profinet/`. The
-screen is the PROFINET Device Catalog tab (`_features/[workspace]/editor/device/profinet/catalog/`, editor model
-`plc-profinet-catalog`), listed under Device where `capabilities.hasProfinet` is set; it shares its drop zone and
-rejected-files panel with the ESI upload (`device/description-import/`). Mechanisms on the desktop: `gsdml:parse` runs the parser in the main process and `gsdml:file-*` read and write
+UI follows EtherCAT: a PROFINET bus is a remote device (`protocol: 'profinet'`, offered in the + menu where
+`capabilities.hasProfinet` is set) whose editor (`_features/[workspace]/editor/device/profinet/`) has a Bus tab
+(configured devices, Add Device from Repository) and a Repository tab (GSDML import, sharing its drop zone and
+rejected-files panel with the ESI upload, `device/description-import/`). A device is an access point of a stored
+description (`PLCRemoteDevice.profinetConfig.devices`, built by `newProfinetDevice`); it is a leaf under its bus in
+the project tree and opens `ProfinetDeviceEditor` (editor model `plc-profinet-device`, file type `profinet-device`,
+saved inside the bus file). `profinetDeviceActions` rename and delete it; its name shares the workspace namespace
+(`profinet-device` in `name-collision.ts`). The summary carries each description's access points. Mechanisms on the desktop: `gsdml:parse` runs the parser in the main process and `gsdml:file-*` read and write
 `userData/profinet/gsdml/` (`repository.json` plus `<id>.xml`) through `DescriptionFiles`
 (`backend/editor/device-description/`), so the catalog is per computer, not per project.
 `e2e/profinet-gsdml-catalog.spec.ts` covers import, rejection, unsupported modules and the restart.

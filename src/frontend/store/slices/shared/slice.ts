@@ -163,6 +163,20 @@ function duplicateRemoteDeviceIdentity(device: PLCRemoteDevice, slaveNameTaken: 
     }
   }
 
+  if (next.profinetConfig) {
+    const copied = new Set<string>()
+    next.profinetConfig = {
+      devices: next.profinetConfig.devices.map((child) => {
+        const name = generateUniqueSlaveName(
+          child.name,
+          (candidate) => copied.has(candidate) || slaveNameTaken(candidate),
+        )
+        copied.add(name)
+        return { ...child, id: newUuid(), name }
+      }),
+    }
+  }
+
   return next
 }
 
@@ -711,6 +725,9 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
       for (const childId of children.map((d) => d.id)) {
         state.ethercatDeviceActions.delete(name, childId)
       }
+      for (const childId of (bus?.profinetConfig?.devices ?? []).map((d) => d.id)) {
+        state.profinetDeviceActions.delete(name, childId)
+      }
       return deleteElement(getState(), name, (n) => getState().projectActions.deleteRemoteDevice(n))
     },
 
@@ -868,6 +885,54 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
       // instead of orphaning the old name when the slave is first-class.
       state.fileActions.updateFile({ name: oldName, newName })
 
+      return { ok: true }
+    },
+  },
+
+  profinetDeviceActions: {
+    delete: (busName, deviceId) => {
+      const state = getState()
+      const bus = state.project.data.remoteDevices?.find((d) => d.name === busName)
+      if (!bus) return { ok: false, message: 'Bus not found' }
+      const devices = bus.profinetConfig?.devices ?? []
+      const device = devices.find((d) => d.id === deviceId)
+      if (!device) return { ok: false, message: 'PROFINET device not found' }
+
+      const deviceName = device.name
+      state.projectActions.updateProfinetConfig(busName, { devices: devices.filter((d) => d.id !== deviceId) })
+      state.editorActions.removeModel(deviceName)
+      state.tabsActions.removeTab(deviceName)
+      state.fileActions.removeFile({ name: deviceName })
+      const currentEditor = getState().editor
+      if (currentEditor.type !== 'available' && currentEditor.meta.name === deviceName) {
+        state.editorActions.clearEditor()
+      }
+      state.sharedWorkspaceActions.handleFileAndWorkspaceSavedState(busName)
+      return { ok: true }
+    },
+
+    rename: (busName, deviceId, newName) => {
+      const state = getState()
+      const bus = state.project.data.remoteDevices?.find((d) => d.name === busName)
+      if (!bus) return { ok: false, message: 'Bus not found' }
+      const devices = bus.profinetConfig?.devices ?? []
+      const device = devices.find((d) => d.id === deviceId)
+      if (!device) return { ok: false, message: 'PROFINET device not found' }
+
+      const oldName = device.name
+      if (oldName === newName) return { ok: true }
+      const nameCheck = validateElementName(newName)
+      if (!nameCheck.ok) return nameCheck
+      const collision = elementNameCollision(state, newName, 'profinet-device', oldName)
+      if (collision) return { ok: false, message: collision }
+
+      state.projectActions.updateProfinetConfig(busName, {
+        devices: devices.map((d) => (d.id === deviceId ? { ...d, name: newName } : d)),
+      })
+      state.editorActions.updateEditorName(oldName, newName)
+      state.tabsActions.updateTabName(oldName, newName)
+      state.fileActions.updateFile({ name: oldName, newName })
+      state.sharedWorkspaceActions.handleFileAndWorkspaceSavedState(newName)
       return { ok: true }
     },
   },
@@ -1384,6 +1449,9 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
             for (const slave of d.ethercatConfig.devices) {
               files[slave.name] = { type: 'ethercat-device', filePath: d.name, saved: true }
             }
+          }
+          for (const child of d.profinetConfig?.devices ?? []) {
+            files[child.name] = { type: 'profinet-device', filePath: d.name, saved: true }
           }
         })
       }

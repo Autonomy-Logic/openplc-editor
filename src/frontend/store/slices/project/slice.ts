@@ -2777,6 +2777,24 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
       )
       return ok()
     },
+    updateProfinetConfig: (deviceName, profinetConfig) => {
+      let response = ok()
+      setState(
+        produce((slice: ProjectSlice) => {
+          const device = slice.project.data.remoteDevices?.find((d) => d.name === deviceName)
+          if (!device) {
+            response = { ok: false, message: 'Remote device not found' }
+            return
+          }
+          if (device.protocol !== 'profinet') {
+            response = { ok: false, message: 'Device is not a PROFINET bus' }
+            return
+          }
+          device.profinetConfig = profinetConfig
+        }),
+      )
+      return response
+    },
     updateEthercatConfig: (deviceName, ethercatConfig) => {
       // Capture the previous channel aliases so an alias RENAME cascades onto
       // bound variables (whose `location` holds the alias name). Unlike

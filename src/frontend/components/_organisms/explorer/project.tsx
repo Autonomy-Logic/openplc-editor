@@ -476,21 +476,6 @@ const Project = () => {
                   }
                 />
               )}
-              {capabilities.hasProfinet && (
-                <ProjectTreeLeaf
-                  key='PROFINET Device Catalog'
-                  leafLang='profinetCatalog'
-                  leafType='profinet-catalog'
-                  label='PROFINET Device Catalog'
-                  onClick={() =>
-                    handleCreateTab({
-                      name: 'PROFINET Device Catalog',
-                      path: `/device/profinet-catalog`,
-                      elementType: { type: 'profinet-catalog' },
-                    })
-                  }
-                />
-              )}
               {showUserManagement && (
                 <ProjectTreeLeaf
                   key='User Management'
@@ -664,6 +649,40 @@ const Project = () => {
                           />
                         )
                       })}
+                    </ProjectTreeExpandableLeaf>
+                  ) : device.protocol === 'profinet' ? (
+                    <ProjectTreeExpandableLeaf
+                      key={device.name}
+                      leafLang='remoteDevice'
+                      leafType='remote-device'
+                      label={device.name}
+                      highlightQuery={searchQuery}
+                      onClick={() =>
+                        handleCreateTab({
+                          name: device.name,
+                          path: `/devices/remote/${device.name}.json`,
+                          elementType: { type: 'remote-device', protocol: device.protocol },
+                        })
+                      }
+                    >
+                      {device.profinetConfig?.devices.map((child) => (
+                        <ProjectTreeLeaf
+                          key={child.id}
+                          leafLang='profinetDevice'
+                          leafType='profinet-device'
+                          busName={device.name}
+                          deviceId={child.id}
+                          label={child.name}
+                          highlightQuery={searchQuery}
+                          onClick={() =>
+                            handleCreateTab({
+                              name: child.name,
+                              path: `/devices/remote/${device.name}/devices/${child.id}`,
+                              elementType: { type: 'profinet-device', busName: device.name, deviceId: child.id },
+                            })
+                          }
+                        />
+                      ))}
                     </ProjectTreeExpandableLeaf>
                   ) : (
                     <ProjectTreeLeaf

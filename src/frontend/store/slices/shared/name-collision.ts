@@ -8,7 +8,7 @@
  * and library symbols in one identifier namespace, so a collision across
  * those kinds is a duplicate symbol. The workspace keys `files[name]`,
  * tabs, editor models and `undoRedo[name]` by element name for POUs, data
- * types, global variable lists, servers, remote devices and EtherCAT slaves,
+ * types, global variable lists, servers, remote devices, EtherCAT slaves and PROFINET devices,
  * so one entry would serve two elements. A kind is checked against every other kind it
  * shares a namespace with, and against nothing else.
  */
@@ -35,6 +35,7 @@ export type NamedElementKind =
   | 'server'
   | 'remote-device'
   | 'ethercat-slave'
+  | 'profinet-device'
   | 'resource-global'
 
 /** Kinds the compiler sees as top-level identifiers. */
@@ -46,6 +47,7 @@ const COMPILER_SYMBOL: Record<NamedElementKind, boolean> = {
   server: false,
   'remote-device': false,
   'ethercat-slave': false,
+  'profinet-device': false,
 }
 
 /** Kinds with a tab, and so an entry in the name-keyed workspace registries. */
@@ -56,6 +58,7 @@ const WORKSPACE_ELEMENT: Record<NamedElementKind, boolean> = {
   server: true,
   'remote-device': true,
   'ethercat-slave': true,
+  'profinet-device': true,
   'resource-global': false,
 }
 
@@ -71,10 +74,14 @@ const OWNS_FILE: Record<NamedElementKind, boolean> = {
   'remote-device': true,
   'global-variable-list': false,
   'ethercat-slave': false,
+  'profinet-device': false,
   'resource-global': false,
 }
 
-const SAME_KIND_TAKEN: Record<Exclude<NamedElementKind, 'resource-global' | 'ethercat-slave'>, string> = {
+const SAME_KIND_TAKEN: Record<
+  Exclude<NamedElementKind, 'resource-global' | 'ethercat-slave' | 'profinet-device'>,
+  string
+> = {
   pou: 'POU name already exists',
   'data-type': 'Data type name already exists',
   'global-variable-list': 'Global variable list name already exists',
@@ -83,7 +90,11 @@ const SAME_KIND_TAKEN: Record<Exclude<NamedElementKind, 'resource-global' | 'eth
 }
 
 const sameKindTaken = (kind: Exclude<NamedElementKind, 'resource-global'>, name: string): string =>
-  kind === 'ethercat-slave' ? `An EtherCAT slave named "${name}" already exists in this project` : SAME_KIND_TAKEN[kind]
+  kind === 'ethercat-slave'
+    ? `An EtherCAT slave named "${name}" already exists in this project`
+    : kind === 'profinet-device'
+      ? `A PROFINET device named "${name}" already exists in this project`
+      : SAME_KIND_TAKEN[kind]
 
 const KIND_LABEL: Record<NamedElementKind, string> = {
   pou: 'a POU',
@@ -92,6 +103,7 @@ const KIND_LABEL: Record<NamedElementKind, string> = {
   server: 'a server',
   'remote-device': 'a remote device',
   'ethercat-slave': 'an EtherCAT slave',
+  'profinet-device': 'a PROFINET device',
   'resource-global': 'a global variable',
 }
 
@@ -116,6 +128,11 @@ function namedElements(state: NameCollisionState): NamedElement[] {
     ...(remoteDevices ?? []).flatMap((device) =>
       (device.ethercatConfig?.devices ?? []).map(
         (slave): NamedElement => ({ kind: 'ethercat-slave', name: slave.name }),
+      ),
+    ),
+    ...(remoteDevices ?? []).flatMap((device) =>
+      (device.profinetConfig?.devices ?? []).map(
+        (child): NamedElement => ({ kind: 'profinet-device', name: child.name }),
       ),
     ),
     ...(configurations.resource.globalVariables ?? []).map(

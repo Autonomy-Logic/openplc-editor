@@ -441,11 +441,29 @@ export interface EthercatConfig {
   devices: ConfiguredEtherCATDevice[]
 }
 
+/** One PROFINET device of a bus: a device access point of a GSDML description in the catalog. */
+export interface ConfiguredProfinetDevice {
+  id: string
+  name: string
+  gsdmlRef: { repositoryItemId: string; accessPointId: string }
+  vendorId: string
+  deviceId: string
+  vendorName: string
+  accessPointName: string
+  accessPointIdentNumber: string
+  gsdmlFilename: string
+}
+
+export interface ProfinetConfig {
+  devices: ConfiguredProfinetDevice[]
+}
+
 export interface PLCRemoteDevice {
   name: string
   protocol: RemoteDeviceProtocol
   modbusTcpConfig?: ModbusRemoteTcpConfig
   ethercatConfig?: EthercatConfig
+  profinetConfig?: ProfinetConfig
 }
 
 export interface PLCProjectLibraryRef {

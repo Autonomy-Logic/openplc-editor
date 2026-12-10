@@ -21,6 +21,7 @@ import type {
   PLCStructureVariable,
   PLCTask,
   PLCVariable,
+  ProfinetConfig,
   ProjectMeta,
   S7CommDataBlock,
   S7CommLogging,
@@ -419,6 +420,7 @@ export type ProjectActions = {
   importIOGroups: (deviceName: string, groups: ModbusIOGroup[], options?: { replace?: boolean }) => ProjectResponse
   updateIOPointAlias: (deviceName: string, groupId: string, pointId: string, alias: string) => ProjectResponse
   updateEthercatConfig: (deviceName: string, ethercatConfig: EthercatConfig) => ProjectResponse
+  updateProfinetConfig: (deviceName: string, profinetConfig: ProfinetConfig) => ProjectResponse
 }
 
 // ---------------------------------------------------------------------------

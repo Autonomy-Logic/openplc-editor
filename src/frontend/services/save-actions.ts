@@ -228,7 +228,7 @@ function serializeProjectFile(
     ]
   }
 
-  if (file.type === 'ethercat-device') {
+  if (file.type === 'ethercat-device' || file.type === 'profinet-device') {
     const bus = project.data.remoteDevices?.find((d) => d.name === file.filePath)
     if (!bus) return []
     return [
@@ -682,7 +682,7 @@ export async function executeSaveFile(
       if (!spec) return fail(`Remote device "${fileName}" not found.`)
       const res = await projectPort.saveFile(joinPath(projectPath, 'devices/remote', `${fileName}.json`), spec.content)
       if (!res.success) return failedWrite(res)
-    } else if (file.type === 'ethercat-device') {
+    } else if (file.type === 'ethercat-device' || file.type === 'profinet-device') {
       // Slave devices live inside the parent bus file. filePath holds the bus name.
       const spec = specs[0]
       if (!spec) return fail(`Parent bus "${file.filePath}" not found for device "${fileName}".`)

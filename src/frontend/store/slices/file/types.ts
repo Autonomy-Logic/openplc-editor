@@ -9,6 +9,7 @@ export type FileSliceType =
   | 'server'
   | 'remote-device'
   | 'ethercat-device'
+  | 'profinet-device'
   | 'library-manager'
   | 'library-manifest'
   | 'vendor-screen'

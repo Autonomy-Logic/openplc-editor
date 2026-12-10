@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-misused-promises */
 import * as Popover from '@radix-ui/react-popover'
+import { useCapabilities } from '@root/middleware/shared/providers/platform-context'
 import { startCase } from 'lodash'
 import { Dispatch, ReactNode, SetStateAction, useState } from 'react'
 import { Controller, SubmitHandler, useForm } from 'react-hook-form'
@@ -63,7 +64,7 @@ const RemoteDeviceProtocolSources = [
   { value: 'modbus-tcp', label: 'Modbus', disabled: false },
   { value: 'ethernet-ip', label: 'EtherNet/IP', disabled: true },
   { value: 'ethercat', label: 'EtherCAT', disabled: false },
-  { value: 'profinet', label: 'PROFINET', disabled: true },
+  { value: 'profinet', label: 'PROFINET', disabled: false },
 ] as const
 
 {
@@ -86,6 +87,7 @@ const BlockedLanguagesStyles = {
 
 const ElementCard = (props: ElementCardProps): ReactNode => {
   const { toast } = useToast()
+  const { hasProfinet } = useCapabilities()
   const { target, closeContainer } = props
   const {
     control: pouControl,
@@ -716,17 +718,19 @@ const ElementCard = (props: ElementCardProps): ReactNode => {
                                   side='bottom'
                                 >
                                   {RemoteDeviceProtocolSources.map((protocol) => {
+                                    const disabled =
+                                      protocol.disabled || (protocol.value === 'profinet' && !hasProfinet)
                                     return (
                                       <SelectItem
                                         key={protocol.value}
                                         className={cn(
-                                          protocol.disabled
+                                          disabled
                                             ? 'cursor-not-allowed opacity-50'
                                             : 'cursor-pointer hover:bg-neutral-100 focus:bg-neutral-100 dark:hover:bg-neutral-900 dark:focus:bg-neutral-900',
                                           'flex w-full items-center px-2 py-[9px] outline-none',
                                         )}
                                         value={protocol.value}
-                                        disabled={protocol.disabled}
+                                        disabled={disabled}
                                       >
                                         <span className='flex items-center gap-2 font-caption text-cp-sm font-medium text-neutral-850 dark:text-neutral-300'>
                                           {protocol.label}

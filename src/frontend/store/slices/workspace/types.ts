@@ -40,7 +40,7 @@ export type WorkspaceProjectTreeLeafType =
   | 'vendor-screen'
   | 'package-manager'
   | 'library-manager'
-  | 'profinet-catalog'
+  | 'profinet-device'
   | 'library-manifest'
   | 'user-management'
   | 'persistent-storage'

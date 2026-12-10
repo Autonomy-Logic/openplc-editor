@@ -207,6 +207,12 @@ export function summarizeGsdmlCatalog(catalog: GsdmlCatalog): GsdmlRepositorySum
     deviceInfoText: catalog.identity.infoText,
     schemaVersion: catalog.schemaVersion,
     deviceAccessPointCount: catalog.deviceAccessPoints.length,
+    deviceAccessPoints: catalog.deviceAccessPoints.map(({ id, identNumber, name, orderNumber }) => ({
+      id,
+      identNumber,
+      name,
+      orderNumber,
+    })),
     moduleCount: catalog.modules.length,
     submoduleCount: catalog.submodules.length,
     noticeCount: catalog.notices.length,
