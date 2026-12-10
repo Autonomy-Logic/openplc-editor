@@ -34,7 +34,9 @@ const ProfinetEditor = () => {
   const [activeTab, setActiveTab] = useState('bus')
   const [repository, setRepository] = useState<GsdmlRepositoryItem[]>([])
   const [isLoadingRepository, setIsLoadingRepository] = useState(false)
-  const [repositoryError, setRepositoryError] = useState<string | null>(null)
+  const [repositoryError, setRepositoryError] = useState<string | null>(
+    gsdml ? null : 'GSDML files are not available here.',
+  )
 
   const configuredDevices = useMemo(
     () => project.data.remoteDevices?.find((d) => d.name === busName)?.profinetConfig?.devices ?? [],

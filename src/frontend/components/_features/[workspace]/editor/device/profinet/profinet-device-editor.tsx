@@ -4,6 +4,7 @@ import { cn } from '@root/frontend/utils/cn'
 import type { GsdmlCatalog } from '@root/middleware/shared/ports/gsdml-types'
 import { useGsdml } from '@root/middleware/shared/providers/platform-context'
 import { buildGsdmlCatalogLookups } from '@root/middleware/shared/utils/profinet/gsdml-catalog-lookups'
+import { loadProfinetDeviceCatalog } from '@root/middleware/shared/utils/profinet/profinet-devices'
 import { useEffect, useMemo, useState } from 'react'
 
 import { TabItem } from './components/tab-item'
@@ -34,12 +35,15 @@ const ProfinetDeviceEditor = ({ busName, deviceId }: ProfinetDeviceEditorProps) 
   const [activeTab, setActiveTab] = useState('info')
   const [catalog, setCatalog] = useState<GsdmlCatalog | null>(null)
   const [catalogError, setCatalogError] = useState<string | null>(null)
-  const repositoryItemId = device?.gsdmlRef.repositoryItemId
 
   useEffect(() => {
-    if (!gsdml || repositoryItemId === undefined) return
+    if (device === undefined) return
+    if (!gsdml) {
+      setCatalogError('GSDML files are not available here.')
+      return
+    }
     let cancelled = false
-    void gsdml.loadCatalog(repositoryItemId).then((result) => {
+    void loadProfinetDeviceCatalog(gsdml, device).then((result) => {
       if (cancelled) return
       setCatalog(result.success ? result.catalog : null)
       setCatalogError(result.success ? null : result.error)
@@ -47,7 +51,7 @@ const ProfinetDeviceEditor = ({ busName, deviceId }: ProfinetDeviceEditorProps) 
     return () => {
       cancelled = true
     }
-  }, [gsdml, repositoryItemId])
+  }, [gsdml, device])
 
   const accessPointId = device?.gsdmlRef.accessPointId
   const modules = useMemo(() => {

@@ -11,7 +11,6 @@ export interface GsdmlUnsupportedModule {
   readonly profile: GsdmlUnsupportedProfile
 }
 
-/** What a GSDML file contributes to its repository row. */
 /** One device access point of a description, as the repository list shows it. */
 export interface GsdmlAccessPointSummary {
   readonly id: string
@@ -20,6 +19,7 @@ export interface GsdmlAccessPointSummary {
   readonly orderNumber: string
 }
 
+/** What a GSDML file contributes to its repository row. */
 export interface GsdmlRepositorySummary {
   readonly vendorId: string
   readonly deviceId: string

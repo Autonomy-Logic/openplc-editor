@@ -1,6 +1,7 @@
-import type { GsdmlRepositoryItem } from '../../ports/gsdml-port'
+import type { GsdmlPort, GsdmlRepositoryItem } from '../../ports/gsdml-port'
 import type { GsdmlAccessPointSummary } from '../../ports/gsdml-repository-mechanisms'
 import type { ConfiguredProfinetDevice } from '../../ports/types'
+import { findGsdmlItem } from './find-gsdml-item'
 
 /** One device a bus can take from the catalog: a device access point of a stored description. */
 export interface GsdmlCatalogDevice {
@@ -74,4 +75,23 @@ export function newProfinetDevice(device: GsdmlCatalogDevice, id: string, name: 
     accessPointIdentNumber: device.accessPoint.identNumber,
     gsdmlFilename: device.item.filename,
   }
+}
+
+/**
+ * Loads the description a configured device was taken from. The repository row it names may be gone (another
+ * computer, a file imported again), so the newest stored description of the same vendor and device is used then.
+ *
+ * @returns The catalog, or the reason it cannot be loaded.
+ */
+export async function loadProfinetDeviceCatalog(
+  gsdml: GsdmlPort,
+  device: ConfiguredProfinetDevice,
+): ReturnType<GsdmlPort['loadCatalog']> {
+  const direct = await gsdml.loadCatalog(device.gsdmlRef.repositoryItemId)
+  if (direct.success) return direct
+  const repository = await gsdml.loadRepository()
+  if (!repository.success) return direct
+  const match = findGsdmlItem(repository.items, device.vendorId, device.deviceId)
+  if (match === null || match.id === device.gsdmlRef.repositoryItemId) return direct
+  return gsdml.loadCatalog(match.id)
 }

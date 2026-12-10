@@ -1,7 +1,5 @@
 import type { GsdmlPort, GsdmlRepositoryItem } from '@root/middleware/shared/ports/gsdml-port'
 
-import { isNewerGsdmlItem } from './find-gsdml-item'
-
 /** The largest GSDML file an import accepts, in bytes. */
 export const GSDML_MAX_FILE_BYTES = 100 * 1024 * 1024
 
@@ -79,29 +77,4 @@ export function unsupportedModulesLine(item: GsdmlRepositoryItem): string | null
   const more = item.unsupportedModuleCount - named.length
   const list = more > 0 ? `${named.join(', ')} and ${more} more` : named.join(', ')
   return `${item.filename}: ${item.unsupportedModuleCount} module(s) use a profile that is not supported and cannot be used: ${list}.`
-}
-
-/** The stored descriptions of one device, newest first. */
-export interface GsdmlDeviceGroup {
-  readonly key: string
-  readonly vendorId: string
-  readonly deviceId: string
-  readonly vendorName: string
-  readonly items: readonly GsdmlRepositoryItem[]
-}
-
-/** Groups the items by vendor and device ident, groups in vendor name order, each with its newest item first. */
-export function groupGsdmlItems(items: readonly GsdmlRepositoryItem[]): GsdmlDeviceGroup[] {
-  const byKey = new Map<string, GsdmlRepositoryItem[]>()
-  for (const item of items) {
-    const key = `${item.vendorId}/${item.deviceId}`
-    byKey.set(key, [...(byKey.get(key) ?? []), item])
-  }
-  return [...byKey.entries()]
-    .map(([key, group]) => {
-      const sorted = [...group].sort((a, b) => (isNewerGsdmlItem(a, b) ? -1 : isNewerGsdmlItem(b, a) ? 1 : 0))
-      const newest = sorted[0]
-      return { key, vendorId: newest.vendorId, deviceId: newest.deviceId, vendorName: newest.vendorName, items: sorted }
-    })
-    .sort((a, b) => a.vendorName.localeCompare(b.vendorName) || a.key.localeCompare(b.key))
 }

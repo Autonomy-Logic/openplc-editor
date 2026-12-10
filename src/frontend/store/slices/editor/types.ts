@@ -306,6 +306,8 @@ export type EditorActions = {
   removeModel: (name: string) => void
   updateEditorModel: (currentEditor: string, newEditor: string) => void
   updateEditorName: (oldName: string, newName: string) => void
+  /** Points every model that belongs to the bus `oldBus` at `newBus`. */
+  updateEditorBusName: (oldBus: string, newBus: string) => void
   updateModelVariables: (variables: {
     display: 'code' | 'table'
     selectedRow?: number
