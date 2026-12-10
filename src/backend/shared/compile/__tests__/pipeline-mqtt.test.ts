@@ -1,5 +1,5 @@
 /**
- * The embedded MQTT library through the shared compile pipeline, with the real STruC++ and the real transpiler: which
+ * The MQTT library STruC++ bundles through the shared compile pipeline, with the real STruC++ and the real transpiler: which
  * targets build a program using the blocks, what the build ships, and what refuses it. The ports stop at the target
  * toolchain and the device.
  */
@@ -14,11 +14,12 @@ import type {
   RuntimeV4Bundle,
 } from '../../../../middleware/shared/ports/compiler-platform-port'
 import type { WasmCompileRequest } from '../../../../middleware/shared/ports/wasm-toolchain-types'
+import { DEFAULT_MQTT_PROFILE } from '../../../../middleware/shared/utils/target-capabilities'
 import { getHalsFile } from '../../firmware/hals-loader'
 import { MIN_MQTT_RUNTIME_VERSION, parseRuntimeVersion } from '../../firmware/runtime-version-gate'
 import { BoardInfoResolver, type HalsFileContent } from '../../hardware/board-info-resolver'
-import { bundledIecLibraries } from '../../library/__tests__/fixtures/bundled-libraries'
-import { MQTT_DEMO, programSt } from '../../library/__tests__/fixtures/mqtt-demo'
+import { bundledBuildLibraries } from '../../library/__tests__/fixtures/bundled-libraries'
+import { generatedMqttConstants, MQTT_DEMO, programSt } from '../../library/__tests__/fixtures/mqtt-demo'
 import { simulatorFirmwareSkeleton } from '../../simulator/__tests__/fixtures/firmware-skeleton'
 import { transpileToSt } from '../../transpilers/st-transpiler'
 import type { TranspileBody, TranspileProject, TranspileVariable } from '../../transpilers/st-transpiler/types'
@@ -39,19 +40,23 @@ const CLIENT_ONLY = programSt(
   "  client(ENABLE := TRUE, BROKER := '10.0.0.5', TLS := FALSE);",
 )
 
-/** What the port saw: the Runtime v4 bundle written out, and the simulator's compile request. */
+/** What the port saw: the Runtime v4 bundle written out, the simulator's compile request and the firmware files. */
 interface Seen {
   bundle: RuntimeV4Bundle | null
   wasmRequest: WasmCompileRequest | null
+  firmware: Record<string, string> | null
 }
 
 function makePort(source: string, runtimeVersion = '4.99.0'): { port: CompilerPlatformPort; seen: Seen } {
-  const seen: Seen = { bundle: null, wasmRequest: null }
+  const seen: Seen = { bundle: null, wasmRequest: null, firmware: null }
   const refuse = jest.fn().mockRejectedValue(new Error('a step ran that this target does not take'))
   const port: CompilerPlatformPort = {
     computeMd5: jest.fn().mockResolvedValue('a'.repeat(32)),
     transpileToSt: jest.fn().mockResolvedValue({ ok: true, programSt: source }),
-    compileArduino: refuse,
+    compileArduino: jest.fn(({ files }: { files: Record<string, string> }) => {
+      seen.firmware = files
+      return Promise.resolve({ ok: true, binary: new Uint8Array([1]) })
+    }),
     compileToWasm: jest.fn((request: WasmCompileRequest) => {
       seen.wasmRequest = request
       return Promise.resolve({
@@ -121,7 +126,7 @@ const base: RunCompilePipelineArgs = {
   isRuntimeV4: true,
   isRuntimeV3: false,
   compileOnly: true,
-  libraryArchives: bundledIecLibraries(),
+  libraryArchives: bundledBuildLibraries(),
   missingLibraries: [],
   firmwareSkeleton: {},
   strucppRuntimeHeaders: {},
@@ -137,6 +142,22 @@ const SIMULATOR: Partial<RunCompilePipelineArgs> = {
   isSimulator: true,
   isRuntimeV4: false,
   compileOnly: false,
+}
+
+/** A bare-metal board from an installed package declaring the MQTT client with a 512-byte payload (class M). */
+const MQTT_PACKAGE_BOARD: Partial<RunCompilePipelineArgs> = {
+  boardTarget: 'ESP32-WROOM',
+  boardRuntime: 'arduino-cli',
+  boardEntry: {
+    compiler: 'arduino-cli',
+    vpp: true,
+    platform: 'esp32:esp32:esp32',
+    core: 'esp32:esp32',
+    capabilities: { mqttClient: true, mqtt: { ...DEFAULT_MQTT_PROFILE, maxPayloadBytes: 512 } },
+  },
+  isSimulator: false,
+  isRuntimeV4: false,
+  firmwareSkeleton: simulatorFirmwareSkeleton(),
 }
 
 /** A bare-metal board from an installed package whose manifest declares no MQTT client. */
@@ -406,13 +427,17 @@ describe("TC51: the MQTT blocks take MQTT_CLIENT's CONNECTION as CLIENT in every
     ['IL', IL_BODY],
     ['LD', LD_BODY],
     ['FBD', FBD_BODY],
-  ])("builds a %s program wiring MQTT_CLIENT's CONNECTION to MQTT_PUBLISH's CLIENT for Runtime v4", async (_, body) => {
-    const { result, errors, seen } = await build(transpiled(PUBLISH_VARIABLES, body))
+  ])(
+    "builds a %s program wiring MQTT_CLIENT's CONNECTION to MQTT_PUBLISH's CLIENT for Runtime v4 with STruC++'s MQTT library",
+    async (_, body) => {
+      const { result, errors, seen } = await build(transpiled(PUBLISH_VARIABLES, body))
 
-    expect(errors).toEqual([])
-    expect(result.success).toBe(true)
-    expect(String(seen.bundle?.['program.st'] ?? '')).toMatch(/\bpub\s*\(\s*CLIENT\s*:=\s*client\.CONNECTION\b/i)
-  })
+      expect(errors).toEqual([])
+      expect(result.success).toBe(true)
+      expect(String(seen.bundle?.['program.st'] ?? '')).toMatch(/\bpub\s*\(\s*CLIENT\s*:=\s*client\.CONNECTION\b/i)
+      expect(Object.keys(generatedMqttConstants(seen.bundle))).toContain('MQTT_STRING_LENGTH')
+    },
+  )
 })
 
 describe('TC52: one program builds unchanged for every target family', () => {
@@ -435,13 +460,19 @@ describe('TC52: one program builds unchanged for every target family', () => {
   })
 })
 
-describe('the Runtime v4 build ships the MQTT library code', () => {
-  it('includes the library code, which includes openplc_mqtt.h', async () => {
-    const { result, seen } = await build(MQTT_DEMO)
+describe('a build ships the MQTT library code sized for its target', () => {
+  it("gives STruC++ a bare-metal board's MQTT constants, and the library code includes openplc_mqtt.h", async () => {
+    const { result, errors, seen } = await build(MQTT_DEMO, MQTT_PACKAGE_BOARD)
 
+    expect(errors).toEqual([])
     expect(result.success).toBe(true)
-    const including = Object.entries(seen.bundle ?? {})
-      .filter(([, content]) => typeof content === 'string' && /#\s*include\s*"openplc_mqtt\.h"/.test(content))
+    expect(generatedMqttConstants(seen.firmware)).toEqual({
+      MQTT_STRING_LENGTH: 255,
+      MQTT_PAYLOAD_LENGTH: 513,
+      MQTT_KEY_LENGTH: 64,
+    })
+    const including = Object.entries(seen.firmware ?? {})
+      .filter(([, content]) => /#\s*include\s*"openplc_mqtt\.h"/.test(content))
       .map(([name]) => name)
     expect(including.length).toBeGreaterThan(0)
   })

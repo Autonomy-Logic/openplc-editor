@@ -1,6 +1,9 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { bundledBuildLibraries } from '../../../../../backend/shared/library/__tests__/fixtures/bundled-libraries'
+import { plcBuildLibraries } from '../../../../../backend/shared/mqtt/library'
+import { RUNTIME_V4_CAPABILITIES } from '../../target-capabilities'
 import { MQTT_API_VERSION } from '../api-version'
 import { MQTT_ERROR_CODES, type MqttErrorCodeRow } from '../error-codes'
 
@@ -41,14 +44,19 @@ const C9: MqttErrorCodeRow[] = [
   ),
 ]
 
-/** The MQTT client header: `resources/sources` in the editor, `src/assets/firmware` in the web. */
-function mqttHeader(): string {
+/** The canonical MQTT client header: `resources/sources` in the editor, `src/assets/firmware` in the web. */
+function mqttHeaderPath(): string {
   const candidates = ['resources/sources/Baremetal/openplc_mqtt.h', 'src/assets/firmware/Baremetal/openplc_mqtt.h'].map(
     (p) => join(process.cwd(), p),
   )
   const found = candidates.find((p) => existsSync(p))
   if (!found) throw new Error(`openplc_mqtt.h not found in ${candidates.join(' or ')}`)
-  return readFileSync(found, 'utf8')
+  return found
+}
+
+/** The MQTT client header without comments or line continuations. */
+function mqttHeader(): string {
+  return readFileSync(mqttHeaderPath(), 'utf8')
     .replace(/\\\r?\n/g, '')
     .replace(/\/\*[\s\S]*?\*\//g, ' ')
     .replace(/\/\/.*$/gm, '')
@@ -89,5 +97,60 @@ describe('MQTT contract: C9 error codes and the C1 API version', () => {
     expect(errorEnum(header)).toEqual(C9.map(({ value, cName }) => ({ value, cName })))
     expect(apiVersionDefines(header)).toEqual([1])
     expect(MQTT_API_VERSION).toBe(1)
+  })
+})
+
+/** The C9 codes each block reports besides 17 and 18, which every block reports (the per-block C9 table). */
+const BLOCK_CODES: Record<string, number[]> = {
+  MQTT_CLIENT: [1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 13, 16, 19, 20, 21],
+  MQTT_PUBLISH: [10, 11, 13, 15, 19, 21],
+  MQTT_SUBSCRIBE: [10, 11, 12, 13, 14, 15, 19, 21],
+  MQTT_UNSUBSCRIBE: [10, 13, 15, 19, 21],
+}
+
+/** A library archive as far as this test reads it: its header versions and its blocks' help. */
+interface LibraryArchive {
+  manifest: { headerVersions?: unknown; functionBlocks: Array<{ name: string; documentation?: string }> }
+}
+
+const isLibraryArchive = (value: unknown): value is LibraryArchive =>
+  typeof value === 'object' &&
+  value !== null &&
+  'manifest' in value &&
+  typeof value.manifest === 'object' &&
+  value.manifest !== null &&
+  'functionBlocks' in value.manifest &&
+  Array.isArray(value.manifest.functionBlocks)
+
+/** `<value> <NAME>` of each C9 code a block's help lists as `- <value> <NAME>: ...`, by value. */
+const listedCodes = (documentation: string): string[] =>
+  [...documentation.matchAll(/^- (\d+) ([A-Z_]+):/gm)]
+    .map(([, value, name]) => ({ value: Number(value), name }))
+    .sort((a, b) => a.value - b.value)
+    .map(({ value, name }) => `${value} ${name}`)
+
+/** `<value> <NAME>` of each code in `values` and of 17 and 18, by value, named as C9 names them. */
+const expectedCodes = (values: number[]): string[] =>
+  [...values, 17, 18]
+    .sort((a, b) => a - b)
+    .map((value) => `${value} ${C9.find((code) => code.value === value)?.cName.replace('OPENPLC_MQTT_ERR_', '')}`)
+
+describe('MQTT contract: the MQTT library STruC++ bundles', () => {
+  it("requires openplc_mqtt.h at MQTT_API_VERSION, lists each block's C9 codes and ships the canonical header", () => {
+    const { mqtt } = plcBuildLibraries(bundledBuildLibraries(), RUNTIME_V4_CAPABILITIES)
+    if (!isLibraryArchive(mqtt)) throw new Error('the MQTT library a build uses is not a library archive')
+    const strucppHeader = join(process.cwd(), 'node_modules', 'strucpp', 'libs', 'sources', 'mqtt', 'openplc_mqtt.h')
+
+    expect({
+      headerVersions: mqtt.manifest.headerVersions,
+      codes: Object.fromEntries(
+        mqtt.manifest.functionBlocks.map((block) => [block.name, listedCodes(block.documentation ?? '')]),
+      ),
+      headerCopyIsCanonical: readFileSync(strucppHeader, 'utf8') === readFileSync(mqttHeaderPath(), 'utf8'),
+    }).toEqual({
+      headerVersions: { 'openplc_mqtt.h': String(MQTT_API_VERSION) },
+      codes: Object.fromEntries(Object.entries(BLOCK_CODES).map(([block, values]) => [block, expectedCodes(values)])),
+      headerCopyIsCanonical: true,
+    })
   })
 })

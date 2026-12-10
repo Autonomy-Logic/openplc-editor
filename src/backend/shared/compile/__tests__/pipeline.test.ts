@@ -88,6 +88,7 @@ jest.mock('../../hmi/firmware/compose-hmi-firmware', () => ({
 
 import { composeHmiArtefact } from '../../hmi/artefact/compose-hmi-artefact'
 import { composeHmiFirmware } from '../../hmi/firmware/compose-hmi-firmware'
+import { bundledMqttLibrary } from '../../library/__tests__/fixtures/bundled-libraries'
 import { runProgramBuildPipeline } from '../../library/program-build-pipeline'
 import { isStrucppCompatibleRuntime } from '../../firmware/runtime-version-gate'
 import { generateRuntimeConfs } from '../steps/generate-confs'
@@ -171,7 +172,7 @@ function makeArgs(overrides: Partial<RunCompilePipelineArgs> = {}): RunCompilePi
     isRuntimeV4: false,
     isRuntimeV3: false,
     compileOnly: false,
-    libraryArchives: [],
+    libraryArchives: [bundledMqttLibrary()],
     missingLibraries: [],
     firmwareSkeleton: {
       'examples/Baremetal/Baremetal.ino': '// sketch',

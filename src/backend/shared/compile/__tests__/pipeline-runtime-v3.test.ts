@@ -43,6 +43,7 @@ jest.mock('../steps/generate-confs', () => ({
   })),
 }))
 
+import { bundledMqttLibrary } from '../../library/__tests__/fixtures/bundled-libraries'
 import { runProgramBuildPipeline } from '../../library/program-build-pipeline'
 import { type PipelineProgressEvent, runCompilePipeline, type RunCompilePipelineArgs } from '../pipeline'
 
@@ -81,7 +82,7 @@ function makeArgs(overrides: Partial<RunCompilePipelineArgs> = {}): RunCompilePi
     isRuntimeV4: false,
     isRuntimeV3: true,
     compileOnly: false,
-    libraryArchives: [],
+    libraryArchives: [bundledMqttLibrary()],
     missingLibraries: [],
     firmwareSkeleton: {},
     strucppRuntimeHeaders: {},

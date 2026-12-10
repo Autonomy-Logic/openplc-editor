@@ -16,7 +16,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 import { mqttDemo, withConfiguration } from '../../src/backend/shared/library/__tests__/fixtures/mqtt-demo'
-import { bundledIecLibraries } from '../../src/backend/shared/library/__tests__/fixtures/bundled-libraries'
+import { bundledBuildLibraries } from '../../src/backend/shared/library/__tests__/fixtures/bundled-libraries'
 import { simulatorFirmwareSkeleton } from '../../src/backend/shared/simulator/__tests__/fixtures/firmware-skeleton'
 import {
   type BoardHalsBuildEntry,
@@ -144,7 +144,7 @@ async function packageBoardFirmware(name: string, source: string): Promise<Recor
       isRuntimeV4: false,
       isRuntimeV3: false,
       compileOnly: true,
-      libraryArchives: bundledIecLibraries(),
+      libraryArchives: bundledBuildLibraries(),
       missingLibraries: [],
       firmwareSkeleton: simulatorFirmwareSkeleton(),
       strucppRuntimeHeaders: {},

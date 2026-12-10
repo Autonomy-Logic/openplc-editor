@@ -37,6 +37,7 @@ jest.mock('../steps/generate-confs', () => ({
   })),
 }))
 
+import { bundledMqttLibrary } from '../../library/__tests__/fixtures/bundled-libraries'
 import { runProgramBuildPipeline } from '../../library/program-build-pipeline'
 import { type PipelineProgressEvent, runCompilePipeline, type RunCompilePipelineArgs } from '../pipeline'
 import { generateRuntimeConfs } from '../steps/generate-confs'
@@ -239,7 +240,7 @@ async function build(target: Target, options: BuildOptions = {}) {
       ...(options.boardEntry ? { boardEntry: options.boardEntry } : {}),
       devicePinMapping: [] as DevicePin[],
       compileOnly: true,
-      libraryArchives: [],
+      libraryArchives: [bundledMqttLibrary()],
       missingLibraries: [],
       firmwareSkeleton: target === 'simulator' ? { ...SKELETON, ...SIMULATOR_SUPPORT } : SKELETON,
       strucppRuntimeHeaders: {},

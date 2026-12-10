@@ -24,10 +24,10 @@ const programSt = (vars: string): string =>
   '  END_RESOURCE\n' +
   'END_CONFIGURATION\n'
 
-/** The bundled libraries a project always builds with: STruC++'s standard ones and the HMI widget libraries. */
+/** The bundled libraries a project always builds with: STruC++'s standard ones and MQTT, and the HMI widget libraries. */
 function bundledLibraries(): unknown[] {
   const libsDir = join(process.cwd(), 'node_modules', 'strucpp', 'libs')
-  const standard = ['iec-standard-fb.stlib', 'additional-function-blocks.stlib'].map((file) =>
+  const standard = ['iec-standard-fb.stlib', 'additional-function-blocks.stlib', 'mqtt.stlib'].map((file) =>
     loadStrucpp().loadStlibFromString(readFileSync(join(libsDir, file), 'utf-8')),
   )
   return [...standard, ...installedWidgetArchives()]

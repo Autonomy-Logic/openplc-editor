@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import type { CompilerPlatformPort } from '../../../../../middleware/shared/ports/compiler-platform-port'
 import { getHalsFile } from '../../../../shared/firmware/hals-loader'
 import { BoardInfoResolver, type HalsFileContent } from '../../../../shared/hardware/board-info-resolver'
-import { bundledIecLibraries } from '../../../../shared/library/__tests__/fixtures/bundled-libraries'
+import { bundledBuildLibraries } from '../../../../shared/library/__tests__/fixtures/bundled-libraries'
 import { simulatorFirmwareSkeleton } from '../../../../shared/simulator/__tests__/fixtures/firmware-skeleton'
 import {
   type PipelineProgressEvent,
@@ -150,7 +150,7 @@ export async function buildForTestPackage(options: TestPackageBuildOptions): Pro
       isRuntimeV4: false,
       isRuntimeV3: false,
       compileOnly: true,
-      libraryArchives: bundledIecLibraries(),
+      libraryArchives: bundledBuildLibraries(),
       missingLibraries: [],
       firmwareSkeleton: simulatorFirmwareSkeleton(),
       strucppRuntimeHeaders: {},

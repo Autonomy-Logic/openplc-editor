@@ -484,7 +484,7 @@ async function buildBoard(editor, ctx, board, projectDir) {
       isRuntimeV4: selection.isRuntimeV4,
       isRuntimeV3: selection.isRuntimeV3,
       compileOnly: true,
-      libraryArchives: editor.bundledIecLibraries(),
+      libraryArchives: editor.bundledBuildLibraries(),
       missingLibraries: [],
       firmwareSkeleton,
       strucppRuntimeHeaders: {},

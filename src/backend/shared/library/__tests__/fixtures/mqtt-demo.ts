@@ -30,3 +30,17 @@ export const mqttDemo = (broker: string, port?: number): string =>
 
 /** Project "mqtt-demo" with its broker at 10.0.0.5. */
 export const MQTT_DEMO = mqttDemo('10.0.0.5')
+
+/** The MQTT library length constants the generated code in `files` declares (`constexpr ... MQTT_<X>_LENGTH = <n>`). */
+export function generatedMqttConstants(
+  files: Readonly<Record<string, unknown>> | null | undefined,
+): Record<string, number> {
+  const found: Record<string, number> = {}
+  for (const content of Object.values(files ?? {})) {
+    if (typeof content !== 'string') continue
+    for (const [, name, value] of content.matchAll(/\bconstexpr\s+[\w:]+\s+(MQTT_\w+_LENGTH)\s*=\s*(\d+)\s*;/g)) {
+      found[name] = Number(value)
+    }
+  }
+  return found
+}
