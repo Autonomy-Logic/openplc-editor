@@ -1628,10 +1628,14 @@ openplc_mqtt_err start_job(uint8_t slot, JobKind kind, const char* topic, size_t
     return OPENPLC_MQTT_ERR_OK;
 }
 
-/** Whether `filter` is a topic filter the profile takes: valid and at most MQTT_STRING_LEN bytes. */
-bool filter_accepted(const char* filter, size_t filter_len)
+/** Checks a topic filter: TOO_LONG over MQTT_STRING_LEN bytes, then INVALID_INPUT when empty or malformed, else OK. */
+openplc_mqtt_err check_filter(const char* filter, size_t filter_len)
 {
-    return filter_len <= MQTT_STRING_LEN && topic_filter_valid(filter, filter_len);
+    if (filter_len > MQTT_STRING_LEN)
+        return OPENPLC_MQTT_ERR_TOO_LONG;
+    if (!topic_filter_valid(filter, filter_len))
+        return OPENPLC_MQTT_ERR_INVALID_INPUT;
+    return OPENPLC_MQTT_ERR_OK;
 }
 
 /** Takes a free subscription, or the one that ended longest ago; NULL when every one is in use. */
@@ -1798,8 +1802,11 @@ openplc_mqtt_err openplc_mqtt_job_poll(uint8_t slot, uint16_t job, openplc_mqtt_
 openplc_mqtt_err openplc_mqtt_subscribe_start(uint8_t slot, const char* filter, size_t filter_len, uint8_t qos,
                                               uint8_t* sub_out)
 {
-    if (sub_out == NULL || slot > MQTT_MAX_CONNECTIONS || qos > 1u || !filter_accepted(filter, filter_len))
+    if (sub_out == NULL || slot > MQTT_MAX_CONNECTIONS || qos > 1u)
         return OPENPLC_MQTT_ERR_INVALID_INPUT;
+    const openplc_mqtt_err filter_err = check_filter(filter, filter_len);
+    if (filter_err != OPENPLC_MQTT_ERR_OK)
+        return filter_err;
     Conn* c = connected_conn(slot);
     if (c == NULL)
         return OPENPLC_MQTT_ERR_NOT_CONNECTED;
@@ -1827,8 +1834,11 @@ openplc_mqtt_err openplc_mqtt_subscribe_start(uint8_t slot, const char* filter, 
 
 openplc_mqtt_err openplc_mqtt_unsubscribe_start(uint8_t slot, const char* filter, size_t filter_len, uint16_t* job_out)
 {
-    if (job_out == NULL || slot > MQTT_MAX_CONNECTIONS || !filter_accepted(filter, filter_len))
+    if (job_out == NULL || slot > MQTT_MAX_CONNECTIONS)
         return OPENPLC_MQTT_ERR_INVALID_INPUT;
+    const openplc_mqtt_err filter_err = check_filter(filter, filter_len);
+    if (filter_err != OPENPLC_MQTT_ERR_OK)
+        return filter_err;
     return start_job(slot, JOB_UNSUBSCRIBE, filter, filter_len, NULL, 0, 0, false, job_out);
 }
 

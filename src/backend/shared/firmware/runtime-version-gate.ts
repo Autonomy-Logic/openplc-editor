@@ -155,7 +155,7 @@ export function isDynamicEtherdogRuntime(raw: string | null | undefined): boolea
 }
 
 /** Minimum Runtime v4 version that runs the MQTT client function blocks (`openplc_mqtt.h`). */
-export const MIN_MQTT_RUNTIME_VERSION = '4.5.0'
+export const MIN_MQTT_RUNTIME_VERSION = '4.4.1'
 
 /** Whether the runtime runs the MQTT client blocks (>= `MIN_MQTT_RUNTIME_VERSION`); an unknown version answers false. */
 export function isMqttCapableRuntime(raw: string | null | undefined): boolean {

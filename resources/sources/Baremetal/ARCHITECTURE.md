@@ -548,10 +548,13 @@ is never resent.
 
 Each connection has `MQTT_MAX_SUBSCRIPTIONS` subscriptions (profile: class S 2,
 M and L 4), each with a queue of `MQTT_QUEUE_DEPTH` messages (S 1, M 2, L 4) of
-at most `MQTT_STRING_LEN` topic and `MQTT_MAX_PAYLOAD` payload bytes. A subscribe
-with every subscription in use is `LIMIT_REACHED` (13); an ended one is taken
-again, the oldest first. Subscribes, unsubscribes and publishes are sent in start
-order; a subscription to restore goes first.
+at most `MQTT_STRING_LEN` topic and `MQTT_MAX_PAYLOAD` payload bytes. A
+subscribe or unsubscribe whose filter is over `MQTT_STRING_LEN` is `TOO_LONG`
+(11), checked after the caller's arguments and before the filter's syntax
+(`INVALID_INPUT`, 21) and the connection. A subscribe with every subscription in
+use is `LIMIT_REACHED` (13); an ended one is taken again, the oldest first.
+Subscribes, unsubscribes and publishes are sent in start order; a subscription
+to restore goes first.
 
 - SUBACK 0 or 1 makes the subscription active, 0x80 ends it with
   `SUBSCRIPTION_REFUSED` (14); no SUBACK within 10 s of the start is

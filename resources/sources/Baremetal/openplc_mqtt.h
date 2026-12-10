@@ -155,7 +155,11 @@ openplc_mqtt_err openplc_mqtt_publish_start(uint8_t slot, const char *topic, siz
  * @param filter Topic filter, `filter_len` bytes.
  * @param qos Highest QoS requested, 0 or 1.
  * @param sub_out Receives the subscription handle on success.
- * @return OPENPLC_MQTT_ERR_OK, LIMIT_REACHED, NOT_CONNECTED or INVALID_INPUT.
+ * @return OPENPLC_MQTT_ERR_OK, TOO_LONG, LIMIT_REACHED, NOT_CONNECTED or
+ *         INVALID_INPUT, checked in this order: INVALID_INPUT for a NULL
+ *         output, slot or QoS; TOO_LONG for `filter_len` over the target's
+ *         text limit; INVALID_INPUT for an empty or malformed filter;
+ *         NOT_CONNECTED; LIMIT_REACHED.
  */
 openplc_mqtt_err openplc_mqtt_subscribe_start(uint8_t slot, const char *filter, size_t filter_len, uint8_t qos,
                                               uint8_t *sub_out);
@@ -167,8 +171,11 @@ openplc_mqtt_err openplc_mqtt_subscribe_start(uint8_t slot, const char *filter, 
  * @param slot Connection slot from openplc_mqtt_client_poll().
  * @param filter Topic filter to drop, `filter_len` bytes.
  * @param job_out Receives the job handle on success.
- * @return OPENPLC_MQTT_ERR_OK, NOT_CONNECTED or INVALID_INPUT;
- *         LIMIT_REACHED when the connection has no free job.
+ * @return OPENPLC_MQTT_ERR_OK, TOO_LONG, NOT_CONNECTED or INVALID_INPUT;
+ *         LIMIT_REACHED when the connection has no free job. Checked in this
+ *         order: INVALID_INPUT for a NULL output or slot; TOO_LONG for
+ *         `filter_len` over the target's text limit; INVALID_INPUT for an
+ *         empty or malformed filter; NOT_CONNECTED; LIMIT_REACHED.
  */
 openplc_mqtt_err openplc_mqtt_unsubscribe_start(uint8_t slot, const char *filter, size_t filter_len,
                                                 uint16_t *job_out);
