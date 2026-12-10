@@ -67,6 +67,48 @@ void td25_in_flight(const BrokerScript &script, const std::function<void(MqttCli
     EXPECT(publishes(*b, 2).empty(), "the in-flight publish was sent again after reconnecting");
 }
 
+/**
+ * TC59: "p1" started on a connection that cannot carry it fails with NOT_CONNECTED and never reaches the broker in
+ * the next 60 s of client1 connected. With `wired`, CLIENT is client1's CONNECTION while the broker refuses it;
+ * otherwise client1 is connected and CLIENT is left unbound, the slot 0 of an MQTT_CONNECTION nobody set.
+ */
+void tc59_not_connected(bool wired)
+{
+    Peer &b = broker(10, 0, 0, 5, 1883);
+    MqttClient client;
+    Stats stats;
+    if (wired)
+    {
+        b.mode = REFUSE;
+        client.enable = true;
+        run_for([&] { client.scan(); }, 2000, stats);
+    }
+    else
+    {
+        EXPECT(connect(client), "MQTT_CLIENT never connected: " + code_names(client.codes));
+    }
+    const MqttClient unbound;
+    MqttPublish publish;
+    pass([&] {
+        client.scan();
+        publish.start(wired ? client : unbound, TOPIC, "p1", 1, false);
+        publish.scan();
+    });
+
+    const bool refused_at_once = publish.started == OPENPLC_MQTT_ERR_NOT_CONNECTED ||
+                                 (publish.codes.size() == 1 && publish.codes[0] == OPENPLC_MQTT_ERR_NOT_CONNECTED);
+    EXPECT(refused_at_once, std::string("the publish while not connected gave ") + code_name(publish.started) + " / " +
+                                code_names(publish.codes));
+    b.mode = ACCEPT;
+    EXPECT(connect(client), "MQTT_CLIENT did not connect once the broker started: " + code_names(client.codes));
+    run_for([&] {
+        client.scan();
+        publish.scan();
+    },
+            60000, stats);
+    EXPECT(packets_of(b, 3).empty(), "the publish refused while not connected reached the broker later");
+}
+
 }
 
 HARNESS_TEST(tc55_qos1_one_message_busy_then_done)
@@ -144,33 +186,14 @@ HARNESS_TEST(publish_partial_send_continues_from_cursor)
     EXPECT(publish.status.done && !publish.status.error, "MQTT_PUBLISH did not end DONE: " + code_names(publish.codes));
 }
 
-HARNESS_TEST(tc59_publish_not_connected_never_sent_later)
+HARNESS_ROW(tc59_publish_not_connected_never_sent_later, broker_stopped_client_wired)
 {
-    Peer &b = broker(10, 0, 0, 5, 1883);
-    b.mode = REFUSE;
-    MqttClient client;
-    client.enable = true;
-    Stats stats;
-    run_for([&] { client.scan(); }, 2000, stats);
-    MqttPublish publish;
-    pass([&] {
-        client.scan();
-        publish.start(client, TOPIC, "p1", 1, false);
-        publish.scan();
-    });
+    tc59_not_connected(true);
+}
 
-    const bool refused_at_once = publish.started == OPENPLC_MQTT_ERR_NOT_CONNECTED ||
-                                 (publish.codes.size() == 1 && publish.codes[0] == OPENPLC_MQTT_ERR_NOT_CONNECTED);
-    EXPECT(refused_at_once, std::string("the publish while not connected gave ") + code_name(publish.started) + " / " +
-                                code_names(publish.codes));
-    b.mode = ACCEPT;
-    EXPECT(connect(client), "MQTT_CLIENT did not connect once the broker started: " + code_names(client.codes));
-    run_for([&] {
-        client.scan();
-        publish.scan();
-    },
-            60000, stats);
-    EXPECT(packets_of(b, 3).empty(), "the publish refused while not connected reached the broker later");
+HARNESS_ROW(tc59_publish_not_connected_never_sent_later, client_connected_client_unbound)
+{
+    tc59_not_connected(false);
 }
 
 HARNESS_TEST(publish_ack_timeout)
