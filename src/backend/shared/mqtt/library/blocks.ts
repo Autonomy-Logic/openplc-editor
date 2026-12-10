@@ -26,7 +26,6 @@ export interface MqttBlockVariable {
 export interface MqttBlock {
   name: string
   summary: string
-  inouts: readonly MqttBlockVariable[]
   inputs: readonly MqttBlockVariable[]
   outputs: readonly MqttBlockVariable[]
   /** Internal state, not part of the interface. */
@@ -42,10 +41,26 @@ const DINT: MqttBlockType = { iec: 'DINT' }
 const TEXT: MqttBlockType = { stringOf: 'stringLength' }
 const PAYLOAD: MqttBlockType = { stringOf: 'payloadLength' }
 
-const CLIENT_INOUT: MqttBlockVariable = {
+/** A structure type of the library, declared before the blocks that use it. */
+export interface MqttLibraryStruct {
+  name: string
+  fields: ReadonlyArray<{ name: string; type: string }>
+}
+
+/** The connection handle MQTT_CLIENT outputs as CONNECTION and the job blocks take as CLIENT: its connection slot. */
+export const MQTT_CONNECTION: MqttLibraryStruct = {
+  name: 'MQTT_CONNECTION',
+  fields: [{ name: 'SLOT', type: 'USINT' }],
+}
+
+const HANDLE: MqttBlockType = { iec: MQTT_CONNECTION.name }
+
+const CLIENT_INPUT: MqttBlockVariable = {
   name: 'CLIENT',
-  type: { iec: 'MQTT_CLIENT' },
-  help: 'the MQTT_CLIENT instance whose connection the block uses',
+  type: HANDLE,
+  help:
+    'the CONNECTION output of the MQTT_CLIENT whose connection the block uses, bound as CLIENT := client1.CONNECTION; ' +
+    'left unbound, the block reports NOT_CONNECTED',
 }
 
 const ERROR_OUTPUTS: readonly MqttBlockVariable[] = [
@@ -113,7 +128,6 @@ export const MQTT_CLIENT: MqttBlock = {
   summary:
     'MQTT_CLIENT connects to an MQTT 3.1.1 broker while ENABLE is TRUE and keeps the connection the MQTT_PUBLISH, ' +
     'MQTT_SUBSCRIBE and MQTT_UNSUBSCRIBE blocks use. The configuration is read on the rising edge of ENABLE.',
-  inouts: [],
   inputs: [
     { name: 'ENABLE', type: BOOL, help: 'connects while TRUE and disconnects on its falling edge' },
     { name: 'BROKER', type: TEXT, help: 'IP address or host name of the broker' },
@@ -147,6 +161,13 @@ export const MQTT_CLIENT: MqttBlock = {
     { name: 'BUSY', type: BOOL, help: 'TRUE while connecting' },
     { name: 'ERROR', type: BOOL, help: 'TRUE while the last failure stands, until it connects or is disabled' },
     { name: 'ERROR_ID', type: DINT, help: 'the error code of the last failure, 0 when there is none' },
+    {
+      name: 'CONNECTION',
+      type: HANDLE,
+      help:
+        'the handle MQTT_PUBLISH, MQTT_SUBSCRIBE and MQTT_UNSUBSCRIBE take as CLIENT; its SLOT is 0 while the ' +
+        'block holds no connection, before the first connect and after a disable',
+    },
   ],
   locals: [{ name: 'SLOT', type: 'USINT' }],
   codes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 13, 16, 19, 20, 21],
@@ -182,14 +203,15 @@ export const MQTT_CLIENT: MqttBlock = {
     ERROR = status.error;
     ERROR_ID = (int32_t)status.error_code;
   }
+  CONNECTION.SLOT := SLOT;
 `,
 }
 
 const MQTT_PUBLISH: MqttBlock = {
   name: 'MQTT_PUBLISH',
   summary: 'MQTT_PUBLISH sends one message through CLIENT on each rising edge of EXECUTE.',
-  inouts: [CLIENT_INOUT],
   inputs: [
+    CLIENT_INPUT,
     { name: 'EXECUTE', type: BOOL, help: 'publishes on its rising edge' },
     { name: 'TOPIC', type: TEXT, help: 'topic name, without wildcards' },
     { name: 'PAYLOAD', type: PAYLOAD, help: 'message body' },
@@ -210,8 +232,8 @@ const MQTT_SUBSCRIBE: MqttBlock = {
   summary:
     'MQTT_SUBSCRIBE subscribes through CLIENT on each rising edge of EXECUTE, then hands over one received message ' +
     'per call, with RECEIVED TRUE for that call only.',
-  inouts: [CLIENT_INOUT],
   inputs: [
+    CLIENT_INPUT,
     { name: 'EXECUTE', type: BOOL, help: 'subscribes on its rising edge' },
     { name: 'TOPIC_FILTER', type: TEXT, help: 'topic filter, wildcards + and # allowed' },
     { name: 'QOS', type: { iec: 'USINT' }, initialValue: '0', help: 'highest QoS requested, 0 or 1' },
@@ -279,8 +301,8 @@ const MQTT_SUBSCRIBE: MqttBlock = {
 const MQTT_UNSUBSCRIBE: MqttBlock = {
   name: 'MQTT_UNSUBSCRIBE',
   summary: 'MQTT_UNSUBSCRIBE drops a subscription of CLIENT on each rising edge of EXECUTE.',
-  inouts: [CLIENT_INOUT],
   inputs: [
+    CLIENT_INPUT,
     { name: 'EXECUTE', type: BOOL, help: 'unsubscribes on its rising edge' },
     { name: 'TOPIC_FILTER', type: TEXT, help: 'the topic filter to drop, as it was subscribed' },
   ],
@@ -290,5 +312,5 @@ const MQTT_UNSUBSCRIBE: MqttBlock = {
   body: () => jobBody(`openplc_mqtt_unsubscribe_start(slot, ${text('TOPIC_FILTER')}, &job)`),
 }
 
-/** The blocks of the MQTT library, MQTT_CLIENT first since the others take it as CLIENT. */
+/** The blocks of the MQTT library, MQTT_CLIENT first since the others take its CONNECTION as CLIENT. */
 export const MQTT_BLOCKS: readonly MqttBlock[] = [MQTT_CLIENT, MQTT_PUBLISH, MQTT_SUBSCRIBE, MQTT_UNSUBSCRIBE]

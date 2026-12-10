@@ -6,10 +6,12 @@ import { MQTT_ERROR_CODES } from '../../../../middleware/shared/utils/mqtt/error
 import type { CompileStlibSource } from '../../library/compile-stlib'
 import {
   MQTT_BLOCKS,
+  MQTT_CONNECTION,
   type MqttBlock,
   type MqttBlockType,
   type MqttBlockVariable,
   type MqttLibraryLengths,
+  type MqttLibraryStruct,
 } from './blocks'
 
 /** The codes every MQTT block also reports: NOT_SUPPORTED_ON_TARGET and NOT_AVAILABLE_IN_SIMULATOR. */
@@ -50,7 +52,6 @@ export function mqttBlockDocumentation(block: MqttBlock): string {
   return [
     block.summary,
     '',
-    ...helpLines('In-out', block.inouts),
     ...helpLines('Inputs', block.inputs),
     ...helpLines('Outputs', block.outputs),
     '',
@@ -73,7 +74,6 @@ export function mqttBlockDocumentation(block: MqttBlock): string {
 function blockSource(block: MqttBlock, lengths: MqttLibraryLengths): string {
   return (
     `FUNCTION_BLOCK ${block.name}\n` +
-    declarations('VAR_IN_OUT', block.inouts, lengths) +
     declarations('VAR_INPUT', block.inputs, lengths) +
     declarations('VAR_OUTPUT', block.outputs, lengths) +
     declarations(
@@ -86,11 +86,23 @@ function blockSource(block: MqttBlock, lengths: MqttLibraryLengths): string {
   )
 }
 
-/** The library's sources for `lengths`, one per block, MQTT_CLIENT first. */
+/** The Structured Text declaration of the structure type `type`. */
+function structSource(type: MqttLibraryStruct): string {
+  return (
+    `TYPE ${type.name} : STRUCT\n` +
+    type.fields.map((field) => `    ${field.name} : ${field.type};\n`).join('') +
+    '  END_STRUCT;\nEND_TYPE\n'
+  )
+}
+
+/** The library's sources for `lengths`: the MQTT_CONNECTION type, then one per block, MQTT_CLIENT first. */
 export function mqttLibrarySources(lengths: MqttLibraryLengths): CompileStlibSource[] {
-  return MQTT_BLOCKS.map((block) => ({
-    fileName: `${block.name.toLowerCase()}.st`,
-    source: blockSource(block, lengths),
-    documentation: mqttBlockDocumentation(block),
-  }))
+  return [
+    { fileName: `${MQTT_CONNECTION.name.toLowerCase()}.st`, source: structSource(MQTT_CONNECTION) },
+    ...MQTT_BLOCKS.map((block) => ({
+      fileName: `${block.name.toLowerCase()}.st`,
+      source: blockSource(block, lengths),
+      documentation: mqttBlockDocumentation(block),
+    })),
+  ]
 }
