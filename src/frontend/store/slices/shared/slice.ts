@@ -896,7 +896,7 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
       if (!bus) return { ok: false, message: 'Bus not found' }
       const devices = bus.profinetConfig?.devices ?? []
       const device = devices.find((d) => d.id === deviceId)
-      if (!device) return { ok: false, message: 'Opennet device not found' }
+      if (!device) return { ok: false, message: 'OpenNET device not found' }
 
       const deviceName = device.name
       state.projectActions.updateProfinetConfig(busName, { devices: devices.filter((d) => d.id !== deviceId) })
@@ -917,7 +917,7 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
       if (!bus) return { ok: false, message: 'Bus not found' }
       const devices = bus.profinetConfig?.devices ?? []
       const device = devices.find((d) => d.id === deviceId)
-      if (!device) return { ok: false, message: 'Opennet device not found' }
+      if (!device) return { ok: false, message: 'OpenNET device not found' }
 
       const oldName = device.name
       if (oldName === newName) return { ok: true }

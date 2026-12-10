@@ -21,7 +21,7 @@ import { TabItem } from './components/tab-item'
 const TAB_CONTENT = 'flex min-h-0 flex-1 flex-col overflow-hidden pt-4 data-[state=inactive]:hidden'
 
 /**
- * Opennet bus editor: the Bus tab holds the configured devices, the Repository tab the GSDML files.
+ * OpenNET bus editor: the Bus tab holds the configured devices, the Repository tab the GSDML files.
  * A device's own view is ProfinetDeviceEditor, opened from the project tree.
  */
 const ProfinetEditor = () => {
@@ -81,10 +81,10 @@ const ProfinetEditor = () => {
   )
 
   return (
-    <div aria-label='Opennet editor container' className='flex h-full w-full flex-col overflow-hidden p-4'>
+    <div aria-label='OpenNET editor container' className='flex h-full w-full flex-col overflow-hidden p-4'>
       <div className='mb-4 shrink-0'>
-        <h2 className='text-lg font-semibold text-neutral-1000 dark:text-neutral-100'>Opennet Bus: {busName}</h2>
-        <p className='text-sm text-neutral-600 dark:text-neutral-400'>Opennet Controller Configuration</p>
+        <h2 className='text-lg font-semibold text-neutral-1000 dark:text-neutral-100'>OpenNET Bus: {busName}</h2>
+        <p className='text-sm text-neutral-600 dark:text-neutral-400'>OpenNET Controller Configuration</p>
       </div>
 
       <Tabs.Root
