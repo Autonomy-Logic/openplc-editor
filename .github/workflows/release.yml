@@ -196,7 +196,7 @@ jobs:
         run: node scripts/release/read-fuses.mjs "release/build/mac/OpenPLC Editor.app" "release/build/mac-arm64/OpenPLC Editor.app"
 
       - name: Scan the unpacked outputs for trust-anchor literals
-        run: node scripts/release/scan-trust-literals.mjs --trusted-keys src/backend/shared/utils/vpp/trusted-keys.ts release/build/mac release/build/mac-arm64
+        run: node scripts/release/scan-trust-literals.mjs --trusted-keys src/backend/shared/utils/vpp/trusted-keys.ts --allow-begin-marker "OpenPLC Editor.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework" release/build/mac release/build/mac-arm64
 
       - name: Install create-dmg
         run: brew install create-dmg
@@ -299,7 +299,7 @@ jobs:
 
       - name: Scan the unpacked output for trust-anchor literals
         shell: bash
-        run: node scripts/release/scan-trust-literals.mjs --trusted-keys src/backend/shared/utils/vpp/trusted-keys.ts release/build/win-unpacked
+        run: node scripts/release/scan-trust-literals.mjs --trusted-keys src/backend/shared/utils/vpp/trusted-keys.ts --allow-begin-marker "OpenPLC Editor.exe" release/build/win-unpacked
 
       - name: Upload Windows x64 installer
         uses: actions/upload-artifact@v4
@@ -415,7 +415,7 @@ jobs:
 
       - name: Scan the unpacked output for trust-anchor literals
         shell: bash
-        run: node scripts/release/scan-trust-literals.mjs --trusted-keys src/backend/shared/utils/vpp/trusted-keys.ts release/build/win-arm64-unpacked
+        run: node scripts/release/scan-trust-literals.mjs --trusted-keys src/backend/shared/utils/vpp/trusted-keys.ts --allow-begin-marker "OpenPLC Editor.exe" release/build/win-arm64-unpacked
 
       - name: Upload Windows ARM64 installer
         uses: actions/upload-artifact@v4
@@ -430,7 +430,7 @@ jobs:
   # =============================================================================
   build-linux-x64:
     needs: trust-module
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     if: ${{ !cancelled() && (needs.trust-module.result == 'success' || needs.trust-module.result == 'skipped') && (github.event_name == 'push' || inputs.platforms == 'all' || inputs.platforms == 'linux') }}
     env:
       OPENPLC_RELEASE_BUILD: ${{ startsWith(github.ref, 'refs/tags/v') && '1' || '' }}
@@ -490,7 +490,7 @@ jobs:
         run: node scripts/release/read-fuses.mjs release/build/linux-unpacked/open-plc-editor
 
       - name: Scan the unpacked output for trust-anchor literals
-        run: node scripts/release/scan-trust-literals.mjs --trusted-keys src/backend/shared/utils/vpp/trusted-keys.ts release/build/linux-unpacked
+        run: node scripts/release/scan-trust-literals.mjs --trusted-keys src/backend/shared/utils/vpp/trusted-keys.ts --allow-begin-marker open-plc-editor release/build/linux-unpacked
 
       - name: Upload Linux x64 AppImage
         uses: actions/upload-artifact@v4
@@ -580,7 +580,7 @@ jobs:
         run: node scripts/release/read-fuses.mjs release/build/linux-arm64-unpacked/open-plc-editor
 
       - name: Scan the unpacked output for trust-anchor literals
-        run: node scripts/release/scan-trust-literals.mjs --trusted-keys src/backend/shared/utils/vpp/trusted-keys.ts release/build/linux-arm64-unpacked
+        run: node scripts/release/scan-trust-literals.mjs --trusted-keys src/backend/shared/utils/vpp/trusted-keys.ts --allow-begin-marker open-plc-editor release/build/linux-arm64-unpacked
 
       - name: Upload Linux ARM64 AppImage
         uses: actions/upload-artifact@v4

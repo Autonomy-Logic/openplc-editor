@@ -1050,6 +1050,41 @@ describe('scan-trust-literals.mjs', () => {
   })
 })
 
+describe('trust-literals.mjs dropAllowedBeginMarkers', () => {
+  const lib = join(scripts, 'lib', 'trust-literals.mjs')
+  const NEEDLES =
+    "[{ id: 'begin-marker', bytes: Buffer.from('MARKER') }, { id: 'key-form', bytes: Buffer.from('KEYFORM') }]"
+
+  function kept(dir: string): unknown {
+    const findings = `lib.scanPaths([${JSON.stringify(dir)}], ${NEEDLES})`
+    const exempt = "(finding) => finding.relative === 'electron'"
+    const labels = '.map((finding) => `${finding.relative}:${finding.needle.id}`).sort()'
+    return evaluateWith(lib, `lib.dropAllowedBeginMarkers(${findings}, ${exempt})${labels}`).value
+  }
+
+  it('drops the BEGIN marker in the exempt file', () => {
+    const dir = join(root, 'installed')
+    write(join(dir, 'electron'), 'head MARKER tail')
+
+    expect(kept(dir)).toEqual([])
+  })
+
+  it('keeps a key form in the exempt file', () => {
+    const dir = join(root, 'installed')
+    write(join(dir, 'electron'), 'head MARKER KEYFORM tail')
+
+    expect(kept(dir)).toEqual(['electron:key-form'])
+  })
+
+  it('keeps the BEGIN marker in any other file', () => {
+    const dir = join(root, 'installed')
+    write(join(dir, 'electron'), 'head MARKER tail')
+    write(join(dir, 'resources', 'other.js'), 'head MARKER tail')
+
+    expect(kept(dir)).toEqual(['resources/other.js:begin-marker'])
+  })
+})
+
 describe('release-notes.mjs', () => {
   const ORIGINAL = Object.fromEntries(NAMES.map((name) => [name, sha256(`original ${name}`)]))
   const FIRST = Object.fromEntries(NAMES.map((name) => [name, sha256(`first rebuild ${name}`)]))
