@@ -48,7 +48,7 @@ function storedFilenames(gsdmlDir: string): string[] {
   return parsed.items.map((item) => item.filename).sort()
 }
 
-test('a PROFINET bus imports GSDML files, takes a device from the repository and keeps both across a restart', async () => {
+test('an Opennet bus imports GSDML files, takes a device from the repository and keeps both across a restart', async () => {
   test.setTimeout(180000)
   const root = join(realpathSync(tmpdir()), `openplc-e2e-profinet-bus-${test.info().repeatEachIndex}`)
   const { project, userData } = writeEthercatProject(root, '', EK1818_STATION)
@@ -68,15 +68,15 @@ test('a PROFINET bus imports GSDML files, takes a device from the repository and
     await sizeWindow(first.app)
     await page.getByText(PROJECT_NAME, { exact: true }).first().click({ timeout: 30000 })
 
-    await test.step('a PROFINET bus is created from the + menu and opens with its Bus and Repository tabs', async () => {
+    await test.step('an Opennet bus is created from the + menu and opens with its Bus and Repository tabs', async () => {
       await page.locator('#create-plc-element-trigger').click({ timeout: 60000 })
       await page.getByText('Remote Device', { exact: true }).click({ timeout: 15000 })
       await page.locator('#remote-device-name').fill(BUS)
       await page.getByLabel('remote-device-protocol').click()
-      await page.getByRole('option', { name: 'PROFINET' }).click({ timeout: 15000 })
+      await page.getByRole('option', { name: 'Opennet - Profinet compatible' }).click({ timeout: 15000 })
       await shot(page, '1-create-bus.png')
       await page.getByRole('button', { name: 'Create', exact: true }).click()
-      await expect(page.getByRole('heading', { name: `PROFINET Bus: ${BUS}` })).toBeVisible({ timeout: 30000 })
+      await expect(page.getByRole('heading', { name: `Opennet Bus: ${BUS}` })).toBeVisible({ timeout: 30000 })
       await expect(page.getByText('No devices configured. Click + to add a device from the repository.')).toBeVisible()
       await page
         .getByText('Remote device created successfully')

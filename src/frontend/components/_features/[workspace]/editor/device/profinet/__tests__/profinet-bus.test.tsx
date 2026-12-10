@@ -39,7 +39,7 @@ function importFile(name: string, text: string): void {
 const busDevices = (store: ReturnType<typeof createTestStore>) =>
   store.getState().project.data.remoteDevices?.find((d) => d.name === 'pn_bus')?.profinetConfig?.devices ?? []
 
-describe('PROFINET bus editor', () => {
+describe('Opennet bus editor', () => {
   afterEach(cleanup)
 
   it('imports GSDML files in the Repository tab: summary, rejected file, unsupported module', async () => {

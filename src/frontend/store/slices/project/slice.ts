@@ -2787,7 +2787,7 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
             return
           }
           if (device.protocol !== 'profinet') {
-            response = { ok: false, message: 'Device is not a PROFINET bus' }
+            response = { ok: false, message: 'Device is not an Opennet bus' }
             return
           }
           device.profinetConfig = profinetConfig

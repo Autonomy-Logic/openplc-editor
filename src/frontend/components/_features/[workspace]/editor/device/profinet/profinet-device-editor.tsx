@@ -23,7 +23,7 @@ const InfoField = ({ label, value, mono = false }: { label: string; value: strin
   </div>
 )
 
-/** One device of a PROFINET bus: its identity and the modules its access point accepts, from the GSDML repository. */
+/** One device of an Opennet bus: its identity and the modules its access point accepts, from the GSDML repository. */
 const ProfinetDeviceEditor = ({ busName, deviceId }: ProfinetDeviceEditorProps) => {
   const gsdml = useGsdml()
   const device = useOpenPLCStore((s) =>
@@ -62,11 +62,11 @@ const ProfinetDeviceEditor = ({ busName, deviceId }: ProfinetDeviceEditorProps) 
 
   if (!device) {
     return (
-      <div aria-label='PROFINET device editor container' className='flex h-full w-full items-center justify-center p-4'>
+      <div aria-label='Opennet device editor container' className='flex h-full w-full items-center justify-center p-4'>
         <div className='text-center'>
           <h2 className='text-lg font-semibold text-neutral-1000 dark:text-neutral-100'>Device not found</h2>
           <p className='mt-2 text-sm text-neutral-600 dark:text-neutral-400'>
-            The PROFINET device could not be found. It may have been removed from the bus configuration.
+            The Opennet device could not be found. It may have been removed from the bus configuration.
           </p>
         </div>
       </div>
@@ -74,7 +74,7 @@ const ProfinetDeviceEditor = ({ busName, deviceId }: ProfinetDeviceEditorProps) 
   }
 
   return (
-    <div aria-label='PROFINET device editor container' className='flex h-full w-full flex-col overflow-hidden p-4'>
+    <div aria-label='Opennet device editor container' className='flex h-full w-full flex-col overflow-hidden p-4'>
       <div className='mb-4 shrink-0'>
         <h2 className='text-lg font-semibold text-neutral-1000 dark:text-neutral-100'>{device.name}</h2>
         {device.accessPointName !== device.name && (

@@ -90,7 +90,7 @@ const LABEL: Record<NamedElementKind, string> = {
   server: 'a server',
   'remote-device': 'a remote device',
   'ethercat-slave': 'an EtherCAT slave',
-  'profinet-device': 'a PROFINET device',
+  'profinet-device': 'an Opennet device',
   'resource-global': 'a global variable',
 }
 // Compiler namespace: pou, data type, list, global. Workspace registry: pou, data type, list, server, device, slave.

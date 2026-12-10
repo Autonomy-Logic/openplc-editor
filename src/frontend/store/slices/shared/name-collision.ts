@@ -93,7 +93,7 @@ const sameKindTaken = (kind: Exclude<NamedElementKind, 'resource-global'>, name:
   kind === 'ethercat-slave'
     ? `An EtherCAT slave named "${name}" already exists in this project`
     : kind === 'profinet-device'
-      ? `A PROFINET device named "${name}" already exists in this project`
+      ? `An Opennet device named "${name}" already exists in this project`
       : SAME_KIND_TAKEN[kind]
 
 const KIND_LABEL: Record<NamedElementKind, string> = {
@@ -103,7 +103,7 @@ const KIND_LABEL: Record<NamedElementKind, string> = {
   server: 'a server',
   'remote-device': 'a remote device',
   'ethercat-slave': 'an EtherCAT slave',
-  'profinet-device': 'a PROFINET device',
+  'profinet-device': 'an Opennet device',
   'resource-global': 'a global variable',
 }
 

@@ -149,7 +149,9 @@ the real shared code and an in-memory mechanism.
 `F_ParameterRecordDataItem`) and PROFIdrive (API `0x3A00`) with `unsupportedProfile` and an `unsupported-profile`
 notice each; the repository summary lists the modules. The import loop, the grouping of a device's descriptions and
 `findGsdmlItem` (newest description of a vendor and device ident) are in `middleware/shared/utils/profinet/`. The
-UI follows EtherCAT: a PROFINET bus is a remote device (`protocol: 'profinet'`, offered in the + menu where
+UI never shows the name PROFINET alone: the protocol option reads "Opennet - Profinet compatible" and every other
+label, title and message says Opennet; identifiers keep `profinet`. The UI follows EtherCAT: an Opennet bus is a
+remote device (`protocol: 'profinet'`, offered in the + menu where
 `capabilities.hasProfinet` is set) whose editor (`_features/[workspace]/editor/device/profinet/`) has a Bus tab
 (configured devices, Add Device from Repository) and a Repository tab (GSDML import, sharing its drop zone and
 rejected-files panel with the ESI upload, `device/description-import/`). A device is an access point of a stored
