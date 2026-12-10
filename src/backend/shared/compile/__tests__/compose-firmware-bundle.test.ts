@@ -9,6 +9,10 @@
  * arduino-cli link error.
  */
 
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+import { FIRMWARE_SOURCES, readSourceTree } from '../../simulator/__tests__/fixtures/firmware-skeleton'
 import { buildCBlocksFromPous, composeFirmwareBundle } from '../steps/compose-firmware-bundle'
 
 const baseInput = {
@@ -218,6 +222,16 @@ describe('composeFirmwareBundle — vendor-facing contract headers', () => {
   it('writes nothing under src/ when the skeleton lacks the header', () => {
     const out = composeFirmwareBundle({ ...baseInput, firmwareSkeleton: {} })
     expect('src/openplc_retain.h' in out).toBe(false)
+  })
+
+  it('copies the canonical openplc_mqtt.h into src/, which arduino-cli compiles without the sketch folder, for MQTT', () => {
+    const canonical = readFileSync(join(FIRMWARE_SOURCES, 'Baremetal', 'openplc_mqtt.h'), 'utf8')
+    const out = composeFirmwareBundle({
+      ...baseInput,
+      mqttConfigH: '#define MQTT_ENABLED 1\n',
+      firmwareSkeleton: readSourceTree(join(FIRMWARE_SOURCES, 'Baremetal'), 'examples/Baremetal', false),
+    })
+    expect(out['src/openplc_mqtt.h']).toBe(canonical)
   })
 })
 

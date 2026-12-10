@@ -163,14 +163,15 @@ function firmwareDir(work, gen, name, env) {
   return dir
 }
 
-/** Compiles `sources` with `cc` and links them into `out`; returns `out`. */
+/** Compiles `sources` with `cc`, with `flags` or `flags(source)`, and links them into `out`; returns `out`. */
 function build(cc, work, tag, sources, flags, extra) {
   const cxx = CXX[basename(cc)] ?? cc
   const objects = sources.map((src) => {
     const obj = join(work, `${basename(cc)}_${tag}_${basename(dirname(src))}_${basename(src).replace(/\W/g, '_')}.o`)
     const isC = src.endsWith('.c')
     const quiet = src.startsWith(join(SIM, 'core')) ? ['-w'] : []
-    const args = [...(isC ? CFLAGS : CXXFLAGS), ...flags, ...quiet, ...extra, '-c', src, '-o', obj]
+    const unitFlags = typeof flags === 'function' ? flags(src) : flags
+    const args = [...(isC ? CFLAGS : CXXFLAGS), ...unitFlags, ...quiet, ...extra, '-c', src, '-o', obj]
     must(run(isC ? cc : cxx, args), `${isC ? cc : cxx} ${basename(src)} (${tag})`)
     return obj
   })
@@ -246,15 +247,17 @@ async function freePorts(count) {
   }
 }
 
-/** Builds the computer program of the firmware generated in `gen/<dir>`, over POSIX sockets; returns the executable. */
+/**
+ * Builds the computer program of the firmware generated in `gen/<dir>`, over POSIX sockets; returns the executable.
+ * The `src/` units compile without the sketch folder on the include path, as arduino-cli's library pass does on
+ * every core but esp32.
+ */
 function buildComputerProgram(cc, work, gen, dir, extra) {
   const generated = join(gen, dir)
   if (!existsSync(generated)) throw new Error(`generation wrote no ${dir} firmware`)
   const fw = join(generated, 'examples', 'Baremetal')
   const src = join(generated, 'src')
   const includes = [
-    `-I${src}`,
-    `-I${fw}`,
     `-I${join(HARNESS, 'posix')}`,
     `-I${join(HARNESS, 'wifi')}`,
     `-I${join(HARNESS, 'arduino')}`,
@@ -270,7 +273,16 @@ function buildComputerProgram(cc, work, gen, dir, extra) {
     .filter((f) => FIRMWARE_UNIT.test(f) || f === 'openplc_retain_weak.cpp')
     .filter((f) => !/^modbus_master/.test(f))
     .map((f) => join(fw, f))
-  const flags = ['-std=gnu++17', '-w', '-DBOARD_ESP32', '-DARDUINO_ARCH_ESP32', ...includes]
+  const library = new Set(program)
+  const flags = (unit) => [
+    '-std=gnu++17',
+    '-w',
+    '-DBOARD_ESP32',
+    '-DARDUINO_ARCH_ESP32',
+    `-I${src}`,
+    ...(library.has(unit) ? [] : [`-I${fw}`]),
+    ...includes,
+  ]
   const sources = [
     ...program,
     ...firmware,
