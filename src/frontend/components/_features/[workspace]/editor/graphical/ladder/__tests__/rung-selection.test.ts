@@ -22,12 +22,19 @@ describe('rung selection', () => {
   })
 
   it('deletes a rung only with Ctrl or ⌘ held, so Delete and Backspace alone stay for elements', () => {
-    const press = (key: string, mod: boolean) => isRungDeleteKey({ key, metaKey: false, ctrlKey: mod })
+    const press = (key: string, mod: boolean) => isRungDeleteKey({ key, metaKey: false, ctrlKey: mod, shiftKey: false })
     expect([press('Delete', false), press('Backspace', false)]).toEqual([false, false])
     expect([
       press('Delete', true),
       press('Backspace', true),
-      isRungDeleteKey({ key: 'Backspace', metaKey: true, ctrlKey: false }),
+      isRungDeleteKey({ key: 'Backspace', metaKey: true, ctrlKey: false, shiftKey: false }),
     ]).toEqual([true, true, true])
+  })
+
+  it('leaves Ctrl or ⌘ with Shift and Delete or Backspace to the Delete POU menu item', () => {
+    expect([
+      isRungDeleteKey({ key: 'Delete', metaKey: false, ctrlKey: true, shiftKey: true }),
+      isRungDeleteKey({ key: 'Backspace', metaKey: true, ctrlKey: false, shiftKey: true }),
+    ]).toEqual([false, false])
   })
 })

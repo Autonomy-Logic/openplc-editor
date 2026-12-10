@@ -68,14 +68,17 @@ async function selectRung(container: HTMLElement, rungIndex: number) {
   await settle()
 }
 
-/** Presses `key` on the canvas as a keyboard does: the modifier goes down first and up last. */
-async function press(canvas: HTMLElement, key: string, modifier?: Modifier) {
-  const held = { ctrlKey: modifier === 'Control', metaKey: modifier === 'Meta' }
+/** Presses `key` on the canvas as a keyboard does: the modifiers go down first and up last. */
+async function press(canvas: HTMLElement, key: string, modifier?: Modifier, shift = false) {
+  const held = { ctrlKey: modifier === 'Control', metaKey: modifier === 'Meta', shiftKey: shift }
   if (modifier) fireEvent.keyDown(canvas, { key: modifier, ...held })
-  fireEvent.keyDown(canvas, { key, ...held })
+  if (shift) fireEvent.keyDown(canvas, { key: 'Shift', ...held })
+  const delivered = fireEvent.keyDown(canvas, { key, ...held })
   fireEvent.keyUp(canvas, { key, ...held })
+  if (shift) fireEvent.keyUp(canvas, { key: 'Shift' })
   if (modifier) fireEvent.keyUp(canvas, { key: modifier })
   await settle()
+  return delivered
 }
 
 describe.each(['Delete', 'Backspace'])('%s in the LD POU canvas', (key) => {
@@ -129,5 +132,28 @@ describe.each([
       rungToDelete: 'rung_a',
       hasA1: true,
     })
+  })
+})
+
+describe.each([
+  ['Control', 'Delete'],
+  ['Meta', 'Backspace'],
+] as const)('%s + Shift + %s in the LD POU canvas', (modifier, key) => {
+  it.each([
+    ['a rung selected from its number', false],
+    ['an element selected', true],
+  ])('with %s, leaves the key to the Delete POU menu item and deletes nothing', async (_case, withElement) => {
+    const { store, canvas, container } = await open()
+    if (withElement) await selectElement(store, canvas, 0, 'A1')
+    else await selectRung(container, 0)
+    const before = storedRungs(store, POU).map((rung) => rung.nodes.length)
+
+    const delivered = await press(canvas, key, modifier, true)
+
+    expect({
+      delivered,
+      rungToDelete: rungToDelete(store),
+      sizes: storedRungs(store, POU).map((rung) => rung.nodes.length),
+    }).toEqual({ delivered: true, rungToDelete: null, sizes: before })
   })
 })
