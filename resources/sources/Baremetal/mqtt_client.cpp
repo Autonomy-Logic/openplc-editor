@@ -12,15 +12,12 @@
 #include <Arduino.h>
 
 #include "bm_stream.h"
+#include "bm_tls.h"
 #include "core_mqtt_serializer.h"
 #include "modbus_master_util.h"
 #include "mqtt_log.h"
 #include "openplc.h"
 #include "openplc_mqtt.h"
-
-#if MQTT_TLS_ENABLED
-#error "mqtt_client: MQTT_TLS_ENABLED needs a TLS transport, and this firmware has only the plain one"
-#endif
 
 #if MQTT_MAX_SUBSCRIPTIONS > 16
 #error "mqtt_client: MQTT_MAX_SUBSCRIPTIONS is over the 16 subscriptions a handle can name"
@@ -222,6 +219,8 @@ struct Config
     bool will_retain;
     uint16_t keep_alive_s;
     uint32_t connect_timeout_ms;
+    /** The connection uses TLS, trusting the project certificate CA_CERT names. */
+    bool tls;
 };
 
 /** One connection slot: what the program sees, its jobs and its session with the broker. */
@@ -269,9 +268,13 @@ uint8_t number_of(const Conn& c)
     return (uint8_t)(&c - g_conns + 1);
 }
 
-/** The stream of `c`. */
+/** The stream of `c`: its TLS transport when its configuration asks for TLS, else its plain one. */
 bm_stream::Transport& stream_of(const Conn& c)
 {
+#if BM_TLS_ENABLED
+    if (c.cfg.tls)
+        return bm_tls::transport((uint8_t)(&c - g_conns));
+#endif
     return bm_stream::plain((uint8_t)(&c - g_conns));
 }
 
@@ -412,19 +415,30 @@ void wipe_credentials(Config& cfg)
 }
 
 /** Checks the block's configuration and takes it into `out`; the first problem found, or OK. Client certificates,
- *  TLS and host names are refused first, in that order. */
+ *  TLS (refused without MQTT_TLS_ENABLED; with it, an empty CA_CERT is CERT_INVALID and a long one TOO_LONG) and host
+ *  names are checked first, in that order. */
 openplc_mqtt_err snapshot_config(Config& out, const openplc_mqtt_client_config* cfg)
 {
     wipe_credentials(out);
     out.client_id_len = 0;
     out.will_topic_len = 0;
     out.will_payload_len = 0;
+    out.tls = false;
     if (cfg == NULL)
         return OPENPLC_MQTT_ERR_INVALID_INPUT;
     if (given(cfg->client_cert_name, cfg->client_cert_name_len) || given(cfg->client_key, cfg->client_key_len))
         return OPENPLC_MQTT_ERR_NOT_SUPPORTED_ON_TARGET;
     if (cfg->tls)
+    {
+#if BM_TLS_ENABLED
+        if (!given(cfg->ca_cert_name, cfg->ca_cert_name_len))
+            return OPENPLC_MQTT_ERR_CERT_INVALID;
+        if (cfg->ca_cert_name_len > MQTT_STRING_LEN)
+            return OPENPLC_MQTT_ERR_TOO_LONG;
+#else
         return OPENPLC_MQTT_ERR_NOT_SUPPORTED_ON_TARGET;
+#endif
+    }
     if (!given(cfg->broker, cfg->broker_len))
         return OPENPLC_MQTT_ERR_INVALID_INPUT;
     if (cfg->broker_len > MQTT_STRING_LEN)
@@ -466,6 +480,7 @@ openplc_mqtt_err snapshot_config(Config& out, const openplc_mqtt_client_config* 
     const uint32_t keep_alive_s = keep_alive_ms / 1000u + (keep_alive_ms % 1000u != 0 ? 1u : 0u);
     out.keep_alive_s = keep_alive_s > 65535u ? 65535u : (uint16_t)keep_alive_s;
     out.connect_timeout_ms = cfg->connect_timeout_ms != 0 ? cfg->connect_timeout_ms : DEFAULT_CONNECT_TIMEOUT_MS;
+    out.tls = cfg->tls;
     return OPENPLC_MQTT_ERR_OK;
 }
 
@@ -734,12 +749,15 @@ void send_connect(Conn& c, uint32_t now)
         fail_connection(c, OPENPLC_MQTT_ERR_BROKER_UNREACHABLE);
 }
 
-/** Follows the stream's connect within the attempt's deadline. */
+/** Follows the stream's connect, TLS handshake included, within the attempt's deadline. */
 void step_tcp_connecting(Conn& c, uint32_t now)
 {
-    const bm_stream::StreamState state = stream_of(c).poll();
+    bm_stream::Transport& stream = stream_of(c);
+    const bm_stream::StreamState state = stream.poll();
     if (state == bm_stream::STREAM_OPEN)
         send_connect(c, now);
+    else if (state == bm_stream::STREAM_FAILED)
+        fail_connection(c, stream.open_error());
     else if (state != bm_stream::STREAM_CONNECTING || reached(now, c.attempt_deadline_ms))
         fail_connection(c, OPENPLC_MQTT_ERR_BROKER_UNREACHABLE);
 }
@@ -749,13 +767,13 @@ void begin_attempt(Conn& c, uint32_t now)
 {
     if (c.cfg.client_id_len == 0 && c.generated_id[0] == '\0')
         generate_client_id(c);
-    const bm_stream::OpenResult opened =
-        stream_of(c).open(c.cfg.broker, c.cfg.port, c.cfg.connect_timeout_ms);
+    bm_stream::Transport& stream = stream_of(c);
+    const bm_stream::OpenResult opened = stream.open(c.cfg.broker, c.cfg.port, c.cfg.connect_timeout_ms);
     if (opened == bm_stream::OPEN_DENIED)
         return;
     if (opened == bm_stream::OPEN_FAILED)
     {
-        fail_connection(c, OPENPLC_MQTT_ERR_BROKER_UNREACHABLE);
+        fail_connection(c, stream.open_error());
         return;
     }
     c.connecting = true;
@@ -1481,7 +1499,23 @@ openplc_mqtt_err report_error(openplc_mqtt_client_status* st, openplc_mqtt_err c
     return code;
 }
 
-/** Rising edge of enable: takes a free slot and the configuration. */
+#if BM_TLS_ENABLED
+/** Slots that hold a TLS connection: taken (closing included) with a configuration that uses TLS and was accepted. */
+uint8_t tls_connections_held()
+{
+    uint8_t held = 0;
+    for (uint8_t i = 0; i < MQTT_MAX_CONNECTIONS; i++)
+    {
+        const Conn& c = g_conns[i];
+        if (c.state != SLOT_FREE && c.cfg.tls && c.phase != PHASE_CONFIG_ERROR)
+            held++;
+    }
+    return held;
+}
+#endif
+
+/** Rising edge of enable: takes a free slot and the configuration. A TLS connection beyond MQTT_MAX_TLS_CONNECTIONS
+ *  takes no slot and gets LIMIT_REACHED, as a connection beyond MQTT_MAX_CONNECTIONS does. */
 openplc_mqtt_err claim_slot(uint8_t* slot, const openplc_mqtt_client_config* cfg, openplc_mqtt_client_status* st)
 {
     Conn* c = NULL;
@@ -1494,7 +1528,19 @@ openplc_mqtt_err claim_slot(uint8_t* slot, const openplc_mqtt_client_config* cfg
         return report_error(st, OPENPLC_MQTT_ERR_LIMIT_REACHED);
     reset_jobs(*c);
     reset_subs(*c);
-    const openplc_mqtt_err config_error = snapshot_config(c->cfg, cfg);
+    openplc_mqtt_err config_error = snapshot_config(c->cfg, cfg);
+#if BM_TLS_ENABLED
+    if (config_error == OPENPLC_MQTT_ERR_OK && c->cfg.tls)
+    {
+        if (tls_connections_held() >= MQTT_MAX_TLS_CONNECTIONS)
+        {
+            wipe_credentials(c->cfg);
+            c->cfg.tls = false;
+            return report_error(st, OPENPLC_MQTT_ERR_LIMIT_REACHED);
+        }
+        config_error = bm_tls::select_ca((uint8_t)(c - g_conns), cfg->ca_cert_name, cfg->ca_cert_name_len);
+    }
+#endif
     c->phase = config_error == OPENPLC_MQTT_ERR_OK ? PHASE_WAIT_RETRY : PHASE_CONFIG_ERROR;
     c->retry_at_ms = millis();
     c->retry_count = 0;
@@ -1637,6 +1683,9 @@ void mqtt_logf(const char* fmt, ...)
 
 void mqtt_task(uint32_t)
 {
+#if BM_TLS_ENABLED
+    bm_tls::service();
+#endif
     const bool running = runtime_get_plc_state() == PLC_STATE_RUNNING;
     for (uint8_t i = 0; i < MQTT_MAX_CONNECTIONS; i++)
     {

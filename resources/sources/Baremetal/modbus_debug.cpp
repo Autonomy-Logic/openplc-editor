@@ -587,6 +587,24 @@ void debugReadLicense(void)
     }
 }
 
+#if defined(HMI_TEST_READOUT) || defined(LOOP_TEST_READOUT)
+// Writes the response [FC][STATUS][n:u8][n x u32 BE] of a test-only counter readout.
+static void putCounterWords(uint8_t fc, const uint32_t *words, uint8_t n)
+{
+    mb_frame[1] = fc;
+    mb_frame[2] = MB_DEBUG_SUCCESS;
+    mb_frame[3] = n;
+    for (uint8_t i = 0; i < n; i++)
+    {
+        mb_frame[4 + i * 4] = (uint8_t)(words[i] >> 24);
+        mb_frame[5 + i * 4] = (uint8_t)(words[i] >> 16);
+        mb_frame[6 + i * 4] = (uint8_t)(words[i] >> 8);
+        mb_frame[7 + i * 4] = (uint8_t)words[i];
+    }
+    mb_frame_len = (uint16_t)(4 + n * 4);
+}
+#endif
+
 #ifdef HMI_TEST_READOUT
 #include "hmi_baremetal.h"
 
@@ -634,17 +652,23 @@ void hmiGetStats(void)
 #endif
     const uint32_t words[] = {s.frames_drawn, s.bands_pushed, s.scan_overruns, s.last_logic_us, s.worst_band_us,
                               stack_free, s.off_reason, s.touch_skips};
-    const uint8_t n = (uint8_t)(sizeof words / sizeof words[0]);
-    mb_frame[1] = MB_FC_HMI_GET_STATS;
-    mb_frame[2] = MB_DEBUG_SUCCESS;
-    mb_frame[3] = n;
-    for (uint8_t i = 0; i < n; i++)
-    {
-        mb_frame[4 + i * 4] = (uint8_t)(words[i] >> 24);
-        mb_frame[5 + i * 4] = (uint8_t)(words[i] >> 16);
-        mb_frame[6 + i * 4] = (uint8_t)(words[i] >> 8);
-        mb_frame[7 + i * 4] = (uint8_t)words[i];
-    }
-    mb_frame_len = (uint16_t)(4 + n * 4);
+    putCounterWords(MB_FC_HMI_GET_STATS, words, (uint8_t)(sizeof words / sizeof words[0]));
+}
+#endif
+
+#ifdef LOOP_TEST_READOUT
+#include "loop_readout.h"
+
+// PDU request:  [FC][flags:u8], bit 0 = start the counts over after the read
+// PDU response: [FC][STATUS][n:u8][n x u32 BE]: longest interval between scan
+// starts (us), scan overruns, TLS handshakes completed, most TLS handshakes in
+// progress at once, scans counted.
+void loopGetStats(uint8_t flags)
+{
+    uint32_t words[LOOP_READOUT_WORDS];
+    loop_readout_words(words);
+    putCounterWords(MB_FC_LOOP_GET_STATS, words, LOOP_READOUT_WORDS);
+    if (flags & 0x01u)
+        loop_readout_reset();
 }
 #endif

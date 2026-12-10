@@ -68,6 +68,8 @@ const BOOLEAN_FLAGS = [
   'clean',
   // `compile --hmi-test-readout`: board firmware with HMI screens answers the test-only display-list readout.
   'hmi-test-readout',
+  // `compile --loop-test-readout`: bare-metal firmware answers the test-only loop readout.
+  'loop-test-readout',
   'yes',
   'upload-if-needed',
   'force-new',
@@ -95,6 +97,7 @@ Usage
   openplc-cli packages install <file.vpp|dir>...            (same checks as the GUI: schema + signature)
   openplc-cli compile <project> [--target <board>] [--port <serial>] [--clean]
                             [--hmi-test-readout]  (tests only: a panel firmware answers the HMI readout codes)
+                            [--loop-test-readout] (tests only: a bare-metal firmware answers the loop readout code)
   openplc-cli simulate <project> [--clean]                 (build for the OpenPLC Simulator and run it, Python
                             blocks included; prints its Console until Ctrl+C)
   openplc-cli upload  <project> (--host <address> | --port <serial>) [--target <board>] [--clean] [-y|--yes]

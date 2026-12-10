@@ -1,4 +1,4 @@
-import { certificateBlockBodies, certificatePemProblem, certificateTextBytes } from './rules'
+import { certificateBlockBodies, certificateBodyDer, certificatePemProblem, certificateTextBytes } from './rules'
 
 /** What the certificate screen shows of an entry: no X.509 field, only what the PEM text itself gives. */
 export interface CertificateDetails {
@@ -19,8 +19,7 @@ export async function certificateDetails(pem: string): Promise<CertificateDetail
   const bodies = certificateBlockBodies(pem)
   const first = bodies?.[0]
   if (bodies === null || first === undefined) return null
-  const der = Uint8Array.from(atob(first), (character) => character.charCodeAt(0))
-  const digest = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', der))
+  const digest = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', certificateBodyDer(first)))
   const fingerprint = Array.from(digest, (byte) => byte.toString(16).toUpperCase().padStart(2, '0')).join(':')
   return { blocks: bodies.length, bytes: certificateTextBytes(pem), fingerprint }
 }

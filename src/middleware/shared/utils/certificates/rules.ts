@@ -91,6 +91,11 @@ export function certificateBlockBodies(pem: string): string[] | null {
   return bodies
 }
 
+/** The DER bytes of one base64 block body. */
+export function certificateBodyDer(body: string): Uint8Array {
+  return Uint8Array.from(atob(body), (character) => character.charCodeAt(0))
+}
+
 /** True when `text` holds a PEM private key block of any kind. */
 export function holdsPrivateKey(text: string): boolean {
   return PRIVATE_KEY_BEGIN.test(text)
@@ -179,4 +184,15 @@ export function findCertificateListIssue(list: readonly unknown[]): CertificateE
     if (problem !== null) return issue('PEM', pemReason(problem))
   }
   return null
+}
+
+/**
+ * Throws when `list` breaks a certificate rule, naming the first such entry (by name when its name keeps the naming
+ * rule, else by its 1-based position) and the field, as the build generators stop on it.
+ */
+export function assertCertificateList(list: readonly unknown[]): void {
+  const issue = findCertificateListIssue(list)
+  if (issue === null) return
+  const entry = issue.name !== null ? `"${issue.name}"` : String(issue.position)
+  throw new Error(`certificate entry ${entry}, field "${issue.field}": ${issue.reason}.`)
 }

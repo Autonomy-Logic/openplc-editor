@@ -343,9 +343,19 @@ class CompilerModule {
   /** Whether board firmware with HMI screens gets the test-only display-list readout; only the CLI sets it. */
   readonly hmiTestReadout: boolean
 
-  constructor(options: { dependencyHintSurface?: DependencyHintSurface; hmiTestReadout?: boolean } = {}) {
+  /** Whether bare-metal firmware gets the test-only loop readout (function code 0x51); only the CLI sets it. */
+  readonly loopTestReadout: boolean
+
+  constructor(
+    options: {
+      dependencyHintSurface?: DependencyHintSurface
+      hmiTestReadout?: boolean
+      loopTestReadout?: boolean
+    } = {},
+  ) {
     this.dependencyHintSurface = options.dependencyHintSurface ?? 'desktop'
     this.hmiTestReadout = options.hmiTestReadout ?? false
+    this.loopTestReadout = options.loopTestReadout ?? false
     this.binaryDirectoryPath = this.#constructBinaryDirectoryPath()
     this.sourceDirectoryPath = this.#constructSourceDirectoryPath()
 
@@ -2604,6 +2614,7 @@ class CompilerModule {
         dependencyHintSurface: this.dependencyHintSurface,
         hmi: parsedHmi.hmi,
         hmiTestReadout: this.hmiTestReadout,
+        loopTestReadout: this.loopTestReadout,
       },
       platformPort,
       (event) => {

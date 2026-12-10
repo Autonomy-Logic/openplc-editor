@@ -412,6 +412,20 @@ public:
      *  connection it makes no library call. */
     void close();
 
+#if BM_NET_CONNECT == BM_NET_CONNECT_LWIP
+    /** Move up to `cap` received bytes into `buf` without waiting and without
+     *  changing the connection: the count, 0 when nothing is there, -1 once the
+     *  peer ended the stream or the stack reports an error. Safe from another
+     *  task while the caller owns the connection. */
+    int recv_now(uint8_t* buf, size_t cap);
+
+    /** Queue as much of `buf` as the stack takes now, without waiting and
+     *  without changing the connection: the bytes taken, 0 when there is no
+     *  room, -1 on a send error. Safe from another task while the caller owns
+     *  the connection. */
+    int32_t send_now(const uint8_t* buf, size_t len);
+#endif
+
 private:
     void fail();
 #if BM_NET_CONNECT != BM_NET_CONNECT_CLIENT

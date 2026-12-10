@@ -1,5 +1,5 @@
 import type { PLCProjectCertificate } from '@root/middleware/shared/ports/types'
-import { certificateTextBytes, findCertificateListIssue } from '@root/middleware/shared/utils/certificates'
+import { assertCertificateList, certificateTextBytes } from '@root/middleware/shared/utils/certificates'
 import { MQTT_HEADER } from '@root/middleware/shared/utils/mqtt/api-version'
 
 /** File name of the table in the Runtime v4 upload, at the root beside the other generated C++ sources. */
@@ -37,11 +37,7 @@ function pemLiterals(pem: string, indent: string): string {
  *   else by its 1-based position) and the field, so the build stops and writes no file.
  */
 export function generateProjectCertTable(list: readonly PLCProjectCertificate[]): string | null {
-  const issue = findCertificateListIssue(list)
-  if (issue !== null) {
-    const entry = issue.name !== null ? `"${issue.name}"` : String(issue.position)
-    throw new Error(`certificate entry ${entry}, field "${issue.field}": ${issue.reason}.`)
-  }
+  assertCertificateList(list)
   if (list.length === 0) return null
 
   const rows = list.map(

@@ -1,7 +1,7 @@
 import { MQTT_ENABLED_DEFINE, MQTT_PROFILE_DEFINES } from '@root/middleware/shared/utils/mqtt/profile-names'
 import type { MqttTargetProfile } from '@root/middleware/shared/utils/target-capabilities/types'
 
-/** The profile values written as numbers; `tls` is written by the transport the firmware has. */
+/** The profile values written as numbers; `tls` is written as 1 or 0. */
 const SIZED_KEYS = [
   'maxConnections',
   'maxSubscriptionsPerConnection',
@@ -9,10 +9,8 @@ const SIZED_KEYS = [
   'maxPayloadBytes',
   'stringLength',
   'privateKeyLength',
+  'maxTlsConnections',
 ] as const satisfies ReadonlyArray<keyof MqttTargetProfile>
-
-/** TLS of the bare-metal client: the firmware has only the plain transport. */
-const BAREMETAL_TLS_ENABLED = 0
 
 /** The `mqtt_config.h` of a bare-metal build: the client on, sized by the board's resolved MQTT profile. */
 export function generateMqttConfigHeader(profile: MqttTargetProfile): string {
@@ -25,7 +23,7 @@ export function generateMqttConfigHeader(profile: MqttTargetProfile): string {
     '',
     `#define ${MQTT_ENABLED_DEFINE} 1`,
     ...SIZED_KEYS.map((key) => `#define ${MQTT_PROFILE_DEFINES[key]} ${profile[key]}`),
-    `#define ${MQTT_PROFILE_DEFINES.tls} ${BAREMETAL_TLS_ENABLED}`,
+    `#define ${MQTT_PROFILE_DEFINES.tls} ${profile.tls ? 1 : 0}`,
     '',
     '#endif // MQTT_CONFIG_H',
   ]

@@ -141,6 +141,7 @@ export const DEFAULT_MQTT_PROFILE: MqttTargetProfile = {
   stringLength: 254,
   privateKeyLength: 64,
   tls: false,
+  maxTlsConnections: 0,
 }
 
 /** MQTT profile of Runtime v4, with TLS. */
@@ -152,10 +153,15 @@ export const RUNTIME_V4_MQTT_PROFILE: MqttTargetProfile = {
   stringLength: 254,
   privateKeyLength: 2048,
   tls: true,
+  maxTlsConnections: 16,
 }
 
 /** MQTT profile of the simulator: Runtime v4's dimensions, without TLS. */
-export const SIMULATOR_MQTT_PROFILE: MqttTargetProfile = { ...RUNTIME_V4_MQTT_PROFILE, tls: false }
+export const SIMULATOR_MQTT_PROFILE: MqttTargetProfile = {
+  ...RUNTIME_V4_MQTT_PROFILE,
+  tls: false,
+  maxTlsConnections: 0,
+}
 
 export const SIMULATOR_CAPABILITIES: TargetCapabilities = {
   pinMapping: false,

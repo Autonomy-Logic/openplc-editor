@@ -176,12 +176,13 @@ function resolveS7Profile(
 }
 
 /** The MQTT profile of a target: the values it declares over its preset's profile, or over `DEFAULT_MQTT_PROFILE`
- *  where the preset has none, key by key. */
+ *  where the preset has none, key by key; `maxTlsConnections` is 0 whenever `tls` is false. */
 export function resolveMqttProfile(
   declared: Partial<MqttTargetProfile> | undefined,
   base: MqttTargetProfile | undefined,
 ): MqttTargetProfile {
-  return { ...(base ?? DEFAULT_MQTT_PROFILE), ...(declared ?? {}) }
+  const profile = { ...(base ?? DEFAULT_MQTT_PROFILE), ...(declared ?? {}) }
+  return profile.tls ? profile : { ...profile, maxTlsConnections: 0 }
 }
 
 export function resolveTargetCapabilities(boardInfo: BoardInfoLike | undefined): TargetCapabilities {

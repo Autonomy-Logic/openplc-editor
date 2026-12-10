@@ -47,5 +47,10 @@ void debugProvisionBoardId(const uint8_t *id);
 void hmiGetDisplayList(uint32_t offset, uint8_t max_len);
 void hmiGetStats(void);
 #endif
+#ifdef LOOP_TEST_READOUT
+// FC 0x51 -- test-only loop readout, compiled in by `openplc-cli compile --loop-test-readout`: scan timing and TLS
+// handshake counts. Bit 0 of `flags` starts the counts over after the read.
+void loopGetStats(uint8_t flags);
+#endif
 
 #endif

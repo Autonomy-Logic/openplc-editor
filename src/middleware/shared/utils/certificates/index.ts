@@ -1,5 +1,8 @@
 export { type CertificateDetails, certificateDetails, shortCertificateFingerprint } from './details'
 export {
+  assertCertificateList,
+  certificateBlockBodies,
+  certificateBodyDer,
   type CertificateEntryIssue,
   certificateListBytes,
   certificateNamedLike,

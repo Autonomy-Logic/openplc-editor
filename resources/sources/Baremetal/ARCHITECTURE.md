@@ -478,8 +478,10 @@ esp32 core puts the sketch folder on that include path.
 MQTT blocks (STruC++)  ->  openplc_mqtt.h (C1)
 mqtt_client.cpp        slots, jobs, subscriptions, every MQTT 3.1.1 packet, timers
 core_mqtt_serializer   coreMQTT v2.3.1 serializer only (MIT, LICENSE-coreMQTT)
-bm_stream.h            Transport (open, poll, read, send_some, close), Outbox
-bm_stream_plain.cpp    the plain Transport over bm_net::Connection
+bm_stream.h            Transport (open, poll, read, send_some, close, open_error), Outbox
+bm_stream_plain        the plain Transport over bm_net::Connection
+bm_tls                 the TLS Transport (MQTT_TLS_ENABLED 1 only), project_certs.h
+bm_tls_worker          the TLS handshake worker task
 baremetal_net          sockets per adapter branch, connect token
 ```
 
@@ -515,7 +517,11 @@ stale handle answers `CONNECTION_LOST` (19), as after a release on Runtime v4.
 
 1. Before any byte: a client certificate or key gives `NOT_SUPPORTED_ON_TARGET`
    (17), TLS while `MQTT_TLS_ENABLED` is 0 gives 17, a broker that is not an IPv4
-   literal gives `HOST_NAME_NOT_SUPPORTED` (9).
+   literal gives `HOST_NAME_NOT_SUPPORTED` (9). With TLS on (see "TLS"), an empty
+   `CA_CERT` gives `CERT_INVALID` (4), one longer than `MQTT_STRING_LEN` `TOO_LONG`
+   (11), one the project list does not hold `CERT_NAME_UNKNOWN` (5), one mbedTLS
+   cannot parse 4, and a TLS connection beyond `MQTT_MAX_TLS_CONNECTIONS` takes no
+   slot and gets `LIMIT_REACHED` (13). None of these is retried while enabled.
 2. The first attempt starts in the first pass after the enable whose
    `claim_connect()` is granted; a down link (`bm_net::link_up()`) fails it with
    `BROKER_UNREACHABLE` (2). CONNECT carries a clean session, the keep-alive
@@ -567,3 +573,61 @@ order; a subscription to restore goes first.
 
 `MQTT_LOG` (`mqtt_log.h`, `MQTT_DEBUG_LOG` 1 only) logs connects, failures with
 their code and closes, never a password, key or payload.
+
+## TLS
+
+`MQTT_TLS_ENABLED` 1 comes only from a board profile with `tls: true`: dual-core
+`esp32:esp32` boards without Ethernet. `bm_tls.h` stops the build with an
+`#error` on a board without `ARDUINO_ARCH_ESP32` and on a single-core ESP32
+(`CONFIG_FREERTOS_UNICORE`, read from `<sdkconfig.h>`). Off TLS, `bm_tls.cpp` and
+`bm_tls_worker.cpp` compile to nothing.
+
+- **Transport.** A connection with `TLS` set uses its `bm_tls::transport()`, which
+  holds its own `PlainTransport` for TCP (the pass's connect token and the
+  connect timeout as plain TCP), its own `mbedtls_ssl_config` and its trust
+  anchor, parsed when MQTT_CLIENT takes the slot and kept across attempts until
+  the slot takes another CA. Records are read and written on the loop: one `mbedtls_ssl_read()` per
+  read, and a write the stack could not take whole is repeated with the same
+  length. `open_error()` gives the code of a failed attempt: 4 for a broker
+  certificate refused, 8 (`TLS_HANDSHAKE_FAILED`) for any other handshake or
+  setup failure, 2 for TCP. A handshake still running at the connect timeout is 2,
+  as every timeout before CONNACK. 4 and 8 follow the backoff.
+- **Verification (SEC08).** The only trust anchor is the project certificate
+  `CA_CERT` names (`project_certs.h`: names and DER bytes, a bundle as its
+  certificates in order, and `PROJECT_CERTS_TIME_FLOOR`, the build time). The
+  verify callback requires the broker's IPv4 address as an iPAddress
+  subjectAltName (never the common name, and mbedTLS's own name check is off),
+  refuses any chain certificate whose notAfter is before
+  `PROJECT_CERTS_TIME_FLOOR`, and never reads notBefore or a clock. TLS 1.2 at
+  least, X25519 then P-256. No CONNECT is queued before the handshake ends.
+- **Worker (`bm_tls_worker`).** One FreeRTOS task, `mqtt_tls`, pinned to core 0
+  (the loop runs on core 1), stack 8192 bytes, priority 2, under lwIP (18) and the
+  Wi-Fi driver (23); created on the first TLS attempt. It runs one handshake job at
+  a time: `start()` refuses while a job is pending, so a second connection waits
+  in `STREAM_CONNECTING`. Jobs and outcomes cross in single-producer
+  single-consumer slots; the loop never waits for the worker.
+- **Ownership.** From `start()` until `poll()` reports done or failed, the
+  session and its TCP connection belong to the worker, which reads and writes the
+  socket with `Connection::recv_now()` and `send_now()`, which never close it.
+  Otherwise they belong to the loop, which alone closes and frees them. A close
+  during a handshake marks the job cancelled (it ends at its next step) and leaves
+  the transport reaping; `bm_tls::service()`, at the start of each `mqtt_task()`,
+  closes and frees it once the worker gave it back. A new open of that transport
+  is denied until then.
+- **Randomness.** The worker and the loop each draw from their own CTR-DRBG,
+  seeded only from `esp_fill_random()`. A configuration's RNG points at the
+  worker's DRBG while the worker owns its session and at the loop's afterwards.
+- **Host builds.** With `HOST`, `BM_TLS_WORKER_HOST_INLINE` runs the job inside
+  `poll()` and `BM_TLS_WORKER_HOST_PTHREAD` on a pthread; exactly one must be
+  defined (`tests/mqtt-baremetal/`).
+
+## Loop test readout (FC 0x51)
+
+Only with `LOOP_TEST_READOUT` (`openplc-cli compile --loop-test-readout`), on the
+editor's slave id like the HMI readout: request `[FC][flags]`, bit 0 starts the
+counts over after the read; response `[FC][STATUS][n][n x u32 BE]` with the
+longest interval between scan starts in µs, the scan overruns (a scan that started
+more than one task period after its due time), the TLS handshakes completed, the
+most handshakes in progress at once and the scans counted (`loop_readout.cpp`,
+fed at the start of `scheduler()`). Without the define neither the code nor the
+function code exists.

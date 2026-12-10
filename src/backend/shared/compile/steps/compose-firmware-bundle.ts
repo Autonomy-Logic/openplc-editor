@@ -30,6 +30,7 @@
  * from one to the other without re-deriving inputs.
  */
 
+import { PROJECT_CERTS_HEADER_FILE } from '../../../../frontend/utils/certificates/generate-project-certs-header'
 import type { CppPouData as CppPouDataCode } from '../../utils/cpp/generateCBlocksCode'
 import { generateCBlocksCode } from '../../utils/cpp/generateCBlocksCode'
 import type { CppPouData as CppPouDataHeader } from '../../utils/cpp/generateCBlocksHeader'
@@ -98,6 +99,9 @@ export interface ComposeFirmwareBundleInput {
    *  `#include "mqtt_config.h"` unconditionally and compile to nothing on
    *  every target that runs no MQTT client. */
   mqttConfigH?: string
+  /** Generated `project_certs.h` (`generateProjectCertsHeader`), written to `src/` only for a build whose
+   *  `mqtt_config.h` turns TLS on; no other build includes it. */
+  projectCertsH?: string
   /** Firmware skeleton: the bundled set of base files arduino-cli
    *  needs but the user doesn't see (`Baremetal.ino`, the Arduino
    *  HAL, strucpp runtime headers, simulator HAL adapter).  Each
@@ -183,6 +187,7 @@ export function composeFirmwareBundle(input: ComposeFirmwareBundleInput): Record
     s7commConfigH,
     modbusMasterConfigH,
     mqttConfigH,
+    projectCertsH,
     firmwareSkeleton,
     hmiFiles,
   } = input
@@ -262,6 +267,10 @@ export function composeFirmwareBundle(input: ComposeFirmwareBundleInput): Record
 
   if (mqttConfigH !== undefined) {
     files['src/mqtt_config.h'] = mqttConfigH
+  }
+
+  if (projectCertsH !== undefined) {
+    files[`src/${PROJECT_CERTS_HEADER_FILE}`] = projectCertsH
   }
 
   // OpenPLCUserLib.h stub — Baremetal.ino unconditionally

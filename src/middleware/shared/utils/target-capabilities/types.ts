@@ -189,6 +189,8 @@ export interface MqttTargetProfile {
   privateKeyLength: number
   /** The target can open TLS connections. */
   tls: boolean
+  /** Connections that may use TLS at once: 0 without TLS, else 1 to `maxConnections`. */
+  maxTlsConnections: number
 }
 
 export interface TargetCapabilities {

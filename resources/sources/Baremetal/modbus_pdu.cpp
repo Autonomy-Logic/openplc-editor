@@ -62,6 +62,10 @@ int32_t mb_pdu_request_len(const uint8_t *f, uint16_t n)
         case MB_FC_HMI_GET_STATS:
             return 4;                                   // [id][fc][crc:2]
 #endif
+#ifdef LOOP_TEST_READOUT
+        case MB_FC_LOOP_GET_STATS:
+            return 5;                                   // [id][fc][flags:1][crc:2]
+#endif
         default:
             return -1;                                  // not one of our function codes
     }
@@ -114,6 +118,9 @@ bool mb_pdu_skips_crc(uint8_t fc)
         case MB_FC_HMI_GET_DL:
         case MB_FC_HMI_GET_STATS:
 #endif
+#ifdef LOOP_TEST_READOUT
+        case MB_FC_LOOP_GET_STATS:
+#endif
             return true;
         default:
             return false;
@@ -125,13 +132,18 @@ bool mb_pdu_skips_crc(uint8_t fc)
 // this one answers "is this the editor talking", and MB_FC_PLC_SET_STATE belongs
 // to the second but not the first.
 // Range 0x41..0x4E: every editor code, 0x4C and 0x4D included, is answered on the editor's id and refused on the server's.
+// The test-only readouts (0x4F, 0x50, 0x51) join it when built in.
 bool mb_pdu_is_editor_fc(uint8_t fc)
 {
 #ifdef HMI_TEST_READOUT
-    return fc >= MB_FC_DEBUG_INFO && fc <= MB_FC_HMI_GET_STATS;
-#else
-    return fc >= MB_FC_DEBUG_INFO && fc <= MB_FC_PROVISION_BOARD_ID;
+    if (fc == MB_FC_HMI_GET_DL || fc == MB_FC_HMI_GET_STATS)
+        return true;
 #endif
+#ifdef LOOP_TEST_READOUT
+    if (fc == MB_FC_LOOP_GET_STATS)
+        return true;
+#endif
+    return fc >= MB_FC_DEBUG_INFO && fc <= MB_FC_PROVISION_BOARD_ID;
 }
 
 void process_mbpacket()
@@ -319,6 +331,12 @@ void process_mbpacket()
 
         case MB_FC_HMI_GET_STATS:
             hmiGetStats();
+        break;
+#endif
+
+#ifdef LOOP_TEST_READOUT
+        case MB_FC_LOOP_GET_STATS:
+            loopGetStats(mb_frame[2]);
         break;
 #endif
 

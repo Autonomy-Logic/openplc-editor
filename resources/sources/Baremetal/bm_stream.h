@@ -18,6 +18,8 @@ An Outbox holds the bytes queued but not yet sent, across passes.
 
 #if MQTT_ENABLED
 
+#include "openplc_mqtt.h"
+
 namespace bm_stream {
 
 /** Outcome of Transport::open(). */
@@ -58,6 +60,9 @@ public:
 
     /** Closes the stream without waiting. Idempotent. */
     virtual void close() = 0;
+
+    /** Why the last open() returned OPEN_FAILED or poll() reported STREAM_FAILED. */
+    virtual openplc_mqtt_err open_error() const { return OPENPLC_MQTT_ERR_BROKER_UNREACHABLE; }
 
 protected:
     ~Transport() {}

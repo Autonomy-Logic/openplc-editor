@@ -73,6 +73,8 @@ export interface BuildRequest {
   autoApprove: boolean
   /** `--hmi-test-readout`: board firmware with HMI screens answers the test-only display-list readout. */
   hmiTestReadout?: boolean
+  /** `--loop-test-readout`: bare-metal firmware answers the test-only loop readout (scan timing, TLS handshakes). */
+  loopTestReadout?: boolean
 }
 
 /** The command line's entry: parse argv into a `BuildRequest`, then run it. */
@@ -113,6 +115,7 @@ export async function runBuild(
       cleanBuild: boolFlag(args, 'clean'),
       autoApprove: boolFlag(args, 'yes'),
       hmiTestReadout: boolFlag(args, 'hmi-test-readout'),
+      loopTestReadout: boolFlag(args, 'loop-test-readout'),
     },
     reporter,
   )
@@ -340,7 +343,10 @@ export async function compileProject(
       communicationPort: currentCommunicationPort(store) || undefined,
       vendorScreenData: project.vendorScreenData,
     },
-    createCliCompileTransport(runtime, { hmiTestReadout: request.hmiTestReadout ?? false }),
+    createCliCompileTransport(runtime, {
+      hmiTestReadout: request.hmiTestReadout ?? false,
+      loopTestReadout: request.loopTestReadout ?? false,
+    }),
     (event: CompileProgressEvent) => {
       if (event.stage === 'upload') reachedUpload = true
       if (event.level === 'warning' && event.message) warnings.push(event.message)

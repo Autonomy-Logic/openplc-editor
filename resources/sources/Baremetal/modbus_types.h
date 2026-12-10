@@ -121,6 +121,9 @@ enum {
     MB_FC_HMI_GET_DL          = 0x4F, // Tests only: read the HMI's current display list in chunks
     MB_FC_HMI_GET_STATS       = 0x50, // Tests only: read the HMI task's counters
 #endif
+#ifdef LOOP_TEST_READOUT
+    MB_FC_LOOP_GET_STATS      = 0x51, // Tests only: read the PLC loop's scan timing and TLS handshake counts
+#endif
 };
 
 //Exception Codes

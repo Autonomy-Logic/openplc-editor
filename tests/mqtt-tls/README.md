@@ -10,6 +10,7 @@ packet; it only opens and closes TLS connections to the broker's TLS port.
 | `pki/generate.mjs`                       | Writes a per-run test PKI (OpenSSL CLI) into a directory given as an argument; never committed.      |
 | `broker/mosquitto.conf`, `broker/run.sh` | Eclipse Mosquitto 2.0 in a container named `mqtt-tls-bench`, with plain, TLS and password listeners. |
 | `bench/mqtt_tls_spike/`                  | The `esp32:esp32` 3.3.10 sketch that runs the measurements and prints the G1 figures.                |
+| `bench/read-loop-stats.mjs`              | Reads the TC79 loop readout (function code 0x51) of a firmware built with `--loop-test-readout`.     |
 
 ## Prerequisites
 
@@ -244,3 +245,55 @@ G1 is a "go" when all three hold on ESP32-WROOM:
 
 IP SAN matching, `MBEDTLS_HAVE_TIME_DATE`, the mbedTLS version, `MBEDTLS_THREADING_C`, `CONFIG_FREERTOS_HZ`, the loop
 core, the worker stack and priority and the watchdog effect are recorded facts, not criteria.
+
+## TC79 run on the board (product firmware)
+
+TC79 checks the product's TLS worker on ESP32-WROOM: with one MQTT_CLIENT over TLS re-enabled every 5 s until 100
+handshakes complete, no 10 ms scan overruns, the loop's longest interval stays under 11 ms and at most one handshake
+is in progress at once. The firmware counts these only when built with `--loop-test-readout`
+(`LOOP_TEST_READOUT`), and `bench/read-loop-stats.mjs` reads them over Modbus TCP (port 502, the debugger's slave id
+1). A product build has neither the counters nor function code 0x51.
+
+1. Generate the PKI for the bench host's address and start the broker with `server-ok`, as in "Bench run on the
+   board".
+2. In OpenPLC Editor, make an ESP32-WROOM project with Wi-Fi on (the bench network) and Plant CA 2026 of the run's
+   PKI in Device > Certificates as `plant-ca` (the content of `$PKI/plant-ca.crt`). Set the task to `T#10ms` and the
+   program to:
+
+   ```
+   PROGRAM main
+     VAR
+       client : MQTT_CLIENT;
+       cycle : TON;
+       enable : BOOL := TRUE;
+       state : DINT;
+     END_VAR
+     cycle(IN := NOT cycle.Q, PT := T#5s);
+     IF cycle.Q THEN
+       enable := NOT enable OR NOT client.CONNECTED;
+     END_IF;
+     client(ENABLE := enable, BROKER := '<BROKER_IP>', CLIENT_ID := 'tc79', CA_CERT := 'plant-ca');
+     state := client.ERROR_ID;
+   END_PROGRAM
+   ```
+
+   `<BROKER_IP>` is the bench host's IPv4 address. Each 5 s the client is turned off when it is connected and on
+   otherwise, so it makes a new TLS handshake every 10 s.
+
+3. Build with the readout and upload over USB: `openplc-cli upload <project> --port <serial> --loop-test-readout`
+   (`openplc-cli compile <project> --loop-test-readout` builds without uploading).
+4. Once the board has joined Wi-Fi, start the counts over with
+   `node tests/mqtt-tls/bench/read-loop-stats.mjs <board-ip> --reset`.
+5. Leave it running until `handshakesCompleted` reaches 100 (about 17 minutes); `read-loop-stats.mjs <board-ip>`
+   prints the five counters at any time. `docker logs mqtt-tls-bench` shows each connection.
+6. Read the final figures: `node tests/mqtt-tls/bench/read-loop-stats.mjs <board-ip> --json`. The run passes, exit
+   code 0 and `TC79: pass`, when `scanOverruns` is 0, `longestIntervalUs` is under 11,000, `handshakesCompleted` is at
+   least 100 and `maxHandshakesInProgress` is 1. Record the JSON in the evidence.
+
+| Counter                   | What it counts since the last reset                               |
+| ------------------------- | ----------------------------------------------------------------- |
+| `longestIntervalUs`       | Longest interval between two scan starts, in µs                   |
+| `scanOverruns`            | Scans that started more than one task period after their due time |
+| `handshakesCompleted`     | TLS handshakes the worker completed                               |
+| `maxHandshakesInProgress` | Most TLS handshakes in progress at the same time                  |
+| `scans`                   | Scans counted                                                     |

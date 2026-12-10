@@ -25,10 +25,13 @@
  * and that board is not built; nothing is installed.
  *
  *   node tests/mqtt-baremetal/verify-builds.mjs [--json] [--packages <dir>] [--only <id,...>]
- *     [--arduino-data <dir>] [--arduino-user <dir>] [--log <dir>] [--string-length <n>]
+ *     [--arduino-data <dir>] [--arduino-user <dir>] [--log <dir>] [--string-length <n>] [--tls]
  *
  * `--log <dir>` keeps each board's arduino-cli command and output in `<dir>/<board>.log`. `--string-length <n>` builds
- * every board with `stringLength` n in its MQTT profile instead of the one its manifest gives.
+ * every board with `stringLength` n in its MQTT profile instead of the one its manifest gives. `--tls` builds only the
+ * TLS boards (`TLS_BOARDS`) with TLS on: every MQTT_CLIENT of the class project gets `TLS := TRUE` and
+ * `CA_CERT := 'plant-ca'`, the project lists Plant CA 2026 as `plant-ca`, and a build whose `mqtt_config.h` does not
+ * set `MQTT_TLS_ENABLED` 1 or that has no `project_certs.h` fails.
  */
 import { spawnSync } from 'node:child_process'
 import {
@@ -61,6 +64,10 @@ const MIN_FREE_BYTES = 8192
 const CLASS_M_FROM = 64 * KIB
 const CLASS_L_FROM = 256 * KIB
 const BUILD_TIMEOUT_MS = 30 * 60 * 1000
+/** The devices `--tls` builds: the dual-core ESP32 boards whose manifests declare MQTT over TLS. */
+const TLS_BOARDS = ['esp32-wroom', 'arduino-nano-esp32', 'sequent-esp32-pi', 'esp32-s3']
+/** The project certificate name the `--tls` programs give CA_CERT. */
+const TLS_CA_NAME = 'plant-ca'
 
 /**
  * The representative boards: device id, package, and the Network screen choice the build uses (`interface`, and
@@ -97,6 +104,7 @@ function parseArgs(argv) {
     arduinoUser: join(homedir(), '.config', 'open-plc-editor', 'arduino', 'user'),
     log: null,
     stringLength: null,
+    tls: false,
   }
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--json') opts.json = true
@@ -106,6 +114,7 @@ function parseArgs(argv) {
     else if (argv[i] === '--arduino-user') opts.arduinoUser = resolve(argv[++i])
     else if (argv[i] === '--log') opts.log = resolve(argv[++i])
     else if (argv[i] === '--string-length') opts.stringLength = Number(argv[++i])
+    else if (argv[i] === '--tls') opts.tls = true
     else throw new Error(`unknown argument ${argv[i]}`)
   }
   return opts
@@ -166,6 +175,7 @@ function loadEditor(userData) {
     ...from('backend/editor/compiler/compiler-module.ts'),
     ...from('backend/editor/compiler/editor-compiler-platform-port.ts'),
     ...from('backend/editor/services/user-service/data/types.ts'),
+    ...from('frontend/utils/__tests__/fixtures/project-certificates.ts'),
   }
 }
 
@@ -323,8 +333,11 @@ function missingFor(editor, board, installed, opts) {
     .map((args) => `${env} ${JSON.stringify(ARDUINO_CLI)} ${args.map((a) => JSON.stringify(a)).join(' ')}`)
 }
 
-/** A copy of the class project for `board`, its Network screen set to the board's choice. */
-function projectFor(board, cls, work) {
+/**
+ * A copy of the class project for `board`, its Network screen set to the board's choice; with `tls`, every
+ * MQTT_CLIENT connects over TLS with CA `TLS_CA_NAME`.
+ */
+function projectFor(board, cls, work, tls) {
   const dir = join(work, 'projects', `${board.id}-${board.net.interface}-${board.net.eth_driver ?? 'default'}`)
   cpSync(join(PROJECTS, `class-${cls.toLowerCase()}`), dir, { recursive: true })
   const file = join(dir, 'devices', 'configuration.json')
@@ -341,6 +354,13 @@ function projectFor(board, cls, work) {
   config.vendorScreenData = { ...(config.vendorScreenData ?? {}), network }
   config.vendorScreenDataByBoard = { [board.name]: { network } }
   writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`)
+  if (tls) {
+    const program = join(dir, 'pous', 'programs', 'main.st')
+    const st = readFileSync(program, 'utf8')
+    const withTls = st.replaceAll('TLS := FALSE', `TLS := TRUE, CA_CERT := '${TLS_CA_NAME}'`)
+    if (withTls === st) throw new Error(`${program} has no MQTT_CLIENT with TLS := FALSE to turn TLS on`)
+    writeFileSync(program, withTls)
+  }
   return dir
 }
 
@@ -475,6 +495,7 @@ async function buildBoard(editor, ctx, board, projectDir) {
         servers,
         remoteDevices: [],
         libraries: [],
+        ...(ctx.tls ? { certificates: [{ name: TLS_CA_NAME, pem: editor.PLANT_CA_2026 }] } : {}),
       },
       boardTarget: board.name,
       boardRuntime: selection.boardRuntime,
@@ -500,19 +521,31 @@ async function buildBoard(editor, ctx, board, projectDir) {
       if (event.level === 'warning') warnings.push(event.message)
     },
   )
-  const ok = result.success === true && seen.status === 0
+  const tls = tlsBuiltIn(compilationPath)
+  const tlsMissing = ctx.tls && seen.status === 0 && !(tls.enabled && tls.certsHeader)
+  const ok = result.success === true && seen.status === 0 && !tlsMissing
   const error = ok
     ? null
-    : seen.status === null
-      ? errors.join(' | ') || 'the pipeline never reached arduino-cli'
-      : compilerErrors(seen.output)
+    : tlsMissing
+      ? `TLS was not built in (MQTT_TLS_ENABLED 1: ${tls.enabled}, project_certs.h: ${tls.certsHeader})`
+      : seen.status === null
+        ? errors.join(' | ') || 'the pipeline never reached arduino-cli'
+        : compilerErrors(seen.output)
   return {
     ok,
     error,
+    tls: tls.enabled,
     output: seen.output,
     socketWarnings: warnings.filter((w) => /sockets needed/.test(w)),
     elf: ok ? exportedElf(compilationPath) : null,
   }
+}
+
+/** Whether the build folder's `mqtt_config.h` sets `MQTT_TLS_ENABLED` 1, and whether it holds `project_certs.h`. */
+function tlsBuiltIn(compilationPath) {
+  const config = join(compilationPath, 'src', 'mqtt_config.h')
+  const enabled = existsSync(config) && /^#define MQTT_TLS_ENABLED 1\b/m.test(readFileSync(config, 'utf8'))
+  return { enabled, certsHeader: existsSync(join(compilationPath, 'src', 'project_certs.h')) }
 }
 
 /** The first compiler errors of a failed arduino-cli run, or its last lines when it names none. */
@@ -606,6 +639,7 @@ function judge(board, table, override, build) {
     flash: build.flash,
     flashMax: build.flashMax,
     partitionFit: build.ok ? build.flash === null || build.flashMax === null || build.flash <= build.flashMax : false,
+    tls: build.tls === true,
     ramOverflow: build.ramOverflow,
     socketWarnings: build.socketWarnings ?? [],
     error: build.ok ? null : build.error,
@@ -629,7 +663,9 @@ function printTable(result) {
     'freeRam',
     'headroom',
     'flash',
+    'flashMax',
     'partitionFit',
+    'tls',
   ]
   const rows = [cols, ...result.rows.map((row) => cols.map((c) => String(row[c] ?? '-')))]
   const widths = cols.map((_, i) => Math.max(...rows.map((r) => r[i].length)))
@@ -659,6 +695,7 @@ async function main() {
     const devices = packageDevices(opts.packages)
     let boards = boardSet(devices, table)
     if (opts.only) boards = boards.filter((b) => opts.only.has(b.id))
+    if (opts.tls) boards = boards.filter((b) => TLS_BOARDS.includes(b.id))
     for (const b of boards.filter((b) => b.missing))
       result.packageFailures.push({ pkg: b.pkg, reason: `no device ${b.id}` })
     boards = boards.filter((b) => !b.missing)
@@ -685,12 +722,20 @@ async function main() {
       readPackageFile: editor.readPackageFile,
     })
     if (opts.log) mkdirSync(opts.log, { recursive: true })
-    const ctx = { resolver, packageManager, config, work, log: opts.log, stringLength: opts.stringLength }
+    const ctx = {
+      resolver,
+      packageManager,
+      config,
+      work,
+      log: opts.log,
+      stringLength: opts.stringLength,
+      tls: opts.tls,
+    }
 
     for (const board of buildable.filter((b) => built.vpps.has(b.pkg))) {
       const figure = figureBytes(table.maxDataSize[board.fqbn] ?? table.manifestRam[board.fqbn])
       const override = overrideOf(overrides, board)
-      const projectDir = projectFor(board, classOf(override, figure) ?? 'S', work)
+      const projectDir = projectFor(board, classOf(override, figure) ?? 'S', work, opts.tls)
       if (!opts.json)
         console.error(
           `building ${board.name} (${board.net.interface}${board.net.eth_driver ? `, ${board.net.eth_driver}` : ''})`,

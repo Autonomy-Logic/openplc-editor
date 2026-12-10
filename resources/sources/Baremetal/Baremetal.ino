@@ -49,6 +49,9 @@
 #include "modbus_master.h"
 #include "mqtt_client.h"
 #include "baremetal_net.h"
+#ifdef LOOP_TEST_READOUT
+#include "loop_readout.h"
+#endif
 #if MB_MASTER_RTU_ENABLED
 #include "modbus_rs485.h"
 #endif
@@ -483,6 +486,10 @@ static inline uint32_t cycle_slack_us()
 
 void scheduler()
 {
+    #ifdef LOOP_TEST_READOUT
+        loop_readout_scan_start((uint32_t)micros(), (uint32_t)(last_run + scan_cycle), (uint32_t)scan_cycle);
+    #endif
+
     #if MB_MASTER_ENABLED
         mb_master_commit_inputs();
     #endif

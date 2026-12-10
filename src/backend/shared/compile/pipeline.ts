@@ -24,6 +24,10 @@ import {
   generateProjectCertTable,
   PROJECT_CERT_TABLE_FILE,
 } from '../../../frontend/utils/certificates/generate-project-cert-table'
+import {
+  generateProjectCertsHeader,
+  PROJECT_CERTS_HEADER_FILE,
+} from '../../../frontend/utils/certificates/generate-project-certs-header'
 import { generateModbusMasterHeader } from '../../../frontend/utils/modbus-master/generate-modbus-master-header'
 import { generateMqttConfigHeader } from '../../../frontend/utils/mqtt/generate-mqtt-config-header'
 import { buildOpcUaRuntimeConfig, generateOpcUaHeaderContent } from '../../../frontend/utils/opcua'
@@ -350,6 +354,9 @@ export interface RunCompilePipelineArgs {
   /** Compiles the HMI's test-only display-list readout (function codes 0x4F, 0x50) into a board firmware with a
    *  panel. Only `openplc-cli compile --hmi-test-readout` sets it. */
   hmiTestReadout?: boolean
+  /** Compiles the loop test readout (function code 0x51: scan timing and TLS handshake counts) into a bare-metal
+   *  firmware. Only `openplc-cli compile --loop-test-readout` sets it. */
+  loopTestReadout?: boolean
 }
 
 export interface RunCompilePipelineResult {
@@ -489,6 +496,7 @@ async function runCompilePipelineInner(
     dependencyHintSurface,
     hmi,
     hmiTestReadout,
+    loopTestReadout,
   } = args
 
   // Resolve the board's effective capabilities from `boardEntry`.
@@ -1323,6 +1331,9 @@ async function runCompilePipelineInner(
   // server died at the preprocessor.
   const targetHostsServers = !targetCapabilities.isInProcessSimulator
 
+  // Build time of every generated header, read once per build.
+  const buildEpochSeconds = Math.floor(Date.now() / 1000)
+
   let opcuaConfigH: string | undefined
   if (targetCapabilities.opcuaServer && targetCapabilities.opcua && targetHostsServers) {
     try {
@@ -1346,7 +1357,7 @@ async function runCompilePipelineInner(
       opcuaConfigH = generateOpcUaHeaderContent({
         resolved: resolvedOpcUa,
         profile: targetCapabilities.opcua,
-        buildEpochSeconds: Math.floor(Date.now() / 1000),
+        buildEpochSeconds,
         warn: (message) => emit({ stage: 'firmware-bundle', message, level: 'warning' }),
       })
     } catch (error) {
@@ -1393,6 +1404,25 @@ async function runCompilePipelineInner(
       ? generateMqttConfigHeader(targetCapabilities.mqtt)
       : undefined
 
+  // project_certs.h only beside an mqtt_config.h that turns TLS on.
+  let projectCertsH: string | undefined
+  if (mqttConfigH !== undefined && targetCapabilities.mqtt?.tls === true) {
+    try {
+      projectCertsH = generateProjectCertsHeader(projectData.certificates ?? [], buildEpochSeconds)
+    } catch (error) {
+      return bailError(
+        emit,
+        'firmware-bundle',
+        `Error generating certificate header: ${error instanceof Error ? error.message : String(error)}`,
+      )
+    }
+    emit({
+      stage: 'firmware-bundle',
+      message: `Generated ${PROJECT_CERTS_HEADER_FILE} (${projectData.certificates?.length ?? 0} certificate(s))`,
+      level: 'info',
+    })
+  }
+
   const hmiPanel = isSimulator ? null : resolveHmiPanel(targetCapabilities.hmi)
   let hmiFiles: Record<string, string> | undefined
   let hmiDefines = ''
@@ -1433,13 +1463,14 @@ async function runCompilePipelineInner(
   const firmwareFiles = composeFirmwareBundle({
     strucppFiles: strucppFilesMap,
     cBlocks,
-    definesH: definesH + hmiDefines,
+    definesH: definesH + hmiDefines + (loopTestReadout === true ? '\n#define LOOP_TEST_READOUT 1\n' : ''),
     programMd5H: generateProgramMd5Header(md5),
     vppConfigH,
     opcuaConfigH,
     s7commConfigH,
     modbusMasterConfigH,
     mqttConfigH,
+    projectCertsH,
     firmwareSkeleton,
     hmiFiles,
   })

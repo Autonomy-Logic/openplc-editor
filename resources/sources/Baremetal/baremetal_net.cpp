@@ -622,9 +622,9 @@ void Connection::advance()
         fail();
 }
 
-int Connection::read(uint8_t* buf, size_t cap)
+int Connection::recv_now(uint8_t* buf, size_t cap)
 {
-    if (status_ != BM_CONN_CONNECTED)
+    if (fd_ < 0)
         return -1;
     if (cap == 0)
         return 0;
@@ -633,6 +633,16 @@ int Connection::read(uint8_t* buf, size_t cap)
         return got;
     if (got < 0 && would_block())
         return 0;
+    return -1;
+}
+
+int Connection::read(uint8_t* buf, size_t cap)
+{
+    if (status_ != BM_CONN_CONNECTED)
+        return -1;
+    const int got = recv_now(buf, cap);
+    if (got >= 0)
+        return got;
     fail();
     return -1;
 }
@@ -652,9 +662,9 @@ SendResult Connection::send(const uint8_t* buf, size_t len)
     return BM_SEND_LOST;
 }
 
-int32_t Connection::send_some(const uint8_t* buf, size_t len)
+int32_t Connection::send_now(const uint8_t* buf, size_t len)
 {
-    if (status_ != BM_CONN_CONNECTED)
+    if (fd_ < 0)
         return -1;
     if (len == 0)
         return 0;
@@ -663,6 +673,16 @@ int32_t Connection::send_some(const uint8_t* buf, size_t len)
         return (int32_t)sent;
     if (sent < 0 && would_block())
         return 0;
+    return -1;
+}
+
+int32_t Connection::send_some(const uint8_t* buf, size_t len)
+{
+    if (status_ != BM_CONN_CONNECTED)
+        return -1;
+    const int32_t sent = send_now(buf, len);
+    if (sent >= 0)
+        return sent;
     fail();
     return -1;
 }

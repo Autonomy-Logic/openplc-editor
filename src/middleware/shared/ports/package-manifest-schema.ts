@@ -36,6 +36,7 @@ import { z } from 'zod'
 
 import { isValidVersion } from '../../../frontend/utils/semver'
 import { hmiPanelCapabilitySchema } from '../utils/target-capabilities/hmi-panel'
+import { DEFAULT_MQTT_PROFILE } from '../utils/target-capabilities/presets'
 import type { MqttTargetProfile } from '../utils/target-capabilities/types'
 import type { PackageManifest, RuntimeLicenseMode } from './types'
 
@@ -109,6 +110,7 @@ export const MQTT_PROFILE_BOUNDS = {
   maxPayloadBytes: { min: 16, max: 1024 },
   stringLength: { min: 16, max: 254 },
   privateKeyLength: { min: 64, max: 2048 },
+  maxTlsConnections: { min: 1, max: 2 },
 } as const satisfies Record<Exclude<keyof MqttTargetProfile, 'tls'>, { min: number; max: number }>
 
 /** An integer within `MQTT_PROFILE_BOUNDS[key]`, optional. */
@@ -118,9 +120,10 @@ function mqttProfileInteger(key: keyof typeof MQTT_PROFILE_BOUNDS) {
 }
 
 /**
- * A declared `capabilities.mqtt` block: integers within `MQTT_PROFILE_BOUNDS`, unknown keys refused, except the retired
- * `payloadLength`, accepted with any value and dropped. Mirrors openplc-packages' `schema/manifest.schema.json`, which
- * refuses `payloadLength`.
+ * A declared `capabilities.mqtt` block: integers within `MQTT_PROFILE_BOUNDS`, `tls` a boolean, unknown keys refused,
+ * except the retired `payloadLength`, accepted with any value and dropped. `tls: true` and `maxTlsConnections` come
+ * together, and `maxTlsConnections` is not above `maxConnections` (1 when absent). Mirrors openplc-packages'
+ * `schema/manifest.schema.json`, which refuses `payloadLength`.
  */
 export const mqttProfileSchema = z
   .object({
@@ -130,9 +133,28 @@ export const mqttProfileSchema = z
     maxPayloadBytes: mqttProfileInteger('maxPayloadBytes'),
     stringLength: mqttProfileInteger('stringLength'),
     privateKeyLength: mqttProfileInteger('privateKeyLength'),
+    tls: z.boolean().optional(),
+    maxTlsConnections: mqttProfileInteger('maxTlsConnections'),
     payloadLength: z.unknown().optional(),
   })
   .strict()
+  .superRefine((profile, ctx) => {
+    const tlsCount = profile.maxTlsConnections
+    if (profile.tls === true && tlsCount === undefined) {
+      ctx.addIssue({ code: 'custom', path: ['maxTlsConnections'], message: 'required when tls is true' })
+    }
+    if (tlsCount !== undefined && profile.tls !== true) {
+      ctx.addIssue({ code: 'custom', path: ['tls'], message: 'must be true when maxTlsConnections is declared' })
+    }
+    const connections = profile.maxConnections ?? DEFAULT_MQTT_PROFILE.maxConnections
+    if (tlsCount !== undefined && tlsCount > connections) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['maxTlsConnections'],
+        message: `${tlsCount} is above maxConnections ${connections}`,
+      })
+    }
+  })
   .transform(({ payloadLength: _retired, ...profile }) => profile)
 
 /**
