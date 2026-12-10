@@ -10,6 +10,7 @@ import { act, fireEvent, within } from '@testing-library/react'
 import {
   installLadderScreen,
   ladderStore,
+  nodeElement,
   renderLadder,
   settle,
   storedRungs,
@@ -68,15 +69,15 @@ async function selectRung(container: HTMLElement, rungIndex: number) {
   await settle()
 }
 
-/** Presses `key` on the canvas as a keyboard does: the modifiers go down first and up last. */
-async function press(canvas: HTMLElement, key: string, modifier?: Modifier, shift = false) {
+/** Presses `key` on `target` as a keyboard does: the modifiers go down first and up last. */
+async function press(target: Element, key: string, modifier?: Modifier, shift = false) {
   const held = { ctrlKey: modifier === 'Control', metaKey: modifier === 'Meta', shiftKey: shift }
-  if (modifier) fireEvent.keyDown(canvas, { key: modifier, ...held })
-  if (shift) fireEvent.keyDown(canvas, { key: 'Shift', ...held })
-  const delivered = fireEvent.keyDown(canvas, { key, ...held })
-  fireEvent.keyUp(canvas, { key, ...held })
-  if (shift) fireEvent.keyUp(canvas, { key: 'Shift' })
-  if (modifier) fireEvent.keyUp(canvas, { key: modifier })
+  if (modifier) fireEvent.keyDown(target, { key: modifier, ...held })
+  if (shift) fireEvent.keyDown(target, { key: 'Shift', ...held })
+  const delivered = fireEvent.keyDown(target, { key, ...held })
+  fireEvent.keyUp(target, { key, ...held })
+  if (shift) fireEvent.keyUp(target, { key: 'Shift' })
+  if (modifier) fireEvent.keyUp(target, { key: modifier })
   await settle()
   return delivered
 }
@@ -149,6 +150,39 @@ describe.each([
     const before = storedRungs(store, POU).map((rung) => rung.nodes.length)
 
     const delivered = await press(canvas, key, modifier, true)
+
+    expect({
+      delivered,
+      rungToDelete: rungToDelete(store),
+      sizes: storedRungs(store, POU).map((rung) => rung.nodes.length),
+    }).toEqual({ delivered: true, rungToDelete: null, sizes: before })
+  })
+})
+
+describe.each([
+  ['Control', 'Delete'],
+  ['Meta', 'Backspace'],
+] as const)('%s + %s away from the canvas itself', (modifier, key) => {
+  it('on a selected element inside the canvas, asks to delete its rung and keeps the element', async () => {
+    const { store, canvas, container } = await open()
+    await selectElement(store, canvas, 0, 'A1')
+
+    await press(nodeElement(container, 'A1'), key, modifier)
+
+    expect({ rungToDelete: rungToDelete(store), hasA1: nodeIds(store, 0).includes('A1') }).toEqual({
+      rungToDelete: 'rung_a',
+      hasA1: true,
+    })
+  })
+
+  it('in the rung comment field, leaves the key to the field and deletes nothing', async () => {
+    const { store, canvas, container } = await open()
+    await selectRung(container, 0)
+    await press(canvas, '/', modifier)
+    const field = within(container).getByLabelText('Rung comment field')
+    const before = storedRungs(store, POU).map((rung) => rung.nodes.length)
+
+    const delivered = await press(field, key, modifier)
 
     expect({
       delivered,
