@@ -538,6 +538,42 @@ connect and UART mechanisms are in `resources/sources/Baremetal/ARCHITECTURE.md`
 
 Platform-specific binaries in `/resources/bin/[platform]/[arch]/`. Board configs in `src/backend/shared/firmware/hals.json`.
 
+**Board pictures.** Each board names a `preview` picture and, optionally, a `previewDark` one for the dark theme:
+built-in boards in `hals.json` (files in `resources/sources/boards/previews/`; `public/boards/` in openplc-web), vendor
+package devices in the manifest (`devices[].previewDark`, a path inside the package). Both adapters read the two fields
+through `boardPictures` (`src/middleware/shared/utils/board-hardware/board-pictures.ts`) and the screens pick one with
+`targetPictureName` (`src/frontend/utils/target-picture.ts`). A board without `previewDark`, or whose dark picture
+fails to load, shows `preview` in both themes; `generic.png` is the fallback for a board that names no picture.
+
+**Target screens.** The three screens where the user picks the target live on the shared surface under
+`src/frontend/components/_features/[workspace]/editor/device/`: `configuration/` (Board Settings, desktop),
+`orchestrators/` (Edge Devices, Edge) and `target-settings/` (Target Settings, autonomy-node). `targetScreenFor`
+(`src/frontend/utils/target-screen.ts`) picks one from the capabilities: `hasLocalVplcTargets` (the build is served by
+the device it programs; openplc-web sets it from `VITE_HOST_PRODUCT=node`), then `hasOrchestratorDevices`, then
+`hasLocalSerialPorts`. The explorer leaf and `DeviceEditor` both read it, so Board Settings and Target Settings share
+the leaf "Configuration". Target Settings lists the simulator and the device's vPLCs flat; selecting a vPLC sets the
+selection, the project's target and the board (`OpenPLC Runtime v4`, or the package's board) without connecting, and a
+disconnect keeps all three. What the Edge and Node screens share is in `device/_shared/`. The package-load refusals of
+`vpp-backplane-gate.ts` name the leaf through `packageScreen` (`targetScreenLeafName`).
+
+**Upload offers the connect.** Choosing "Build and upload" or "Clean build and upload" for a runtime target that is
+selected but not connected starts the normal connect (`connectRuntimeAndWait`,
+`src/frontend/services/connect-runtime-and-wait.ts`, over `connectRuntime`), waits for the sign-in dialog with no
+timeout, reads the account role again and then builds once; a cancelled sign-in logs `Upload cancelled.` and uploads
+nothing. A target is selected when `isRuntimeTargetSelected` says so (`src/frontend/services/runtime-target.ts`): a
+vPLC on hosts with `hasOrchestratorDevices`, a runtime address elsewhere. With no target the upload rows stay disabled.
+Nothing is stored or replayed to resume the upload. The flow is the same on the desktop, Edge and autonomy-node; on
+Edge it is reachable only while the board is already a runtime or vendor board, because the Edge Devices screen keeps
+a vPLC without a package on the simulator board until it is connected. The device licence of a licensable runtime
+board is settled by `useDeviceLicenseOwner`, mounted once in `workspace-screen.tsx`, whatever opened the connect.
+A message dialog (`debugger-message`) opens through `openMessageDialogWhenFree` (`src/frontend/services/message-dialog.ts`), which waits for the one on screen instead of replacing it: `showDeviceDialog` and the commercial licence notice both use it, so the notice raised by a connect never swallows the Stop PLC prompt of the upload that started that connect.
+
+**The board of a vPLC is the device its host names.** A vPLC's package binding carries `deviceId` (`DeviceVpp`,
+`src/middleware/shared/ports/vpp-types.ts`): the manifest id of the one device of the package the vPLC is, settled by
+the host when the vPLC is created. `listTargetBoards` returns that device alone, and `useVendorTargetPackage` selects
+it; no screen offers a board choice. A host that names no device leaves every device of the package listed: one is
+still selected, several show `VENDOR_DEVICE_MISSING_MESSAGE` and select nothing.
+
 **Pre-build gates.** `evaluateVppBackplaneGate`
 (`src/middleware/shared/utils/build-gate/vpp-backplane-gate.ts`, shared with openplc-web) refuses when: the
 selected vPLC was created with a package that is still loading or did not load and the project's board is a

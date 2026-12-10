@@ -14,6 +14,7 @@ import { isEthernetUploadTarget, isOpenPLCRuntimeV4Target, validateRuntimeVersio
 import { getErrorMessage } from '../utils/get-error-message'
 import { provisioningMessage } from '../utils/runtime-provisioning-messages'
 import { describeRuntimeTarget } from './device-link-resolution'
+import { isRuntimeTargetSelected } from './runtime-target'
 
 export type RuntimeConnectOutcome = 'noop' | 'session-pending' | 'provisioning-flow' | 'failed'
 
@@ -169,7 +170,7 @@ export async function connectRuntime(
 
   const { deviceBoard, runtimeIpAddress } = initial.deviceDefinitions.configuration
   const target: ConnectTarget = { deviceBoard, runtimeIpAddress: runtimeIpAddress || '' }
-  if (!target.runtimeIpAddress && !selectedDevice) return 'failed'
+  if (!isRuntimeTargetSelected(initial)) return 'failed'
 
   initial.deviceActions.setRuntimeConnectionStatus('connecting')
   try {

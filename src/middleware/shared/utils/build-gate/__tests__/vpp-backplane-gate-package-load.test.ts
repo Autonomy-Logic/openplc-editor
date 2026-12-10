@@ -1,5 +1,5 @@
 import type { VppTargetLoadState } from '../../../ports/vpp-target-mechanisms'
-import { evaluateVppBackplaneGate, vppGateStateFor } from '../vpp-backplane-gate'
+import { evaluateVppBackplaneGate, isVppPackageLoadRefusal, vppGateStateFor } from '../vpp-backplane-gate'
 
 const STILL_LOADING =
   'The package of the selected vPLC is still loading. Wait until it finishes in Device > Edge Devices.'
@@ -184,5 +184,42 @@ describe('evaluateVppBackplaneGate: a vPLC package that did not load', () => {
       targetPackageLoad: 'failed',
     })
     expect(verdict).toMatchObject({ kind: 'refuse', reason: expect.stringContaining('Select a vPLC') })
+  })
+})
+
+describe('the screen the package-load refusals name', () => {
+  const board = { vpp: { packageId: PACKAGE_ID } }
+
+  it.each<[LoadStatus, string]>([
+    [
+      'downloading',
+      'The package of the selected vPLC is still loading. Wait until it finishes in Device > Configuration.',
+    ],
+    ['error', 'The package of the selected vPLC did not load. Open Device > Configuration and click Try again.'],
+  ])('names the given screen while the package is %s', (targetLoadStatus, reason) => {
+    const verdict = evaluateVppBackplaneGate(
+      vppGateStateFor({
+        board,
+        target: vplc(),
+        vplcProvidesVendorBoards: true,
+        targetLoadStatus,
+        packageScreen: 'Configuration',
+      }),
+    )
+
+    expect(verdict).toEqual({ kind: 'refuse', reason })
+    expect(verdict.kind === 'refuse' && isVppPackageLoadRefusal(verdict.reason)).toBe(true)
+  })
+
+  it('keeps naming Edge Devices when no screen is given', () => {
+    const verdict = evaluateVppBackplaneGate(
+      vppGateStateFor({ board, target: vplc(), vplcProvidesVendorBoards: true, targetLoadStatus: 'error' }),
+    )
+
+    expect(verdict).toEqual({ kind: 'refuse', reason: DID_NOT_LOAD })
+  })
+
+  it('does not take another refusal for a package-load one', () => {
+    expect(isVppPackageLoadRefusal('This vPLC has no access to the local backplane I/O.')).toBe(false)
   })
 })

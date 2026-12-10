@@ -18,10 +18,15 @@
 import type { VppTargetLoadState } from '../../ports/vpp-target-mechanisms'
 import type { DeviceVpp } from '../../ports/vpp-types'
 
-const PACKAGE_STILL_LOADING =
-  'The package of the selected vPLC is still loading. Wait until it finishes in Device > Edge Devices.'
-const PACKAGE_DID_NOT_LOAD =
-  'The package of the selected vPLC did not load. Open Device > Edge Devices and click Try again.'
+const DEFAULT_PACKAGE_SCREEN = 'Edge Devices'
+const PACKAGE_STILL_LOADING = 'The package of the selected vPLC is still loading.'
+const PACKAGE_DID_NOT_LOAD = 'The package of the selected vPLC did not load.'
+
+function packageLoadRefusal(load: 'loading' | 'failed', packageScreen: string): string {
+  return load === 'loading'
+    ? `${PACKAGE_STILL_LOADING} Wait until it finishes in Device > ${packageScreen}.`
+    : `${PACKAGE_DID_NOT_LOAD} Open Device > ${packageScreen} and click Try again.`
+}
 
 /** Everything the decision needs. Deliberately primitives, not a store slice. */
 export interface VppBackplaneState {
@@ -76,6 +81,8 @@ export interface VppBackplaneState {
   targetPackageId?: string | null | undefined
   /** The target vPLC's package is still loading or failed to load; undefined when loaded, idle or not applicable. */
   targetPackageLoad?: 'loading' | 'failed'
+  /** Device tree leaf the package-load refusals send the user to; 'Edge Devices' when absent. */
+  packageScreen?: string
 }
 
 export type VppBackplaneVerdict =
@@ -89,7 +96,7 @@ export function evaluateVppBackplaneGate(state: VppBackplaneState): VppBackplane
   if (state.hasTargetVplc && state.targetPackageLoad !== undefined && (state.boardMissing || state.isVppBoard)) {
     return {
       kind: 'refuse',
-      reason: state.targetPackageLoad === 'loading' ? PACKAGE_STILL_LOADING : PACKAGE_DID_NOT_LOAD,
+      reason: packageLoadRefusal(state.targetPackageLoad, state.packageScreen ?? DEFAULT_PACKAGE_SCREEN),
     }
   }
 
@@ -155,7 +162,7 @@ export function evaluateVppBackplaneGate(state: VppBackplaneState): VppBackplane
 
 /** Is this refusal reason the one for a target vPLC package that is still loading or did not load? */
 export function isVppPackageLoadRefusal(reason: string): boolean {
-  return reason === PACKAGE_STILL_LOADING || reason === PACKAGE_DID_NOT_LOAD
+  return reason.startsWith(PACKAGE_STILL_LOADING) || reason.startsWith(PACKAGE_DID_NOT_LOAD)
 }
 
 /** Maps the target package load status to the gate's `targetPackageLoad`. */
@@ -191,6 +198,8 @@ export function vppGateStateFor(args: {
   vplcProvidesVendorBoards: boolean
   /** The load status of the target vPLC's package, from `PackagePort.getTargetLoadState()`. */
   targetLoadStatus?: VppTargetLoadState['status']
+  /** Device tree leaf the package-load refusals send the user to; 'Edge Devices' when absent. */
+  packageScreen?: string
 }): VppBackplaneState {
   const targetPackageLoad =
     args.vplcProvidesVendorBoards && args.target?.vpp ? packageLoadOf(args.targetLoadStatus) : undefined
@@ -206,5 +215,6 @@ export function vppGateStateFor(args: {
     backplaneAccess: args.target?.backplaneAccess,
     targetPackageId: args.target?.vpp === undefined ? undefined : (args.target.vpp?.packageId ?? null),
     ...(targetPackageLoad !== undefined && { targetPackageLoad }),
+    ...(args.packageScreen !== undefined && { packageScreen: args.packageScreen }),
   }
 }
