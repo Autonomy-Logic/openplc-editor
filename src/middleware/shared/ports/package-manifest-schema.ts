@@ -108,7 +108,6 @@ export const MQTT_PROFILE_BOUNDS = {
   queueDepth: { min: 1, max: 16 },
   maxPayloadBytes: { min: 16, max: 1024 },
   stringLength: { min: 16, max: 254 },
-  payloadLength: { min: 16, max: 1024 },
   privateKeyLength: { min: 64, max: 2048 },
 } as const satisfies Record<Exclude<keyof MqttTargetProfile, 'tls'>, { min: number; max: number }>
 
@@ -119,8 +118,9 @@ function mqttProfileInteger(key: keyof typeof MQTT_PROFILE_BOUNDS) {
 }
 
 /**
- * A declared `capabilities.mqtt` block: integers within `MQTT_PROFILE_BOUNDS`, unknown keys refused. Mirrors
- * openplc-packages' `schema/manifest.schema.json`.
+ * A declared `capabilities.mqtt` block: integers within `MQTT_PROFILE_BOUNDS`, unknown keys refused, except the retired
+ * `payloadLength`, accepted with any value and dropped. Mirrors openplc-packages' `schema/manifest.schema.json`, which
+ * refuses `payloadLength`.
  */
 export const mqttProfileSchema = z
   .object({
@@ -129,10 +129,11 @@ export const mqttProfileSchema = z
     queueDepth: mqttProfileInteger('queueDepth'),
     maxPayloadBytes: mqttProfileInteger('maxPayloadBytes'),
     stringLength: mqttProfileInteger('stringLength'),
-    payloadLength: mqttProfileInteger('payloadLength'),
     privateKeyLength: mqttProfileInteger('privateKeyLength'),
+    payloadLength: z.unknown().optional(),
   })
   .strict()
+  .transform(({ payloadLength: _retired, ...profile }) => profile)
 
 /**
  * A package manifest as the editor reads it; every object passes unknown fields through. Declared fields: the

@@ -139,7 +139,6 @@ export const DEFAULT_MQTT_PROFILE: MqttTargetProfile = {
   queueDepth: 1,
   maxPayloadBytes: 256,
   stringLength: 254,
-  payloadLength: 257,
   privateKeyLength: 64,
   tls: false,
 }
@@ -151,7 +150,6 @@ export const RUNTIME_V4_MQTT_PROFILE: MqttTargetProfile = {
   queueDepth: 16,
   maxPayloadBytes: 1024,
   stringLength: 254,
-  payloadLength: 1024,
   privateKeyLength: 2048,
   tls: true,
 }

@@ -185,8 +185,6 @@ export interface MqttTargetProfile {
   maxPayloadBytes: number
   /** Length of topics, filters, broker, client ID, username, password and certificate names, in bytes. */
   stringLength: number
-  /** Length of payloads and the will payload, in bytes. */
-  payloadLength: number
   /** Length of the client private key, in bytes. */
   privateKeyLength: number
   /** The target can open TLS connections. */

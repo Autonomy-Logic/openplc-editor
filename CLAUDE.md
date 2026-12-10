@@ -760,8 +760,9 @@ load does not. A run keeps at most as many interpreters as fit in half of the co
   with `compileStlib`. Its type `MQTT_CONNECTION` (`STRUCT SLOT : USINT`) is the connection handle: MQTT_CLIENT's
   `CONNECTION` output carries its connection slot (0 while it holds none), and the job blocks take it as the `VAR_INPUT`
   `CLIENT` (`CLIENT := client1.CONNECTION`; unbound, slot 0, they report `NOT_CONNECTED`) and keep the slot their job
-  started on; no block holds or copies an MQTT_CLIENT. Its STRINGs are sized from the target's MQTT profile length
-  set (`stringLength`, `payloadLength`, `privateKeyLength`; the default profile's without one). Archives are cached for the process by length set,
+  started on; no block holds or copies an MQTT_CLIENT. Its STRINGs are sized from the target's MQTT profile
+  (`mqttLibraryLengths`: `stringLength`, `maxPayloadBytes` + 1 for the payload, `privateKeyLength`; the default
+  profile's without one). Archives are cached for the process by length set,
   `MQTT_API_VERSION`, STruC++ version and a hash of the generated sources. The library pool lists it as bundled
   (default length set; `embeddedLibraryArchives`), and every PLC build replaces it with its target's archive
   (`plcBuildLibraries`); a target without `mqttClient` hides its blocks and refuses a program using one, and Runtime v4

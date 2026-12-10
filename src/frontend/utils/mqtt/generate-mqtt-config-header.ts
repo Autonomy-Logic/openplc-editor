@@ -8,7 +8,6 @@ const SIZED_KEYS = [
   'queueDepth',
   'maxPayloadBytes',
   'stringLength',
-  'payloadLength',
   'privateKeyLength',
 ] as const satisfies ReadonlyArray<keyof MqttTargetProfile>
 

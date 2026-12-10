@@ -66,10 +66,13 @@ export function mqttLibraryArchive(lengths: MqttLibraryLengths): unknown {
   return result.archive
 }
 
-/** The string lengths the MQTT blocks take on a target: its MQTT profile's, or the default profile's without one. */
+/**
+ * The string lengths the MQTT blocks take on a target, from its MQTT profile or the default profile without one: the
+ * profile's `stringLength` and `privateKeyLength`, and a payload length of `maxPayloadBytes` + 1.
+ */
 export function mqttLibraryLengths(capabilities: Pick<TargetCapabilities, 'mqtt'>): MqttLibraryLengths {
-  const { stringLength, payloadLength, privateKeyLength } = capabilities.mqtt ?? DEFAULT_MQTT_PROFILE
-  return { stringLength, payloadLength, privateKeyLength }
+  const { stringLength, maxPayloadBytes, privateKeyLength } = capabilities.mqtt ?? DEFAULT_MQTT_PROFILE
+  return { stringLength, payloadLength: maxPayloadBytes + 1, privateKeyLength }
 }
 
 /**
