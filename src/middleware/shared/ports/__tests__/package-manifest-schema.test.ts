@@ -416,7 +416,6 @@ describe('PackageManifestSchema — capabilities.mqtt', () => {
     ['queueDepth', 1, 16],
     ['maxPayloadBytes', 16, 1024],
     ['stringLength', 16, 254],
-    ['payloadLength', 16, 1024],
     ['privateKeyLength', 64, 2048],
   ]
   const withMqtt = (mqtt: unknown) => ({
@@ -451,5 +450,13 @@ describe('PackageManifestSchema — capabilities.mqtt', () => {
     expect(result.success).toBe(false)
     if (result.success) return
     expect(result.error.issues[0].path).toEqual(['devices', 0, 'capabilities', 'mqtt', key])
+  })
+
+  it('accepts the retired payloadLength of a package built before its retirement and drops it from the block', () => {
+    const result = PackageManifestSchema.safeParse(withMqtt({ maxPayloadBytes: 512, payloadLength: 513 }))
+
+    expect(result.success ? result.data.devices[0].capabilities?.mqtt : result.error.issues).toEqual({
+      maxPayloadBytes: 512,
+    })
   })
 })

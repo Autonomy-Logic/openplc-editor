@@ -48,7 +48,6 @@ const CLASS_M: Partial<MqttTargetProfile> = {
   maxSubscriptionsPerConnection: 4,
   queueDepth: 2,
   maxPayloadBytes: 512,
-  payloadLength: 513,
 }
 
 /** The class L `mqtt` block of the packages' rule (docs/package-format.md, "MQTT client"). */
@@ -57,7 +56,6 @@ const CLASS_L: Partial<MqttTargetProfile> = {
   maxSubscriptionsPerConnection: 4,
   queueDepth: 4,
   maxPayloadBytes: 1024,
-  payloadLength: 1024,
 }
 
 /** The class S program of project "mqtt-limits"; its broker is the IPv4 literal 10.0.0.5. */

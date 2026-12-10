@@ -496,7 +496,7 @@ void MqttSubscribe::scan(bool read)
 int MqttSubscribe::pop(Message &out)
 {
     char topic[MQTT_STRING_LEN];
-    char payload[MQTT_PAYLOAD_LEN];
+    char payload[MQTT_MAX_PAYLOAD + 1];
     size_t topic_len = 0;
     size_t payload_len = 0;
     const int popped = openplc_mqtt_receive_pop(slot, sub, topic, sizeof topic, &topic_len, (uint8_t *)payload,

@@ -285,7 +285,7 @@ struct Message
 
 /**
  * One MQTT_SUBSCRIBE: the code subscribe_start returned, its handle, what openplc_mqtt_subscription_poll() last
- * reported and the messages handed over, read with buffers of the block's sizes (MQTT_STRING_LEN, MQTT_PAYLOAD_LEN).
+ * reported and the messages handed over, read with buffers of the block's sizes (MQTT_STRING_LEN, MQTT_MAX_PAYLOAD + 1).
  */
 struct MqttSubscribe
 {

@@ -11,25 +11,26 @@ const PROFILE: MqttTargetProfile = {
   queueDepth: 7,
   maxPayloadBytes: 300,
   stringLength: 64,
-  payloadLength: 512,
   privateKeyLength: 1500,
   tls: false,
 }
 
 describe('generateMqttConfigHeader', () => {
-  it('writes MQTT_ENABLED and every profile value under the define MQTT_PROFILE_DEFINES names, with TLS off', () => {
-    const defines = readMqttDefines(generateMqttConfigHeader(PROFILE))
+  it('writes MQTT_ENABLED and every profile value under the define MQTT_PROFILE_DEFINES names, with TLS off and no MQTT_PAYLOAD_LEN', () => {
+    const header = generateMqttConfigHeader(PROFILE)
 
-    expect(defines).toMatchObject({
-      [MQTT_ENABLED_DEFINE]: 1,
-      [MQTT_PROFILE_DEFINES.maxConnections]: 3,
-      [MQTT_PROFILE_DEFINES.maxSubscriptionsPerConnection]: 5,
-      [MQTT_PROFILE_DEFINES.queueDepth]: 7,
-      [MQTT_PROFILE_DEFINES.maxPayloadBytes]: 300,
-      [MQTT_PROFILE_DEFINES.stringLength]: 64,
-      [MQTT_PROFILE_DEFINES.payloadLength]: 512,
-      [MQTT_PROFILE_DEFINES.privateKeyLength]: 1500,
-      [MQTT_PROFILE_DEFINES.tls]: 0,
+    expect({ defines: readMqttDefines(header), namesPayloadLength: header.includes('MQTT_PAYLOAD_LEN') }).toEqual({
+      defines: {
+        [MQTT_ENABLED_DEFINE]: 1,
+        [MQTT_PROFILE_DEFINES.maxConnections]: 3,
+        [MQTT_PROFILE_DEFINES.maxSubscriptionsPerConnection]: 5,
+        [MQTT_PROFILE_DEFINES.queueDepth]: 7,
+        [MQTT_PROFILE_DEFINES.maxPayloadBytes]: 300,
+        [MQTT_PROFILE_DEFINES.stringLength]: 64,
+        [MQTT_PROFILE_DEFINES.privateKeyLength]: 1500,
+        [MQTT_PROFILE_DEFINES.tls]: 0,
+      },
+      namesPayloadLength: false,
     })
   })
 })
