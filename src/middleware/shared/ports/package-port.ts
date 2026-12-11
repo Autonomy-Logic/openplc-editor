@@ -23,6 +23,7 @@ import type {
   StartupNotice,
   Unsubscribe,
 } from './types'
+import type { VppTargetLoadState } from './vpp-target-mechanisms'
 import type { DeviceVpp } from './vpp-types'
 
 export interface PackagePort {
@@ -40,17 +41,29 @@ export interface PackagePort {
   setTargetDevice(target: { deviceId: string; vpp: DeviceVpp | null } | null): Promise<void>
 
   /**
-   * Board names the targeted vPLC's package offers.
+   * Board names the targeted vPLC can be built for.
    *
-   * Web: the devices of the one package that vPLC runs. The IDE follows that
-   * binding rather than asking for a board the host already decided; more than
-   * one name means the package ships several devices and only the user knows
-   * which is wired to the backplane.
+   * Web: the one device of its package the host says the vPLC is. The IDE
+   * follows that binding rather than asking for a board the host already
+   * decided. A host that names no device yields every device of the package;
+   * more than one name then means the board cannot be settled.
    *
    * Editor: always empty. The desktop connects to a board directly and targets
    * no vPLC, so the caller keeps whatever board selection it already had.
    */
   listTargetBoards(): Promise<string[]>
+
+  /** Load state of the targeted vPLC's package. Editor: always idle. */
+  getTargetLoadState(): VppTargetLoadState
+
+  /** Subscribe to load state changes. Editor: never fires. */
+  onTargetLoadStateChanged(callback: (state: VppTargetLoadState) => void): Unsubscribe
+
+  /** Retry a failed load of the targeted package; fires onBoardsUpdated when it settles. Editor: resolves. */
+  retryTargetLoad(): Promise<void>
+
+  /** Cancel the running download of the targeted package. Editor: no-op. */
+  cancelTargetLoad(): void
 
   /**
    * Open a file picker and import a .vpp package file.

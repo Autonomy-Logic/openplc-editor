@@ -54,6 +54,10 @@ export function createEditorLibraryAdapter(): LibraryPort {
       return { success: false, error: result.error ?? 'Uninstall failed' }
     },
 
+    replaceEmbeddedObjects(name: string, objects: Readonly<Record<string, string>>): Promise<Result> {
+      return window.bridge.replaceLibraryEmbeddedObjects(name, objects)
+    },
+
     onLibrariesChanged(callback: () => void): Unsubscribe {
       return window.bridge.onLibrariesChanged(callback)
     },

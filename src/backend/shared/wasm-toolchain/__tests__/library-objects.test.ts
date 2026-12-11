@@ -9,6 +9,7 @@ import {
   encodeLibraryObject,
   keepLibraryObjects,
   libraryObjectFileName,
+  libraryObjectStoreKind,
   libraryObjectKey,
   offerLibraryObjects,
 } from '../library-objects'
@@ -94,6 +95,7 @@ describe('library object file names', () => {
     expect(libraryObjectFileName('alpha-lib.stlib', 'simulator')).toBe('alpha-lib.simulator.wasm-object')
     expect(libraryObjectFileName('alpha.v2.stlib', 'hmi')).toBe('alpha.v2.hmi.wasm-object')
     expect(libraryObjectFileName('alpha-lib', 'hmi')).toBe('alpha-lib.hmi.wasm-object')
+    expect(libraryObjectFileName('alpha-lib.stlib', 'hmi-part3')).toBe('alpha-lib.hmi-part3.wasm-object')
   })
 
   it.each(['', '../x', 'x/y', 'HMI', '-hmi', 'hmi.wasm', 'hmi\u0000'])('refuse the kind %j', (kind) => {
@@ -134,6 +136,21 @@ describe('offering and keeping library objects', () => {
     expect(store.writes).toEqual(['lib:simulator'])
     const written = store.files.get('lib:simulator') ?? new Uint8Array()
     expect(await decodeLibraryObject(TOOLCHAIN, 'key-1', written)).toEqual(used)
+  })
+
+  it('keeps each part of a library under its own kind', async () => {
+    const store = new MemoryLibraryObjects()
+    const parts: WasmCompileUnit[] = [0, 5].map((part) => ({
+      source: `lib/a__part${part}.cpp`,
+      language: 'c++',
+      library: { name: 'lib', kind: 'hmi', key: 'key-1', part },
+    }))
+    const result = await offerLibraryObjects(parts, store, TOOLCHAIN, () => undefined)
+    const used = new Map(parts.map((p, i) => [p.source, { key: `unit-${i}`, entry: entry(String(i)) }]))
+    await keepLibraryObjects(result, used, store, TOOLCHAIN, () => undefined)
+    expect(store.writes.sort()).toEqual(['lib:hmi-part0', 'lib:hmi-part5'])
+    expect(libraryObjectStoreKind({ name: 'lib', kind: 'hmi', key: 'k' })).toBe('hmi')
+    expect(libraryObjectStoreKind({ name: 'lib', kind: 'hmi', key: 'k', part: 2 })).toBe('hmi-part2')
   })
 
   it('compiles on when the store fails, and only warns when it cannot write', async () => {
@@ -228,6 +245,10 @@ describe('library tags across a boundary', () => {
       error: "Unit 'a.cpp' has an invalid 'library'.",
     })
     expect(parseWasmCompileRequest(request('lib')).ok).toBe(false)
+    const part = parseWasmCompileRequest(request({ ...tag, part: 3 }))
+    expect(part.ok && part.request.units[0].library).toEqual({ ...tag, part: 3 })
+    for (const bad of [-1, 1.5, '3', 4096])
+      expect(parseWasmCompileRequest(request({ ...tag, part: bad })).ok).toBe(false)
     const plain = parseWasmCompileRequest(request(undefined))
     expect(plain.ok && plain.request.units[0]).toEqual({ source: 'a.cpp', language: 'c++' })
   })

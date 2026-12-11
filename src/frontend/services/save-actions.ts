@@ -33,7 +33,12 @@ import { collectDebugVariables, sanitizePou } from '../utils/save-project'
 import { toast } from '../utils/toast'
 import { pickContentForSave } from '../utils/version-control-content'
 import { serializeOwnedSlice } from '../utils/vpp/owned-slice'
-import { collectLinkedScreenKeys, linkedScreenNames } from '../utils/vpp/persistence-keys'
+import {
+  collectLinkedScreenKeys,
+  IO_MAPPING_KEY,
+  linkedScreenNames,
+  serializeOutsideIoMapping,
+} from '../utils/vpp/persistence-keys'
 import { isSaveBlockedByEndedSession, resumeSaveAfterEdgeSignIn } from './resume-save-after-sign-in'
 import { executeSaveProjectAs } from './save-project-as'
 
@@ -476,6 +481,7 @@ export async function executeSaveProject(
       deletions: deletionsBeforeSave,
     }
 
+    const movedBeforeWrite = state.movedAddressFiles
     const res = await projectPort.saveProject(files)
     if (res.success) {
       // Tell version-control what was just sent, so it can diff against baseline without a round trip to /changes.
@@ -499,9 +505,22 @@ export async function executeSaveProject(
 
       state.projectActions.clearPendingDeletions()
       state.projectActions.setDataTypesNeedMigration(false)
-      setEditingState(staleFlows.length > 0 ? 'unsaved' : 'saved')
+      state.projectActions.clearMovedAddressFiles({
+        remoteDevices: movedBeforeWrite.remoteDevices,
+        vendorIoMapping: movedBeforeWrite.vendorIoMapping,
+      })
+      // An address recompute during the write moved files this write did not carry; they stay unsaved.
+      const movedDuringWrite = store.getState().movedAddressFiles
+      const stillUnsaved = [
+        ...movedDuringWrite.remoteDevices,
+        ...(movedDuringWrite.vendorIoMapping ? (movedDuringWrite.markedUnsaved ?? []) : []),
+      ]
+      setEditingState(staleFlows.length > 0 || stillUnsaved.length > 0 ? 'unsaved' : 'saved')
       setAllToSaved()
       markAllSaved(staleFlows)
+      for (const name of stillUnsaved) {
+        if (state.fileActions.getFile({ name }).file) updateFile({ name, saved: false })
+      }
       // Vendor-screen tabs revert to cleanState on "Don't save", so it must match what was just written.
       for (const [name, file] of Object.entries(state.files)) {
         if (file.type !== 'vendor-screen') continue
@@ -605,6 +624,91 @@ async function migrateDataTypesToFiles(
   const res = await projectPort.saveFile(joinPath(projectPath, 'project.json'), indexSpec.content)
   if (res.success) written.push(indexSpec)
   return { ...res, written }
+}
+
+/** File types whose save writes producer IEC addresses. */
+const ADDRESS_FILE_TYPES: ReadonlySet<string> = new Set(['remote-device', 'ethercat-device', 'vendor-screen', 'device'])
+
+/** Vendor screens of the active board whose save writes the VPP I/O mapping. */
+function vendorIoMappingScreenNames(state: RootState): string[] {
+  const screens = boardScreens(state) ?? {}
+  return Object.keys(screens).filter((name) => vendorScreenOwnedKeysFor(state, name).includes(IO_MAPPING_KEY))
+}
+
+/**
+ * Writes the files whose addresses a recompute moved (`movedAddressFiles`), beside `fileName` that was just
+ * written, marks them saved and forgets them. Entries that were not written stay listed; `written` holds every
+ * file written, also on failure.
+ */
+async function saveMovedAddressFiles(
+  store: OpenPLCStore,
+  projectPort: ProjectPort,
+  fileName: string,
+  file: { type: string | null; filePath: string },
+): Promise<SaveResult & { written: ProjectFileSpec[] }> {
+  const state = store.getState()
+  const { remoteDevices, vendorIoMapping, markedUnsaved = [], configurationBeforeMove } = state.movedAddressFiles
+  const projectPath = state.project.meta.path
+  const written: ProjectFileSpec[] = []
+  const justWritten = file.type === 'ethercat-device' ? file.filePath : file.type === 'remote-device' ? fileName : null
+  const { updateFile, getFile } = state.fileActions
+
+  const writtenDevices: string[] = justWritten !== null && remoteDevices.includes(justWritten) ? [justWritten] : []
+  const markDevicesSaved = () => {
+    for (const [name, entry] of Object.entries(state.files)) {
+      const busWritten =
+        writtenDevices.includes(name) || (entry.type === 'ethercat-device' && writtenDevices.includes(entry.filePath))
+      if (busWritten) updateFile({ name, saved: true, isNew: false })
+    }
+    if (writtenDevices.length > 0) state.projectActions.clearMovedAddressFiles({ remoteDevices: writtenDevices })
+  }
+
+  for (const name of remoteDevices) {
+    if (name === justWritten) continue
+    const [spec] = serializeProjectFile(name, { type: 'remote-device', filePath: name }, state)
+    if (!spec) continue
+    const res = await projectPort.saveFile(joinPath(projectPath, spec.path), spec.content)
+    if (!res.success) {
+      markDevicesSaved()
+      return { ...res, written }
+    }
+    written.push(spec)
+    writtenDevices.push(name)
+  }
+  markDevicesSaved()
+
+  const ioScreens = vendorIoMappingScreenNames(state)
+  const savedMapping =
+    file.type === 'device' ||
+    (file.type === 'vendor-screen' && vendorScreenOwnedKeysFor(state, fileName).includes(IO_MAPPING_KEY))
+  if (vendorIoMapping && !savedMapping) {
+    const keys =
+      ioScreens.length > 0
+        ? Array.from(new Set(ioScreens.flatMap((name) => vendorScreenOwnedKeysFor(state, name))))
+        : [IO_MAPPING_KEY]
+    const res = await saveVendorKeysOnly(projectPath, projectPort, state, keys)
+    if (!res.success) return { ...res, written }
+    if (res.content !== undefined)
+      written.push({ path: 'devices/configuration.json', content: res.content, category: 'device-config' })
+    for (const name of ioScreens) {
+      if (!getFile({ name }).file) continue
+      updateFile({
+        name,
+        saved: true,
+        isNew: false,
+        cleanState: serializeVendorScreenSlice(state, vendorScreenOwnedKeysFor(state, name)),
+      })
+    }
+    const { configuration, pinMapping } = state.deviceDefinitions
+    const unchangedOutsideMapping =
+      configurationBeforeMove === serializeOutsideIoMapping(configuration, pinMapping.pinsByBoard)
+    for (const name of markedUnsaved) {
+      if (unchangedOutsideMapping && !ioScreens.includes(name) && getFile({ name }).file)
+        updateFile({ name, saved: true, isNew: false })
+    }
+  }
+  if (vendorIoMapping) state.projectActions.clearMovedAddressFiles({ vendorIoMapping: true })
+  return { success: true, written }
 }
 
 export async function executeSaveFile(
@@ -779,6 +883,18 @@ export async function executeSaveFile(
       if (!spec) return fail('Save failed')
       const res = await projectPort.saveFile(joinPath(projectPath, 'project.json'), spec.content)
       if (!res.success) return failedWrite(res)
+    }
+
+    if (ADDRESS_FILE_TYPES.has(file.type ?? '')) {
+      const coupled = await saveMovedAddressFiles(store, projectPort, fileName, file)
+      recordedSpecs = [...recordedSpecs, ...coupled.written]
+      if (!coupled.success) {
+        state.versionControlActions.recordSavedFiles({
+          saved: recordedSpecs.map((spec) => ({ path: spec.path, content: spec.content })),
+          deleted: [],
+        })
+        return failedWrite(coupled)
+      }
     }
 
     if (recordedSpecs.length > 0) {
@@ -1069,8 +1185,17 @@ async function saveVendorScreenOnly(
   state: RootState,
   screenName: string,
 ): Promise<{ success: boolean; error?: string }> {
+  return saveVendorKeysOnly(projectPath, projectPort, state, vendorScreenOwnedKeysFor(state, screenName))
+}
+
+/** Writes only `ownedKeys` of `vendorScreenData` into `devices/configuration.json`, keeping the rest of the file on disk. */
+async function saveVendorKeysOnly(
+  projectPath: string,
+  projectPort: ProjectPort,
+  state: RootState,
+  ownedKeys: string[],
+): Promise<{ success: boolean; error?: string; content?: string }> {
   const fullPath = joinPath(projectPath, 'devices/configuration.json')
-  const ownedKeys = vendorScreenOwnedKeysFor(state, screenName)
   if (ownedKeys.length === 0) {
     // Nothing to write — treat as success so the tab still closes.
     return { success: true }
@@ -1115,7 +1240,9 @@ async function saveVendorScreenOnly(
   diskByBoard[boardId] = diskVendor
   onDisk.vendorScreenDataByBoard = diskByBoard
 
-  return projectPort.saveFile(fullPath, JSON.stringify(onDisk, null, 2))
+  const content = JSON.stringify(onDisk, null, 2)
+  const res = await projectPort.saveFile(fullPath, content)
+  return res.success ? { ...res, content } : res
 }
 
 function reloadLibraryManifestFromCleanState(store: OpenPLCStore, fileName: string): { success: boolean } {
@@ -1142,6 +1269,7 @@ function reloadVendorScreenFromCleanState(store: OpenPLCStore, fileName: string)
     const definitionKeys = vendorScreenOwnedKeysFor(state, fileName)
     const ownedKeys = Array.from(new Set([...Object.keys(snapshot), ...definitionKeys]))
     state.deviceActions.restoreVendorScreenSlice(ownedKeys, snapshot)
+    if (ownedKeys.includes(IO_MAPPING_KEY)) store.getState().projectActions.recalculateIecAddresses()
     return { success: true }
   } catch {
     return { success: false }

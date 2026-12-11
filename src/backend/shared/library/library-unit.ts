@@ -5,7 +5,7 @@
  * unit in its place.
  */
 import type { ProvidedHeader } from '@root/middleware/shared/utils/hmi/widget-libraries'
-import type { StlibArchive } from 'strucpp'
+import { findUnmetRequirements, resolvePouRequirements, type StlibArchive } from 'strucpp'
 
 import { loadStrucpp } from './strucpp-runtime'
 
@@ -40,7 +40,8 @@ export interface LibraryUnit {
   files: Record<string, string>
 }
 
-export type LibraryUnitResult = { ok: true; unit: LibraryUnit } | { ok: false; error: string }
+/** A library's unit; `unit` is null when the library gives the build no code. */
+export type LibraryUnitResult = { ok: true; unit: LibraryUnit | null } | { ok: false; error: string }
 
 const kept = new WeakMap<
   StlibArchive,
@@ -55,13 +56,15 @@ const sameArchives = (a: readonly StlibArchive[], b: readonly StlibArchive[]): b
 
 /**
  * The unit of `archive`, whole; only declarations of `dependencies` are emitted. Each file is named after the library,
- * so no two libraries' files share a name in a request. Kept per archive, dependencies and options for the session.
+ * so no two libraries' files share a name in a request. No unit when the archive has no chunks or the compile emits no
+ * code of the library. Kept per archive, dependencies and options for the session.
  */
 export function libraryUnit(
   archive: StlibArchive,
   dependencies: readonly StlibArchive[],
   options: LibraryUnitOptions,
 ): LibraryUnitResult {
+  if ((archive.chunks ?? []).length === 0) return { ok: true, unit: null }
   const key = optionsKey(options)
   const known = kept.get(archive) ?? []
   const hit = known.find((k) => k.key === key && sameArchives(k.dependencies, dependencies))
@@ -82,20 +85,22 @@ export function libraryUnit(
   const result: LibraryUnitResult =
     compiled.errors.length > 0
       ? { ok: false, error: `${name}: ${compiled.errors.map((e) => e.message).join('; ')}` }
-      : !code || !compiled.libraryHeader
-        ? { ok: false, error: `${name}: the library has no code of its own` }
-        : {
-            ok: true,
-            unit: {
-              name,
-              source: `${folder}/${file}.cpp`,
-              header: `${folder}/${compiled.libraryHeader.name}`,
-              files: {
-                [`${folder}/${compiled.libraryHeader.name}`]: compiled.libraryHeader.content,
-                [`${folder}/${file}.cpp`]: code.content,
+      : !code
+        ? { ok: true, unit: null }
+        : !compiled.libraryHeader
+          ? { ok: false, error: `${name}: STruC++ emitted the library's code without its libraries header` }
+          : {
+              ok: true,
+              unit: {
+                name,
+                source: `${folder}/${file}.cpp`,
+                header: `${folder}/${compiled.libraryHeader.name}`,
+                files: {
+                  [`${folder}/${compiled.libraryHeader.name}`]: compiled.libraryHeader.content,
+                  [`${folder}/${file}.cpp`]: code.content,
+                },
               },
-            },
-          }
+            }
   kept.set(archive, [...known, { dependencies: [...dependencies], key, result }])
   return result
 }
@@ -106,8 +111,15 @@ export interface NamedArchive {
   archive: StlibArchive
 }
 
-/** The archives `library` depends on, directly or through another, among `available`, each once, in `available` order. */
-export function libraryDependencies<T extends NamedArchive>(library: T, available: readonly T[]): T[] {
+/** A library a build compiles as its own whole unit, and the archives that unit compiles against. */
+export interface PlannedLibraryUnit<T extends NamedArchive> {
+  library: T
+  /** Its declared dependencies, transitively, among `available`, in `available` order, itself excluded. */
+  context: T[]
+}
+
+/** The archives `library` declares, directly or through another, among `available`, each once, in `available` order. */
+function declaredContext<T extends NamedArchive>(library: T, available: readonly T[]): T[] {
   const byName = new Map(available.map((l) => [l.name, l]))
   const needed = new Set<string>()
   const visit = (archive: StlibArchive): void => {
@@ -120,6 +132,77 @@ export function libraryDependencies<T extends NamedArchive>(library: T, availabl
   }
   visit(library.archive)
   return available.filter((l) => needed.has(l.name))
+}
+
+/** A library's context and the other libraries its usable chunks reference, by name. */
+interface LibraryReach {
+  context: string[]
+  references: string[]
+}
+
+const reaches = new WeakMap<
+  StlibArchive,
+  Array<{ available: readonly StlibArchive[]; key: string; reach: LibraryReach }>
+>()
+
+/**
+ * The context of `library` among `available` and the libraries its chunks usable under `providedHeaders` reference,
+ * other than itself. Kept per archive, available archives and headers for the session.
+ */
+function libraryReach<T extends NamedArchive>(
+  library: T,
+  available: readonly T[],
+  providedHeaders: readonly ProvidedHeader[],
+): LibraryReach {
+  const archives = available.map((l) => l.archive)
+  const key = JSON.stringify(providedHeaders)
+  const known = reaches.get(library.archive) ?? []
+  const hit = known.find((k) => k.key === key && sameArchives(k.available, archives))
+  if (hit) return hit.reach
+  const declared = declaredContext(library, available)
+  const context = declared.map((l) => l.archive)
+  const environment = { libraries: [library.archive, ...context], providedHeaders: [...providedHeaders] }
+  const usable = new Set(
+    resolvePouRequirements(library.archive, context)
+      .filter((pou) => findUnmetRequirements(pou.requirements, environment).length === 0)
+      .map((pou) => pou.name),
+  )
+  const references = new Set<string>()
+  for (const chunk of library.archive.chunks ?? [])
+    if (usable.has(chunk.name))
+      for (const dep of chunk.deps) if (dep.library !== library.name) references.add(dep.library)
+  const reach = { context: declared.map((l) => l.name), references: [...references] }
+  reaches.set(library.archive, [...known, { available: archives, key, reach }])
+  return reach
+}
+
+/**
+ * The libraries a build compiles as their own units: those of `roots` found in `available`, then every library a
+ * chunk of a planned library usable under `providedHeaders` references, transitively; each once, in `available` order,
+ * with its declared dependencies as context. A reference to a library not in `available` plans nothing.
+ */
+export function libraryUnitPlan<T extends NamedArchive>(
+  roots: ReadonlySet<string>,
+  available: readonly T[],
+  providedHeaders: readonly ProvidedHeader[],
+): PlannedLibraryUnit<T>[] {
+  const byName = new Map<string, T>()
+  for (const library of available) if (!byName.has(library.name)) byName.set(library.name, library)
+  const contexts = new Map<string, string[]>()
+  const pending = [...roots]
+  for (let name = pending.pop(); name !== undefined; name = pending.pop()) {
+    const library = byName.get(name)
+    if (!library || contexts.has(name)) continue
+    const reach = libraryReach(library, available, providedHeaders)
+    contexts.set(name, reach.context)
+    pending.push(...reach.references)
+  }
+  return [...byName.values()].flatMap((library) => {
+    const context = contexts.get(library.name)
+    if (context === undefined) return []
+    const names = new Set(context)
+    return [{ library, context: available.filter((l) => names.has(l.name)) }]
+  })
 }
 
 /** Names of the libraries whose code `files` (STruC++ output by file name) hold. */

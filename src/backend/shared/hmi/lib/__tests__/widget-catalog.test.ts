@@ -360,6 +360,17 @@ FUNCTION_BLOCK Helper VAR_INPUT X : INT; END_VAR END_FUNCTION_BLOCK`,
     expect(widget(catalog.widgets, 'HmiTrend').extends).toBe('HMIPLOTBASE')
   })
 
+  it('compiles the same widget sources against the same libraries once', () => {
+    const loaded = loadHmiWidgetLibraries(installedWidgetArchives())
+    const source = newHmiWidgetSource('Once')
+    const first = compileHmiWidgets([{ name: 'Once', source }], loaded.libraries, loaded.catalog)
+    expect(first.errors).toEqual([])
+    expect(compileHmiWidgets([{ name: 'Once', source }], loaded.libraries, loaded.catalog)).toBe(first)
+    const edited = compileHmiWidgets([{ name: 'Once', source: `${source}\n` }], loaded.libraries, loaded.catalog)
+    expect(edited).not.toBe(first)
+    expect(edited.catalog.widgets.has('ONCE')).toBe(true)
+  })
+
   it('reads hmi_requires and hmi_source from a project widget block', () => {
     const lib = compileHmiWidgets(
       [

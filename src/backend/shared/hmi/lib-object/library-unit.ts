@@ -1,13 +1,21 @@
 /**
- * The widget libraries' own translation units in HMI builds: each library's code and, for the preview, its factory
- * table, generated from its archive and its dependencies alone, so a library gives the same objects in every project,
- * preview and Runtime v4 build. Each unit is tagged so its object is also kept next to the library.
+ * The widget libraries' own translation units in HMI builds, with those of every library their code references: each
+ * library's code and, for the preview, the factory table of a library that declares widgets, generated from its
+ * archive and its declared dependencies alone, so a library gives the same objects in every project, preview and
+ * Runtime v4 build. Each unit is tagged so its object is also kept next to the library.
  */
 import { HMI_PROVIDED_HEADERS, type ProvidedHeader } from '@root/middleware/shared/utils/hmi/widget-libraries'
 
 import type { WasmCompileUnit } from '../../../../middleware/shared/ports/wasm-toolchain-types'
-import { librariesInFiles, libraryDependencies, libraryUnit, withoutLibraryFiles } from '../../library/library-unit'
-import { libraryObjectKey } from '../../wasm-toolchain/library-objects'
+import { libraryCodeParts, libraryPartIndex } from '../../library/library-code-parts'
+import {
+  librariesInFiles,
+  libraryUnit,
+  libraryUnitPlan,
+  type PlannedLibraryUnit,
+  withoutLibraryFiles,
+} from '../../library/library-unit'
+import { libraryObjectKey, libraryObjectStoreKind } from '../../wasm-toolchain/library-objects'
 import { buildWidgetCatalog } from '../lib/widget-catalog'
 import { type HmiWidgetLibraryArchive, loadHmiWidgetLibraries, widgetLibraryNames } from '../lib/widget-libraries'
 import { factorySymbol, type PreviewFactoryPart, previewFactoryTable } from '../unit/preview-factory'
@@ -30,6 +38,7 @@ export const HMI_LIBRARY_CXX_FLAGS: readonly string[] = [
   '-fno-exceptions',
   '-fno-rtti',
   '-ffp-contract=off',
+  '-DSTRUCPP_NO_FORCING',
   ...INCLUDES,
 ]
 
@@ -40,12 +49,14 @@ export const providedHeaderNames = (headers: readonly ProvidedHeader[]): string[
 export interface HmiLibraryUnit {
   /** The library's name, as its manifest gives it. */
   name: string
-  /** Its files by request path: the source, the header of its declarations and the factory table. */
+  /** Its files by request path: the source, the header of its declarations and, with widgets, the factory table. */
   files: Record<string, string>
-  /** The library's code, with the library flags only. */
-  unit: WasmCompileUnit
-  /** The preview's factory table of the library's widgets, and its unit. */
-  factory: { unit: WasmCompileUnit; table: PreviewFactoryPart & { library: string } }
+  /** The library's code, with the library flags only: one unit, or one per part (`libraryCodeParts`). */
+  units: WasmCompileUnit[]
+  /** The preview's factory table of the library's widgets, and its unit; null when the library declares none. */
+  factory: { unit: WasmCompileUnit; table: PreviewFactoryPart & { library: string } } | null
+  /** The library object files its archive embeds for these units, by unit source (`WasmCompileRequest.libraryObjects`). */
+  embedded: Record<string, string>
   /**
    * When the library declares the screen base, the folder holding `hmi_preview_widgets.hpp`, its declarations, which
    * the preview's live elements compile against; null otherwise.
@@ -62,72 +73,107 @@ export type HmiLibraryUnitsResult = { ok: true; units: HmiLibraryUnit[] } | { ok
 
 const fileOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1)
 
-/** The units of `library`, whose dependencies are found among `available`. */
-async function hmiLibraryUnit(
-  library: HmiWidgetLibraryArchive,
-  available: readonly HmiWidgetLibraryArchive[],
-): Promise<{ ok: true; unit: HmiLibraryUnit } | { ok: false; error: string }> {
-  const dependencies = libraryDependencies(library, available)
+/** The units of a planned library, compiled against its context; null when the library has no code. */
+async function hmiLibraryUnit({
+  library,
+  context,
+}: PlannedLibraryUnit<HmiWidgetLibraryArchive>): Promise<
+  { ok: true; unit: HmiLibraryUnit | null } | { ok: false; error: string }
+> {
   const built = libraryUnit(
     library.archive,
-    dependencies.map((d) => d.archive),
+    context.map((d) => d.archive),
     { dir: HMI_LIBRARY_DIR, namespace: HMI_UNIT_NAMESPACE, providedHeaders: HMI_PROVIDED_HEADERS },
   )
   if (!built.ok) return built
   const { unit } = built
-  const widgets = [
-    ...buildWidgetCatalog([library.archive, ...dependencies.map((d) => d.archive)]).widgets.values(),
-  ].filter((w) => w.library === library.name)
-  const table = previewFactoryTable(widgets, factorySymbol(library.name), fileOf(unit.header), HMI_UNIT_NAMESPACE)
-  const factorySource = unit.source.replace(/\.cpp$/, '_factory.cpp')
+  if (unit === null) return { ok: true, unit: null }
+  const widgets = [...buildWidgetCatalog([library.archive, ...context.map((d) => d.archive)]).widgets.values()].filter(
+    (w) => w.library === library.name,
+  )
   const keyInput = {
     archive: library.archiveJson,
-    dependencies: dependencies.map((d) => d.archiveJson),
+    dependencies: context.map((d) => d.archiveJson),
     flags: HMI_LIBRARY_CXX_FLAGS,
     providedHeaders: providedHeaderNames(HMI_PROVIDED_HEADERS),
   }
-  const [codeKey, factoryKey] = await Promise.all([
-    libraryObjectKey({ ...keyInput, kind: 'hmi' }),
-    libraryObjectKey({ ...keyInput, kind: 'hmi-factory' }),
-  ])
-  const ownFlags = (source: string, kind: 'hmi' | 'hmi-factory', key: string): WasmCompileUnit => ({
+  const ownFlags = (source: string, kind: 'hmi' | 'hmi-factory', key: string, part?: number): WasmCompileUnit => ({
     source,
     language: 'c++',
     flags: [...HMI_LIBRARY_CXX_FLAGS],
     ownFlags: true,
-    library: { name: library.name, kind, key },
+    library: { name: library.name, kind, key, ...(part === undefined ? {} : { part }) },
   })
   const dir = unit.header.slice(0, unit.header.lastIndexOf('/'))
   const declaresScreenBase = library.archive.manifest.functionBlocks.some((fb) => fb.name.toUpperCase() === SCREEN_BASE)
+  const parts = libraryCodeParts(fileOf(unit.source), unit.files[unit.source], library.archive)
+  const files: Record<string, string> = {
+    ...unit.files,
+    ...(declaresScreenBase ? { [`${dir}/${LIVE_WIDGETS}`]: `#include "${fileOf(unit.header)}"\n` } : {}),
+  }
+  const codeKey = await libraryObjectKey({ ...keyInput, kind: 'hmi' })
+  let codeUnits = [ownFlags(unit.source, 'hmi', codeKey)]
+  if (parts) {
+    delete files[unit.source]
+    codeUnits = Object.entries(parts).map(([name, text]) => {
+      files[`${dir}/${name}`] = text
+      return ownFlags(`${dir}/${name}`, 'hmi', codeKey, libraryPartIndex(name))
+    })
+  }
+  const screenBase = declaresScreenBase ? { dir } : null
+  const embeddedFor = (units: readonly WasmCompileUnit[]): Record<string, string> => {
+    const embedded: Record<string, string> = {}
+    for (const u of units) {
+      const text = u.library ? library.embeddedObjects?.[libraryObjectStoreKind(u.library)] : undefined
+      if (text !== undefined) embedded[u.source] = text
+    }
+    return embedded
+  }
+  if (widgets.length === 0)
+    return {
+      ok: true,
+      unit: {
+        name: library.name,
+        files,
+        screenBase,
+        units: codeUnits,
+        factory: null,
+        embedded: embeddedFor(codeUnits),
+      },
+    }
+  const table = previewFactoryTable(widgets, factorySymbol(library.name), fileOf(unit.header), HMI_UNIT_NAMESPACE)
+  const factorySource = unit.source.replace(/\.cpp$/, '_factory.cpp')
+  const factoryKey = await libraryObjectKey({ ...keyInput, kind: 'hmi-factory' })
+  const factoryUnit = ownFlags(factorySource, 'hmi-factory', factoryKey)
   return {
     ok: true,
     unit: {
       name: library.name,
-      files: {
-        ...unit.files,
-        [factorySource]: table.source,
-        ...(declaresScreenBase ? { [`${dir}/${LIVE_WIDGETS}`]: `#include "${fileOf(unit.header)}"\n` } : {}),
-      },
-      screenBase: declaresScreenBase ? { dir } : null,
-      unit: ownFlags(unit.source, 'hmi', codeKey),
+      files: { ...files, [factorySource]: table.source },
+      screenBase,
+      units: codeUnits,
       factory: {
-        unit: ownFlags(factorySource, 'hmi-factory', factoryKey),
+        unit: factoryUnit,
         table: { symbol: table.symbol, types: table.types, library: library.name },
       },
+      embedded: embeddedFor([...codeUnits, factoryUnit]),
     },
   }
 }
 
-/** The units of each of `libraries`, whose dependencies are found among `available`, in order. */
+/**
+ * The units of `roots` and of every library their code references, planned among `available` under the HMI's
+ * provided headers, in `available` order; a library with no code is left out.
+ */
 export async function hmiLibraryUnits(
-  libraries: readonly HmiWidgetLibraryArchive[],
-  available: readonly HmiWidgetLibraryArchive[] = libraries,
+  roots: readonly HmiWidgetLibraryArchive[],
+  available: readonly HmiWidgetLibraryArchive[] = roots,
 ): Promise<HmiLibraryUnitsResult> {
   const units: HmiLibraryUnit[] = []
-  for (const library of libraries) {
-    const built = await hmiLibraryUnit(library, available)
+  for (const planned of libraryUnitPlan(new Set(roots.map((l) => l.name)), available, HMI_PROVIDED_HEADERS)) {
+    const built = await hmiLibraryUnit(planned)
     if (!built.ok) return built
-    units.push(built.unit)
+    if (built.unit !== null) units.push(built.unit)
   }
   return { ok: true, units }
 }
@@ -147,9 +193,10 @@ export type SharedLibraryUnits =
   | { ok: false; error: string }
 
 /**
- * Takes the code of each of `libraries` out of a generated HMI unit and gives the library's own units in its place; a
- * library the unit has no code of is left out. `available` are the archives dependencies are found among. The unit
- * keeps its header, whose declarations of the libraries are the ones the library units define.
+ * Takes the code of each of `libraries`, and of every library their code references, out of a generated HMI unit and
+ * gives the library's own units in its place; a library of `libraries` the unit has no code of is left out. `available`
+ * are the archives the plan and the dependencies are found among. The unit keeps its header, whose declarations of the
+ * libraries are the ones the library units define.
  */
 export async function shareLibraryUnits(
   unitFiles: Readonly<Record<string, string>>,

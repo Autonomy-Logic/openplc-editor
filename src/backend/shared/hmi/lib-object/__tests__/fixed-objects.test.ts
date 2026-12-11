@@ -16,7 +16,7 @@ import {
   loadHmiPrelude,
 } from '../../preview/hmi-prelude'
 import { hmiPreviewResources } from '../../preview/hmi-preview-port'
-import { installedWidgetArchives } from '../../unit/__tests__/fixtures/widget-libraries'
+import { HMI_WIDGETS_DIR, installedWidgetArchives } from '../../unit/__tests__/fixtures/widget-libraries'
 import { buildHmiShippedObjects, fixedHmiObjects, isFixedHmiPath } from '../fixed-objects'
 
 const object = (paths: string[]): CachedWasmObject => ({
@@ -136,5 +136,42 @@ describe('buildHmiShippedObjects', () => {
     expect(builtFrom('groups/factory.cpp').length).toBeGreaterThan(0)
     expect(builtFrom(HMI_PRELUDE_PCH).length).toBeGreaterThan(0)
     expect(objects.filter(({ entry }) => entry.dependencies.length === 0).length).toBe(HMI_FONT_VARIANTS.length)
+  })
+})
+
+describe('buildHmiShippedObjects with the simulator libraries', () => {
+  const LIBRARY_DIRS = [join(process.cwd(), 'node_modules', 'strucpp', 'libs'), HMI_WIDGETS_DIR]
+  const bundled = LIBRARY_DIRS.flatMap((dir) =>
+    readdirSync(dir)
+      .filter((f) => f.endsWith('.stlib'))
+      .sort()
+      .map((f): unknown => JSON.parse(readFileSync(join(dir, f), 'utf8'))),
+  )
+  const hmiFiles = readAll(HMI_DIR)
+  const runtimeHeaders = { 'iec_types.hpp': '#pragma once\n' }
+
+  it('ships the simulator objects of the same bundled libraries', async () => {
+    const files = await buildHmiShippedObjects(new FakeRunner(4), {
+      preview: { ...hmiPreviewResources({ root: '', files: hmiFiles }, runtimeHeaders), projectLibraries: bundled },
+      hmiSources: hmiFiles,
+      runtimeHeaders: { 'strucpp_runtime/include/iec_types.hpp': '#pragma once\n' },
+      simulator: { firmwareFiles: {}, libraries: bundled },
+    })
+    const objects = await readShippedObjects(
+      { read: (name: string) => Promise.resolve(files[name] ?? null) },
+      WASM_TOOLCHAIN_IDENTITY,
+    )
+    const sources = new Set(
+      objects
+        .flatMap(({ entry }) => entry.dependencies.map(([path]) => path))
+        .filter((p) => /^simlib\/.*\.cpp$/.test(p)),
+    )
+    expect([...sources].sort()).toEqual([
+      'simlib/additional_function_blocks/additional_function_blocks.cpp',
+      'simlib/hmi_alarms/hmi_alarms.cpp',
+      'simlib/iec_standard_fb/iec_standard_fb.cpp',
+      'simlib/oscat_basic/oscat_basic.cpp',
+      'simlib/plcopen_softmotion/plcopen_softmotion.cpp',
+    ])
   })
 })

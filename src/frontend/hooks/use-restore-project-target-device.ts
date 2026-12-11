@@ -3,8 +3,7 @@ import { useEffect } from 'react'
 import { useCapabilities, useOrchestrator } from '../../middleware/shared/providers'
 import { findProjectTargetDevice } from '../services/project-target-device'
 import { useOpenPLCStore, useOpenPLCStoreApi } from '../store'
-
-const SIMULATOR_BOARD_NAME = 'OpenPLC Simulator'
+import { SIMULATOR_BOARD_NAME } from '../utils/device'
 
 /**
  * Selects the project's recorded vPLC again when the project is opened, or

@@ -27,6 +27,7 @@ import type { BoardInfo, DebugConnectionConfig } from '../../middleware/shared/p
 import { describeDebugEndpoint } from '../../middleware/shared/utils/debug-endpoint'
 import { resolveTargetCapabilities } from '../../middleware/shared/utils/target-capabilities'
 import type { OpenPLCStore } from '../store'
+import { openMessageDialogWhenFree } from './message-dialog'
 
 /**
  * Answers the user has already given, keyed by board then by the spec's
@@ -57,14 +58,14 @@ export const showDeviceDialog = (
   options?: { primaryButtonIndex?: number; dismissButtonIndex?: number },
 ): Promise<number> =>
   new Promise((resolve) => {
-    store.getState().modalActions.openModal('debugger-message', {
+    openMessageDialogWhenFree(store, () => ({
       type,
       title,
       message,
       buttons,
       ...options,
       onResponse: (buttonIndex: number) => resolve(buttonIndex),
-    })
+    }))
   })
 
 export const showDeviceInput = (

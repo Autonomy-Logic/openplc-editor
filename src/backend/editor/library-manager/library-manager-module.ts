@@ -1,11 +1,12 @@
 import { app } from 'electron'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'fs'
 import { basename, dirname, extname, join } from 'path'
 
 import type { CatalogTransportPort } from '../../../middleware/shared/ports/catalog-transport-port'
 import type { StlibArchiveDTO } from '../../../middleware/shared/ports/library-port'
 import type { InstalledLibrary, LibraryInstallResult } from '../../../middleware/shared/ports/library-types'
 import type { PublicLibrary } from '../../../middleware/shared/ports/public-catalog-types'
+import type { Result } from '../../../middleware/shared/ports/types'
 import { bundledArchiveToInstalledRow, userArchiveToInstalledRow } from '../../shared/library/installed-library-rows'
 import {
   prepareCodesysUpload,
@@ -16,6 +17,7 @@ import { downloadPublicLibrary } from '../../shared/library/public-catalog-clien
 import { selectBuildLibraryArchives } from '../../shared/library/select-library-archives'
 import { stlibArchiveFromText } from '../../shared/library/stlib-archive-json'
 import { validatePathId } from '../../shared/utils/path-safety'
+import { withEmbeddedObjects } from '../../shared/wasm-toolchain/embedded-library-objects'
 import { libraryObjectFileName } from '../../shared/wasm-toolchain/library-objects'
 import { assertPathContained } from '../utils/path-containment'
 import { createDesktopCatalogTransport } from './desktop-catalog-transport'
@@ -440,6 +442,28 @@ export class LibraryManagerModule {
     const path = this.libraryObjectPath(name, kind)
     if (path === null || !existsSync(dirname(path))) return
     writeFileSync(path, bytes)
+  }
+
+  /**
+   * Rewrites a user-installed library's archive with its embedded objects replaced by `objects`, keeping the rest of
+   * the archive and its registry entry. Refuses bundled libraries and objects that are not well formed.
+   */
+  replaceEmbeddedObjects(name: string, objects: unknown): Result {
+    const entry = this.readRegistry().libraries[name]
+    if (!entry) return { success: false, error: `Library '${name}' is not a user-installed library` }
+    try {
+      assertPathContained(this.librariesDir, entry.stlibPath, `library[${name}].stlibPath`)
+      const raw: unknown = JSON.parse(readFileSync(entry.stlibPath, 'utf-8'))
+      if (typeof raw !== 'object' || raw === null) return { success: false, error: 'The installed archive is not JSON' }
+      const archive = withEmbeddedObjects(raw, objects)
+      if (!archive) return { success: false, error: 'The embedded objects are not well formed' }
+      const temporary = `${entry.stlibPath}.tmp`
+      writeFileSync(temporary, JSON.stringify(archive), 'utf-8')
+      renameSync(temporary, entry.stlibPath)
+      return { success: true }
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : String(error) }
+    }
   }
 
   // -------------------------------------------------------------------------

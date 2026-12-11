@@ -31,6 +31,8 @@ import { join } from 'node:path'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { _electron as electron, expect, test } from '@playwright/test'
 
+import { quitApp } from './helpers/ethercat-project'
+
 const ROOT = join(tmpdir(), 'openplc-e2e-dirty-flag')
 const LOCAL_PACKAGES = join(homedir(), '.config', 'open-plc-editor', 'packages')
 
@@ -234,10 +236,17 @@ async function authorContent(paths: Paths): Promise<void> {
     await drags.nth(index).dragTo(pane, { targetPosition: { x: 150, y: 50 } })
     await page.waitForTimeout(1500)
   }
+  // A ladder name is SVG text until clicked; a just-placed element may already show its field.
+  const nameField = page.locator('input[data-testid^="ld-name-"]:visible').first()
   for (const name of ['a', 'b']) {
-    await page.getByPlaceholder('???').first().click()
-    await page.keyboard.type(name)
-    await page.keyboard.press('Enter')
+    if (!(await nameField.isVisible())) {
+      await page
+        .locator('text[data-testid^="ld-name-"]:visible', { hasText: /^\?\?\?$/ })
+        .first()
+        .click()
+    }
+    await nameField.fill(name, { timeout: 15000 })
+    await nameField.press('Enter')
     await page.waitForTimeout(1000)
   }
   await page.keyboard.press('Escape')
@@ -258,7 +267,7 @@ async function authorContent(paths: Paths): Promise<void> {
 
   await save(app)
   await expectTabLabel(page, 'fbdmain', false)
-  await app.close()
+  await quitApp(app, page)
 }
 
 /** Focus and blur every field and open every select on the current screen, changing nothing. */
@@ -296,6 +305,7 @@ async function sweep(board: string, slug: string, expectVpp = false): Promise<vo
     await page.getByText('dirty-flag', { exact: true }).first().click({ timeout: 30000 })
     await page.waitForTimeout(5000)
     await expectNoUnsavedTab(page, 'opening the project')
+    await page.screenshot({ path: 'test-results/zz-dirty-open.png' })
 
     const elements = ['ldmain', 'fbdmain', 'stmain', 'ilmain', 'pyfb', 'cppfb', 'TANK', 'MODE', 'LEVELS']
     for (const name of [...elements, 'Global Variables', 'Resource', 'Configuration', 'MODBUS', 'REMOTE']) {
@@ -377,10 +387,11 @@ async function sweep(board: string, slug: string, expectVpp = false): Promise<vo
 
     // A real edit to the POU description still marks the tab.
     await tab(page, 'stmain').click({ timeout: 5000 })
-    const description = page.locator('input#description:visible').first()
+    await page.getByRole('button', { name: 'POU properties' }).locator('visible=true').first().click()
+    const description = page.getByLabel('POU description')
     await description.click()
     await page.keyboard.type('edited')
-    await page.keyboard.press('Tab')
+    await description.evaluate((element) => (element as HTMLElement).blur())
     await expectTabLabel(page, 'stmain', true)
 
     if (expectVpp) {
@@ -393,7 +404,7 @@ async function sweep(board: string, slug: string, expectVpp = false): Promise<vo
       await expectTabLabel(page, 'Modbus', true)
     }
   } finally {
-    await app.close()
+    await quitApp(app, page)
   }
 }
 
@@ -434,6 +445,6 @@ test("Don't Save on close leaves the file on disk untouched", async () => {
 
     expect(readFileSync(stFile, 'utf-8'), "Don't Save must not write the file").toBe(before)
   } finally {
-    await app.close()
+    await quitApp(app, page)
   }
 })

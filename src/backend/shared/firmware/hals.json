@@ -3,6 +3,7 @@
     "compiler": "simulator",
     "source": "simulator.cpp",
     "preview": "simulator.png",
+    "previewDark": "simulator-dark.png",
     "specs": {
       "Runtime": "WebAssembly-based runtime",
       "Python blocks": "Supported (numpy included)",
@@ -14,7 +15,8 @@
     "capabilities": {
       "pinMapping": false,
       "vppIo": false,
-      "modbusTcpRemote": true,
+      "modbusTcpMaster": true,
+      "modbusRtuMaster": true,
       "ethercat": true,
       "modbusTcpServer": true,
       "opcuaServer": true,
@@ -42,14 +44,16 @@
   },
   "OpenPLC Runtime v3": {
     "compiler": "openplc-compiler",
-    "preview": "generic.png",
+    "preview": "runtime-v3.png",
+    "previewDark": "runtime-v3-dark.png",
     "cxx_flags": [
       "-std=gnu++17"
     ],
     "capabilities": {
       "pinMapping": false,
       "vppIo": false,
-      "modbusTcpRemote": false,
+      "modbusTcpMaster": false,
+      "modbusRtuMaster": false,
       "ethercat": false,
       "modbusTcpServer": false,
       "opcuaServer": false,
@@ -85,14 +89,16 @@
   },
   "OpenPLC Runtime v4": {
     "compiler": "openplc-compiler",
-    "preview": "generic.png",
+    "preview": "runtime-v4.png",
+    "previewDark": "runtime-v4-dark.png",
     "cxx_flags": [
       "-std=gnu++17"
     ],
     "capabilities": {
       "pinMapping": false,
       "vppIo": false,
-      "modbusTcpRemote": true,
+      "modbusTcpMaster": true,
+      "modbusRtuMaster": true,
       "ethercat": true,
       "modbusTcpServer": true,
       "opcuaServer": true,

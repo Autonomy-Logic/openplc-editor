@@ -1,6 +1,7 @@
 import type { VppPackagePin } from '../../../backend/shared/types/PLC/devices/configuration'
 import type { ProjectHmi } from '../utils/hmi/project-files'
 import type { ConfiguredEtherCATDevice } from './esi-types'
+import type { SystemLibraryEnumMember } from './library-types'
 
 /** Default `T` is `unknown`, not `void`: TS 5.5+ collapses `{ success: true } & void` to `never`. */
 export type Result<T = unknown> = ({ success: true } & T) | { success: false; error: string }
@@ -231,6 +232,8 @@ export interface ModbusRemoteTcpConfig {
   transport?: 'tcp' | 'rtu'
   host?: string
   port?: number
+  /** TCP only. Absent in projects saved before the option; read it through `resolveReconnect`. */
+  reconnect?: boolean
   serialPort?: string
   baudRate?: number
   parity?: ModbusParity
@@ -619,6 +622,8 @@ export interface BoardInfo {
    */
   platform?: string
   preview: string
+  /** Picture shown in the dark theme; absent means `preview` serves both themes. */
+  previewDark?: string
   specs: Record<string, string>
   coreVersion?: string
   pins?: {
@@ -639,6 +644,8 @@ export interface BoardInfo {
   defaultSerial?: string
   /** TCP carriers this board can bring up. Absent → every carrier stays on offer; declared only to REMOVE one the firmware can't serve. */
   networkInterfaces?: string[]
+  /** RS-485 enable pin the package fixes per UART. A UART listed here shows no RS-485 pin on the Serial screen. */
+  rs485FixedPins?: Record<string, string>
   /** Debug-channel resolver spec from hals.json/VPP manifest. Absent → "Debugging Not Available". */
   debug?: import('./debug-spec-types').DebugSpec
 }
@@ -729,6 +736,8 @@ export interface PackageManifest {
     name: string
     category?: string
     preview: string
+    /** Optional picture for the dark theme, resolved like `preview`. */
+    previewDark?: string
     target: {
       type: string
       platform?: string
@@ -799,6 +808,8 @@ export interface PackageManifest {
     defaultSerial?: string
     /** Surfaced onto `BoardInfo.networkInterfaces`. Declared only to REMOVE a carrier the firmware can't serve. */
     networkInterfaces?: string[]
+    /** RS-485 enable pin the package fixes per UART, e.g. `{ Serial3: 'PA14' }`. Surfaced onto `BoardInfo.rs485FixedPins`. */
+    rs485FixedPins?: Record<string, string>
     /** Absence means no debug channel is declared. */
     debug?: import('./debug-spec-types').DebugSpec
     /** Merged over the preset the editor derives from the target type. */
@@ -1169,6 +1180,9 @@ export interface FbInstanceInfo {
   key: string
 }
 
+/** A member of an enumerated type as the debugger shows and forces it: its name and the integer the wire carries. */
+export type DebugEnumMember = SystemLibraryEnumMember
+
 /** Debug Tree Node — represents a node in the hierarchical debugger variable tree */
 export interface DebugTreeNode {
   name: string
@@ -1180,8 +1194,8 @@ export interface DebugTreeNode {
   children?: DebugTreeNode[]
   debugIndex?: number
   arrayIndices?: number[]
-  /** Member names of an enumerated type, indexed by the underlying integer value; the wire still carries an INT. */
-  enumValues?: string[]
+  /** Members of an enumerated type with their values; the wire still carries the integer. */
+  enumValues?: DebugEnumMember[]
 }
 
 /** Union type representing logs from either v3 (string) or v4 (array) runtime */

@@ -3,6 +3,8 @@ import { join } from 'node:path'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { _electron as electron, expect, test } from '@playwright/test'
 
+import { quitApp } from './helpers/ethercat-project'
+
 let page: Page
 let electronApp: ElectronApplication
 
@@ -19,5 +21,5 @@ test.beforeEach(async () => {
 test('page is visible', () => expect(page).toBeDefined())
 
 test.afterAll(async () => {
-  await electronApp.close()
+  await quitApp(electronApp, page)
 })

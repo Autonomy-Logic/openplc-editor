@@ -76,6 +76,7 @@ npm run test:hmi-baremetal # HMI baremetal host in simulated time and the readou
 npm run test:hmi-client  # Runtime v4 HMI artefact: hmi.wasm driven as the browser does, same pixels as a native build
 
 npm run validate:arch    # Architecture layer dependency validation
+npm run bench:hostile-slave -- --scenario <name> ...   # Scripted Modbus slave for bench runs (scripts/bench/modbus-hostile-slave/README.md)
 ```
 
 ## Verify before pushing (CI parity)
@@ -170,13 +171,14 @@ This is a recorded exception, not a precedent: see `docs/release-hardening.md`.
 
 `ci-e2e-debug-lock.yml` runs the `debug-*` specs on every pull request; every other
 spec is a local check. `e2e/` drives the real Electron app through `_electron.launch`,
-and three things bite before any assertion:
+and these things bite before any assertion:
 
 ```bash
 npm run setup:python                                   # the Python runtime the simulator runs, if not installed
 OPENPLC_E2E_DEBUG_SEAM=1 npm run build                 # main + renderer
 mkdir -p release/app/configs/dll
 cp release/app/dist/main/preload.js release/app/configs/dll/preload.js
+mkdir -p release/app/dist/main/node_modules && ln -sfn "$PWD/node_modules/strucpp" release/app/dist/main/node_modules/strucpp
 npx playwright test e2e/<spec>.ts --workers=1
 ```
 
@@ -189,6 +191,10 @@ and closes a debug session with no PLC attached. Any other build drops the branc
   looks under `release/app/configs/dll/` - a path `npm run build` never writes. Without
   it the window renders blank and the only clue is `Cannot read properties of undefined
   (reading 'onSimulatorStopped')` in the renderer console.
+- **The STruC++ link is required for a spec that builds a project.** The build reads the
+  STruC++ runtime headers and libraries from `<app path>/node_modules/strucpp`. For a suite
+  launching `release/app/dist/main/main.js` that path is under `release/app/dist/main/`, which
+  `npm run build` never writes, so without the link the build fails for want of the headers.
 - **Do not set `NODE_ENV=development`.** `resolveHtmlPath` would point the window at the
   webpack dev server on `localhost:1212`, which is not running against a built app.
 - **`firstWindow()` returns the splash**, which then closes. Poll `app.windows()` for the
@@ -483,6 +489,23 @@ exactly one slave, so `selectModbusServer` refuses a build with more than one
 enabled server. `DEBUG_BAUD` comes from `screens.serial.baud_rate` and
 `DEBUG_SLAVE` is the constant 1.
 
+The RS-485 enable pin is per UART. `resolveRs485Pins`
+(`src/middleware/shared/utils/modbus-master-profile/rs485-pins.ts`) is the one source for the Serial
+screen and for `MBSERIAL_TXPIN` (the pin of the RTU server's UART): on a per-UART aware board
+(`BoardBuildInfo.perUartAware`: its Serial screen has a `uart-pin-map` field or the device declares
+`rs485FixedPins`; a declared Serial screen that cannot be read or parsed, or whose `uart-pin-map` field is not `rs485_en_pins`
+directly in the section `serial` with no `persistAs`, group or section `persistence` (`uartPinMapPlacementIssues`),
+fails the board's resolution, naming the board, the package and the file; the Serial screen stores that field under
+`rs485_en_pins` whatever its id) the package's fixed pins win, then `serial.rs485_en_pins`, then a 4.3.x project's
+`rs485_en_pin` on the RTU server's UART until `rs485_en_pins` is first written, when the store drops the
+legacy pair; a legacy board puts `rs485_en_pin` on the RTU server's UART. Only pins matching
+`^[A-Z]{0,2}\d{1,3}$` reach `defines.h` and `vpp_config.h`; a 4.3.x project's `rs485_en_pin` is trimmed before
+that check, while `rs485_en_pins` entries are checked as entered. The pre-build check reads the stored pin of each
+UART an RTU remote device uses (`storedRs485Pins`), before the pattern filter, so a stored pin that fails the
+pattern refuses a baremetal build, naming the UART. Board hardware fields (`serialPorts`,
+`defaultSerial`, `networkInterfaces`, `rs485FixedPins`) come from `boardHardwareFromManifestDevice`
+(`src/middleware/shared/utils/board-hardware/from-manifest-device.ts`) on both platforms.
+
 With one UART for both (no `MBSERIAL_ON_SECONDARY`), the firmware answers two ids on it, routed by
 function code (`handle_serial_port` in `resources/sources/Baremetal/modbus_serial.cpp`): the editor's id
 (`MB_EDITOR_SLAVE`, equal to `DEBUG_SLAVE`) carries only the editor function codes 0x41-0x4E, board ID
@@ -494,15 +517,84 @@ both, and a build without the debugger (`MB_EDITOR_SLAVE` undefined) uses the se
 With `MBSERIAL_ON_SECONDARY`, the default UART answers only `DEBUG_SLAVE` and the secondary UART only
 `MBSERIAL_SLAVE`.
 
+The Modbus master (remote devices) reaches baremetal firmware as `src/modbus_master_config.h`, never
+through `defines.h`. `generateModbusMasterHeader` (`src/frontend/utils/modbus-master/generate-modbus-master-header.ts`)
+writes `static const` endpoint, bus, device, group and point tables against the record types of
+`resources/sources/arduino/modbus_master_types.h`: one endpoint per `endpointKey` (IPv4 octets and port,
+smallest timeout, the devices' common Reconnect), one bus per board UART (smallest timeout, the RS-485 pin from
+`resolveRs485Pins`). It validates every value itself with `modbus-master-profile/fields.ts` and returns issues
+instead of a header; device and group names appear only inside comments. The pipeline generates it only on
+baremetal for a project with Modbus remote devices; every other build keeps the skeleton stub
+`resources/sources/arduino/modbus_master_config.h` (`MB_MASTER_ENABLED 0`).
+
+The firmware's master is `resources/sources/Baremetal/modbus_master.{h,cpp}` (run state, scheduling, group
+splitting, response validation, error handling, once-per-scan commit before `runtime_plc_cycle()`),
+`modbus_master_tcp.{h,cpp}` (MBAP over `bm_net::Connection`, Reconnect) and `modbus_master_rtu.{h,cpp}` (one
+request in flight per UART, transmit handed to the UART without waiting, frames checked byte by byte and accepted
+after 3.5 characters of silence); `baremetal_net` is still the only file that names a network class, and its master
+slots sit outside the listeners' pool. `modbus_rs485.{h,cpp}` drives the RS-485 enable pin and the CONTROLLINO
+transceivers for both the RTU master and the Modbus RTU server. Layering, the never-block rules and the per-core
+connect and UART mechanisms are in `resources/sources/Baremetal/ARCHITECTURE.md`.
+
 Platform-specific binaries in `/resources/bin/[platform]/[arch]/`. Board configs in `src/backend/shared/firmware/hals.json`.
+
+**Board pictures.** Each board names a `preview` picture and, optionally, a `previewDark` one for the dark theme:
+built-in boards in `hals.json` (files in `resources/sources/boards/previews/`; `public/boards/` in openplc-web), vendor
+package devices in the manifest (`devices[].previewDark`, a path inside the package). Both adapters read the two fields
+through `boardPictures` (`src/middleware/shared/utils/board-hardware/board-pictures.ts`) and the screens pick one with
+`targetPictureName` (`src/frontend/utils/target-picture.ts`). A board without `previewDark`, or whose dark picture
+fails to load, shows `preview` in both themes; `generic.png` is the fallback for a board that names no picture.
+
+**Target screens.** The three screens where the user picks the target live on the shared surface under
+`src/frontend/components/_features/[workspace]/editor/device/`: `configuration/` (Board Settings, desktop),
+`orchestrators/` (Edge Devices, Edge) and `target-settings/` (Target Settings, autonomy-node). `targetScreenFor`
+(`src/frontend/utils/target-screen.ts`) picks one from the capabilities: `hasLocalVplcTargets` (the build is served by
+the device it programs; openplc-web sets it from `VITE_HOST_PRODUCT=node`), then `hasOrchestratorDevices`, then
+`hasLocalSerialPorts`. The explorer leaf and `DeviceEditor` both read it, so Board Settings and Target Settings share
+the leaf "Configuration". Target Settings lists the simulator and the device's vPLCs flat; selecting a vPLC sets the
+selection, the project's target and the board (`OpenPLC Runtime v4`, or the package's board) without connecting, and a
+disconnect keeps all three. What the Edge and Node screens share is in `device/_shared/`. The package-load refusals of
+`vpp-backplane-gate.ts` name the leaf through `packageScreen` (`targetScreenLeafName`).
+
+**Upload offers the connect.** Choosing "Build and upload" or "Clean build and upload" for a runtime target that is
+selected but not connected starts the normal connect (`connectRuntimeAndWait`,
+`src/frontend/services/connect-runtime-and-wait.ts`, over `connectRuntime`), waits for the sign-in dialog with no
+timeout, reads the account role again and then builds once; a cancelled sign-in logs `Upload cancelled.` and uploads
+nothing. A target is selected when `isRuntimeTargetSelected` says so (`src/frontend/services/runtime-target.ts`): a
+vPLC on hosts with `hasOrchestratorDevices`, a runtime address elsewhere. With no target the upload rows stay disabled.
+Nothing is stored or replayed to resume the upload. The flow is the same on the desktop, Edge and autonomy-node; on
+Edge it is reachable only while the board is already a runtime or vendor board, because the Edge Devices screen keeps
+a vPLC without a package on the simulator board until it is connected. The device licence of a licensable runtime
+board is settled by `useDeviceLicenseOwner`, mounted once in `workspace-screen.tsx`, whatever opened the connect.
+A message dialog (`debugger-message`) opens through `openMessageDialogWhenFree` (`src/frontend/services/message-dialog.ts`), which waits for the one on screen instead of replacing it: `showDeviceDialog` and the commercial licence notice both use it, so the notice raised by a connect never swallows the Stop PLC prompt of the upload that started that connect.
+
+**The board of a vPLC is the device its host names.** A vPLC's package binding carries `deviceId` (`DeviceVpp`,
+`src/middleware/shared/ports/vpp-types.ts`): the manifest id of the one device of the package the vPLC is, settled by
+the host when the vPLC is created. `listTargetBoards` returns that device alone, and `useVendorTargetPackage` selects
+it; no screen offers a board choice. A host that names no device leaves every device of the package listed: one is
+still selected, several show `VENDOR_DEVICE_MISSING_MESSAGE` and select nothing.
 
 **Pre-build gates.** `evaluateVppBackplaneGate`
 (`src/middleware/shared/utils/build-gate/vpp-backplane-gate.ts`, shared with openplc-web) refuses when: the
-project's board is not among the selected vPLC's boards; a vendor board is used with no vPLC selected on a
+selected vPLC was created with a package that is still loading or did not load and the project's board is a
+vendor board or missing from the list (checked first); the project's board is not among the
+selected vPLC's boards; a vendor board is used with no vPLC selected on a
 host whose vPLCs provide the vendor boards; the vPLC reports `backplaneAccess: false`; or the vPLC's package
 is `null` or differs from the board's. In `src/frontend/components/_organisms/workspace-activity-bar/default.tsx`,
 `handleBuild` runs it before `evaluatePreBuildPlcGate`, and `handleMd5Verification` runs it before offering an upload.
 It is inert in the editor (no orchestrator devices) and kept so the shared surface stays byte-identical with openplc-web.
+
+`checkModbusMaster` (`src/middleware/shared/utils/modbus-master-profile/checks.ts`) runs in the pipeline's
+`validate` stage on every build, GUI and CLI alike: its errors stop the build, its warnings go to the console.
+Runtime v3 only warns that remote devices are ignored. The Simulator refuses devices on one endpoint that disagree
+on Reconnect and devices on one serial port that disagree on line settings, and warns that it ignores remote
+devices. Runtime v4 also refuses a transport it does not offer. Baremetal also refuses an RTU device on the
+debugger's or the Modbus RTU server's UART, a host that is not IPv4, a UART the board lacks, TCP without the
+network (`OPLC_NET_ENABLED`, `isBuildNetworkEnabled`), a field out of range and a bad RS-485 pin, and warns when
+the TCP endpoints exceed the board's `networkSockets`. A remote device that is not a Modbus device (EtherCAT) gets
+a baremetal warning naming it, and the build ignores it and continues. Switching to a baremetal board that cannot run a device
+opens a dialog saying it stays in the project and the build is refused until it is fixed or removed; the same dialog
+names an EtherCAT device as disabled during compilation when the new board has no EtherCAT.
 
 ### WebAssembly toolchain
 
@@ -608,9 +700,12 @@ The desktop writes the module to `<build>/OpenPLC Simulator/simulator.wasm`. The
 from Play; `e2e/wasm-simulator-build.spec.ts` builds through `openplc-cli compile`.
 Only this branch asks STruC++ for separate library files (`runProgramBuildPipeline({ separateLibraryFiles })`, giving
 `lib_<library>.cpp` and `generated_libraries.hpp`); every other target keeps its output. `steps/simulator-library-units.ts`
-takes those `lib_*.cpp` out and compiles each reached library, and the libraries it depends on, from a whole unit
-generated from its archive alone (`library/library-unit.ts`, under `simlib/<library>/`, dependencies passed to STruC++
-first), so a library's object is the same in every project and a program edit compiles no library unit. A rebuild
+compiles each reached library, and every library their code references through chunk references (`chunk.deps`,
+transitively; `libraryUnitPlan`), from a whole unit generated from its archive alone (`library/library-unit.ts`, under
+`simlib/<library>/`, its declared dependencies passed to STruC++ first as the compile context), and takes the
+`lib_*.cpp` of each library that got a unit out; a declared library no reached code references is never compiled, and
+a library with no code (`iec-std-functions`) gives no unit. A library's object is the same in every project and a
+program edit compiles no library unit. A rebuild
 after a body edit still compiles the program's units and every runtime unit that includes `defines.h`, which carries
 the program's MD5.
 
@@ -729,9 +824,11 @@ load does not. A run keeps at most as many interpreters as fit in half of the co
   CI job) does it with the real toolchain, checks rebuild times and that every live step, undone and redone, has the
   rebuilt module's frame and bounds, and prints each build's breakdown. The port also draws the palette's thumbnails from a generated gallery screen
   (`hmi-thumbnails.ts`). Units include their headers directly; there is no precompiled header.
-- **Widget library units:** the preview and the Runtime v4 build compile each widget library from its archive alone
-  (`hmi/lib-object/library-unit.ts`: STruC++ on the archive and its dependencies, whole, in namespace `hmi`, with
-  `HMI_LIBRARY_CXX_FLAGS` in both builds) and take STruC++'s `lib_<name>.cpp` out of the generated unit, whose
+- **Widget library units:** the preview and the Runtime v4 build compile each widget library, and every library their
+  code references (`libraryUnitPlan`; a PLC library such as `iec-standard-fb` for a widget's TON gets a unit with no
+  factory table), from its archive alone (`hmi/lib-object/library-unit.ts`: STruC++ on the archive, whole, against its
+  declared dependencies, in namespace `hmi`, with `HMI_LIBRARY_CXX_FLAGS` in both builds; a library with no code gives
+  no unit) and take STruC++'s `lib_<name>.cpp` out of the generated unit, whose
   libraries header would make it depend on the project's PLC libraries and widget blocks. One library is one object
   in every project, preview or `hmi.wasm`. For the preview each library also gets its own factory table
   (`hmilib/<library>/<library>_factory.cpp`, `unit/preview-factory.ts`), generated from the library alone; the
@@ -775,7 +872,7 @@ load does not. A run keeps at most as many interpreters as fit in half of the co
 
 ## Key Technologies
 
-- **Electron 37** (the last line that still runs on macOS 11) / **React 18** / **TypeScript** (target ES2022)
+- **Electron 45** (needs macOS 13 or newer) / **React 18** / **TypeScript** (target ES2022)
 - **Webpack** (not Vite) with separate main/renderer/preload configs
 - **Zustand 5** + **Immer** for state management
 - **Monaco Editor** for code editing (ST, IL, Python, C++)
@@ -888,8 +985,9 @@ openplc-web). Pure functions, no IPC, no electron coupling.
 
 - **Address pool** (`address-pool.ts`): producer-only, target-scoped
   view of every claimed IEC address. Producers = pin mapping, VPP
-  module slots, Modbus TCP remote IO points, EtherCAT channel
-  mappings. Capability scoping comes from `target-capabilities` —
+  module slots, Modbus remote-device IO points (active when the target
+  runs the TCP or the RTU master), EtherCAT channel mappings.
+  Capability scoping comes from `target-capabilities` —
   switching targets activates / deactivates entire producers.
   - Reservation pass: pin-mapping (Arduino-style fixed addresses).
   - Allocation pass: every other producer in deterministic order.

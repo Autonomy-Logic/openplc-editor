@@ -117,7 +117,7 @@ import type {
   RuntimeWireRole,
   UpdateUserParams,
 } from '@root/middleware/shared/ports/runtime-port'
-import type { DebugConnectionConfig, PackageInstallProgress } from '@root/middleware/shared/ports/types'
+import type { DebugConnectionConfig, PackageInstallProgress, Result } from '@root/middleware/shared/ports/types'
 import type { VersionControlResult } from '@root/middleware/shared/ports/version-control-port'
 import { capabilitiesFromResponse } from '@root/middleware/shared/utils/build-gate/runtime-capabilities-response'
 import {
@@ -209,7 +209,7 @@ import {
   PLUGIN_COMMAND_TIMEOUT_MS,
   type PluginCommandOutcome,
 } from '../../../backend/shared/utils/vpp/screen-actions'
-import type { WasmCompileResult } from '../../../middleware/shared/ports/wasm-toolchain-types'
+import type { WasmCompileResult, WasmLibraryObjectsResult } from '../../../middleware/shared/ports/wasm-toolchain-types'
 import { describeDebugEndpoint } from '../../../middleware/shared/utils/debug-endpoint'
 
 const EditSessionClientSchema = z.object({
@@ -940,6 +940,7 @@ class MainProcessBridge implements MainIpcModule {
     this.registerHandle('libraries:list-installed', this.handleLibrariesListInstalled)
     this.registerHandle('libraries:install-from-file', this.handleLibrariesInstallFromFile)
     this.registerHandle('libraries:uninstall', this.handleLibrariesUninstall)
+    this.registerHandle('libraries:replace-embedded-objects', this.handleLibrariesReplaceEmbeddedObjects)
     this.registerHandle('catalog:list', this.handleCatalogList)
     this.registerHandle('edge-account:fetch-user', this.handleEdgeFetchUser)
     this.registerHandle('edge-account:fetch-plan-caption', this.handleEdgeFetchPlanCaption)
@@ -1034,6 +1035,7 @@ class MainProcessBridge implements MainIpcModule {
     this.registerHandle('util:read-debug-file', this.handleReadDebugFile)
 
     this.registerHandle('wasm-toolchain:compile', this.handleWasmToolchainCompile)
+    this.registerHandle('wasm-toolchain:compile-library-objects', this.handleWasmToolchainCompileLibraryObjects)
     this.registerHandle('wasm-toolchain:hold', this.handleWasmToolchainHold)
     this.registerHandle('hmi-preview:read-sources', this.handleHmiPreviewReadSources)
     this.registerHandle('hmi-preview:read-runtime-headers', this.handleHmiPreviewReadRuntimeHeaders)
@@ -1377,6 +1379,12 @@ class MainProcessBridge implements MainIpcModule {
       this.mainWindow.webContents.send('libraries:changed')
     }
     return installResult
+  }
+  handleLibrariesReplaceEmbeddedObjects = (_event: IpcMainInvokeEvent, name: unknown, objects: unknown): Result => {
+    if (typeof name !== 'string') return { success: false, error: 'libraries:replace-embedded-objects takes a name' }
+    const result = this.libraryManagerModule.replaceEmbeddedObjects(name, objects)
+    if (result.success) this.mainWindow?.webContents.send('libraries:changed')
+    return result
   }
   handleLibrariesUninstall = async (_event: IpcMainInvokeEvent, name: string) => {
     const result = this.libraryManagerModule.uninstall(name)
@@ -2311,6 +2319,11 @@ class MainProcessBridge implements MainIpcModule {
 
   handleWasmToolchainCompile = (_event: IpcMainInvokeEvent, request: unknown): Promise<WasmCompileResult> =>
     getDesktopWasmCompileService().compileRequest(request)
+
+  handleWasmToolchainCompileLibraryObjects = (
+    _event: IpcMainInvokeEvent,
+    request: unknown,
+  ): Promise<WasmLibraryObjectsResult> => getDesktopWasmCompileService().compileLibraryObjectsRequest(request)
 
   handleWasmToolchainHold = (event: IpcMainInvokeEvent, holder: unknown, held: unknown): Promise<void> => {
     if (typeof holder !== 'string' || typeof held !== 'boolean')

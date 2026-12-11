@@ -3,7 +3,10 @@ import type { CSSProperties } from 'react'
 
 import { useLadderThemePalette } from '../../ladder/rung-view'
 
-/** Style of the block type text in the header band, as an LD block draws it. */
+/**
+ * Style of the block type text in the header band, as an LD block draws it; `safe center` keeps the start of an
+ * overflowing name visible.
+ */
 export const FBD_BLOCK_TYPE_STYLE: CSSProperties = {
   top: 0,
   left: LADDER_STYLE.blkPad,
@@ -13,7 +16,7 @@ export const FBD_BLOCK_TYPE_STYLE: CSSProperties = {
   fontSize: LADDER_TYPOGRAPHY.nameSizePx,
   fontWeight: LADDER_TYPOGRAPHY.semiboldWeight,
   textAlign: 'center',
-  justifyContent: 'center',
+  justifyContent: 'safe center',
 }
 
 /** Style of a pin name, as an LD block draws it; the colour comes from the theme palette. */

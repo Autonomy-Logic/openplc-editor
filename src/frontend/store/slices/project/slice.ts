@@ -3,6 +3,7 @@ import type { StoreApi } from 'zustand'
 import { StateCreator } from 'zustand'
 
 import type {
+  BoardInfo,
   ModbusIOPoint,
   OpcUaServerConfig,
   PLCPou,
@@ -22,6 +23,7 @@ import {
   describeAliasRejection,
   nextFreeAddress,
   resolveProjectAliases,
+  type SourceRef,
   validateAliasEdit,
 } from '../../../../middleware/shared/utils/iec-address'
 import { planAliasNormalization } from '../../../../middleware/shared/utils/iec-address/normalize-aliases'
@@ -38,11 +40,16 @@ import {
   restoreAliasesFromMemory,
   unpinAllocatableChannels,
 } from '../../../../middleware/shared/utils/iec-address/registry'
-import type {
-  AddressProducerCapabilities,
-  BoardInfoLike,
+import {
+  createDefaultRemoteDeviceConfig,
+  type ModbusMasterProfile,
+  resolveBoardModbusMasterProfile,
+  resolveRtuServerUart,
+} from '../../../../middleware/shared/utils/modbus-master-profile'
+import {
+  type AddressProducerCapabilities,
+  resolveAddressProducerCapabilities,
 } from '../../../../middleware/shared/utils/target-capabilities'
-import { resolveAddressProducerCapabilities } from '../../../../middleware/shared/utils/target-capabilities'
 import { renameDataTypeInDataType, renameDataTypeInVariableType } from '../../../utils/data-type-references'
 import { buildTypeContext, parseIecStringToVariables } from '../../../utils/generate-iec-string-to-variables'
 import { generateIecVariablesToString } from '../../../utils/generate-iec-variables-to-string'
@@ -56,6 +63,11 @@ import { parseGlobalVariableListFromText } from '../../../utils/PLC/global-varia
 import { getExtensionFromLanguage, getFolderFromPouType } from '../../../utils/PLC/pou-file-extensions'
 import { parseVariableDeclarations } from '../../../utils/PLC/variable-declarations'
 import { applyVariablesToText } from '../../../utils/variable-text-edits'
+import {
+  collectScreenPersistenceKeys,
+  IO_MAPPING_KEY,
+  serializeOutsideIoMapping,
+} from '../../../utils/vpp/persistence-keys'
 import { elementNameCollision } from '../shared/name-collision'
 import type { ProjectResponse, ProjectSlice, ProjectSliceRoot, VariableScope } from './types'
 import { getVariableBasedOnRowIdOrVariableId } from './utils'
@@ -330,8 +342,13 @@ function readVppEntries(live: ProjectSliceRoot): VppMappingEntry[] {
 /** The active target's BoardInfo, or `undefined` when the board id doesn't
  *  resolve — a VPP board whose package isn't installed, a project authored on
  *  another machine, or the catalogue not having loaded yet. */
-function resolveBoardInfo(live: ProjectSliceRoot): BoardInfoLike | undefined {
+function resolveBoardInfo(live: ProjectSliceRoot): BoardInfo | undefined {
   return live.deviceAvailableOptions.availableBoards.get(live.deviceDefinitions.configuration.deviceBoard ?? '')
+}
+
+/** The active target's Modbus master profile; the empty profile when the board does not resolve. */
+function resolveMasterProfile(live: ProjectSliceRoot): ModbusMasterProfile {
+  return resolveBoardModbusMasterProfile(resolveBoardInfo(live))
 }
 
 /**
@@ -382,14 +399,8 @@ function warnIfTargetUnresolved(live: ProjectSliceRoot): void {
 }
 
 /**
- * Consumer kinds to scope allocation to, or `undefined` for "every kind" —
- * exactly how `allocateAddresses` reads a missing `activeKinds`.
- *
- * Only an UNRESOLVED target gets `undefined`. A resolved board that declares
- * `modbusTcpRemote: false` must still deactivate that kind, so its space frees
- * up and the still-active producers compact into it — that's the deliberate
- * target-switch behaviour documented on `activeKindsFor`, and the
- * empty Set an unresolved board used to produce is indistinguishable from it.
+ * Consumer kinds to scope allocation to, or `undefined` for "every kind" — exactly how `allocateAddresses` reads a
+ * missing `activeKinds`.
  */
 function activeKindsForAllocation(live: ProjectSliceRoot): Set<string> | undefined {
   const boardInfo = resolveBoardInfo(live)
@@ -472,6 +483,49 @@ function buildIecRegistry(live: ProjectSliceRoot): IecAddressRegistry {
   const activeKinds = activeKindsForAllocation(live)
   const unpinned = unpinAllocatableChannels(restored, ALLOCATED_KINDS)
   return recalculateRegistry(unpinned, activeKinds ? { activeKinds } : {}).registry
+}
+
+/** Key of the VPP I/O mapping in `producerAddressesByFile`; remote devices are keyed by their name. */
+const VENDOR_IO_MAPPING_FILE = '\u0000vendor-io-mapping'
+
+/** Every producer address, joined per file that stores it: a remote device by name, the VPP I/O mapping by `VENDOR_IO_MAPPING_FILE`. */
+function producerAddressesByFile(live: ProjectSliceRoot): Map<string, string> {
+  const byFile = new Map<string, string>()
+  byFile.set(
+    VENDOR_IO_MAPPING_FILE,
+    readVppEntries(live)
+      .map((entry) => entry.iecAddress)
+      .join(','),
+  )
+  for (const device of live.project.data.remoteDevices ?? []) {
+    const addresses: string[] = []
+    for (const group of device.modbusTcpConfig?.ioGroups ?? []) {
+      for (const point of group.ioPoints ?? []) addresses.push(point.iecLocation)
+    }
+    for (const slave of device.ethercatConfig?.devices ?? []) {
+      for (const mapping of slave.channelMappings ?? []) addresses.push(mapping.iecLocation)
+      for (const module of slave.modules ?? []) {
+        for (const mapping of module.channelMappings ?? []) addresses.push(mapping.iecLocation)
+      }
+    }
+    byFile.set(device.name, addresses.join(','))
+  }
+  return byFile
+}
+
+/** Names of the board's vendor screens whose save writes the VPP I/O mapping. */
+function vendorIoMappingScreens(live: ProjectSliceRoot): string[] {
+  const board = live.deviceAvailableOptions.availableBoards.get(live.deviceDefinitions.configuration.deviceBoard ?? '')
+  const screens: Record<string, unknown> = board?.vpp?.screens ?? {}
+  return Object.keys(screens).filter((name) => collectScreenPersistenceKeys(screens[name]).includes(IO_MAPPING_KEY))
+}
+
+/** Human-readable owner of a pool claim, for the load-time collision warning. */
+function describeClaimSource(source: SourceRef): string {
+  if (source.kind === 'vpp-io') return `I/O module ${source.ref.split(':')[0].replace('slot-', 'slot ')}`
+  if (source.kind === 'pin-mapping') return `pin ${source.ref}`
+  if (source.kind === 'ethercat') return source.ref.split(':')[0]
+  return source.ref.slice(0, source.ref.lastIndexOf(':'))
 }
 
 /**
@@ -1004,6 +1058,8 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
   unparsedDataTypeFiles: [],
   dataTypesNeedMigration: false,
   iecAliasMemory: {},
+  movedAddressFiles: { remoteDevices: [], vendorIoMapping: false },
+  addressRepairDeferred: false,
 
   projectActions: {
     // -----------------------------------------------------------------------
@@ -1043,6 +1099,8 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
           // Session alias-memory is per-project; drop it on a fresh slate so
           // one project's remembered aliases can't leak into the next.
           slice.iecAliasMemory = {}
+          slice.movedAddressFiles = { remoteDevices: [], vendorIoMapping: false }
+          slice.addressRepairDeferred = false
         }),
       )
     },
@@ -2460,12 +2518,16 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
       const devices = getState().project.data.remoteDevices ?? []
       if (devices.some((d) => d.name === dto.data.name)) return fail('Remote device already exists')
 
+      const live = getState()
       setState(
         produce((slice: ProjectSlice) => {
           if (!slice.project.data.remoteDevices) slice.project.data.remoteDevices = []
           const device = { ...dto.data }
           if (device.protocol === 'modbus-tcp' && !device.modbusTcpConfig) {
-            device.modbusTcpConfig = { host: '127.0.0.1', port: 502, slaveId: 1, timeout: 1000, ioGroups: [] }
+            device.modbusTcpConfig = createDefaultRemoteDeviceConfig(resolveMasterProfile(live), {
+              devices,
+              rtuServerUart: resolveRtuServerUart(live.project.data.servers, resolveBoardInfo(live)),
+            })
           }
           slice.project.data.remoteDevices.push(device)
 
@@ -2504,6 +2566,8 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
           slice.pendingDeletions.push(`devices/remote/${name}.json`)
 
           device.name = newName
+          const moved = slice.movedAddressFiles.remoteDevices.indexOf(name)
+          if (moved >= 0) slice.movedAddressFiles.remoteDevices[moved] = newName
         }),
       )
       return ok()
@@ -2517,6 +2581,7 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
           if (config.transport !== undefined) device.modbusTcpConfig.transport = config.transport
           if (config.host !== undefined) device.modbusTcpConfig.host = config.host
           if (config.port !== undefined) device.modbusTcpConfig.port = config.port
+          if (config.reconnect !== undefined) device.modbusTcpConfig.reconnect = config.reconnect
           // RTU (serial) fields — previously dropped, so editing an RTU remote
           // device silently lost its serial settings on save.
           if (config.serialPort !== undefined) device.modbusTcpConfig.serialPort = config.serialPort
@@ -2527,6 +2592,13 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
           // Common fields
           if (config.slaveId !== undefined) device.modbusTcpConfig.slaveId = config.slaveId
           if (config.timeout !== undefined) device.modbusTcpConfig.timeout = config.timeout
+          if (
+            config.reconnect === undefined &&
+            device.modbusTcpConfig.reconnect === undefined &&
+            (device.modbusTcpConfig.transport ?? 'tcp') === 'tcp'
+          ) {
+            device.modbusTcpConfig.reconnect = true
+          }
         }),
       )
       return ok()
@@ -2642,6 +2714,7 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
       // `renameAlias`, called by the alias editors.
       const live = getState()
       warnIfTargetUnresolved(live)
+      const before = producerAddressesByFile(live)
       const registry = buildIecRegistry(live)
       const index = indexRegistry(registry)
 
@@ -2665,7 +2738,116 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
           applyEthercatAddresses(slice.project.data.remoteDevices, index)
         }),
       )
+
+      const after = producerAddressesByFile(getState())
+      const moved = [...after].filter(([file, addresses]) => before.has(file) && before.get(file) !== addresses)
+      if (moved.length > 0) {
+        const vendorIoMapping = moved.some(([file]) => file === VENDOR_IO_MAPPING_FILE)
+        const remoteDevices = moved.map(([file]) => file).filter((file) => file !== VENDOR_IO_MAPPING_FILE)
+        setState(
+          produce((slice: ProjectSlice) => {
+            for (const name of remoteDevices) {
+              if (!slice.movedAddressFiles.remoteDevices.includes(name))
+                slice.movedAddressFiles.remoteDevices.push(name)
+            }
+            if (vendorIoMapping) slice.movedAddressFiles.vendorIoMapping = true
+          }),
+        )
+        const { fileActions, workspaceActions } = getState()
+        const openScreens = vendorIoMappingScreens(getState()).filter((name) => fileActions.getFile({ name }).file)
+        const unsaved = [
+          ...remoteDevices,
+          ...(vendorIoMapping ? (openScreens.length > 0 ? openScreens : ['Configuration']) : []),
+        ]
+        const flipped: string[] = []
+        for (const name of unsaved) {
+          if (!fileActions.getFile({ name }).file?.saved) continue
+          fileActions.updateFile({ name, saved: false })
+          if (!remoteDevices.includes(name)) flipped.push(name)
+        }
+        if (flipped.length > 0) {
+          const { configuration, pinMapping } = getState().deviceDefinitions
+          const configurationOutsideMapping = serializeOutsideIoMapping(configuration, pinMapping.pinsByBoard)
+          setState(
+            produce((slice: ProjectSlice) => {
+              const marked = slice.movedAddressFiles.markedUnsaved ?? []
+              slice.movedAddressFiles.markedUnsaved = [...marked, ...flipped.filter((name) => !marked.includes(name))]
+              if (flipped.includes('Configuration') && slice.movedAddressFiles.configurationBeforeMove === undefined) {
+                slice.movedAddressFiles.configurationBeforeMove = configurationOutsideMapping
+              }
+            }),
+          )
+        }
+        workspaceActions.setEditingState('unsaved')
+      }
       return ok()
+    },
+    repairIecAddressConflicts: () => {
+      const live = getState()
+      const catalogueLoaded = live.deviceAvailableOptions.availableBoards.size > 0
+      if (!resolveBoardInfo(live) && !catalogueLoaded) {
+        setState(
+          produce((slice: ProjectSlice) => {
+            slice.addressRepairDeferred = true
+          }),
+        )
+        return { conflicts: [] }
+      }
+      const { conflicts } = buildModbusProducerPool(live)
+      if (conflicts.length === 0) return { conflicts: [] }
+
+      const byOwners = new Map<string, string[]>()
+      for (const conflict of conflicts) {
+        const [first, ...others] = conflict.sources.map(describeClaimSource)
+        for (const other of others) {
+          const key = JSON.stringify([first, other])
+          byOwners.set(key, [...(byOwners.get(key) ?? []), conflict.address])
+        }
+      }
+      getState().projectActions.recalculateIecAddresses()
+      for (const [key, addresses] of byOwners) {
+        const [first, other] = JSON.parse(key) as [string, string]
+        const owners =
+          other === first
+            ? `${first} was saved with the same I/O address twice`
+            : `${other} and ${first} were saved on the same I/O address`
+        getState().consoleActions.addLog({
+          level: 'warning',
+          message:
+            `${owners} (${addresses.join(', ')}). ` +
+            'All I/O addresses were re-packed so each is used once, which can move other devices too; ' +
+            'the moved files are marked unsaved, save the project to keep them.',
+        })
+      }
+      return { conflicts }
+    },
+    resumeDeferredAddressRepair: () => {
+      if (!getState().addressRepairDeferred) return
+      setState(
+        produce((slice: ProjectSlice) => {
+          slice.addressRepairDeferred = false
+        }),
+      )
+      getState().projectActions.repairIecAddressConflicts()
+    },
+    clearMovedAddressFiles: (written) => {
+      setState(
+        produce((slice: ProjectSlice) => {
+          if (written) {
+            const devices = written.remoteDevices ?? []
+            slice.movedAddressFiles.remoteDevices = slice.movedAddressFiles.remoteDevices.filter(
+              (name) => !devices.includes(name),
+            )
+            if (written.vendorIoMapping) {
+              slice.movedAddressFiles.vendorIoMapping = false
+              slice.movedAddressFiles.markedUnsaved = []
+              delete slice.movedAddressFiles.configurationBeforeMove
+            }
+            return
+          }
+          slice.movedAddressFiles = { remoteDevices: [], vendorIoMapping: false }
+        }),
+      )
     },
     rememberChannelAlias: (memoryKey, alias) => {
       // Record (or clear) an alias in the session memory keyed by the

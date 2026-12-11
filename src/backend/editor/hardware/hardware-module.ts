@@ -8,10 +8,13 @@ import { app as electronApp } from 'electron'
 import { produce } from 'immer'
 import { SerialPort as NodeSerialPort } from 'serialport'
 
+import { boardPictures } from '../../../middleware/shared/utils/board-hardware/board-pictures'
+import { boardHardwareFromManifestDevice } from '../../../middleware/shared/utils/board-hardware/from-manifest-device'
 import { readHalsFile } from '../../shared/firmware/hals-loader'
 import { type BoardBuildInfo, BoardInfoResolver } from '../../shared/hardware/board-info-resolver'
 import { resolveConfigTemplatePluginName } from '../../shared/utils/vpp/build-vpp-plugin-files'
 import { PackageManagerModule } from '../package-manager'
+import { readPackageFile } from '../package-manager/read-package-file'
 import { logger } from '../services/logger-service'
 import { assertPathContained } from '../utils/path-containment'
 import { orderBoardsByVppGroup } from './order-boards-by-vpp-group'
@@ -204,6 +207,14 @@ class HardwareModule {
    */
   async getBoardBuildInfo(boardName: string): Promise<BoardBuildInfo> {
     const halsContent = await readHalsFile<HalsFile>()
+    const resolvePackageRelativePath = (pkgPath: string, relPath: string): string => {
+      const root = pathResolve(pkgPath)
+      const candidate = pathResolve(root, relPath)
+      if (candidate !== root && !candidate.startsWith(root + pathSep)) {
+        throw new Error(`Path "${relPath}" escapes package directory ${pkgPath}`)
+      }
+      return candidate
+    }
     const resolver = new BoardInfoResolver({
       halsContent,
       packageManager: new PackageManagerModule(),
@@ -215,14 +226,8 @@ class HardwareModule {
       // Editor security-check: VPP-package-relative paths must resolve
       // inside the package's root directory.  Web's adapter will pick
       // its own scheme when VPP-on-web lands.
-      resolvePackageRelativePath: (pkgPath, relPath) => {
-        const root = pathResolve(pkgPath)
-        const candidate = pathResolve(root, relPath)
-        if (candidate !== root && !candidate.startsWith(root + pathSep)) {
-          throw new Error(`Path "${relPath}" escapes package directory ${pkgPath}`)
-        }
-        return candidate
-      },
+      resolvePackageRelativePath,
+      readPackageFile,
     })
     return resolver.resolve(boardName)
   }
@@ -250,7 +255,7 @@ class HardwareModule {
           compiler: boardData.compiler,
           core: boardData.core,
           ...(boardData.platform ? { platform: boardData.platform } : {}),
-          preview: boardData.preview,
+          ...boardPictures(boardData),
           specs: boardData.specs,
           coreVersion: coreVersion ?? undefined,
           pins: {
@@ -347,7 +352,7 @@ class HardwareModule {
             // Upload transport ("ethernet" for the LOGO! 8.2; serial default).
             uploadMethod: device.target.uploadMethod,
             ...(device.target.platform ? { platform: device.target.platform } : {}),
-            preview: device.preview,
+            ...boardPictures(device),
             specs: device.specs ?? {},
             pins: {
               defaultDin: device.defaults?.pins?.defaultDin,
@@ -385,9 +390,7 @@ class HardwareModule {
                   }
                 : null,
             },
-            ...(device.serialPorts ? { serialPorts: device.serialPorts } : {}),
-            ...(device.defaultSerial ? { defaultSerial: device.defaultSerial } : {}),
-            ...(device.networkInterfaces ? { networkInterfaces: device.networkInterfaces } : {}),
+            ...boardHardwareFromManifestDevice(device),
             ...(device.debug ? { debug: device.debug } : {}),
           })
         }

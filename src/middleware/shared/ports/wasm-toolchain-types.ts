@@ -18,6 +18,8 @@ export interface WasmLibraryObjectTag {
   kind: WasmLibraryObjectKind
   /** Digest of what the object is built from besides its sources (`libraryObjectKey`). */
   key: string
+  /** The part of the library's code the unit holds, when its code is split in parts; each part keeps its own object. */
+  part?: number
 }
 
 /** One translation unit: a file in `files` compiled to one object. */
@@ -44,6 +46,11 @@ export interface WasmCompileRequest {
   linkFlags?: string[]
   /** Path of the linked module. Defaults to `module.wasm`. */
   output?: string
+  /**
+   * Library object files a library's archive embeds, gzip-compressed and base64-encoded, by the source of the tagged
+   * unit each was built for; offered to the build after the objects kept next to the library.
+   */
+  libraryObjects?: Record<string, string>
 }
 
 /** The units of a build and how many of their objects came from the cache. */
@@ -59,5 +66,18 @@ export interface WasmDiagnostic {
 }
 
 export type WasmCompileResult =
-  | { ok: true; wasm: Uint8Array; stats: WasmCompileStats; diagnostics: WasmDiagnostic[] }
+  | {
+      ok: true
+      wasm: Uint8Array
+      stats: WasmCompileStats
+      diagnostics: WasmDiagnostic[]
+      /** Libraries whose embedded objects (`libraryObjects`) could not be used, by name. */
+      staleLibraryObjects?: string[]
+    }
   | { ok: false; error: string; stats: WasmCompileStats; diagnostics: WasmDiagnostic[] }
+
+/** A build's result and the library object file of each tagged unit's object, by store kind. */
+export interface WasmLibraryObjectsResult {
+  result: WasmCompileResult
+  objects: Record<string, Uint8Array>
+}

@@ -16,6 +16,8 @@ import { join } from 'node:path'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { _electron as electron, expect, test } from '@playwright/test'
 
+import { quitApp } from './helpers/ethercat-project'
+
 const ROOT = join(tmpdir(), 'openplc-e2e-project-search')
 const PROJECT_NAME = 'project-search'
 
@@ -141,7 +143,6 @@ async function search(page: Page, query: string): Promise<void> {
 test('every occurrence is listed, counted and reachable', async () => {
   const { userData } = writeFixture()
   const { app, page } = await launch(userData)
-  const electronProcess = app.process()
 
   try {
     await page.getByText(PROJECT_NAME, { exact: true }).first().click({ timeout: 30000 })
@@ -175,7 +176,6 @@ test('every occurrence is listed, counted and reachable', async () => {
     await expect(page.locator('.react-flow__node.selected')).toContainText('Motor', { timeout: 15000 })
     await page.screenshot({ path: join(ROOT, 'search-ladder.png'), fullPage: true })
   } finally {
-    await Promise.race([app.close().catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 15000))])
-    if (electronProcess.exitCode === null) electronProcess.kill('SIGKILL')
+    await quitApp(app, page)
   }
 })

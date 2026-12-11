@@ -13,6 +13,7 @@ import type {
 
 import type { CachedWasmObject } from './compile-to-wasm'
 import { digestParts } from './content-digest'
+import { decodeEmbeddedObject } from './embedded-library-objects'
 import { decodeObjectRecord, encodeObjectRecord, type StoredWasmObject } from './persistent-object-cache'
 
 const FORMAT = 1
@@ -49,13 +50,13 @@ export async function libraryObjectKey(input: LibraryObjectKeyInput): Promise<st
 }
 
 const ARCHIVE_EXTENSION = '.stlib'
-const KIND = /^[a-z][a-z-]*$/
+const KIND = /^[a-z][a-z0-9-]*$/
 const FILE_NAME_PART = /^[^/\\\0]+$/
 
 /**
  * The file name of a library's compiled object of `kind`, kept next to its archive `<base>.stlib`:
- * `<base>.<kind>.wasm-object`. Null when `kind` is not lowercase letters and dashes, or the archive's file name is
- * not a plain file name.
+ * `<base>.<kind>.wasm-object`. Null when `kind` is not lowercase letters, digits and dashes starting with a letter, or
+ * the archive's file name is not a plain file name.
  */
 export function libraryObjectFileName(archiveFileName: string, kind: string): string | null {
   if (!KIND.test(kind) || !FILE_NAME_PART.test(archiveFileName)) return null
@@ -113,6 +114,10 @@ export async function decodeLibraryObject(
   return decodeObjectRecord(toolchain, bytes.subarray(HEADER_BYTES + length))
 }
 
+/** The kind a tagged unit's object is stored under: its kind, with `-part<n>` for a part of the library's code. */
+export const libraryObjectStoreKind = (tag: WasmLibraryObjectTag): string =>
+  tag.part === undefined ? tag.kind : `${tag.kind}-part${tag.part}`
+
 /** A unit with its library tag. */
 type TaggedUnit = WasmCompileUnit & { library: WasmLibraryObjectTag }
 
@@ -123,35 +128,67 @@ export interface OfferedLibraryObjects {
   /** Digest of the object read for each tagged unit's source; absent when none matched. */
   read: Map<string, string>
   tagged: TaggedUnit[]
+  /** Digest of the embedded object of each tagged unit's source that has one; null when it does not match. */
+  embedded: Map<string, string | null>
 }
 
 /**
- * Reads the object next to each tagged unit's library and, when its key matches, hands it to `offer` (the session
- * cache). A store that fails to read counts as having no object.
+ * Reads the object next to each tagged unit's library and the one its archive embeds (`embedded`, by unit source) and
+ * hands each whose key matches to `offer` (the session cache). A store that fails to read counts as having no object.
  */
 export async function offerLibraryObjects(
   units: readonly WasmCompileUnit[],
   store: WasmLibraryObjectStore,
   toolchain: string,
   offer: (stored: StoredWasmObject) => void,
+  embedded: Readonly<Record<string, string>> = {},
 ): Promise<OfferedLibraryObjects> {
   const tagged = units.filter(isTagged)
   const read = new Map<string, string>()
+  const embeddedDigests = new Map<string, string | null>()
   await Promise.all(
     tagged.map(async (unit) => {
       let bytes: Uint8Array | null
       try {
-        bytes = await store.read(unit.library.name, unit.library.kind)
+        bytes = await store.read(unit.library.name, libraryObjectStoreKind(unit.library))
       } catch {
         bytes = null
       }
       const stored = bytes === null ? null : await decodeLibraryObject(toolchain, unit.library.key, bytes)
-      if (!stored) return
-      offer(stored)
-      read.set(unit.source, stored.entry.digest)
+      if (stored) {
+        offer(stored)
+        read.set(unit.source, stored.entry.digest)
+      }
+      const text = embedded[unit.source]
+      if (text === undefined) return
+      const file = await decodeEmbeddedObject(text)
+      const carried = file === null ? null : await decodeLibraryObject(toolchain, unit.library.key, file)
+      embeddedDigests.set(unit.source, carried ? carried.entry.digest : null)
+      if (!carried) return
+      offer(carried)
+      if (!stored) read.set(unit.source, carried.entry.digest)
     }),
   )
-  return { read, tagged }
+  return { read, tagged, embedded: embeddedDigests }
+}
+
+/**
+ * The names of the libraries with an embedded object the build could not use: built by another toolchain, under
+ * another library key, or from files that differ from the build's. `used` gives each unit's object by source; a unit
+ * absent from it (the module came from the cache) counts only when its embedded object could not be read.
+ */
+export function staleEmbeddedLibraries(
+  offered: OfferedLibraryObjects,
+  used: ReadonlyMap<string, StoredWasmObject>,
+): string[] {
+  const stale = new Set<string>()
+  for (const unit of offered.tagged) {
+    if (!offered.embedded.has(unit.source)) continue
+    const digest = offered.embedded.get(unit.source)
+    const object = used.get(unit.source)
+    if (digest === null || (object !== undefined && object.entry.digest !== digest)) stale.add(unit.library.name)
+  }
+  return [...stale]
 }
 
 /**
@@ -171,7 +208,7 @@ export async function keepLibraryObjects(
       if (!object || offered.read.get(unit.source) === object.entry.digest) return
       try {
         const bytes = await encodeLibraryObject(toolchain, unit.library.key, object.key, object.entry)
-        await store.write(unit.library.name, unit.library.kind, bytes)
+        await store.write(unit.library.name, libraryObjectStoreKind(unit.library), bytes)
       } catch (error) {
         warn(
           `The compiled object of the library "${unit.library.name}" could not be kept: ${

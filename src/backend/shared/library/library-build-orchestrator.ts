@@ -44,9 +44,11 @@
  * adapter implements.
  */
 
-import type { LibraryBuildPort } from '../../../middleware/shared/ports/library-build-port'
+import type { HmiLibraryObjectsPort, LibraryBuildPort } from '../../../middleware/shared/ports/library-build-port'
 import type { CompileLibraryResult } from '../../../middleware/shared/ports/types'
+import { compileEmbeddedHmiObjects } from '../hmi/lib-object/embedded-hmi-objects'
 import type { PLCProject, PLCProjectData } from '../types/PLC/open-plc'
+import { EMBEDDED_OBJECTS_FIELD } from '../wasm-toolchain/embedded-library-objects'
 import { libraryBuildFromTranspiledSt, type LibraryNativeSource, prepareXmlForLibraryBuild } from './build-pipeline'
 import type { NativePouRef } from './native-pou-list'
 
@@ -281,6 +283,12 @@ export async function runLibraryBuildPipeline(
   }
 
   // -------------------------------------------------------------------------
+  // Stage 5b: embed the compiled objects of the library's HMI widgets
+  // -------------------------------------------------------------------------
+  if (port.hmiLibraryObjects && isRecord(stage5.archive))
+    await embedHmiObjects(stage5.archive, depArchives, port.hmiLibraryObjects, emit)
+
+  // -------------------------------------------------------------------------
   // Stage 6: write .stlib archive
   // -------------------------------------------------------------------------
   const stlibRelPath = `${STLIB_OUT_DIR}/${manifest.name}.stlib`
@@ -301,6 +309,42 @@ export async function runLibraryBuildPipeline(
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/**
+ * Compiles the HMI objects of a library that declares widgets and stores them in `archive`'s embedded objects field.
+ * A library without widgets is left as it is; a failure leaves it without the field and is reported as a warning.
+ */
+async function embedHmiObjects(
+  archive: Record<string, unknown>,
+  dependencies: readonly unknown[],
+  hmi: HmiLibraryObjectsPort,
+  emit: (event: LibraryBuildEvent) => void,
+): Promise<void> {
+  const skipped = (reason: string) =>
+    emit({
+      message: `The library was built without precompiled HMI widgets (${reason}); screen previews compile them instead.`,
+      level: 'warning',
+    })
+  try {
+    const compiled = await compileEmbeddedHmiObjects(archive, dependencies, hmi, (message, level) =>
+      emit({ message, level: level === 'error' ? 'warning' : level }),
+    )
+    if (!compiled.ok) return skipped(compiled.error)
+    const embedded = compiled.embedded
+    if (!embedded) return
+    archive[EMBEDDED_OBJECTS_FIELD] = embedded
+    const bytes = Object.values(embedded).reduce((sum, text) => sum + text.length, 0)
+    emit({
+      message: `Precompiled HMI widgets embedded: ${Object.keys(embedded).length} object(s), ${Math.ceil(bytes / 1024)} KB.`,
+      level: 'info',
+    })
+  } catch (error) {
+    skipped(formatError(error))
+  }
+}
 
 function fail(
   emit: (event: LibraryBuildEvent) => void,
