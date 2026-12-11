@@ -397,6 +397,24 @@ describe('MonitoringEditor', () => {
     expect(store.getState().project.data.monitor?.tables[0]).toMatchObject({ x: 176, y: 136 })
   })
 
+  it('does not bring back a table the store dropped while it was being dragged', () => {
+    const { store } = renderScreen()
+
+    act(() => dropTag(canvas(), 'main:motor'))
+    const header = screen.getByText('Table 1')
+
+    act(() => {
+      fireEvent.mouseDown(header, { clientX: 100, clientY: 100 })
+    })
+    act(() => {
+      store.getState().projectActions.setMonitorLayout({ tables: [] })
+      fireEvent.mouseMove(document, { clientX: 260, clientY: 220 })
+      fireEvent.mouseUp(document, { clientX: 260, clientY: 220 })
+    })
+
+    expect(store.getState().project.data.monitor?.tables ?? []).toEqual([])
+  })
+
   it('leaves the project untouched when the header is clicked without a drag', () => {
     const { store } = renderScreen()
 

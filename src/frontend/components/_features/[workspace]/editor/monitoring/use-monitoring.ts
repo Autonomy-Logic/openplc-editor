@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import type { PLCMonitorLayout } from '../../../../../../middleware/shared/ports/types'
 import type { MonitorTableRect } from '../../../../../../middleware/shared/ports/types'
@@ -20,7 +20,7 @@ import {
   useDebugNonBoolValuesMap,
 } from '../../../../../hooks/use-debug-value'
 import { useMonitorTree } from '../../../../../hooks/useMonitorTree'
-import { useOpenPLCStore } from '../../../../../store'
+import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../../store'
 import { buildMonitorRows, type MonitorRow } from '../../../../../utils/monitor-rows'
 import { newUuid } from '../../../../../utils/new-uuid'
 import { encodeForceValue, isForcedValueHigh } from '../../../../../utils/variable-sizes'
@@ -65,6 +65,7 @@ const NO_WIDTH = () => 0
 /** State and actions of the monitor tables, shared by the canvas tab and the side panel. */
 export function useMonitoring(onForceVariable: ForceVariable, options: MonitoringOptions = {}) {
   const { canvasWidth = NO_WIDTH, foldedTables = EMPTY_KEYS } = options
+  const storeApi = useOpenPLCStoreApi()
   const monitor = useOpenPLCStore(useCallback((s) => s.project.data.monitor, []))
   const setMonitorLayout = useOpenPLCStore(useCallback((s) => s.projectActions.setMonitorLayout, []))
   const debugVariableIndexes = useOpenPLCStore(useCallback((s) => s.workspace.debugVariableIndexes, []))
@@ -84,8 +85,6 @@ export function useMonitoring(onForceVariable: ForceVariable, options: Monitorin
   const [expandedByTable, setExpandedByTable] = useState<Record<string, Set<string>>>({})
 
   const layout: PLCMonitorLayout = useMemo(() => monitor ?? emptyMonitorLayout(), [monitor])
-  const latestLayout = useRef(layout)
-  latestLayout.current = layout
 
   const commit = useCallback(
     (next: PLCMonitorLayout) => {
@@ -98,10 +97,10 @@ export function useMonitoring(onForceVariable: ForceVariable, options: Monitorin
   /** A drag ends on the layout as it is then, which a session may have pruned since the gesture began. */
   const applyGesture = useCallback(
     (id: string, change: (current: PLCMonitorLayout) => PLCMonitorLayout) => {
-      const current = latestLayout.current
+      const current = storeApi.getState().project.data.monitor ?? emptyMonitorLayout()
       if (current.tables.some((table) => table.id === id)) commit(change(current))
     },
-    [commit],
+    [commit, storeApi],
   )
 
   const rowsByTable = useMemo(() => {
