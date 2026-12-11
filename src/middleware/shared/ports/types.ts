@@ -471,7 +471,7 @@ export interface MonitorTableRect {
 export interface PLCMonitorTable {
   id: string
   name: string
-  /** Composite keys of the tags the table holds, as the debug tree builds them. Members reach it by expanding their parent. */
+  /** Composite keys of the tags the table holds, as the debug tree builds them. A member is either an entry of its own or a row below its expanded parent. */
   entries: string[]
   x: number
   y: number

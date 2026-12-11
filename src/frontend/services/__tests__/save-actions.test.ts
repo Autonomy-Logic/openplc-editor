@@ -347,6 +347,29 @@ describe('save-actions', () => {
         expect(store.getState().files['Overview'].saved).toBe(true)
       })
 
+      it('forgets a pending monitor layout once the project save writes it', async () => {
+        const table = { id: 't1', name: 'Table 1', entries: ['main:motor'], x: 0, y: 0, width: 460, height: 260 }
+        store.getState().projectActions.setMonitorLayout({ tables: [table] })
+        store.getState().workspaceActions.setIsMonitorLayoutUnsaved(true)
+
+        const result = await executeSaveProject(store, makeProjectPort(), capabilities)
+
+        expect(result.success).toBe(true)
+        expect(store.getState().workspace.isMonitorLayoutUnsaved).toBe(false)
+        expect(store.getState().workspace.editingState).toBe('saved')
+      })
+
+      it('keeps a pending monitor layout when one file is saved without project.json', async () => {
+        store.getState().hmiActions.create('screen', 'Overview')
+        store.getState().workspaceActions.setIsMonitorLayoutUnsaved(true)
+
+        const result = await executeSaveFile(store, 'Overview', makeProjectPort(), capabilities)
+
+        expect(result.success).toBe(true)
+        expect(store.getState().workspace.isMonitorLayoutUnsaved).toBe(true)
+        expect(store.getState().workspace.editingState).toBe('unsaved')
+      })
+
       it('writes no HMI files for a project without an HMI', async () => {
         const projectPort = makeProjectPort()
         await executeSaveProject(store, projectPort, capabilities)

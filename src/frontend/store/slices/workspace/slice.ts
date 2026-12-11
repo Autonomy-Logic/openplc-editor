@@ -56,6 +56,7 @@ const createWorkspaceSlice: StateCreator<WorkspaceSlice, [], [], WorkspaceSlice>
     debugGraphList: [],
     debugMonitorKeys: [],
     monitoringDock: { isPreferred: false, isOpen: false },
+    isMonitorLayoutUnsaved: false,
     debugDataStale: false,
     debugMd5Mismatch: null,
     debugTargetEndian: 'le',
@@ -159,6 +160,7 @@ const createWorkspaceSlice: StateCreator<WorkspaceSlice, [], [], WorkspaceSlice>
           // refuse to save for a reason that no longer applies.
           workspace.isEphemeralProject = false
           workspace.editingState = 'initial-state'
+          workspace.isMonitorLayoutUnsaved = false
           workspace.selectedProjectTreeLeaf = { label: '', type: null }
           workspace.isCollapsed = false
           workspace.isModalOpen = []
@@ -405,6 +407,14 @@ const createWorkspaceSlice: StateCreator<WorkspaceSlice, [], [], WorkspaceSlice>
       setState(
         produce(({ workspace }: WorkspaceSlice) => {
           workspace.monitoringDock = dock
+        }),
+      )
+    },
+    setIsMonitorLayoutUnsaved: (isUnsaved) => {
+      setState(
+        produce(({ workspace }: WorkspaceSlice) => {
+          workspace.isMonitorLayoutUnsaved = isUnsaved
+          if (isUnsaved && workspace.editingState !== 'save-request') workspace.editingState = 'unsaved'
         }),
       )
     },

@@ -54,7 +54,7 @@ describe('monitor rows', () => {
     expect(monitorScopeOf('main:motor')).toBe('main')
   })
 
-  it('keeps a member out of the roots, so it only reaches a table through its parent', () => {
+  it('keeps a member out of the roots, so the tree lists it only under its parent', () => {
     const roots = rootMonitorNodes(treeOf([motor]))
 
     expect(roots.map((node) => node.compositeKey)).toEqual(['main:motor'])
@@ -112,6 +112,19 @@ describe('monitor rows', () => {
     })
 
     expect(rows.every((row) => row.rootKey === 'main:motor')).toBe(true)
+  })
+
+  it('gives a member dropped on its own a root row of its own', () => {
+    const rows = buildMonitorRows({ tree: treeOf([motor]), entries: ['main:motor.speed'] })
+
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({
+      label: 'main.motor.speed',
+      isRoot: true,
+      rootKey: 'main:motor.speed',
+      isUnresolved: false,
+      debugIndex: 3,
+    })
   })
 
   it('keeps the order the tags were dropped in and marks one the tree cannot resolve', () => {

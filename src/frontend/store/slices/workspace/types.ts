@@ -131,6 +131,8 @@ export type WorkspaceState = {
     debugMonitorKeys: string[]
     /** Where the monitoring tables show: `isPreferred` picks the side panel over the tab, `isOpen` is that panel on screen. */
     monitoringDock: { isPreferred: boolean; isOpen: boolean }
+    /** The monitor layout changed since project.json was last written. It asks on close without marking any file as edited. */
+    isMonitorLayoutUnsaved: boolean
     debugDataStale: boolean
     debugMd5Mismatch: { runtimeMd5: string; localMd5: string } | null
     /** Target's native byte order for multi-byte variable values on
@@ -239,6 +241,7 @@ export type WorkspaceActions = {
   setDebugGraphList: (list: string[]) => void
   setDebugMonitorKeys: (keys: string[]) => void
   setMonitoringDock: (dock: { isPreferred: boolean; isOpen: boolean }) => void
+  setIsMonitorLayoutUnsaved: (isUnsaved: boolean) => void
   setDebugDataStale: (stale: boolean) => void
   setDebugMd5Mismatch: (mismatch: { runtimeMd5: string; localMd5: string } | null) => void
   setDebugTargetEndian: (endian: 'le' | 'be') => void

@@ -26,9 +26,6 @@ import { newUuid } from '../../../../../utils/new-uuid'
 import { encodeForceValue, isForcedValueHigh } from '../../../../../utils/variable-sizes'
 import { toast } from '../../../[app]/toast/use-toast'
 
-/** The layout lives in project.json, whose dirty state the editor tracks under the resource file. */
-const PROJECT_FILE = 'Resource'
-
 export type ForceVariable = (
   compositeKey: string,
   variableType: string,
@@ -72,8 +69,8 @@ export function useMonitoring(onForceVariable: ForceVariable, options: Monitorin
   const isSessionOpen = useOpenPLCStore(useCallback((s) => s.workspace.isDebuggerVisible, []))
   const debugMonitorKeys = useOpenPLCStore(useCallback((s) => s.workspace.debugMonitorKeys, []))
   const setDebugMonitorKeys = useOpenPLCStore(useCallback((s) => s.workspaceActions.setDebugMonitorKeys, []))
-  const handleFileAndWorkspaceSavedState = useOpenPLCStore(
-    useCallback((s) => s.sharedWorkspaceActions.handleFileAndWorkspaceSavedState, []),
+  const setIsMonitorLayoutUnsaved = useOpenPLCStore(
+    useCallback((s) => s.workspaceActions.setIsMonitorLayoutUnsaved, []),
   )
 
   const boolValues = useDebugBoolValuesMap()
@@ -90,9 +87,9 @@ export function useMonitoring(onForceVariable: ForceVariable, options: Monitorin
   const commit = useCallback(
     (next: PLCMonitorLayout) => {
       setMonitorLayout(next)
-      handleFileAndWorkspaceSavedState(PROJECT_FILE)
+      setIsMonitorLayoutUnsaved(true)
     },
-    [setMonitorLayout, handleFileAndWorkspaceSavedState],
+    [setMonitorLayout, setIsMonitorLayoutUnsaved],
   )
 
   /** A drag ends on the layout as it is then, which a session may have pruned since the gesture began. */

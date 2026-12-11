@@ -856,6 +856,23 @@ describe('parseProjectFiles — configuration fallback', () => {
     expect(result.projectData.monitor).toEqual({ tables: [table] })
   })
 
+  it.each([
+    ['null', null],
+    ['tables that are not a list', { tables: null }],
+    ['text', 'tables'],
+    ['a number', 7],
+  ])('keeps the rest of the project when the monitor field holds %s', (_label, monitor) => {
+    const task = { name: 'Fast', triggering: 'Cyclic', interval: 'T#20ms', priority: 1 }
+    const projectJson = makeProjectJson({
+      monitor,
+      configuration: { resource: { tasks: [task], instances: [], globalVariables: [] } },
+    })
+    const result = parseProjectFiles('/p', projectJson, makeDeviceConfig(), makePinMapping(), [], [], [])
+    expect(result.warnings?.some((warning) => warning.includes('invalid structure')) ?? false).toBe(false)
+    expect(result.projectData.configurations.resource.tasks.map(({ name }) => name)).toEqual(['Fast'])
+    expect(result.projectData.monitor?.tables ?? []).toEqual([])
+  })
+
   it('gives a table its own id when the file repeats one', () => {
     const table = { id: 't1', name: 'Motors', entries: ['main:motor'], x: 8, y: 16, width: 500, height: 300 }
     const projectJson = makeProjectJson({ monitor: { tables: [table, { ...table, name: 'Pumps' }] } })

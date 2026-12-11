@@ -54,6 +54,29 @@ describe('useMonitorTree', () => {
     expect([...result.current.keys()].sort()).toEqual(['main:motor', 'main:level'].sort())
   })
 
+  it('keeps the tree it built while only the body of a POU changes', () => {
+    const store = storeWithProject()
+
+    const { result } = renderHook(() => useMonitorTree(), { wrapper: createStoreWrapper(store) })
+    const before = result.current
+    act(() => {
+      store.getState().projectActions.updatePou({ name: 'main', content: { language: 'st', value: 'motor := TRUE;' } })
+    })
+
+    expect(result.current).toBe(before)
+  })
+
+  it('builds the tree again when a variable is declared', () => {
+    const store = storeWithProject()
+
+    const { result } = renderHook(() => useMonitorTree(), { wrapper: createStoreWrapper(store) })
+    act(() => {
+      store.getState().projectActions.createVariable({ scope: 'local', associatedPou: 'main', data: variable('alarm') })
+    })
+
+    expect([...result.current.keys()]).toContain('main:alarm')
+  })
+
   it('hands over the session tree once the debugger publishes one', () => {
     const store = storeWithProject()
     const published: DebugTreeNode = {

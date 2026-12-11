@@ -157,7 +157,16 @@ describe('MonitoringEditor', () => {
     expect(rowOf('main.motor').textContent).toContain('main.motor')
     expect(store.getState().project.data.monitor?.tables).toHaveLength(1)
     expect(store.getState().project.data.monitor?.tables[0].entries).toEqual(['main:motor'])
-    expect(store.getState().files.Resource.saved).toBe(false)
+  })
+
+  it('asks to save a changed layout on close without marking any file as edited', () => {
+    const { store } = renderScreen()
+
+    act(() => dropTag(canvas(), 'main:motor'))
+
+    expect(store.getState().files.Resource.saved).toBe(true)
+    expect(store.getState().workspace.isMonitorLayoutUnsaved).toBe(true)
+    expect(store.getState().sharedWorkspaceActions.hasUnsavedChanges()).toBe(true)
   })
 
   it('adds a tag dropped on a table that is already open instead of opening another', () => {
@@ -454,7 +463,7 @@ describe('MonitoringEditor', () => {
 
     act(() => dropTag(canvas(), 'main:motor'))
     act(() => {
-      store.getState().fileActions.updateFile({ name: 'Resource', saved: true })
+      store.getState().workspaceActions.setIsMonitorLayoutUnsaved(false)
     })
 
     const header = screen.getByText('Table 1')
@@ -465,7 +474,7 @@ describe('MonitoringEditor', () => {
       fireEvent.mouseUp(document, { clientX: 100, clientY: 100 })
     })
 
-    expect(store.getState().files.Resource.saved).toBe(true)
+    expect(store.getState().workspace.isMonitorLayoutUnsaved).toBe(false)
   })
 
   it('resizes a table from its corner, never past its minimum', () => {
@@ -637,7 +646,7 @@ describe('MonitoringPanel', () => {
 
     expect(rowOf('main.level')).toBeTruthy()
     expect(store.getState().project.data.monitor?.tables[0].entries).toEqual(['main:level'])
-    expect(store.getState().files.Resource.saved).toBe(false)
+    expect(store.getState().workspace.isMonitorLayoutUnsaved).toBe(true)
   })
 
   it('adds a tag dropped on a table, and a double-clicked one to the table in focus', () => {

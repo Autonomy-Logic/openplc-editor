@@ -259,16 +259,6 @@ function createFallbackPou(content: string, language: string, pouType: string, p
   }
 }
 
-// ---------------------------------------------------------------------------
-// POU file parsing
-// ---------------------------------------------------------------------------
-
-/** Parses a single POU file; returns null if unrecognized, falls back to `createFallbackPou` on parse failure. */
-/**
- * Legacy two-field (`location` + `alias`) variables to the single-field model: an alias-bound
- * variable's alias name is folded into `location`. Producer channels keep `alias` alone.
- * Idempotent.
- */
 function toNumber(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback
 }
@@ -278,7 +268,7 @@ function toMonitorLayout(value: unknown): PLCMonitorLayout {
   const empty: PLCMonitorLayout = { tables: [] }
   if (typeof value !== 'object' || value === null) return empty
 
-  const { tables } = { ...value } as Record<string, unknown>
+  const { tables }: Record<string, unknown> = { ...value }
   const parsed: PLCMonitorLayout['tables'] = []
   const usedIds = new Set<string>()
   const uniqueId = (id: string): string => {
@@ -310,6 +300,16 @@ function toMonitorLayout(value: unknown): PLCMonitorLayout {
   return { tables: parsed }
 }
 
+// ---------------------------------------------------------------------------
+// POU file parsing
+// ---------------------------------------------------------------------------
+
+/** Parses a single POU file; returns null if unrecognized, falls back to `createFallbackPou` on parse failure. */
+/**
+ * Legacy two-field (`location` + `alias`) variables to the single-field model: an alias-bound
+ * variable's alias name is folded into `location`. Producer channels keep `alias` alone.
+ * Idempotent.
+ */
 function foldLegacyVariableAliases(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(foldLegacyVariableAliases)
   if (value && typeof value === 'object') {

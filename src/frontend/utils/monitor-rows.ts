@@ -39,7 +39,7 @@ const isMemberKey = (parentKey: string, key: string): boolean =>
 
 /**
  * Roots of the flat debug tree map, which holds every node, nested ones included.
- * A member only ever reaches a table by expanding its parent, never as a tag of its own.
+ * The tag tree lists a member under its parent, never as a root of its own.
  */
 export function rootMonitorNodes(treeMap: ReadonlyMap<string, DebugTreeNode>): DebugTreeNode[] {
   const childKeys = new Set<string>()
