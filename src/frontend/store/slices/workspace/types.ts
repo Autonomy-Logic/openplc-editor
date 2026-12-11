@@ -160,6 +160,12 @@ export type WorkspaceState = {
      */
     autoSaveOnBuild: boolean
     /**
+     * Whether the AI assistant (chat and inline completion) is offered for the
+     * open project. False only on a session whose AI assistant is off; reset to
+     * true on project close.
+     */
+    aiAssistantEnabled: boolean
+    /**
      * Whether the open project was retrieved from a device and has no location
      * the user chose yet.
      *
@@ -243,6 +249,7 @@ export type WorkspaceActions = {
   // Persist-permission flag (backend write access on the open project)
   setCanEdit: (value: boolean) => void
   setAutoSaveOnBuild: (value: boolean) => void
+  setAiAssistantEnabled: (value: boolean) => void
   setIsEphemeralProject: (value: boolean) => void
 }
 
