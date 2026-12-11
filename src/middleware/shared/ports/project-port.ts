@@ -22,7 +22,7 @@ export interface ProjectResponse {
     devicePinMapping?: DevicePin[] | Record<string, DevicePin[]>
     /** Non-fatal parse warnings, surfaced in the in-app Console. */
     warnings?: string[]
-    /** Non-empty forces the project open empty and read-only. */
+    /** Non-empty forces the project open empty and read-only, so a save can't overwrite the real content. */
     fatalErrors?: string[]
     /** Kept raw so the save flow echoes unparseable `.dt` files back verbatim. */
     unparsedDataTypeFiles?: RawProjectFile[]
@@ -179,7 +179,12 @@ export interface CloudProjectSummary {
   language?: string | null
   /** ISO timestamp of the last change, which is what "recent" is ordered by. */
   updatedAt: string
-  /** Whether the project is beyond the plan's private-project limit, where Edge refuses every write. Absent when unknown. */
+  /**
+   * The project sits beyond the plan's private-project limit, so Edge answers
+   * 403 to every write. Absent when the platform cannot tell, which reads as
+   * "not locked" — a project wrongly shown as open still fails safely at the
+   * API, whereas one wrongly shown as locked cannot be opened at all.
+   */
   locked?: boolean
 }
 
@@ -366,9 +371,9 @@ export interface ProjectPort {
     bytes: Uint8Array,
   ): Promise<{ success: boolean; canceled?: boolean; error?: string }>
 
-  /** Rejects on failure. Editor renders on the main thread. */
+  /** Rejects on failure. Editor renders on the main thread: `import.meta.url` workers don't compile under its CommonJS tsconfig. */
   renderPdf(request: PrintRequest): Promise<Uint8Array>
 
-  /** Idempotent. Editor configures pdf.js in-process. */
+  /** Idempotent. Editor configures pdf.js in-process: Electron's CSP blocks a blob Worker, and its V8 lacks the `toHex()` the worker code needs. */
   preparePdfPreviewWorker(pdfjsLib: typeof PdfJsLib): Promise<void>
 }

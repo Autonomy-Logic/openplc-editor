@@ -93,17 +93,21 @@ const WorkspaceScreen = () => {
   const device = useDevice()
   const project = useProject()
 
+  // STABLE: action references (never change)
   const { toggleCollapse, clearPlcLogs, toggleDebugExpandedNode, setDebugGraphList } = useOpenPLCStore(
     useCallback((s) => s.workspaceActions, []),
   )
   const { setAvailableOptions } = useOpenPLCStore(useCallback((s) => s.deviceActions, []))
   const addLog = useOpenPLCStore(useCallback((s) => s.consoleActions.addLog, []))
 
+  // RARE: UI state (changes on user interaction, not during debug polling)
   const tabs = useOpenPLCStore(useCallback((s) => s.tabs, []))
   const editor = useOpenPLCStore(useCallback((s) => s.editor, []))
+  // Multi-mounted with CSS-toggled visibility to keep Monaco / ReactFlow instances alive across tab switches.
   const editors = useOpenPLCStore(useCallback((s) => s.editors, []))
   const searchResults = useOpenPLCStore(useCallback((s) => s.searchResults, []))
   const projectPous = useOpenPLCStore(useCallback((s) => s.project.data.pous, []))
+  // The library-debug harness POU is added to the list, not substituted, so a mid-session debug-flag change still applies.
   const debugHarness = useOpenPLCStore(useCallback((s) => s.workspace.debugHarness, []))
   const pous = useMemo(
     () => (debugHarness ? [...projectPous, debugHarness.programPou] : projectPous),
@@ -113,6 +117,7 @@ const WorkspaceScreen = () => {
   const projectType = useOpenPLCStore(useCallback((s) => s.project.meta.type, []))
   const projectCaps = projectCapabilities({ type: projectType })
 
+  // RARE: workspace UI + debug session state (grouped with shallow)
   const {
     isCollapsed,
     isPlcLogsVisible,
@@ -135,6 +140,7 @@ const WorkspaceScreen = () => {
     })),
   )
 
+  // RARE: AI state (grouped with shallow)
   const {
     isChatOpen,
     isEnabled: isAIEnabled,
@@ -170,9 +176,13 @@ const WorkspaceScreen = () => {
   const debugNonBoolValues = useDebugNonBoolValuesMap()
   const debugForcedVariables = useDebugForcedVariablesMap()
 
+  // VC needs host support, project-type support, and a project path on the server (desktop: only Edge projects qualify; web always does).
   const hasVersionControl =
     capabilities.hasVersionControl && projectCaps.hasVersionControl && isRemoteProjectPath(projectPath)
 
+  // Establishes the VC sync baseline on load, keyed on `loadedSerialized`'s identity (not
+  // `projectPath`) so a branch switch/restore/stash on the same project still re-baselines.
+  // Skipped if the web router already populated it before mount.
   useEffect(() => {
     if (!projectPath) {
       return
@@ -197,6 +207,7 @@ const WorkspaceScreen = () => {
   useHoldHmiToolchain()
   useRuntimeCommercialLicenseOwner()
   useRestoreProjectTargetDevice()
+  // Mirrors a baremetal target's run/stop state from the held device link's existing liveness tick (no timer of its own).
   useDevicePlcState()
   useDeviceConnectionMonitor()
 
@@ -221,6 +232,7 @@ const WorkspaceScreen = () => {
           let displayName: string
           let rowPouName = pou.name
           if (v.class === 'external') {
+            // A VAR_EXTERNAL resolves to the shared global's canonical key, so every reference collapses into one watch (deduped below).
             compositeKey = buildGlobalCompositeKey(v.name)
             displayName = `${GLOBAL_CONFIG_NAME}.${v.name}`
             rowPouName = GLOBAL_CONFIG_NAME
@@ -255,6 +267,8 @@ const WorkspaceScreen = () => {
         })
     })
 
+    // Collapse duplicates by composite key — a global referenced via VAR_EXTERNAL
+    // from several POUs (and mirrored by the debug-flag sync) yields one row.
     const byKey = new Map<string, (typeof rows)[number]>()
     for (const row of rows) {
       if (!byKey.has(row.compositeKey)) byKey.set(row.compositeKey, row)
@@ -262,6 +276,7 @@ const WorkspaceScreen = () => {
     return Array.from(byKey.values())
   }, [pous, debugBoolValues, debugNonBoolValues, fbSelectedInstance, fbDebugInstances])
 
+  // Deduplicate names with POU prefix when conflicts exist
   const debugVariables = useMemo(() => {
     const nameOccurrences = new Map<string, number>()
     allDebugVariables.forEach((v) => {
@@ -279,6 +294,7 @@ const WorkspaceScreen = () => {
     })
   }, [allDebugVariables])
 
+  // Filter debug variable tree to only include watched or forced keys
   const filteredDebugVariableTree = useMemo(() => {
     const watchedCompositeKeys = new Set<string>(allDebugVariables.map((v) => v.compositeKey))
     const forcedKeys = Array.from(debugForcedVariables.keys())
@@ -304,6 +320,7 @@ const WorkspaceScreen = () => {
         await releaseDebugVariable(store, debuggerPort, compositeKey, variableIndex)
       } else {
         const buffer = valueBuffer ?? new Uint8Array([value ? 1 : 0])
+        // variableType lets the wire-endianness swap skip BOOL/STRING payloads (see services/debug-force-variable).
         await forceDebugVariable(store, debuggerPort, compositeKey, variableIndex, buffer, value ?? true, variableType)
       }
     },
@@ -323,10 +340,13 @@ const WorkspaceScreen = () => {
   )
   const [isVariablesPanelCollapsed, setIsVariablesPanelCollapsed] = useState(false)
 
+  // Re-reads the project after a branch switch or restore rewrites the working tree server-side.
+  // `whenStale` lets the caller distinguish "operation succeeded, reload didn't" from a real failure.
   const reloadOpenProject = useCallback(
     async (whenStale: string): Promise<boolean> => {
       if (!projectPath) return false
 
+      // Handled here, not left to the caller: two of three callers discard the reload promise with `void`.
       let result: Awaited<ReturnType<typeof project.openProjectByPath>>
 
       try {
@@ -414,6 +434,7 @@ const WorkspaceScreen = () => {
 
   useBottomPanelShortcut(toggleBottomPanel)
 
+  // Every project opens with the panel hidden, also when the workspace stays mounted across projects.
   useEffect(() => {
     hideBottomPanel()
     setActiveTab('console')
@@ -424,6 +445,7 @@ const WorkspaceScreen = () => {
     if (!hasSearchResults) setActiveTab((prev) => (prev === 'search' ? 'console' : prev))
   }, [hasSearchResults])
 
+  // Each Find in Project that found something shows its results. Skips the initial value (0).
   useEffect(() => {
     if (searchRevealRequestId === 0) return
     openBottomPanel('search')
@@ -443,6 +465,7 @@ const WorkspaceScreen = () => {
     }
   }, [isDebuggerVisible, openBottomPanel])
 
+  // Switch Perspective hides the side and bottom panels, and restores the bottom one only if it was open before.
   useEffect(() => {
     if (previousIsCollapsedRef.current === isCollapsed) return
     previousIsCollapsedRef.current = isCollapsed
@@ -460,11 +483,13 @@ const WorkspaceScreen = () => {
     }
   }, [isCollapsed, openBottomPanel, hideBottomPanel])
 
+  // A build (or other producer) requested the console. Skips the initial value (0) so it never forces the console open on first render.
   useEffect(() => {
     if (consoleFollowRequestId === 0) return
     openBottomPanel('console')
   }, [consoleFollowRequestId, openBottomPanel])
 
+  // `setAvailableOptions` owns the alias sync for the active target once boards land; the project's saved board is never overridden on load.
   useEffect(() => {
     const loadAvailableBoards = async () => {
       try {
@@ -512,6 +537,11 @@ const WorkspaceScreen = () => {
     }
   }, [packagesPort, device, setAvailableOptions, store])
 
+  // Which vPLC the IDE is pointed at decides which vendor package it can use:
+  // a vPLC runs the package it was created with. Telling the package layer is
+  // what loads that archive and refreshes the board list; with no vPLC
+  // selected there is no vendor board to offer. Inert on the desktop, which
+  // connects to a board directly and never to a vPLC.
   const selectedDevice = useOpenPLCStore((state) => state.runtimeConnection.selectedDevice)
   useEffect(() => {
     if (!packagesPort) return
@@ -527,6 +557,8 @@ const WorkspaceScreen = () => {
     })
   }, [packagesPort, addLog])
 
+  // Re-verifies installed VPP package signatures on project open and drops any that fail (blocks a
+  // locally-crafted/unsigned .vpp bypassing the signed import flow). No-op on web (`packagesPort` is undefined).
   useEffect(() => {
     if (!packagesPort || !projectPath) return
     let cancelled = false
@@ -582,6 +614,7 @@ const WorkspaceScreen = () => {
             direction='horizontal'
             className='relative flex h-full w-full'
           >
+            {/* Must stay mounted: swapping the ResizablePanel itself makes react-resizable-panels re-normalize and grow the sidebar. */}
             <ResizablePanel
               ref={leftPanelRef}
               id='leftPanel'
@@ -645,6 +678,7 @@ const WorkspaceScreen = () => {
 
                     {tabs.length > 0 ? (
                       <>
+                        {/* Singleton editor types (at most one tab per project) remount on switch safely — no per-instance state to lose. */}
                         {editor['type'] === 'plc-resource' && <ResourcesEditor />}
                         {editor['type'] === 'plc-device' && <DeviceEditor />}
                         {editor['type'] === 'plc-remote-device' && editor.meta.protocol === 'ethercat' && (
@@ -687,6 +721,7 @@ const WorkspaceScreen = () => {
 
                         <VendorScreenTabs />
 
+                        {/* Multi-instance (one tab per deviceId), kept mounted so each device's view state survives tab switches. */}
                         {editors
                           .filter((m) => m.type === 'plc-ethercat-device')
                           .map((model) => {
@@ -718,6 +753,7 @@ const WorkspaceScreen = () => {
                             )
                           })}
 
+                        {/* Multi-instance (one tab per data type); DataTypeEditor reads its own type by name, so multi-mount is safe. */}
                         {editors.some((m) => m.type === 'plc-datatype') && (
                           <div
                             aria-label='Datatypes editor container'
@@ -739,6 +775,7 @@ const WorkspaceScreen = () => {
                           </div>
                         )}
 
+                        {/* Multi-instance, same pattern: each reads its own list by name, so every open list stays mounted safely. */}
                         {editors.some((m) => m.type === 'plc-global-variable-list') && (
                           <div
                             aria-label='Global variable lists editor container'
@@ -761,6 +798,8 @@ const WorkspaceScreen = () => {
                           </div>
                         )}
 
+                        {/* Multi-instance, one shared ResizablePanelGroup so the splitter position is consistent; CSS toggles
+                            visibility, avoiding the dispose-during-tab-switch error chain and preserving editor viewport state. */}
                         {editors.some((m) => m.type === 'plc-textual' || m.type === 'plc-graphical') && (
                           <div
                             className={cn(
@@ -989,6 +1028,8 @@ const WorkspaceScreen = () => {
         <BranchStatusBar projectId={projectPath} onBranchSwitch={handleBranchSwitch} />
       )}
 
+      {/* Set only on desktop (no router); web navigates to /history in a new tab instead, leaving this null there.
+          `inset-0` over the workspace rather than a modal: it's a screen, and the graphical diff needs the room. */}
       {hasVersionControl && projectPath && historyView && (
         <div className='absolute inset-0 z-50'>
           <CommitHistoryView
@@ -1004,6 +1045,8 @@ const WorkspaceScreen = () => {
         </div>
       )}
 
+      {/* Same arrangement as the commit view above (desktop-only; web navigates to /merge). Closing on a completed
+          merge reloads the project, since the merge moved the branch on the server. */}
       {hasVersionControl && projectPath && mergeView && (
         <div className='absolute inset-0 z-50'>
           <BranchMergeView

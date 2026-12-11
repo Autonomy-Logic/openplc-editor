@@ -179,10 +179,12 @@ export class AIInlineCompletionProvider implements monaco.languages.InlineComple
     private readonly session?: EdgeSessionState,
     private readonly modelUri?: string,
   ) {
+    // A sign-in ends the hold at once rather than at the end of the backoff.
     this.unsubscribeFromSession =
       session?.onRestored(() => {
         this.releaseSignedOutHold()
       }) ?? null
+    // Variable, data type or POU changes make cached completions stale.
     this.unsubscribeFromStore = this.store.subscribe(
       (state) => {
         const pou = state.project.data.pous.find((p) => p.name === pouName)
@@ -222,6 +224,7 @@ export class AIInlineCompletionProvider implements monaco.languages.InlineComple
   ): Promise<monaco.languages.InlineCompletions> {
     const emptyResult = { items: [] }
 
+    // The selector matches on fsPath, which drops the URI authority (`pou` vs `pouvars`).
     if (this.modelUri !== undefined && model.uri.toString() !== this.modelUri) return emptyResult
 
     const aiState = this.store.getState().ai
@@ -229,6 +232,7 @@ export class AIInlineCompletionProvider implements monaco.languages.InlineComple
     if (!this.store.getState().workspace.aiAssistantEnabled) return emptyResult
     if (!aiState.preferences.inlineCompletionsEnabled) return emptyResult
 
+    // IME composition characters must not read as type-through divergence.
     if (isImeComposing()) return emptyResult
 
     if (this.isHeldForSignIn()) return emptyResult
@@ -276,6 +280,7 @@ export class AIInlineCompletionProvider implements monaco.languages.InlineComple
 
     if (token.isCancellationRequested) return emptyResult
 
+    // Kept in a local: a later call reassigns the nullable field.
     const controller = new AbortController()
     this.activeAbortController = controller
     const { signal } = controller
@@ -301,10 +306,12 @@ export class AIInlineCompletionProvider implements monaco.languages.InlineComple
         maxTokens: AIInlineCompletionProvider.estimateMaxTokens(textBeforeCursor, position, model),
       }
 
+      // Capture the controller so a stale timeout can't abort a newer request.
       const localAbortController = this.activeAbortController
       timeoutId = setTimeout(() => {
         _timedOut = true
         localAbortController?.abort()
+        // Not gated on `import.meta.env.DEV`: that is Vite-only and this module is shared.
         console.debug(
           `[AI Completion] TIMEOUT after ${AIInlineCompletionProvider.TIMEOUT_MS}ms (no first token received) | model=haiku`,
         )
@@ -321,6 +328,7 @@ export class AIInlineCompletionProvider implements monaco.languages.InlineComple
         if (ttftMs < 0) {
           ttftMs = timer.elapsed()
           clearTimeout(timeoutId)
+          // Tracked only after the first token; aborted requests don't count.
           this.aiPort.sendTelemetry('completion_requested', {
             language: this.language,
             model: 'haiku',
@@ -346,6 +354,7 @@ export class AIInlineCompletionProvider implements monaco.languages.InlineComple
         return emptyResult
       }
 
+      // Superseded while streaming: Monaco won't paint it, so don't log it as shown or cache it.
       if (token.isCancellationRequested) return emptyResult
 
       const item: monaco.languages.InlineCompletion = {
@@ -376,6 +385,7 @@ export class AIInlineCompletionProvider implements monaco.languages.InlineComple
       const statusCode = (error as { status?: number }).status
       const billing = (error as { billing?: BillingErrorPayload }).billing
 
+      // Completions fail silently, but a 402 must still reach the slice for the exhaustion modal.
       if (statusCode === 402 && billing) {
         this.store.getState().aiActions.setBillingError(billing)
       }
@@ -510,6 +520,7 @@ export class AIInlineCompletionProvider implements monaco.languages.InlineComple
     const line = model.getLineContent(position.lineNumber)
     const typed = line.substring(anchorColumn - 1, position.column - 1)
 
+    // Nothing typed yet: defer to the cache lookup, whose prefix hash validates the context.
     if (typed.length === 0) return { kind: 'none' }
 
     const consumed = tolerantPrefixMatch(original, typed)
@@ -544,6 +555,7 @@ export class AIInlineCompletionProvider implements monaco.languages.InlineComple
 
     if (textAfterCursor.length > 0) return 64
 
+    // After assignment, comma or open paren: single expression.
     if (/(:=|,|\()\s*$/.test(textBeforeCursor)) return 96
 
     return 256
@@ -560,6 +572,7 @@ export class AIInlineCompletionProvider implements monaco.languages.InlineComple
       result = result.replace(/\n?```\s*$/, '')
     }
 
+    // A completion starting with a blank line renders as an invisible ghost; keep the first line's indent.
     result = result.replace(/^(?:[ \t]*\n)+/, '')
 
     return result

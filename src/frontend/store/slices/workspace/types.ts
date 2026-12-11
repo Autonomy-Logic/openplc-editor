@@ -8,6 +8,10 @@ import type {
   PLCPou,
 } from '../../../../middleware/shared/ports/types'
 
+// ---------------------------------------------------------------------------
+// PLC Log Filters
+// ---------------------------------------------------------------------------
+
 export type PlcFilters = {
   levels: {
     debug: boolean
@@ -18,6 +22,10 @@ export type PlcFilters = {
   searchTerm: string
   timestampFormat: 'full' | 'time' | 'none'
 }
+
+// ---------------------------------------------------------------------------
+// Project tree
+// ---------------------------------------------------------------------------
 
 export type WorkspaceProjectTreeLeafType =
   | 'function'
@@ -42,12 +50,20 @@ export type WorkspaceProjectTreeLeafType =
   | 'ethercat-module'
   | null
 
+// ---------------------------------------------------------------------------
+// System configuration
+// ---------------------------------------------------------------------------
+
 export type SystemConfigs = {
   OS: Platform
   arch: Architecture
   shouldUseDarkMode: boolean
   isWindowMaximized: boolean
 }
+
+// ---------------------------------------------------------------------------
+// Workspace State (superset of both editor and web)
+// ---------------------------------------------------------------------------
 
 export type WorkspaceState = {
   workspace: {
@@ -65,10 +81,12 @@ export type WorkspaceState = {
       window: boolean
       app: boolean
     }
+    // PLC Logs
     isPlcLogsVisible: boolean
     plcLogs: PlcLogs
     plcLogsLastId: number | null
     plcFilters: PlcFilters
+    // Debug state (union of editor + web fields)
     isDebuggerVisible: boolean
     debuggerTargetIp: string | null
     debugCContent: string | null
@@ -81,17 +99,53 @@ export type WorkspaceState = {
     debugExpandedNodes: Map<string, boolean>
     fbDebugInstances: Map<string, FbInstanceInfo[]>
     fbSelectedInstance: Map<string, string>
-    /** Generated harness program the current library-debug session runs, added to the project's POUs; `null` otherwise. */
+    /**
+     * The generated program the CURRENT debug session is running,
+     * when the session runs something the project itself does not
+     * contain.
+     *
+     * Set only by the library-debug flow, which compiles a harness
+     * program (see `composeLibraryDebugHarness`) declaring one
+     * instance of every block in the library.  That program exists
+     * only for the life of the session: writing it into `project.data`
+     * would fight each editor's dirty tracking and could be persisted
+     * to disk on the next save.
+     *
+     * Consumers ADD `programPou` to the project's own POU list rather
+     * than replacing it, so a debug flag the author ticks mid-session
+     * still takes effect.  `null` for an ordinary PLC project, whose
+     * session runs the project's own programs.
+     */
     debugHarness: { programPou: PLCPou; instances: PLCInstance[] } | null
     debugLocalMd5: string | null
     debugGraphList: string[]
     debugDataStale: boolean
     debugMd5Mismatch: { runtimeMd5: string; localMd5: string } | null
-    /** Target's byte order for multi-byte variable values on the wire, detected from the MD5 response; defaults to `'le'`. */
+    /** Target's native byte order for multi-byte variable values on
+     *  the wire.  Detected from the 0xDEAD sentinel in the MD5
+     *  response: LE target writes the trailer as `[0xAD, 0xDE]`, BE
+     *  target writes `[0xDE, 0xAD]`.  The editor's internal codecs
+     *  always produce / consume little-endian bytes; the swap layer
+     *  at the read / write boundaries flips on BE targets only.
+     *
+     *  Defaults to `'le'` because every shipped target today is LE.
+     *  MD5 verification runs before any force / read transaction so
+     *  the value is correct by the time any swap path executes. */
     debugTargetEndian: 'le' | 'be'
+    // Project loading state
     isProjectLoading: boolean
     projectLoadingMessage: string
-    /** Whether the viewer may persist changes of the open project to the backend (save, commit, branch, stash, discard). */
+    /**
+     * Whether the viewer has permission to persist changes to the open
+     * project (e.g. they own it or have write access).  Only gates
+     * operations that write to the backend — save, commit, branch
+     * create/delete, stash, discard.  In-memory editing, simulation,
+     * and compilation are always allowed: a viewer of a public project
+     * works on a local copy and just can't push it back.  Set by
+     * `handleOpenProjectResponse` from the backend `canEdit` flag;
+     * absent (desktop editor / dev-local) ⇒ `true`.  Reset to `true`
+     * on project close.
+     */
     canEdit: boolean
     /**
      * Whether a build or debug saves the whole project first. False only on a
@@ -104,16 +158,36 @@ export type WorkspaceState = {
      * true on project close.
      */
     aiAssistantEnabled: boolean
-    /** Whether the open project was retrieved from a device and has no user-chosen location yet; the user-initiated save waits for Save As. */
+    /**
+     * Whether the open project was retrieved from a device and has no location
+     * the user chose yet.
+     *
+     * It lives in a scratch directory, so `meta.path` is a real writable
+     * directory and everything that derives a path from it keeps working --
+     * including the pre-build flush, which is why a retrieved project can still
+     * be compiled and uploaded. What this gates is the USER-initiated save:
+     * writing to scratch and calling it saved would tell someone their work is
+     * safe when it is somewhere temporary. Save As clears the flag.
+     *
+     * Reset to `false` on project close and on any normally opened project.
+     */
     isEphemeralProject: boolean
   }
 }
+
+// ---------------------------------------------------------------------------
+// Workspace Response
+// ---------------------------------------------------------------------------
 
 export type WorkspaceResponse = {
   ok: boolean
   title?: string
   message?: string
 }
+
+// ---------------------------------------------------------------------------
+// Workspace Actions (superset of both editor and web)
+// ---------------------------------------------------------------------------
 
 export type WorkspaceActions = {
   setEditingState: (editingState: WorkspaceState['workspace']['editingState']) => void
@@ -128,6 +202,7 @@ export type WorkspaceActions = {
   setModalOpen: (modalName: string, modalState: boolean) => void
   setSelectedProjectTreeLeaf: (leaf: { label: string; type: WorkspaceProjectTreeLeafType }) => void
   clearWorkspace: () => void
+  // PLC Logs
   setPlcLogsVisible: (isVisible: boolean) => void
   setPlcLogs: (logs: PlcLogs) => void
   setPlcLogsLastId: (lastId: number | null) => void
@@ -136,6 +211,7 @@ export type WorkspaceActions = {
   setPlcLevelFilter: (level: 'debug' | 'info' | 'warning' | 'error', enabled: boolean) => void
   setPlcSearchTerm: (term: string) => void
   setPlcTimestampFormat: (format: 'full' | 'time' | 'none') => void
+  // Debug actions
   setDebuggerVisible: (isVisible: boolean) => void
   setDebuggerTargetIp: (targetIp: string | null) => void
   setDebugCContent: (content: string | null) => void
@@ -159,7 +235,9 @@ export type WorkspaceActions = {
   clearDebugState: () => void
   clearFbDebugContext: () => void
   removeDebugVariable: (compositeKey: string) => void
+  // Project loading
   setProjectLoading: (isLoading: boolean, message?: string) => void
+  // Persist-permission flag (backend write access on the open project)
   setCanEdit: (value: boolean) => void
   setAutoSaveOnBuild: (value: boolean) => void
   setAiAssistantEnabled: (value: boolean) => void
