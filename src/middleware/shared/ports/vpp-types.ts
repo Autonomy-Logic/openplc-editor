@@ -21,6 +21,8 @@ export interface DeviceVpp {
   packageId: string
   version: string
   contentHash: string
+  /** Manifest id of the package device the vPLC is, set by the host at creation. Absent or null: the host did not say. */
+  deviceId?: string | null
 }
 
 export interface InstalledVpp {

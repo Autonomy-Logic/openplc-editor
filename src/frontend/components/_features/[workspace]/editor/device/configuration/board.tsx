@@ -2,6 +2,7 @@
 import { describeMissingVppPackage, type VppPackagePin } from '@root/backend/shared/utils/vpp/vpp-package-pin'
 import type { RuntimeProvisioningOperation } from '@root/middleware/shared/ports/runtime-provisioning-port'
 import { useCapabilities, useDevice, usePackages } from '@root/middleware/shared/providers/platform-context'
+import type { BoardPictures } from '@root/middleware/shared/utils/board-hardware/board-pictures'
 import {
   evaluateVppBackplaneGate,
   isVppPackageLoadRefusal,
@@ -26,6 +27,7 @@ import { useDeviceLicense } from '../../../../../../hooks/use-device-license'
 import { useRuntimeCommercialLicense } from '../../../../../../hooks/use-runtime-commercial-license'
 import { useRuntimeConnect } from '../../../../../../hooks/use-runtime-connect'
 import { boardSelectors, pinSelectors } from '../../../../../../hooks/use-store-selectors'
+import { useTargetPicture } from '../../../../../../hooks/use-target-picture'
 import { useVppTargetLoadState } from '../../../../../../hooks/use-vpp-target-load-state'
 import { reopenProvisioningDialog } from '../../../../../../services/runtime-provisioning'
 import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../../../store'
@@ -33,8 +35,8 @@ import type { ConnectionStatus, RuntimeConnection } from '../../../../../../stor
 import type { RuntimeProvisioningView } from '../../../../../../store/slices/runtime-provisioning/types'
 import { cn } from '../../../../../../utils/cn'
 import { isEthernetUploadTarget, isOpenPLCRuntimeTarget, isSimulatorTarget } from '../../../../../../utils/device'
-import { explainLicenseOutcome } from '../../../../../../utils/license-outcome-dialog'
 import { serialPortDisplay } from '../../../../../../utils/serial-port-label'
+import { targetScreenFor, targetScreenLeafName } from '../../../../../../utils/target-screen'
 import { DropdownSearchInput } from '../../../../../_atoms/dropdown-search-input'
 import { Label } from '../../../../../_atoms/label'
 import { Select, SelectContent, SelectItem, SelectTrigger } from '../../../../../_atoms/select'
@@ -57,6 +59,7 @@ const RUNNING_OPERATION_LABELS: Record<RuntimeProvisioningOperation, string> = {
 }
 
 const PREPARING_RUNTIME_LABEL = 'Preparing runtime...'
+const UNKNOWN_BOARD_PICTURES: BoardPictures = { preview: 'generic.png' }
 const SHOW_RESULT_LABEL = 'Show result'
 
 function runtimeProvisioningActivity(
@@ -118,7 +121,7 @@ const Board = memo(function () {
     status: deviceLinkStatus,
   } = useDeviceConnect(currentBoardInfo)
 
-  const licensing = useDeviceLicense(currentBoardInfo, { ownsWatch: true })
+  const licensing = useDeviceLicense(currentBoardInfo)
   const runtimeLicense = useRuntimeCommercialLicense()
 
   const pinMappingEnabled = resolveTargetCapabilities(currentBoardInfo).pinMapping
@@ -147,7 +150,6 @@ const Board = memo(function () {
   )
 
   const [isPressed, setIsPressed] = useState(false)
-  const [previewImage, setPreviewImage] = useState('')
   const [pinDrift, setPinDrift] = useState<string | null>(null)
   const [formattedBoardState, setFormattedBoardState] = useState('')
   const [showPythonWarning, setShowPythonWarning] = useState(false)
@@ -237,6 +239,7 @@ const Board = memo(function () {
       boardName: deviceBoard,
       target: selectedDevice,
       vplcProvidesVendorBoards: capabilities.hasOrchestratorDevices,
+      packageScreen: targetScreenLeafName(targetScreenFor(capabilities)),
       targetLoadStatus: targetLoadState.status,
     }),
   )
@@ -264,14 +267,7 @@ const Board = memo(function () {
     scrollToSelectedOption(communicationSelectRef, communicationSelectIsOpen)
   }, [communicationSelectIsOpen])
 
-  useEffect(() => {
-    const fetchPreviewImage = async () => {
-      const boardInfos = availableBoards.get(deviceBoard)
-      const imagePath = await device.getPreviewImage(boardInfos?.preview || 'generic.png', boardInfos?.vpp?.packagePath)
-      setPreviewImage(imagePath)
-    }
-    void fetchPreviewImage()
-  }, [deviceBoard, device, availableBoards])
+  const targetPicture = useTargetPicture(currentBoardInfo ?? UNKNOWN_BOARD_PICTURES, currentBoardInfo?.vpp?.packagePath)
 
   const vppPackageId = availableBoards.get(deviceBoard)?.vpp?.packageId
   const targetVpp = selectedDevice?.vpp
@@ -426,47 +422,6 @@ const Board = memo(function () {
     [provisioningView, connectionStatus, store],
   )
 
-  const runtimeLicenseSettledForRef = useRef<string | null>(null)
-  useEffect(() => {
-    if (!isOpenPLCRuntimeTarget(currentBoardInfo) || !licensing.isLicensable) return
-    if (!device.refreshLicense) return
-    if (connectionStatus !== 'connected' || deviceLinkStatus !== 'connected') {
-      runtimeLicenseSettledForRef.current = null
-      return
-    }
-    if (runtimeLicenseSettledForRef.current === deviceBoard) return
-    runtimeLicenseSettledForRef.current = deviceBoard
-    let cancelled = false
-    void licensing.refresh().then((report) => {
-      if (cancelled || !report) return
-      explainLicenseOutcome(report, {
-        openModal,
-        buy: licensing.buy,
-        quietCheckFailed: true,
-        retry: async () => {
-          const next = await licensing.refresh()
-          if (next && !cancelled) {
-            explainLicenseOutcome(next, { openModal, buy: licensing.buy })
-          }
-        },
-      })
-    })
-    return () => {
-      cancelled = true
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    connectionStatus,
-    deviceLinkStatus,
-    currentBoardInfo,
-    deviceBoard,
-    device.refreshLicense,
-    licensing.isLicensable,
-    licensing.refresh,
-    licensing.buy,
-    openModal,
-  ])
-
   return (
     <DeviceEditorSlot>
       <div id='board-selection-container' className='flex w-full flex-wrap items-start gap-8 lg:gap-16'>
@@ -550,6 +505,7 @@ const Board = memo(function () {
                             board: data,
                             target: selectedDevice,
                             vplcProvidesVendorBoards: capabilities.hasOrchestratorDevices,
+                            packageScreen: targetScreenLeafName(targetScreenFor(capabilities)),
                             targetLoadStatus: targetLoadState.status,
                           }),
                         )
@@ -828,7 +784,12 @@ const Board = memo(function () {
         </div>
         <div id='board-preview-container' className='flex flex-shrink-0 items-start'>
           <div className='h-[16rem] w-[20rem]'>
-            <img src={previewImage} alt='Device preview' className='h-full w-full object-contain' />
+            <img
+              src={targetPicture.src}
+              alt='Device preview'
+              className='h-full w-full object-contain'
+              onError={targetPicture.onError}
+            />
           </div>
         </div>
       </div>

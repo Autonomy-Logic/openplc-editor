@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs'
 
 import { CheckFailure, parseCli, runCli } from './lib/cli.mjs'
-import { parseTrustedKeys, scanPaths, trustNeedles } from './lib/trust-literals.mjs'
+import { dropAllowedBeginMarkers, parseTrustedKeys, scanPaths, trustNeedles } from './lib/trust-literals.mjs'
 
 const USAGE =
   'usage: scan-trust-literals.mjs --trusted-keys <trusted-keys.ts> [--allow-begin-marker <path>]... <dir>...'
@@ -18,8 +18,8 @@ runCli(() => {
 
   const reported = new Set()
   const problems = []
-  for (const { file, relative, needle } of scanPaths(positionals, needles)) {
-    if (needle.id === 'begin-marker' && allowed.has(relative)) continue
+  const findings = dropAllowedBeginMarkers(scanPaths(positionals, needles), ({ relative }) => allowed.has(relative))
+  for (const { file, needle } of findings) {
     const line = `${file}: ${needle.label}`
     if (reported.has(line)) continue
     reported.add(line)

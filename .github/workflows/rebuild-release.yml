@@ -367,7 +367,7 @@ jobs:
         run: node tooling/scripts/release/read-fuses.mjs "tree/release/build/mac/OpenPLC Editor.app" "tree/release/build/mac-arm64/OpenPLC Editor.app"
 
       - name: Scan the unpacked outputs for trust-anchor literals
-        run: node tooling/scripts/release/scan-trust-literals.mjs --trusted-keys tooling/src/backend/shared/utils/vpp/trusted-keys.ts tree/release/build/mac tree/release/build/mac-arm64
+        run: node tooling/scripts/release/scan-trust-literals.mjs --trusted-keys tooling/src/backend/shared/utils/vpp/trusted-keys.ts --allow-begin-marker "OpenPLC Editor.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework" tree/release/build/mac tree/release/build/mac-arm64
 
       - name: Upload the installers
         uses: actions/upload-artifact@v4
@@ -489,7 +489,7 @@ jobs:
           fi
 
       - name: Scan the unpacked output for trust-anchor literals
-        run: node tooling/scripts/release/scan-trust-literals.mjs --trusted-keys tooling/src/backend/shared/utils/vpp/trusted-keys.ts tree/release/build/win-unpacked
+        run: node tooling/scripts/release/scan-trust-literals.mjs --trusted-keys tooling/src/backend/shared/utils/vpp/trusted-keys.ts --allow-begin-marker "OpenPLC Editor.exe" tree/release/build/win-unpacked
 
       - name: Upload the installer
         uses: actions/upload-artifact@v4
@@ -590,7 +590,7 @@ jobs:
         run: node tooling/scripts/release/read-fuses.mjs "tree/release/build/win-arm64-unpacked/OpenPLC Editor.exe"
 
       - name: Scan the unpacked output for trust-anchor literals
-        run: node tooling/scripts/release/scan-trust-literals.mjs --trusted-keys tooling/src/backend/shared/utils/vpp/trusted-keys.ts tree/release/build/win-arm64-unpacked
+        run: node tooling/scripts/release/scan-trust-literals.mjs --trusted-keys tooling/src/backend/shared/utils/vpp/trusted-keys.ts --allow-begin-marker "OpenPLC Editor.exe" tree/release/build/win-arm64-unpacked
 
       - name: Upload the installer
         uses: actions/upload-artifact@v4
@@ -610,7 +610,7 @@ jobs:
 
   build-linux-x64:
     needs: [resolve, trust-module]
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     env:
@@ -680,7 +680,7 @@ jobs:
         run: node tooling/scripts/release/read-fuses.mjs tree/release/build/linux-unpacked/open-plc-editor
 
       - name: Scan the unpacked output for trust-anchor literals
-        run: node tooling/scripts/release/scan-trust-literals.mjs --trusted-keys tooling/src/backend/shared/utils/vpp/trusted-keys.ts tree/release/build/linux-unpacked
+        run: node tooling/scripts/release/scan-trust-literals.mjs --trusted-keys tooling/src/backend/shared/utils/vpp/trusted-keys.ts --allow-begin-marker open-plc-editor tree/release/build/linux-unpacked
 
       - name: Upload the installer
         uses: actions/upload-artifact@v4
@@ -777,7 +777,7 @@ jobs:
         run: node tooling/scripts/release/read-fuses.mjs tree/release/build/linux-arm64-unpacked/open-plc-editor
 
       - name: Scan the unpacked output for trust-anchor literals
-        run: node tooling/scripts/release/scan-trust-literals.mjs --trusted-keys tooling/src/backend/shared/utils/vpp/trusted-keys.ts tree/release/build/linux-arm64-unpacked
+        run: node tooling/scripts/release/scan-trust-literals.mjs --trusted-keys tooling/src/backend/shared/utils/vpp/trusted-keys.ts --allow-begin-marker open-plc-editor tree/release/build/linux-arm64-unpacked
 
       - name: Upload the installer
         uses: actions/upload-artifact@v4

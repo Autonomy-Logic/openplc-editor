@@ -332,7 +332,7 @@ describe('the Vendor board card', () => {
     expect(card.textContent).toContain('Vendor board')
   })
 
-  it('becomes the board dropdown when the load completes', async () => {
+  it('says the device is missing, with no board choice, when the load completes with several boards', async () => {
     const packages = createLoadStatePackages(DOWNLOADING)
     renderList(packages.port)
     await screen.findByTestId('vendor-package-loading')
@@ -340,8 +340,22 @@ describe('the Vendor board card', () => {
     packages.push({ status: 'ready' })
     packages.publishBoards(['Board A', 'Board B'])
 
-    expect(await screen.findByLabelText('Vendor board selection')).toBeTruthy()
+    const notice = await screen.findByTestId('vendor-device-missing')
+    expect(notice.textContent).toContain('Vendor board')
+    expect(screen.queryByLabelText('Vendor board selection')).toBeNull()
     expect(screen.queryByTestId('vendor-package-loading')).toBeNull()
+  })
+
+  it('shows nothing once the load completes with the one board the vPLC is', async () => {
+    const packages = createLoadStatePackages(DOWNLOADING)
+    renderList(packages.port)
+    await screen.findByTestId('vendor-package-loading')
+
+    packages.push({ status: 'ready' })
+    packages.publishBoards(['Board A'])
+
+    await waitFor(() => expect(screen.queryByTestId('vendor-package-loading')).toBeNull())
+    expect(screen.queryByTestId('vendor-device-missing')).toBeNull()
   })
 })
 

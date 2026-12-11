@@ -1,10 +1,13 @@
+import { useCapabilities } from '@root/middleware/shared/providers/platform-context'
 import { useEffect } from 'react'
 
 import { useOpenPLCStore } from '../../../../../store'
+import { targetScreenFor } from '../../../../../utils/target-screen'
 import { EditingLockBoundary } from '../../../../_molecules/editing-lock-boundary'
 import { DeviceConfigurationEditor } from './configuration'
 import { DeviceOrchestratorsEditor } from './orchestrators'
 import { RuntimeStatusEditor } from './runtime-status'
+import { TargetSettingsEditor } from './target-settings'
 
 const DeviceEditor = () => {
   const {
@@ -15,6 +18,7 @@ const DeviceEditor = () => {
   } = useOpenPLCStore()
 
   const derivation = editor.type === 'plc-device' ? editor.meta.derivation : null
+  const showsTargetSettings = targetScreenFor(useCapabilities()) === 'target-settings'
 
   useEffect(() => {
     if (deviceUpdated) {
@@ -33,7 +37,7 @@ const DeviceEditor = () => {
       {derivation === 'runtime-status' && <RuntimeStatusEditor />}
       {derivation !== 'orchestrators' && derivation !== 'runtime-status' && (
         <EditingLockBoundary>
-          <DeviceConfigurationEditor />
+          {showsTargetSettings ? <TargetSettingsEditor /> : <DeviceConfigurationEditor />}
         </EditingLockBoundary>
       )}
     </div>

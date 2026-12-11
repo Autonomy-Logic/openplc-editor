@@ -29,6 +29,7 @@ import {
 } from '@root/middleware/shared/utils/licensing'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
+import { openMessageDialogWhenFree } from '../services/message-dialog'
 import { type OpenPLCStore, useOpenPLCStore, useOpenPLCStoreApi } from '../store'
 import { isOpenPLCRuntimeTarget, isSimulatorTarget } from '../utils/device'
 import { getErrorMessage } from '../utils/get-error-message'
@@ -323,21 +324,23 @@ export function useRuntimeCommercialLicenseOwner(): void {
   useEffect(() => {
     if (!delivered || status !== 'unlicensed' || !hardwareId) return
     if (target === 'board' ? boardsShownRef.current.has(hardwareId) : shownForRef.current === hardwareId) return
-    const { runtimeCommercialLicense, modalActions, deviceActions } = store.getState()
-    if (runtimeCommercialLicense.dismissedDisclaimers.includes(hardwareId)) return
-    if (target === 'board') boardsShownRef.current.add(hardwareId)
-    else shownForRef.current = hardwareId
-    modalActions.openModal('debugger-message', {
-      type: 'warning',
-      title: 'No commercial license',
-      message: COMMERCIAL_LICENSE_DISCLAIMER,
-      buttons: ['Buy licences', 'Dismiss'],
-      primaryButtonIndex: 0,
-      dismissButtonIndex: 1,
-      onResponse: (index: number) => {
-        if (index === 0) void buy()
-        else deviceActions.dismissRuntimeLicenseDisclaimer(hardwareId)
-      },
+    return openMessageDialogWhenFree(store, () => {
+      const { runtimeCommercialLicense, deviceActions } = store.getState()
+      if (runtimeCommercialLicense.dismissedDisclaimers.includes(hardwareId)) return null
+      if (target === 'board') boardsShownRef.current.add(hardwareId)
+      else shownForRef.current = hardwareId
+      return {
+        type: 'warning',
+        title: 'No commercial license',
+        message: COMMERCIAL_LICENSE_DISCLAIMER,
+        buttons: ['Buy licences', 'Dismiss'],
+        primaryButtonIndex: 0,
+        dismissButtonIndex: 1,
+        onResponse: (index: number) => {
+          if (index === 0) void buy()
+          else deviceActions.dismissRuntimeLicenseDisclaimer(hardwareId)
+        },
+      }
     })
   }, [delivered, status, hardwareId, target, buy, store])
 

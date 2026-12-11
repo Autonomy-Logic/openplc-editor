@@ -1,6 +1,6 @@
 {
   "strucpp": {
-    "version": "v1.0.0-rc1",
+    "version": "v1.0.0",
     "repository": "Autonomy-Logic/STruCpp"
   },
   "hmi-widgets": {
