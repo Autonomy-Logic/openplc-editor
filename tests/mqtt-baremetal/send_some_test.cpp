@@ -2,10 +2,8 @@
 // Copyright (c) 2026 Autonomy®
 /*
 send_some_test.cpp - bm_net::Connection::send_some on the zero-wait socket
-branches (C10): it takes what the stack has room for, 0 when there is none,
-and -1 once the peer reset the connection. Built twice, for the lwIP
-environment (ESP32) and the mbed environment (Portenta, Giga); the CLIENT and
-W5X00 branches are covered in client_test.cpp and w5x00_test.cpp.
+branches (C10): the bytes the stack has room for, 0 when there is none, -1 once
+the peer reset the connection. Built for the lwIP and mbed environments.
 */
 
 #include "baremetal_net.h"

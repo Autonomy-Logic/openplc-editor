@@ -2,11 +2,8 @@
 // Copyright (c) 2026 Autonomy®
 /*
 violation_test.cpp - a malformed packet from the broker closes the connection
-with PROTOCOL_VIOLATION and queues nothing (AS-ED-01, SEC01), with the rows of
-the abuse scenario and the other violations the client checks, the same list
-as Runtime v4. Built twice, with the class S profile (client environment) and
-the class L profile (client_l environment); run.mjs --sanitize builds both
-with AddressSanitizer and UndefinedBehaviorSanitizer, under gcc and clang.
+with PROTOCOL_VIOLATION and queues nothing (AS-ED-01, SEC01), the same list as
+Runtime v4. Built with the class S and class L profiles.
 */
 
 #include "harness.h"

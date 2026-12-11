@@ -1,14 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (c) 2026 Autonomy®
 /*
-topic_test.cpp - a received topic over the string length (MQTT_STRING_LEN,
-254 bytes) is refused with TOO_LONG and never stored. When the packet fits the
-client's incoming buffer (MQTT_IN_BUFFER_BYTES), only the subscriptions whose
-filter matches the full topic get TOO_LONG; when it does not, every active
-wildcard subscription of the connection gets it. A subscription without a wildcard never does, a QoS 1
-message is still acknowledged, and the connection stays open. Built for the
-ENC28J60 environment with the class L profile, whose four subscriptions hold
-the three filters each case needs.
+topic_test.cpp - a received topic over MQTT_STRING_LEN (254 bytes) is refused
+with TOO_LONG and never stored: on the matching subscriptions when the packet
+fits the incoming buffer, else on every wildcard one; QoS 1 is still
+acknowledged.
 */
 
 #include "harness.h"

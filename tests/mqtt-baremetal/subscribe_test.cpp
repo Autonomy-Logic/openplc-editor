@@ -1,21 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (c) 2026 Autonomy®
 /*
-subscribe_test.cpp - MQTT_SUBSCRIBE and MQTT_UNSUBSCRIBE on bare metal with
-the class S profile (one connection, two subscriptions, queue depth 1, 256-byte
-payloads): a wildcard subscription hands over the payload and the actual topic
-for one call (TC56), filters match by level, an over-long message is refused
-with TOO_LONG and never cut, on publish and on receive (TC57), each over-long
-message received in one hold is reported by one poll and then cleared, a queue
-overflow after an over-long message does not replace its TOO_LONG, an unsubscribe
-drops its subscription, an unsubscribe the connection has no free job for
-gets LIMIT_REACHED, and a topic filter over the text limit is refused with
-TOO_LONG on subscribe and unsubscribe, never sent. Built for the ENC28J60
-branch twice: with the class S profile (client environment), which runs the
-tests above, and with the class L profile (client_l environment), which runs
-only the row that needs a second connection: a one-scan disable after an
-unsubscribe, re-enabled onto another slot, ends the old subscription with
-CONNECTION_LOST. The scripted broker is 10.0.0.5:1883.
+subscribe_test.cpp - MQTT_SUBSCRIBE and MQTT_UNSUBSCRIBE on bare metal: wildcard
+delivery (TC56), level matching, TOO_LONG on over-long messages and filters
+(TC57), queue overflow, unsubscribe and LIMIT_REACHED, with the class S and
+class L profiles.
 */
 
 #include "harness.h"

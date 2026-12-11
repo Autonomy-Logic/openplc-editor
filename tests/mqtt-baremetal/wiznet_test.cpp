@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (c) 2026 Autonomy®
 /*
-wiznet_test.cpp - MQTT_CLIENT and the Modbus TCP master on the WIZnet path:
-the TC64 rows that never hold, the shared per-pass connect token across MQTT
-and two Modbus endpoints (NFR11), and disabling the client (TC67). Built for
-the W5x00 environment, whose project has the Modbus TCP endpoints
-192.168.1.50:502 and 192.168.1.51:503.
+wiznet_test.cpp - MQTT_CLIENT and the Modbus TCP master on the WIZnet path: the
+TC64 rows that never hold, the per-pass connect token shared by MQTT and two
+Modbus endpoints (NFR11), and disabling the client (TC67).
 */
 
 #include "harness.h"

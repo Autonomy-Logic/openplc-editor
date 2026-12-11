@@ -2,10 +2,9 @@
 // Copyright (c) 2026 Autonomy®
 /*
 publish_test.cpp - MQTT_PUBLISH on bare metal: one message per rising edge
-(TC55), QoS 0 with retain, a partial send, a publish while not connected
-(TC59), the 10 s acknowledgement bound and an in-flight publish when the
-connection ends (TD25). Built for the ENC28J60 environment; the scripted
-broker is 10.0.0.5:1883.
+(TC55), QoS 0 with retain, a partial send, a publish while not connected (TC59),
+the 10 s acknowledgement bound and a publish in flight when the connection ends
+(TD25).
 */
 
 #include "harness.h"

@@ -2,10 +2,8 @@
 // Copyright (c) 2026 Autonomy®
 /*
 lwip/sockets.h for the host harness: the lwIP socket calls of the ESP32 core
-over scripted peers. A connect is always in progress first, select() reports
-the socket writable once the peer answered (or refused, SO_ERROR then says
-ECONNREFUSED) and while the peer takes bytes, and send() takes at most what
-the peer has room for.
+over scripted peers. A connect is always in progress first, select() reports it
+once the peer answered, and send() takes at most what the peer has room for.
 */
 
 #ifndef MQTT_BM_LWIP_SOCKETS_H

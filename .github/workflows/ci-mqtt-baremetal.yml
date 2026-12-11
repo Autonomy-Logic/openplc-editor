@@ -52,8 +52,8 @@ jobs:
       - name: Install the Mosquitto clients
         run: sudo apt-get update && sudo apt-get install -y mosquitto-clients
 
-      # The client, the network seam, the Modbus TCP master and the ESP32 TLS client (TLS worker inline, and on a
-      # pthread under ThreadSanitizer and AddressSanitizer) against fake network libraries on gcc and clang, sanitized,
-      # then "mqtt-demo", "mqtt-limits" and "mqtt-demo" over TLS built for the computer against Mosquitto 2.0.
+      # The client, the network seam, the Modbus TCP master and the ESP32 TLS client against fake network libraries on
+      # gcc and clang, sanitized, then "mqtt-demo", "mqtt-limits" and "mqtt-demo" over TLS built for the computer
+      # against Mosquitto 2.0.
       - name: Test the bare-metal MQTT client
         run: npm run test:mqtt-baremetal

@@ -1331,7 +1331,6 @@ async function runCompilePipelineInner(
   // server died at the preprocessor.
   const targetHostsServers = !targetCapabilities.isInProcessSimulator
 
-  // Build time of every generated header, read once per build.
   const buildEpochSeconds = Math.floor(Date.now() / 1000)
 
   let opcuaConfigH: string | undefined
@@ -1397,14 +1396,11 @@ async function runCompilePipelineInner(
     }
   }
 
-  // mqtt_config.h for a program using the MQTT blocks on a target declaring `mqttClient` that hosts network
-  // services; every other build keeps the skeleton stub (MQTT_ENABLED 0).
   const mqttConfigH =
     targetCapabilities.mqttClient && targetCapabilities.mqtt && targetHostsServers && usesMqttClient(strucppFilesMap)
       ? generateMqttConfigHeader(targetCapabilities.mqtt)
       : undefined
 
-  // project_certs.h only beside an mqtt_config.h that turns TLS on.
   let projectCertsH: string | undefined
   if (mqttConfigH !== undefined && targetCapabilities.mqtt?.tls === true) {
     try {

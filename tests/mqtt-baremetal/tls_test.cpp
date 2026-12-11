@@ -1,18 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (c) 2026 Autonomy®
 /*
-tls_test.cpp - SEC08 on a dual-core ESP32 TLS build, in harness time: the
-board verifies the broker against the CA the program names from the project
-list, by the IPv4 address it dials (IP SAN only) and against the build time of
-project_certs.h, 2026-12-07 12:00:00 UTC, and sends no MQTT CONNECT before the
-broker is verified (TC70, TC71 TLS rows, AS-ED-04); a TLS connection over
-MQTT_MAX_TLS_CONNECTIONS gets the limit code (TC65 TLS row). The project list
-holds "plant-ca" (Plant CA 2026) and "line-ca" (Line CA 2026) of the per-run
-PKI, and "broken-ca", a CERTIFICATE block whose bytes are not DER; each
-recording TLS server listens at 127.0.0.1, the address the rows call 10.0.0.5.
-Built for the lwIP environment with the TLS profile of the harness, the class L
-dual-core profile of Nano ESP32 and ESP32-S3 (2 connections, both may use TLS),
-and the worker inline.
+tls_test.cpp - SEC08 on a dual-core ESP32 TLS build: the broker is verified
+against the CA the program names, by the dialled IPv4 address and the build
+time, before any CONNECT (TC70, TC71, AS-ED-04); a TLS connection over the limit
+is refused (TC65).
 */
 
 #include <stdio.h>

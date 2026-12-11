@@ -2,12 +2,8 @@
 // Copyright (c) 2026 Autonomy®
 /*
 client_test.cpp - connection bounds on a CLIENT-branch path (TC64 BR44 rows),
-the per-pass connect token (C13) and send_some on a metered client (C10).
-
-Built for the ENC28J60 environment: EthernetENC's blocking connect, held by
-the fake for as long as the connection timeout set on the client allows, so a
-pass that waits shows up as harness time. The project has one Modbus TCP
-endpoint, 192.168.1.50:502, polled by the real master beside MQTT.
+the per-pass connect token (C13) and send_some on a metered client (C10). Built
+for the ENC28J60 environment with one Modbus TCP endpoint beside MQTT.
 */
 
 #include "baremetal_net.h"

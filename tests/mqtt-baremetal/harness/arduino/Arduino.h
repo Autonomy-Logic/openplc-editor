@@ -2,9 +2,8 @@
 // Copyright (c) 2026 Autonomy®
 /*
 Arduino.h for the bare-metal MQTT host harness: the hardware-independent
-ArduinoCore-API the simulator also ships (Print, Stream, Client, IPAddress,
-String), a clock the harness moves, and one Serial port that the harness
-records (or, in the broker run, prints).
+ArduinoCore-API (Print, Stream, Client, IPAddress, String), a clock the harness
+moves, and one Serial port the harness records (or, in the broker run, prints).
 */
 
 #ifndef MQTT_BM_ARDUINO_H

@@ -659,10 +659,10 @@ void hmiGetStats(void)
 #ifdef LOOP_TEST_READOUT
 #include "loop_readout.h"
 
-// PDU request:  [FC][flags:u8], bit 0 = start the counts over after the read
-// PDU response: [FC][STATUS][n:u8][n x u32 BE]: longest interval between scan
-// starts (us), scan overruns, TLS handshakes completed, most TLS handshakes in
-// progress at once, scans counted.
+// PDU request [FC][flags:u8], bit 0 starts the counts over after the read;
+// response [FC][STATUS][n:u8][n x u32 BE]: longest interval between scan starts
+// (us), scan overruns, TLS handshakes completed and most at once, scans
+// counted.
 void loopGetStats(uint8_t flags)
 {
     uint32_t words[LOOP_READOUT_WORDS];

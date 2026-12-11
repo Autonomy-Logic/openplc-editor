@@ -1,16 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (c) 2026 Autonomy®
 /*
-bm_tls_worker.h - the TLS handshake worker
-
-One FreeRTOS task pinned to core 0 runs one handshake job at a time while the
-PLC loop runs on core 1. The loop hands a job over with start() and takes the
-outcome with poll(); from start() until poll() reports done or failed, the
-job's TLS context and connection belong to the worker. Jobs and outcomes cross
-in single-producer single-consumer slots, so neither side waits for the other.
-Each task draws randomness from its own CTR-DRBG, seeded from esp_fill_random().
-On a host build (HOST), BM_TLS_WORKER_HOST_INLINE runs the job inside poll()
-and BM_TLS_WORKER_HOST_PTHREAD runs it on a pthread.
+bm_tls_worker.h - the TLS handshake worker: a FreeRTOS task on core 0 runs one
+handshake job at a time while the PLC loop runs on core 1; start() hands a job
+over and poll() takes its outcome. A host build runs it inline or on a pthread.
 */
 
 #ifndef BM_TLS_WORKER_H

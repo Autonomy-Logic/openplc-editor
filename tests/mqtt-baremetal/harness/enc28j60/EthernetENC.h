@@ -2,10 +2,9 @@
 // Copyright (c) 2026 Autonomy®
 /*
 EthernetENC.h for the host harness: a library client with a blocking connect,
-the shape of the CLIENT branch of baremetal_net (ENC28J60 here, and the BR44
-Wi-Fi paths behave the same). connect() holds the loop until the peer answers,
-for at most the connection timeout set on it; stop() holds for that timeout
-too unless it is 0, as Ethernet 2.0.2's graceful close does.
+the shape of the CLIENT branch of baremetal_net. connect() holds the loop for at
+most the connection timeout set on it, and so does stop() unless that timeout is
+0.
 */
 
 #ifndef MQTT_BM_ETHERNET_ENC_H

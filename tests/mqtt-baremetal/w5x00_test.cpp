@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (c) 2026 Autonomy®
 /*
-w5x00_test.cpp - the BM_NET_CONNECT_W5X00 branch of bm_net::Connection over
-the fake W5100 register map: a connect started and polled without waiting, a
-refused connect, a receive across the end of the chip's buffer and sends held
-to the chip's free size. The chip counts every access outside what it reported
-as a violation.
+w5x00_test.cpp - the BM_NET_CONNECT_W5X00 branch of bm_net::Connection over the
+fake W5100: a connect polled without waiting, a refused connect, a receive
+across the buffer end and sends held to the free size, all within what the chip
+reported.
 */
 
 #include <string.h>

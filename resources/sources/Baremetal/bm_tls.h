@@ -1,14 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (c) 2026 Autonomy®
 /*
-bm_tls.h - MQTT over TLS on a dual-core ESP32
-
-One TLS transport per MQTT connection, over its own TCP connection. The
-handshake runs on the TLS worker (bm_tls_worker.h), one at a time; records are
-read and written on the loop. The broker is verified against the project
-certificate the program names (project_certs.h), by its IPv4 address as an IP
-subjectAltName and by the notAfter of every chain certificate against
-PROJECT_CERTS_TIME_FLOOR. Compiled only while MQTT_TLS_ENABLED is 1.
+bm_tls.h - MQTT over TLS on a dual-core ESP32: one TLS transport per MQTT
+connection, its handshake on the TLS worker and its records on the loop, the
+broker verified against the project certificate the program names. Needs
+MQTT_TLS_ENABLED 1.
 */
 
 #ifndef BM_TLS_H

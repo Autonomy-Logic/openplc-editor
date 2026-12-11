@@ -2,11 +2,8 @@
 // Copyright (c) 2026 Autonomy®
 /*
 flood_test.cpp - a message flood does not hold the loop (AS-ED-06): with the
-class S profile and a program that never reads, the broker keeps at least
-three 256-byte PUBLISH packets waiting before every pass for 1,000 passes. The
-client handles at most one packet per connection per pass, keeps the
-connection open, and the subscription's lost count keeps growing. Built for
-the ENC28J60 environment.
+class S profile and a program that never reads, the client handles at most one
+packet per connection per pass, stays connected and counts the losses.
 */
 
 #include <algorithm>

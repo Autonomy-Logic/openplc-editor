@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (c) 2026 Autonomy®
 /*
-w5x00_chip.h - what a test sees of the fake W5100 behind utility/w5100.h.
-
-The chip checks every access the firmware makes: a read of a socket's receive
-memory outside what the chip reports received (from Sn_RX_RD, Sn_RX_RSR bytes,
-wrapping at the buffer end), a write of transmit memory outside the free space
-the chip reports (from Sn_TX_WR, Sn_TX_FSR bytes), and a SEND of more bytes than
-were free each count as a violation, kept with a line saying what happened.
+w5x00_chip.h - what a test sees of the fake W5100 behind utility/w5100.h: each
+read of receive memory or write of transmit memory outside what the chip
+reported, and each SEND over the free size, counts as a violation with a line
+saying what happened.
 */
 
 #ifndef MQTT_BM_W5X00_CHIP_H

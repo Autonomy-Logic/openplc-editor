@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (c) 2026 Autonomy®
 /*
-netsocket/TCPSocket.h for the host harness: mbed's TCP socket over scripted
-peers. In non-blocking mode connect() answers IN_PROGRESS, then ALREADY until
-the peer answers, then IS_CONNECTED (or NO_CONNECTION when refused); send()
-takes at most what the peer has room for and answers WOULD_BLOCK when there is
-none; recv() answers WOULD_BLOCK when nothing is due and 0 at end of stream.
+netsocket/TCPSocket.h for the host harness: mbed's non-blocking TCP socket over
+scripted peers. connect() answers IN_PROGRESS, then ALREADY, then IS_CONNECTED
+or NO_CONNECTION; send() and recv() answer WOULD_BLOCK when they cannot move
+bytes.
 */
 
 #ifndef MQTT_BM_MBED_TCP_SOCKET_H

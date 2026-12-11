@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (c) 2026 Autonomy®
 /*
-utility/w5100.h for the host harness: the public W5100Class register API of
-Arduino Ethernet 2.0, the same names, addresses and accessors, over a fake
-W5100 (chip 51, four sockets of 2 KB each way, no offset address mapping, so a
-buffer that wraps must be read and written in two parts). The fake chip is in
-w5x00.cpp; tests reach it through w5x00_chip.h.
+utility/w5100.h for the host harness: the W5100Class register API of Arduino
+Ethernet 2.0 over a fake W5100 (four sockets of 2 KB each way, no offset address
+mapping). The fake chip is in w5x00.cpp; tests reach it through w5x00_chip.h.
 */
 
 #ifndef W5100_H_INCLUDED

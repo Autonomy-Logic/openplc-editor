@@ -31,4 +31,4 @@ void mqtt_task(uint32_t slack_us);
 
 #endif
 
-#endif // MQTT_CLIENT_H
+#endif

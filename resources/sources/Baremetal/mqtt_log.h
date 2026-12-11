@@ -31,4 +31,4 @@ void mqtt_logf(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 
 #endif
 
-#endif // MQTT_LOG_H
+#endif

@@ -2,11 +2,8 @@
 // Copyright (c) 2026 Autonomy®
 /*
 demo_main.cpp - the computer build of project "mqtt-demo" for the broker run:
-the program the real pipeline generated, the runtime glue and the bare-metal
-MQTT client over POSIX sockets, driven as Baremetal.ino's loop drives them, one
-pass every 20 ms of real time, for the number of seconds given (30 by default).
-run.mjs checks that a subscriber to "plant/tick" on the local Mosquitto
-receives the program's message.
+the generated program, the runtime glue and the bare-metal MQTT client over
+POSIX sockets, one pass every 20 ms for the seconds given (30 by default).
 */
 
 #include <stdio.h>

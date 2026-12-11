@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (c) 2026 Autonomy®
 /*
-limits_test.cpp - the class M limits of ESP32-WROOM without TLS (one
-connection, four subscriptions per connection, queue depth 2): one connection
-or subscription over the maximum ends with LIMIT_REACHED and the others stay
-active (TC65), and a full queue refuses new messages with QUEUE_OVERFLOW and
-counts them in LOST_COUNT, acknowledging each at QoS 1 (TC58). Built for the
-ENC28J60 environment with the class M profile.
+limits_test.cpp - the class M limits of ESP32-WROOM without TLS: one connection
+or subscription over the maximum ends with LIMIT_REACHED (TC65), and a full
+queue refuses messages with QUEUE_OVERFLOW and counts them in LOST_COUNT (TC58).
 */
 
 #include "harness.h"

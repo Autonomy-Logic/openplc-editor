@@ -1,18 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (c) 2026 Autonomy®
 /*
-harness.h - host harness of the bare-metal MQTT client
-
-The real firmware units (baremetal_net.cpp, the MQTT client, its stream and
-coreMQTT, the Modbus TCP master) run on a computer against fake network
-libraries. Every fake talks to scripted peers declared here, so a test says
-what the broker or the Modbus slave does and reads back what the firmware did:
-the bytes it sent, the connection attempts and closes of each pass, and how
-long each pass held the loop, in harness time.
-
-The TLS worker's thread variant calls the fakes from a second thread: every
-fake and every peer function takes the harness lock, harness time is atomic,
-and a test reads peers from the loop thread under a Lock.
+harness.h - host harness of the bare-metal MQTT client: the real firmware units
+run against fake network libraries whose scripted peers are declared here; a
+test reads back the bytes sent, each pass's connects and closes and the loop
+time held.
 */
 
 #ifndef MQTT_BM_HARNESS_H

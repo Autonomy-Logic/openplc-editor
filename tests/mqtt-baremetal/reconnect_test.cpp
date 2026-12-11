@@ -1,13 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (c) 2026 Autonomy®
 /*
-reconnect_test.cpp - what the bare-metal client does over time, in harness
-time: the reconnection backoff of 1, 2, 4, 8 and 16 s, then every 30 s, each
-counted from the previous failure, and the subscriptions restored after it
-(TC66); the 10 s acknowledgement bound of a subscribe, an unsubscribe and a
-restore, and requests in flight when the connection drops or the program
-disables MQTT_CLIENT (TD25). Built for the ENC28J60 environment with the class
-L profile; the scripted broker is 10.0.0.5:1883.
+reconnect_test.cpp - the bare-metal client over harness time: the reconnection
+backoff and the subscriptions restored after it (TC66), the 10 s acknowledgement
+bound, and requests in flight when the connection drops or is disabled (TD25).
 */
 
 #include "harness.h"

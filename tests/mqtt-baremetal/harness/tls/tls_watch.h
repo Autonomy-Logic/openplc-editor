@@ -1,15 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (c) 2026 Autonomy®
 /*
-tls_watch.h - what the firmware's TLS handshakes did, seen from the mbedTLS
-calls that run them
-
-run.mjs links the TLS programs with -Wl,--wrap for mbedtls_ssl_handshake,
-mbedtls_ssl_handshake_step, mbedtls_ssl_setup, mbedtls_ssl_session_reset and
-mbedtls_ssl_free, so every call the firmware makes passes here first: a
-handshake is in progress on a context from its first handshake call until one
-returns 0 or an error other than "call again", or the context is set up, reset
-or freed. The harness TLS server calls the __real_ functions and is not seen.
+tls_watch.h - what the firmware's TLS handshakes did, seen through the mbedTLS
+calls run.mjs wraps with -Wl,--wrap: a handshake is in progress on a context
+from its first handshake call until one ends it, or the context is set up, reset
+or freed.
 */
 
 #ifndef MQTT_BM_TLS_WATCH_H

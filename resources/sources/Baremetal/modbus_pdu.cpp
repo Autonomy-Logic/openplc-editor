@@ -64,7 +64,7 @@ int32_t mb_pdu_request_len(const uint8_t *f, uint16_t n)
 #endif
 #ifdef LOOP_TEST_READOUT
         case MB_FC_LOOP_GET_STATS:
-            return 5;                                   // [id][fc][flags:1][crc:2]
+            return 5;
 #endif
         default:
             return -1;                                  // not one of our function codes
@@ -127,12 +127,9 @@ bool mb_pdu_skips_crc(uint8_t fc)
     }
 }
 
-// The editor's function codes as a contiguous range. Kept separate from
-// mb_pdu_skips_crc() on purpose: that set answers "does this frame carry a CRC",
-// this one answers "is this the editor talking", and MB_FC_PLC_SET_STATE belongs
-// to the second but not the first.
-// Range 0x41..0x4E: every editor code, 0x4C and 0x4D included, is answered on the editor's id and refused on the server's.
-// The test-only readouts (0x4F, 0x50, 0x51) join it when built in.
+// The editor's function codes: 0x41..0x4E, 0x4C and 0x4D included, answered on
+// the editor's id and refused on the server's, and the test-only readouts
+// (0x4F, 0x50, 0x51) when built in.
 bool mb_pdu_is_editor_fc(uint8_t fc)
 {
 #ifdef HMI_TEST_READOUT

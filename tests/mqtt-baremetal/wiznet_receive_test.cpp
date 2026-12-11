@@ -1,14 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (c) 2026 Autonomy®
 /*
-wiznet_receive_test.cpp - the rows of AS-ED-01 through the WIZnet register
-code: each packet from the broker is placed across the end of the chip's
-receive buffer (the CONNACK and the SUBACK come first, so the socket's read
-pointer starts that much before the packet). A malformed packet closes the
-connection with PROTOCOL_VIOLATION, a 257-byte payload is refused with
-TOO_LONG on a kept connection, a 256-byte payload is read whole, every queue
-that should stay empty does, and the chip counts no access outside what it
-reported. Built for the W5x00 environment with the class S profile.
+wiznet_receive_test.cpp - the rows of AS-ED-01 through the WIZnet register code,
+each packet across the end of the chip's receive buffer: a malformed packet
+closes with PROTOCOL_VIOLATION, a 257-byte payload gets TOO_LONG, a 256-byte one
+is read whole.
 */
 
 #include "Ethernet.h"

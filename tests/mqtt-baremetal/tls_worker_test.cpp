@@ -1,21 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (c) 2026 Autonomy®
 /*
-tls_worker_test.cpp - the TLS handshake worker (C14) as the program sees it:
-handshakes run one at a time and, with the worker on its own thread, never on
-the loop thread nor holding it (TC79, AC19 b3); a disable during a handshake
-closes without waiting and leaves the connection usable again (C14); forced
-handshake restarts follow the backoff and never overlap (AS-ED-05). Every
-handshake call of the firmware is seen through tls/tls_watch.h. Built twice:
-in the TLS environment with the worker inline, in harness time, and in the
-tls_thread environment (HARNESS_TLS_THREAD) with the worker on a pthread,
-under ThreadSanitizer and under AddressSanitizer; there the loop runs at most
-one pass per ms of real time, so harness time runs at most SCAN_MS times as fast
-as real time, waits are bounded in real time and the connect timeout is set out
-of the way, and every test ends with its clients disabled and every connection
-closed, so the worker holds no job when the process exits. The recording TLS
-servers listen at 127.0.0.1 with the per-run PKI; MQTT_CLIENT names CA
-"plant-ca".
+tls_worker_test.cpp - the TLS handshake worker (C14) as the program sees it: one
+handshake at a time, never on the loop thread (TC79, AC19 b3); a disable during
+a handshake closes without waiting; restarts follow the backoff (AS-ED-05).
 */
 
 #include <chrono>

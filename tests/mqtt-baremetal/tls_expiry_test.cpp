@@ -3,11 +3,8 @@
 /*
 tls_expiry_test.cpp - TC78: the computer build with TLS checks the broker
 certificate's expiry against the build time of project_certs.h, 2026-06-01
-00:00:00 UTC, and never its start date. MQTT_CLIENT is set as in TC70 (TLS at
-its default, CA "plant-ca"); each recording TLS server at 127.0.0.1 presents a
-certificate of the per-run PKI issued by Plant CA 2026. Built for the lwIP
-environment with the TLS profile, the worker inline and the 2026-06-01 build
-time.
+00:00:00 UTC, and never its start date. lwIP environment, TLS profile, worker
+inline.
 */
 
 #include "harness.h"

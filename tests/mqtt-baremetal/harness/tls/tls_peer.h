@@ -1,14 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (c) 2026 Autonomy®
 /*
-tls_peer.h - the recording TLS server of the harness
-
-A scripted broker behind a TLS 1.2 server of the pinned host mbedTLS: it
-presents a server profile of the per-run PKI (tests/mqtt-tls/pki/generate.mjs,
-directory in MQTT_BAREMETAL_PKI), records every byte the client puts on the
-wire and, once the handshake is done, hands the decrypted bytes to the broker
-script, whose answers it encrypts. It can hold its first handshake flight,
-stay silent, or reset each connection once the client has read that flight.
+tls_peer.h - the recording TLS server of the harness: a scripted broker behind a
+TLS 1.2 server of the pinned host mbedTLS that presents a server profile of the
+per-run PKI, records every byte the client sends, and can hold, stay silent or
+reset.
 */
 
 #ifndef MQTT_BM_TLS_PEER_H

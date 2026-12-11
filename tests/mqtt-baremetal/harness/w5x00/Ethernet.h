@@ -2,9 +2,9 @@
 // Copyright (c) 2026 Autonomy®
 /*
 Ethernet.h for the host harness, W5x00 flavour: the public shape of Arduino
-Ethernet 2.0 that baremetal_net names (link state, MAC, the client and server
-classes and EthernetServer::server_port). The sockets themselves are the fake
-chip behind utility/w5100.h; the client class here never connects.
+Ethernet 2.0 that baremetal_net names (link state, MAC, client and server
+classes). The sockets are the fake chip behind utility/w5100.h; the client never
+connects.
 */
 
 #ifndef ethernet_h_
