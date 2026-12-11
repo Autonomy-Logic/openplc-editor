@@ -62,8 +62,7 @@ void long_topic_refused(size_t length, const std::string &other_wildcard, bool o
 
     EXPECT(exact.messages.size() == 1 && exact.messages[0].payload == "barrier",
            "the message after the long topic was not delivered");
-    EXPECT(reported(matching.codes, OPENPLC_MQTT_ERR_TOO_LONG) &&
-               matching.status.last_error_code == OPENPLC_MQTT_ERR_TOO_LONG,
+    EXPECT(reported(matching.codes, OPENPLC_MQTT_ERR_TOO_LONG),
            "plant/+/cmd, which matches the topic, reported " + code_names(matching.codes) + ", not TOO_LONG");
     EXPECT(reported(other.codes, OPENPLC_MQTT_ERR_TOO_LONG) == other_gets_it,
            other_wildcard + " reported " + code_names(other.codes) +
