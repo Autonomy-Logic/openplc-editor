@@ -5,7 +5,8 @@ subscribe_test.cpp - MQTT_SUBSCRIBE and MQTT_UNSUBSCRIBE on bare metal with
 the class S profile (one connection, two subscriptions, queue depth 1, 256-byte
 payloads): a wildcard subscription hands over the payload and the actual topic
 for one call (TC56), filters match by level, an over-long message is refused
-with TOO_LONG and never cut, on publish and on receive (TC57), an unsubscribe
+with TOO_LONG and never cut, on publish and on receive (TC57), each over-long
+message received in one hold is reported by one poll and then cleared, an unsubscribe
 drops its subscription, an unsubscribe the connection has no free job for
 gets LIMIT_REACHED, and a topic filter over the text limit is refused with
 TOO_LONG on subscribe and unsubscribe, never sent. Built for the ENC28J60
@@ -220,6 +221,56 @@ HARNESS_TEST(tc57_receive_over_max_payload_refused_never_stored)
            "the 256-byte message on the same connection did not arrive whole");
     EXPECT(client.status.connected && b->connections.size() == 1 && !b->connections[0].closed_by_client,
            "the connection did not stay open");
+}
+
+HARNESS_ROW(tc57_receive_over_max_payload, each_refusal_of_a_hold_reported_once)
+{
+    EXPECT(MQTT_MAX_PAYLOAD == CLASS_S_MAX_PAYLOAD, "this program is not built with the class S profile");
+    MqttClient client;
+    Peer *b = connected_broker(client);
+    EXPECT(b != nullptr, "MQTT_CLIENT never connected: " + code_names(client.codes));
+    MqttSubscribe sub;
+    EXPECT(subscribe(client, sub, "plant/line1/cmd", 1), "MQTT_SUBSCRIBE never reported subscribed: " + code_names(sub.codes));
+
+    uint32_t too_long_scans = 0;
+    const std::function<void()> scan = [&] {
+        client.scan();
+        sub.scan();
+        if (sub.returned == OPENPLC_MQTT_ERR_TOO_LONG)
+            too_long_scans++;
+    };
+    const std::function<bool()> answered = [&] { return sub.returned != OPENPLC_MQTT_ERR_OK; };
+    Stats stats;
+
+    broker_publish(*b, "plant/line1/cmd", std::string(CLASS_S_MAX_PAYLOAD + 1, 'x'), 1, 1);
+    run_until(scan, answered, 1000, stats);
+    EXPECT(sub.returned == OPENPLC_MQTT_ERR_TOO_LONG,
+           std::string("for the first 257-byte message the subscription poll answered ") + code_name(sub.returned) +
+               ", not OPENPLC_MQTT_ERR_TOO_LONG");
+    pass(scan);
+    EXPECT(sub.returned == OPENPLC_MQTT_ERR_OK && sub.status.subscribed,
+           std::string("the poll after the one that reported the first 257-byte message answered ") +
+               code_name(sub.returned) + (sub.status.subscribed ? "" : " with SUBSCRIBED FALSE") +
+               ", not OK with SUBSCRIBED TRUE: TOO_LONG stayed latched");
+
+    broker_publish(*b, "plant/line1/cmd", std::string(CLASS_S_MAX_PAYLOAD + 1, 'z'), 1, 2);
+    run_until(scan, answered, 1000, stats);
+    EXPECT(sub.returned == OPENPLC_MQTT_ERR_TOO_LONG,
+           std::string("for the second 257-byte message of the hold the subscription poll answered ") +
+               code_name(sub.returned) + ", not OPENPLC_MQTT_ERR_TOO_LONG");
+    pass(scan);
+    EXPECT(sub.returned == OPENPLC_MQTT_ERR_OK && sub.status.subscribed,
+           std::string("the poll after the one that reported the second 257-byte message answered ") +
+               code_name(sub.returned) + (sub.status.subscribed ? "" : " with SUBSCRIBED FALSE") +
+               ", not OK with SUBSCRIBED TRUE: TOO_LONG stayed latched");
+
+    broker_publish(*b, "plant/line1/cmd", std::string(CLASS_S_MAX_PAYLOAD, 'y'), 1, 3);
+    run_until(scan, [&] { return !sub.messages.empty(); }, 1000, stats);
+    EXPECT(sub.messages.size() == 1 && sub.messages[0].payload == std::string(CLASS_S_MAX_PAYLOAD, 'y'),
+           "the 256-byte message after the two refusals did not arrive whole: " + payloads(sub.messages));
+    EXPECT(too_long_scans == 2, std::to_string(too_long_scans) +
+                                    " scans had the subscription poll answer OPENPLC_MQTT_ERR_TOO_LONG, not one per "
+                                    "257-byte message (two)");
 }
 
 HARNESS_ROW(unsubscribe, drops_the_subscription)
