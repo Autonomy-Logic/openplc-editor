@@ -19,7 +19,8 @@ subscriptions, queue depth 1, 256-byte payloads), `client_m`, the ENC28J60 branc
 ESP32-WROOM (one connection, four subscriptions, queue depth 2, 512-byte payloads), for `limits_test.cpp`, and
 `client_l`, the ENC28J60 branch again, with class L (two connections, four subscriptions, queue depth 4, 1,024-byte
 payloads). `violation_test.cpp` is built in both `client` and `client_l`, so the malformed-packet rows run under both
-profiles.
+profiles. `subscribe_test.cpp` is built in both too: its class S tests build only with one connection, and the row that
+re-enables a disabled client onto another slot builds only with two.
 
 Three environments build the ESP32 lwIP branch with TLS, on the class L dual-core profile of Nano ESP32 and ESP32-S3
 (two connections, both may use TLS), so two handshakes can contend for the one worker:

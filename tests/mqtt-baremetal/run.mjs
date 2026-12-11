@@ -7,7 +7,8 @@
  * fake network libraries in harness time, one program per network environment and MQTT profile:
  *   - client:   EthernetENC, the CLIENT branch with a blocking connect (BR44 paths), class S;
  *   - client_m: the same branch with the class M profile of ESP32-WROOM, for its limits;
- *   - client_l: the same branch with the class L profile;
+ *   - client_l: the same branch with the class L profile, which has the second connection a disable onto another slot
+ *               needs;
  *   - w5x00:    Arduino Ethernet over a fake W5100 register map, the W5X00 branch, class S;
  *   - lwip:   the ESP32 lwIP sockets;
  *   - mbed:   mbed's TCPSocket (Portenta, Giga);
@@ -147,7 +148,7 @@ const ENVIRONMENTS = {
     fakes: ['enc28j60'],
     master: 'one-endpoint',
     profile: 'class-l',
-    tests: ['topic_test.cpp', 'reconnect_test.cpp', 'violation_test.cpp'],
+    tests: ['topic_test.cpp', 'reconnect_test.cpp', 'violation_test.cpp', 'subscribe_test.cpp'],
   },
   w5x00: {
     defines: ['MBTCP_ETHERNET', 'MBETH_SPI'],

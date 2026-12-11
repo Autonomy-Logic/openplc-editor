@@ -9,7 +9,11 @@ with TOO_LONG and never cut, on publish and on receive (TC57), an unsubscribe
 drops its subscription, an unsubscribe the connection has no free job for
 gets LIMIT_REACHED, and a topic filter over the text limit is refused with
 TOO_LONG on subscribe and unsubscribe, never sent. Built for the ENC28J60
-environment; the scripted broker is 10.0.0.5:1883.
+branch twice: with the class S profile (client environment), which runs the
+tests above, and with the class L profile (client_l environment), which runs
+only the row that needs a second connection: a one-scan disable after an
+unsubscribe, re-enabled onto another slot, ends the old subscription with
+CONNECTION_LOST. The scripted broker is 10.0.0.5:1883.
 */
 
 #include "harness.h"
@@ -32,6 +36,7 @@ Peer *connected_broker(MqttClient &client)
     return connect(client) ? &b : nullptr;
 }
 
+#if MQTT_MAX_CONNECTIONS == 1
 /** Runs passes with `client` and every subscription in `subs` scanned, each reading, for `ms` of harness time. */
 void read_for(MqttClient &client, const std::vector<MqttSubscribe *> &subs, uint32_t ms)
 {
@@ -61,9 +66,11 @@ std::string payloads(const std::vector<Message> &messages)
         out += (out.empty() ? "" : ", ") + m.topic + "=" + m.payload.substr(0, 16);
     return out.empty() ? "none" : out;
 }
+#endif
 
 }
 
+#if MQTT_MAX_CONNECTIONS == 1
 HARNESS_TEST(tc56_wildcard_reads_payload_and_actual_topic)
 {
     MqttClient client;
@@ -369,3 +376,68 @@ HARNESS_ROW(filter_over_max_string_too_long_never_sent, unsubscribe)
                parse_subscribe(sent[0]).filters == std::vector<std::string>{filter_of(CLASS_S_MAX_STRING)},
            "the broker did not get one UNSUBSCRIBE of the 254-character filter");
 }
+#endif
+
+#if MQTT_MAX_CONNECTIONS >= 2
+HARNESS_ROW(unsubscribe, then_disable_onto_another_slot_ends_it_with_connection_lost)
+{
+    const std::string filter = "plant/line1/cmd";
+    MqttClient client;
+    Peer *b = connected_broker(client);
+    EXPECT(b != nullptr, "MQTT_CLIENT never connected: " + code_names(client.codes));
+    MqttSubscribe held;
+    EXPECT(subscribe(client, held, filter, 1), "plant/line1/cmd never became active: " + code_names(held.codes));
+
+    MqttUnsubscribe unsubscribe;
+    pass([&] {
+        client.scan();
+        unsubscribe.start(client, filter);
+        unsubscribe.scan();
+    });
+    Stats stats;
+    run_until([&] {
+        client.scan();
+        unsubscribe.scan();
+        held.scan(false);
+    },
+              [&] { return unsubscribe.status.done || unsubscribe.status.error; }, 2000, stats);
+    EXPECT(unsubscribe.status.done, "MQTT_UNSUBSCRIBE went through \"" + unsubscribe.states + "\", not BUSY then DONE");
+    pass([&] {
+        client.scan();
+        held.scan(false);
+    });
+    EXPECT(held.returned == OPENPLC_MQTT_ERR_OK && !held.status.subscribed,
+           std::string("after the UNSUBACK the subscription poll answered ") + code_name(held.returned) +
+               (held.status.subscribed ? " with SUBSCRIBED TRUE" : "") + ", not OK with SUBSCRIBED FALSE");
+
+    const uint8_t old_slot = held.slot;
+    pass([&] {
+        client.enable = false;
+        client.scan();
+        client.enable = true;
+        client.scan();
+    });
+    EXPECT(client.slot != 0 && client.slot != old_slot,
+           "the re-enable claimed slot " + std::to_string(client.slot) + ", not a slot other than " +
+               std::to_string(old_slot) + ": " + code_name(client.returned));
+
+    pass([&] {
+        client.scan();
+        held.scan(false);
+    });
+    EXPECT(held.returned == OPENPLC_MQTT_ERR_CONNECTION_LOST,
+           std::string("after slot ") + std::to_string(old_slot) + " closed, the old handle answered " +
+               code_name(held.returned) + ", not OPENPLC_MQTT_ERR_CONNECTION_LOST");
+
+    EXPECT(connect(client), "MQTT_CLIENT never connected again on slot " + std::to_string(client.slot) + ": " +
+                                code_names(client.codes));
+    MqttSubscribe again;
+    EXPECT(subscribe(client, again, filter, 1),
+           "the new subscribe of plant/line1/cmd never became active: " + code_names(again.codes));
+    EXPECT(again.slot == client.slot && again.slot != old_slot,
+           "the new subscription is on slot " + std::to_string(again.slot) + ", not on the new slot " +
+               std::to_string(client.slot));
+    EXPECT(b->connections.size() == 2 && subscribed_on(*b, 2, filter),
+           "the broker did not get a SUBSCRIBE of plant/line1/cmd on the new connection");
+}
+#endif
