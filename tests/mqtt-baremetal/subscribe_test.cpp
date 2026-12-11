@@ -6,7 +6,8 @@ the class S profile (one connection, two subscriptions, queue depth 1, 256-byte
 payloads): a wildcard subscription hands over the payload and the actual topic
 for one call (TC56), filters match by level, an over-long message is refused
 with TOO_LONG and never cut, on publish and on receive (TC57), each over-long
-message received in one hold is reported by one poll and then cleared, an unsubscribe
+message received in one hold is reported by one poll and then cleared, a queue
+overflow after an over-long message does not replace its TOO_LONG, an unsubscribe
 drops its subscription, an unsubscribe the connection has no free job for
 gets LIMIT_REACHED, and a topic filter over the text limit is refused with
 TOO_LONG on subscribe and unsubscribe, never sent. Built for the ENC28J60
@@ -29,6 +30,9 @@ const size_t CLASS_S_MAX_PAYLOAD = 256;
 
 /** Longest text of the class S profile, topics included, in characters. */
 const size_t CLASS_S_MAX_STRING = 254;
+
+/** Messages a subscription of the class S profile queues, in messages. */
+const size_t CLASS_S_QUEUE_DEPTH = 1;
 
 /** Connects `client` to the broker 10.0.0.5:1883; the broker, or nullptr when the client never connected. */
 Peer *connected_broker(MqttClient &client)
@@ -271,6 +275,39 @@ HARNESS_ROW(tc57_receive_over_max_payload, each_refusal_of_a_hold_reported_once)
     EXPECT(too_long_scans == 2, std::to_string(too_long_scans) +
                                     " scans had the subscription poll answer OPENPLC_MQTT_ERR_TOO_LONG, not one per "
                                     "257-byte message (two)");
+}
+
+HARNESS_ROW(tc57_receive_over_max_payload, too_long_kept_over_a_later_overflow)
+{
+    EXPECT(MQTT_MAX_PAYLOAD == CLASS_S_MAX_PAYLOAD && MQTT_QUEUE_DEPTH == CLASS_S_QUEUE_DEPTH,
+           "this program is not built with the class S profile");
+    MqttClient client;
+    Peer *b = connected_broker(client);
+    EXPECT(b != nullptr, "MQTT_CLIENT never connected: " + code_names(client.codes));
+    MqttSubscribe sub;
+    EXPECT(subscribe(client, sub, "plant/line1/cmd", 1), "MQTT_SUBSCRIBE never reported subscribed: " + code_names(sub.codes));
+
+    broker_publish(*b, "plant/line1/cmd", std::string(CLASS_S_MAX_PAYLOAD + 1, 'x'), 1, 1);
+    broker_publish(*b, "plant/line1/cmd", "one", 1, 2);
+    broker_publish(*b, "plant/line1/cmd", "two", 1, 3);
+    Stats stats;
+    EXPECT(run_until([&] { client.scan(); },
+                     [&] { return pubacked(*b, 1, 1) && pubacked(*b, 1, 2) && pubacked(*b, 1, 3); }, 2000, stats),
+           "the broker did not get a PUBACK for each of the 257-byte, \"one\" and \"two\" messages");
+
+    const std::function<void()> scan = [&] {
+        client.scan();
+        sub.scan(false);
+    };
+    pass(scan);
+    EXPECT(sub.returned == OPENPLC_MQTT_ERR_TOO_LONG && sub.status.lost_count == 1,
+           std::string("the first poll after a 257-byte message and then an overflow answered ") +
+               code_name(sub.returned) + " with LOST_COUNT " + std::to_string(sub.status.lost_count) +
+               ", not OPENPLC_MQTT_ERR_TOO_LONG with LOST_COUNT 1: the overflow replaced the pending TOO_LONG");
+    pass(scan);
+    EXPECT(sub.returned == OPENPLC_MQTT_ERR_OK,
+           std::string("the poll after the one that reported TOO_LONG answered ") + code_name(sub.returned) +
+               ", not OK");
 }
 
 HARNESS_ROW(unsubscribe, drops_the_subscription)
