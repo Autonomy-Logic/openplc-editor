@@ -1042,6 +1042,9 @@ const PLCProjectDataSchema = z.object({
     .optional(),
   /** Opaque VPP screen data keyed by (packageId, screenId). */
   vppExtensions: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
+  /** Monitoring screen layout. Not checked here: `toMonitorLayout` in `parse-project-files`
+   *  normalizes it, so a hand-edited value cannot cost the user the rest of the project. */
+  monitor: z.unknown().optional(),
 })
 
 type PLCProjectData = z.infer<typeof PLCProjectDataSchema>

@@ -585,6 +585,7 @@ describe('buildDebugVariableTreeMap', () => {
     expect(treeMap.get('Main:_TMP_MUL5_RES')?.type).toBe('REAL')
     expect(treeMap.get('Main:_TMP_SUB1_X')?.type).toBe('DINT')
     expect(treeMap.get('Main:_TMP_DIV2_Y')?.type).toBe('LINT')
+    expect(treeMap.get('Main:_TMP_ADD3_OUT')?.isCompilerGenerated).toBe(true)
   })
 
   it('skips debug vars not starting with instance prefix', () => {

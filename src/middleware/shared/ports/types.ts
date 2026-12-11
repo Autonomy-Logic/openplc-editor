@@ -459,6 +459,31 @@ export interface PLCProjectLibraryRef {
   version: string
 }
 
+/** The place a monitor table holds on the canvas. */
+export interface MonitorTableRect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/** One table of the monitoring screen, with the place it holds on the canvas. */
+export interface PLCMonitorTable {
+  id: string
+  name: string
+  /** Composite keys of the tags the table holds, as the debug tree builds them. A member is either an entry of its own or a row below its expanded parent. */
+  entries: string[]
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/** The monitoring screen's layout, saved with the project. */
+export interface PLCMonitorLayout {
+  tables: PLCMonitorTable[]
+}
+
 export interface PLCProjectData {
   dataTypes: PLCDataType[]
   /** Optional on the wire so projects saved before GVLs existed still parse; absent reads as `[]`. */
@@ -481,6 +506,8 @@ export interface PLCProjectData {
     global?: string[]
     pous?: Record<string, string[]>
   }
+  /** Monitoring screen layout; absent reads as an empty layout. */
+  monitor?: PLCMonitorLayout
   /** Project-scope opaque data a VPP screen owns under its (packageId, screenId) key. */
   vppExtensions?: Record<string, Record<string, unknown>>
   /** Absent when the project has no `hmi/` folder. */
@@ -1196,6 +1223,8 @@ export interface DebugTreeNode {
   arrayIndices?: number[]
   /** Members of an enumerated type with their values; the wire still carries the integer. */
   enumValues?: DebugEnumMember[]
+  /** Set on a variable the compiler created, which no declaration of the project names. */
+  isCompilerGenerated?: boolean
 }
 
 /** Union type representing logs from either v3 (string) or v4 (array) runtime */

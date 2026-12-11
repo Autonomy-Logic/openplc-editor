@@ -126,6 +126,14 @@ describe('createWorkspaceSlice', () => {
     expect(store.getState().workspace.isCollapsed).toBe(false)
   })
 
+  it('setMonitoringDock keeps where the monitor tables show', () => {
+    expect(store.getState().workspace.monitoringDock).toEqual({ isPreferred: false, isOpen: false })
+    store.getState().workspaceActions.setMonitoringDock({ isPreferred: true, isOpen: true })
+    expect(store.getState().workspace.monitoringDock).toEqual({ isPreferred: true, isOpen: true })
+    store.getState().workspaceActions.setMonitoringDock({ isPreferred: true, isOpen: false })
+    expect(store.getState().workspace.monitoringDock).toEqual({ isPreferred: true, isOpen: false })
+  })
+
   it('toggleDiscardChanges toggles discardChanges', () => {
     expect(store.getState().workspace.discardChanges).toBe(false)
     store.getState().workspaceActions.toggleDiscardChanges()

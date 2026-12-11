@@ -10,6 +10,7 @@
  * 4. Diagram-visible variables (contacts, coils, variables and block outputs of the LD rungs
  *    or FBD nodes on screen)
  * 5. Source-visible variables (ST/IL — regex-matched against the lines on screen)
+ * 6. Tags the monitoring screen currently shows
  *
  * Diagram/source scan results are cached per {pouName, language, fbContext, viewKey}
  * since the editor is read-only during debug — no recomputation needed
@@ -32,6 +33,7 @@ export interface DebugPollingState {
     debugPanelVisibleKeys: string[]
     debugEditorViewport: DebugViewport | null
     debugGraphList: string[]
+    debugMonitorKeys: string[]
     fbSelectedInstance: Map<string, string>
     fbDebugInstances: Map<string, FbInstanceInfo[]>
     /** Generated program the session is running, when it runs one the
@@ -84,8 +86,14 @@ export function buildActiveIndexSet(
 ): { activeIndexes: number[]; cacheResult: VisibleVarsCache } {
   const activeKeys = new Set<string>()
 
-  const { debugVariableIndexes, debugForcedVariables, debugPanelVisibleKeys, debugGraphList, debugHarness } =
-    state.workspace
+  const {
+    debugVariableIndexes,
+    debugForcedVariables,
+    debugPanelVisibleKeys,
+    debugGraphList,
+    debugMonitorKeys,
+    debugHarness,
+  } = state.workspace
   const pous = debugHarness ? [...state.project.data.pous, debugHarness.programPou] : state.project.data.pous
   const { editor } = state
   const { fbSelectedInstance } = state.workspace
@@ -99,6 +107,10 @@ export function buildActiveIndexSet(
   }
 
   for (const compositeKey of debugGraphList) {
+    activeKeys.add(compositeKey)
+  }
+
+  for (const compositeKey of debugMonitorKeys) {
     activeKeys.add(compositeKey)
   }
 

@@ -13,7 +13,7 @@ import type {
   SaveResult,
   WriteProjectFiles,
 } from '../../middleware/shared/ports/project-port'
-import type { PLCDataType, PLCPou, PLCVariable } from '../../middleware/shared/ports/types'
+import type { PLCDataType, PLCMonitorLayout, PLCPou, PLCVariable } from '../../middleware/shared/ports/types'
 import type { OpenPLCStore, RootState } from '../store'
 import type { LadderFlowType } from '../store/slices/ladder'
 import { validateVariableSet } from '../store/slices/project/validation/variables'
@@ -89,6 +89,9 @@ function buildProjectJsonContent(state: StoreState): string {
     ? Object.fromEntries(Object.entries(rawVppExtensions).filter(([, screens]) => Object.keys(screens).length > 0))
     : undefined
   const hasVppExtensions = prunedVppExtensions !== undefined && Object.keys(prunedVppExtensions).length > 0
+  // A project with no monitor table stays byte-identical with its baseline shape.
+  const monitor = project.data.monitor
+  const hasMonitor = monitor !== undefined && monitor.tables.length > 0
   return JSON.stringify(
     {
       meta: { name: project.meta.name, type: metaType },
@@ -101,6 +104,7 @@ function buildProjectJsonContent(state: StoreState): string {
         configuration: project.data.configurations,
         libraries,
         debugVariables,
+        ...(hasMonitor ? { monitor } : {}),
         ...(hasVppExtensions ? { vppExtensions: prunedVppExtensions } : {}),
       },
     },
@@ -287,6 +291,12 @@ function serializeProjectFile(
 
   // resource: lives in project.json
   return [{ path: 'project.json', content: buildProjectJsonContent(state), category: 'project-json' }]
+}
+
+/** Clears the pending mark of the monitor layout once project.json carries it, unless it changed during the write. */
+function settleMonitorLayout(store: OpenPLCStore, written: PLCMonitorLayout | undefined): void {
+  const state = store.getState()
+  if (state.project.data.monitor === written) state.workspaceActions.setIsMonitorLayoutUnsaved(false)
 }
 
 export function flushGlobalVariableListDrafts(store: OpenPLCStore): void {
@@ -484,6 +494,7 @@ export async function executeSaveProject(
     const movedBeforeWrite = state.movedAddressFiles
     const res = await projectPort.saveProject(files)
     if (res.success) {
+      settleMonitorLayout(store, project.data.monitor)
       // Tell version-control what was just sent, so it can diff against baseline without a round trip to /changes.
       const savedRecords = [
         { path: 'project.json', content: projectJson },
@@ -515,7 +526,8 @@ export async function executeSaveProject(
         ...movedDuringWrite.remoteDevices,
         ...(movedDuringWrite.vendorIoMapping ? (movedDuringWrite.markedUnsaved ?? []) : []),
       ]
-      setEditingState(staleFlows.length > 0 || stillUnsaved.length > 0 ? 'unsaved' : 'saved')
+      const isMonitorLayoutUnsaved = store.getState().workspace.isMonitorLayoutUnsaved
+      setEditingState(staleFlows.length > 0 || stillUnsaved.length > 0 || isMonitorLayoutUnsaved ? 'unsaved' : 'saved')
       setAllToSaved()
       markAllSaved(staleFlows)
       for (const name of stillUnsaved) {
@@ -883,6 +895,7 @@ export async function executeSaveFile(
       if (!spec) return fail('Save failed')
       const res = await projectPort.saveFile(joinPath(projectPath, 'project.json'), spec.content)
       if (!res.success) return failedWrite(res)
+      settleMonitorLayout(store, project.data.monitor)
     }
 
     if (ADDRESS_FILE_TYPES.has(file.type ?? '')) {
@@ -941,7 +954,7 @@ export async function executeSaveFile(
       state.fbdFlowActions.setFlowUpdated({ editorName: fileName, updated: false })
     }
 
-    if (checkIfAllFilesAreSaved()) {
+    if (checkIfAllFilesAreSaved() && !store.getState().workspace.isMonitorLayoutUnsaved) {
       setEditingState('saved')
     } else {
       setEditingState('unsaved')

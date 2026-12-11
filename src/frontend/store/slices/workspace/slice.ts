@@ -54,6 +54,9 @@ const createWorkspaceSlice: StateCreator<WorkspaceSlice, [], [], WorkspaceSlice>
     debugHarness: null,
     debugLocalMd5: null,
     debugGraphList: [],
+    debugMonitorKeys: [],
+    monitoringDock: { isPreferred: false, isOpen: false },
+    isMonitorLayoutUnsaved: false,
     debugDataStale: false,
     debugMd5Mismatch: null,
     debugTargetEndian: 'le',
@@ -157,6 +160,7 @@ const createWorkspaceSlice: StateCreator<WorkspaceSlice, [], [], WorkspaceSlice>
           // refuse to save for a reason that no longer applies.
           workspace.isEphemeralProject = false
           workspace.editingState = 'initial-state'
+          workspace.isMonitorLayoutUnsaved = false
           workspace.selectedProjectTreeLeaf = { label: '', type: null }
           workspace.isCollapsed = false
           workspace.isModalOpen = []
@@ -177,6 +181,7 @@ const createWorkspaceSlice: StateCreator<WorkspaceSlice, [], [], WorkspaceSlice>
           workspace.debugHarness = null
           workspace.debugLocalMd5 = null
           workspace.debugGraphList = []
+          workspace.debugMonitorKeys = []
           workspace.debugDataStale = false
           workspace.debugMd5Mismatch = null
           workspace.debugTargetEndian = 'le'
@@ -391,6 +396,28 @@ const createWorkspaceSlice: StateCreator<WorkspaceSlice, [], [], WorkspaceSlice>
         }),
       )
     },
+    setDebugMonitorKeys: (keys: string[]) => {
+      setState(
+        produce(({ workspace }: WorkspaceSlice) => {
+          workspace.debugMonitorKeys = keys
+        }),
+      )
+    },
+    setMonitoringDock: (dock) => {
+      setState(
+        produce(({ workspace }: WorkspaceSlice) => {
+          workspace.monitoringDock = dock
+        }),
+      )
+    },
+    setIsMonitorLayoutUnsaved: (isUnsaved) => {
+      setState(
+        produce(({ workspace }: WorkspaceSlice) => {
+          workspace.isMonitorLayoutUnsaved = isUnsaved
+          if (isUnsaved && workspace.editingState !== 'save-request') workspace.editingState = 'unsaved'
+        }),
+      )
+    },
     setDebugDataStale: (stale: boolean) => {
       setState(
         produce(({ workspace }: WorkspaceSlice) => {
@@ -432,6 +459,7 @@ const createWorkspaceSlice: StateCreator<WorkspaceSlice, [], [], WorkspaceSlice>
           workspace.debugHarness = null
           workspace.debugLocalMd5 = null
           workspace.debugGraphList = []
+          workspace.debugMonitorKeys = []
           workspace.debugDataStale = false
           workspace.debugMd5Mismatch = null
           workspace.debugTargetEndian = 'le'

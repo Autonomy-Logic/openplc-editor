@@ -22,6 +22,7 @@ import type {
   PLCDataType,
   PLCGlobalVariableList,
   PLCInstance,
+  PLCMonitorLayout,
   PLCPou,
   PLCRemoteDevice,
   PLCServer,
@@ -29,6 +30,7 @@ import type {
   PLCVariable,
 } from '../../../middleware/shared/ports/types'
 import { classifyHmiPath, type ProjectHmi, readHmiFiles } from '../../../middleware/shared/utils/hmi/project-files'
+import { DEFAULT_MONITOR_TABLE_SIZE, MONITOR_TABLE_MIN_SIZE } from '../../../middleware/shared/utils/monitor-layout'
 import { deviceConfigurationSchema, pinMappingFileSchema } from '../types/PLC/devices'
 import { PLCProjectSchema, PLCRemoteDeviceSchema, PLCServerSchema } from '../types/PLC/open-plc'
 import { getDefaultSchemaValues } from './default-zod-schema-values'
@@ -80,6 +82,8 @@ export interface ParsedProjectData {
      *  on disk — the manifest editor seeds a template on first edit. */
     libraryManifest?: string
     debugVariables?: { global?: string[]; pous?: Record<string, string[]> }
+    /** Monitoring screen layout; absent in a project saved before it existed. */
+    monitor?: PLCMonitorLayout
     /** VPP extension payloads keyed by (packageId, screenId). Opaque to the parser. */
     vppExtensions?: Record<string, Record<string, unknown>>
     /** Absent when the project has no `hmi/` folder. */
@@ -253,6 +257,47 @@ function createFallbackPou(content: string, language: string, pouType: string, p
     // that an empty one compiles.
     variablesTextUnparsed: true,
   }
+}
+
+function toNumber(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback
+}
+
+/** The project file is user-editable, so a table only reaches the project when it still carries an id, a name and string entries. */
+function toMonitorLayout(value: unknown): PLCMonitorLayout {
+  const empty: PLCMonitorLayout = { tables: [] }
+  if (typeof value !== 'object' || value === null) return empty
+
+  const { tables }: Record<string, unknown> = { ...value }
+  const parsed: PLCMonitorLayout['tables'] = []
+  const usedIds = new Set<string>()
+  const uniqueId = (id: string): string => {
+    let candidate = id
+    for (let copy = 2; usedIds.has(candidate); copy++) candidate = `${id}-${copy}`
+    usedIds.add(candidate)
+    return candidate
+  }
+
+  if (Array.isArray(tables)) {
+    for (const candidate of tables) {
+      if (typeof candidate !== 'object' || candidate === null) continue
+      const record: Record<string, unknown> = { ...candidate }
+      const { id, name, entries } = record
+      if (typeof id !== 'string' || typeof name !== 'string') continue
+      if (!Array.isArray(entries) || !entries.every((entry) => typeof entry === 'string')) continue
+      parsed.push({
+        id: uniqueId(id),
+        name,
+        entries,
+        x: Math.max(0, toNumber(record.x, 0)),
+        y: Math.max(0, toNumber(record.y, 0)),
+        width: Math.max(MONITOR_TABLE_MIN_SIZE.width, toNumber(record.width, DEFAULT_MONITOR_TABLE_SIZE.width)),
+        height: Math.max(MONITOR_TABLE_MIN_SIZE.height, toNumber(record.height, DEFAULT_MONITOR_TABLE_SIZE.height)),
+      })
+    }
+  }
+
+  return { tables: parsed }
 }
 
 // ---------------------------------------------------------------------------
@@ -611,6 +656,7 @@ export function parseProjectFiles(
       libraries: (data.libraries as ParsedProjectData['projectData']['libraries']) ?? [],
       ...(metaType === 'plc-library' ? { libraryManifest } : {}),
       debugVariables: data.debugVariables as ParsedProjectData['projectData']['debugVariables'],
+      ...(data.monitor ? { monitor: toMonitorLayout(data.monitor) } : {}),
       ...(data.vppExtensions
         ? { vppExtensions: data.vppExtensions as ParsedProjectData['projectData']['vppExtensions'] }
         : {}),

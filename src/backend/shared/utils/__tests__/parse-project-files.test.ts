@@ -849,6 +849,78 @@ describe('parseProjectFiles — configuration fallback', () => {
     expect(result.projectData.configurations.resource.tasks).toEqual([])
   })
 
+  it('reads the monitoring layout from project data', () => {
+    const table = { id: 't1', name: 'Motors', entries: ['main:motor'], x: 8, y: 16, width: 500, height: 300 }
+    const projectJson = makeProjectJson({ monitor: { tables: [table] } })
+    const result = parseProjectFiles('/p', projectJson, makeDeviceConfig(), makePinMapping(), [], [], [])
+    expect(result.projectData.monitor).toEqual({ tables: [table] })
+  })
+
+  it.each([
+    ['null', null],
+    ['tables that are not a list', { tables: null }],
+    ['text', 'tables'],
+    ['a number', 7],
+  ])('keeps the rest of the project when the monitor field holds %s', (_label, monitor) => {
+    const task = { name: 'Fast', triggering: 'Cyclic', interval: 'T#20ms', priority: 1 }
+    const projectJson = makeProjectJson({
+      monitor,
+      configuration: { resource: { tasks: [task], instances: [], globalVariables: [] } },
+    })
+    const result = parseProjectFiles('/p', projectJson, makeDeviceConfig(), makePinMapping(), [], [], [])
+    expect(result.warnings?.some((warning) => warning.includes('invalid structure')) ?? false).toBe(false)
+    expect(result.projectData.configurations.resource.tasks.map(({ name }) => name)).toEqual(['Fast'])
+    expect(result.projectData.monitor?.tables ?? []).toEqual([])
+  })
+
+  it('gives a table its own id when the file repeats one', () => {
+    const table = { id: 't1', name: 'Motors', entries: ['main:motor'], x: 8, y: 16, width: 500, height: 300 }
+    const projectJson = makeProjectJson({ monitor: { tables: [table, { ...table, name: 'Pumps' }] } })
+    const result = parseProjectFiles('/p', projectJson, makeDeviceConfig(), makePinMapping(), [], [], [])
+    expect(result.projectData.monitor?.tables.map(({ id, name }) => [id, name])).toEqual([
+      ['t1', 'Motors'],
+      ['t1-2', 'Pumps'],
+    ])
+  })
+
+  it('fills a table whose geometry the file does not carry and drops one with no id', () => {
+    const projectJson = makeProjectJson({
+      monitor: {
+        tables: [
+          { id: 't1', name: 'Motors', entries: ['main:motor'] },
+          { name: 'No id', entries: [] },
+        ],
+      },
+    })
+    const result = parseProjectFiles('/p', projectJson, makeDeviceConfig(), makePinMapping(), [], [], [])
+    expect(result.projectData.monitor).toEqual({
+      tables: [{ id: 't1', name: 'Motors', entries: ['main:motor'], x: 0, y: 0, width: 460, height: 260 }],
+    })
+  })
+
+  it('brings a hand-edited table back inside the limits the screen can draw', () => {
+    const projectJson = makeProjectJson({
+      monitor: {
+        tables: [{ id: 't1', name: 'Tiny', entries: [], x: -40, y: -10, width: 4, height: 2 }],
+      },
+    })
+    const result = parseProjectFiles('/p', projectJson, makeDeviceConfig(), makePinMapping(), [], [], [])
+    expect(result.projectData.monitor?.tables[0]).toEqual({
+      id: 't1',
+      name: 'Tiny',
+      entries: [],
+      x: 0,
+      y: 0,
+      width: 260,
+      height: 140,
+    })
+  })
+
+  it('leaves the layout undefined for a project saved before it existed', () => {
+    const result = parseProjectFiles('/p', makeProjectJson({}), makeDeviceConfig(), makePinMapping(), [], [], [])
+    expect(result.projectData.monitor).toBeUndefined()
+  })
+
   it('reads debugVariables from project data', () => {
     const projectJson = makeProjectJson({
       debugVariables: { global: ['g1'], pous: { P1: ['v1'] } },
