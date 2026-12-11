@@ -568,7 +568,8 @@ to restore goes first.
 - A connection lost while enabled ends the subscribes in flight with 19; active
   subscriptions keep their queue, readable while down, and are subscribed again
   on the next connection, timed from that send (a refusal or no SUBACK ends
-  them). Disable and PLC stop end every subscription with 19.
+  them). Disable and PLC stop end every subscription with 19, including one an
+  unsubscribe already ended.
 - The incoming buffer, `MQTT_IN_BUFFER_BYTES`, holds one largest accepted PUBLISH:
   519 bytes on class S, 775 on M, 1287 on L. A larger PUBLISH is dropped as it
   streams in, still acknowledged at QoS 1; any other packet larger than it, a

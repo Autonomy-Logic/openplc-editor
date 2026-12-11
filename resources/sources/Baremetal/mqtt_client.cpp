@@ -599,13 +599,16 @@ void subs_connection_lost(Conn& c)
     }
 }
 
-/** Connection closed by the program or a PLC stop: every subscription ends with CONNECTION_LOST. */
+/** Connection closed by the program or a PLC stop: every subscription ends with CONNECTION_LOST, including one
+ *  already ended with a handle, which stays ENDED and takes CONNECTION_LOST in place of its earlier error. */
 void subs_close(Conn& c)
 {
     for (uint8_t i = 0; i < MQTT_MAX_SUBSCRIPTIONS; i++)
     {
         Sub& s = c.subs[i];
-        if (s.state != SUB_FREE && s.state != SUB_ENDED)
+        if (s.state == SUB_ENDED && s.handle != 0)
+            s.last_error = OPENPLC_MQTT_ERR_CONNECTION_LOST;
+        else if (s.state != SUB_FREE && s.state != SUB_ENDED)
             end_sub(c, s, OPENPLC_MQTT_ERR_CONNECTION_LOST);
     }
 }
