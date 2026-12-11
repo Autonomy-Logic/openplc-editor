@@ -563,8 +563,9 @@ to restore goes first.
 - A received message goes to every active subscription whose filter matches; a
   full queue drops it, counts it lost and sets `QUEUE_OVERFLOW` (12). A topic or
   payload over the profile sets `TOO_LONG` (11) on the matching subscriptions; a
-  topic too long to buffer sets it on every wildcard subscription. A QoS 1
-  PUBLISH is always acknowledged.
+  topic too long to buffer sets it on every wildcard subscription. Each refusal
+  is reported by the next `subscription_poll` of that subscription, which then
+  resets the code. A QoS 1 PUBLISH is always acknowledged.
 - A connection lost while enabled ends the subscribes in flight with 19; active
   subscriptions keep their queue, readable while down, and are subscribed again
   on the next connection, timed from that send (a refusal or no SUBACK ends

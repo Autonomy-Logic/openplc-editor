@@ -1857,12 +1857,14 @@ openplc_mqtt_err openplc_mqtt_subscription_poll(uint8_t slot, uint8_t sub, openp
         status_out->last_error_code = OPENPLC_MQTT_ERR_INVALID_INPUT;
         return status_out->last_error_code;
     }
-    const Sub* s = sub_of(slot, sub);
+    Sub* s = sub_of(slot, sub);
     if (s == NULL)
         return status_out->last_error_code;
     status_out->subscribed = s->state == SUB_ACTIVE;
     status_out->lost_count = s->lost_count;
     status_out->last_error_code = s->last_error;
+    if (s->last_error == OPENPLC_MQTT_ERR_TOO_LONG)
+        s->last_error = OPENPLC_MQTT_ERR_OK;
     return status_out->last_error_code;
 }
 
