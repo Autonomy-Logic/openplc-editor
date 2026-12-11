@@ -169,3 +169,6 @@ export function validateRuntimeVersion(
 
   return { status: 'ok' }
 }
+
+export const SIMULATOR_BOARD_NAME = 'OpenPLC Simulator'
+export const RUNTIME_BOARD_NAME = 'OpenPLC Runtime v4'

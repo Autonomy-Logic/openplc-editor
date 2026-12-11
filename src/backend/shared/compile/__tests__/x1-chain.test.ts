@@ -13,6 +13,8 @@ import { createConsoleSlice } from '../../../../frontend/store/slices/console'
 import { createDeviceSlice } from '../../../../frontend/store/slices/device'
 import { createEditorSlice } from '../../../../frontend/store/slices/editor'
 import { createLibrarySlice } from '../../../../frontend/store/slices/library'
+import { createFileSlice } from '../../../../frontend/store/slices/file'
+import { createWorkspaceSlice } from '../../../../frontend/store/slices/workspace'
 import { createProjectSlice } from '../../../../frontend/store/slices/project/slice'
 import type { ProjectSliceRoot } from '../../../../frontend/store/slices/project/types'
 import { computeIoImage, IMAGE_AREAS_RUNTIME_V4 } from '../steps/compute-io-image'
@@ -25,6 +27,8 @@ const makeStore = () =>
     ...createConsoleSlice(...a),
     ...createEditorSlice(...a),
     ...createLibrarySlice(...a),
+    ...createFileSlice(...a),
+    ...createWorkspaceSlice(...a),
   }))
 
 const RUNTIME_V4: BoardInfo = {
@@ -35,7 +39,7 @@ const RUNTIME_V4: BoardInfo = {
   capabilities: {
     pinMapping: false,
     vppIo: true,
-    modbusTcpRemote: true,
+    modbusTcpMaster: true,
     ethercat: true,
     modbusTcpServer: true,
     opcuaServer: true,
@@ -87,7 +91,13 @@ it('X1 — image.conf reflects the producers built through the store', () => {
   }
   const img = computeIoImage({
     projectData: forSizer as never,
-    capabilities: { pinMapping: false, vppIo: true, modbusTcpRemote: true, ethercat: true } as never,
+    capabilities: {
+      pinMapping: false,
+      vppIo: true,
+      modbusTcpMaster: true,
+      modbusRtuMaster: true,
+      ethercat: true,
+    } as never,
     serverCapabilities: { modbusTcpServer: true, opcuaServer: true, s7Server: true },
     areas: IMAGE_AREAS_RUNTIME_V4,
   })

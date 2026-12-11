@@ -72,6 +72,7 @@ export const HMI_CLIENT_CXX_FLAGS = [
   '-fno-exceptions',
   '-fno-rtti',
   '-ffp-contract=off',
+  '-DSTRUCPP_NO_FORCING',
   ...INCLUDES,
 ]
 export const HMI_CLIENT_LINK_FLAGS = [
@@ -110,11 +111,16 @@ export function hmiClientModuleRequest(
       .sort()
       .map((name): WasmCompileUnit => ({ source: `${MODULE_UNIT}/${name}`, language: 'c++' })),
     { source: `${MODULE_HMI}/${BROWSER_HOST}`, language: 'c++' },
-    ...libraries.map((library) => library.unit),
+    ...libraries.flatMap((library) => library.units),
   ]
+  const embedded: Record<string, string> = {}
+  for (const library of libraries)
+    for (const unit of library.units)
+      if (library.embedded[unit.source] !== undefined) embedded[unit.source] = library.embedded[unit.source]
   return {
     files,
     units,
+    ...(Object.keys(embedded).length > 0 ? { libraryObjects: embedded } : {}),
     cFlags: HMI_CLIENT_C_FLAGS,
     cxxFlags: HMI_CLIENT_CXX_FLAGS,
     linkFlags: HMI_CLIENT_LINK_FLAGS,

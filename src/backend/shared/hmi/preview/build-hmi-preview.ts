@@ -92,6 +92,7 @@ export const HMI_PREVIEW_CXX_FLAGS = [
   '-fno-exceptions',
   '-fno-rtti',
   '-ffp-contract=off',
+  '-DSTRUCPP_NO_FORCING',
   ...INCLUDES,
 ]
 /** The exact clang flags of the preview units that start from the prelude, which the prelude must be built with. */
@@ -102,11 +103,14 @@ export const HMI_PREVIEW_LINK_FLAGS = [
   `-Wl,-z,stack-size=${STACK_SIZE}`,
 ]
 
-/** Wrapper sources compiling each group of unit files as one translation unit, keyed by their path. */
+/**
+ * Wrapper sources compiling each group of unit files as one translation unit, keyed by their path; each part of the
+ * project's widget code is a group of its own, named after its file so its cached object survives other parts' edits.
+ */
 function groupUnits(groups: HmiPreview['units']): Record<string, string> {
   const named: Array<[string, readonly string[]]> = [
     ['library', groups.library],
-    ['widgets', groups.widgets],
+    ...groups.widgets.map((file): [string, readonly string[]] => [`widgets_${file.replace(/\.cpp$/, '')}`, [file]]),
     ...Object.entries(groups.screens).map(([screen, files]): [string, readonly string[]] => [
       `screen_${screen}`,
       files,
@@ -183,11 +187,13 @@ export function buildHmiPreviewRequest(
           ownFlags: true,
         }
       : { source: LIVE_SOURCE, language: 'c++' },
-    ...libraries.flatMap((library) => [library.unit, library.factory.unit]),
+    ...libraries.flatMap((library) => (library.factory ? [...library.units, library.factory.unit] : library.units)),
   ]
+  const embedded = Object.assign({}, ...libraries.map((library) => library.embedded)) as Record<string, string>
   return {
     files,
     units,
+    ...(Object.keys(embedded).length > 0 ? { libraryObjects: embedded } : {}),
     cFlags: HMI_PREVIEW_C_FLAGS,
     cxxFlags: HMI_PREVIEW_CXX_FLAGS,
     linkFlags: HMI_PREVIEW_LINK_FLAGS,
@@ -218,7 +224,7 @@ export async function buildHmiPreview(
   const generated = generateHmiUnit({
     ...input,
     projectLibraries: resources.projectLibraries,
-    libraryFactories: libraryUnits.units.map((u) => u.factory.table),
+    libraryFactories: libraryUnits.units.flatMap((u) => (u.factory ? [u.factory.table] : [])),
     preview: true,
     resolve: undefined,
     plcMd5: undefined,
@@ -278,7 +284,15 @@ export async function buildHmiPreview(
     setters: generated.preview.setters,
     elementIds: generated.elementIds,
     factory: generated.preview.factory,
-    warnings: generated.warnings,
+    warnings: [
+      ...generated.warnings,
+      ...(result.staleLibraryObjects ?? []).map((name) => ({ file: UNIT, message: staleLibraryObjectsMessage(name) })),
+    ],
     stats: result.stats,
   }
 }
+
+/** Why a library's widgets compiled although its archive carries their precompiled code. */
+export const staleLibraryObjectsMessage = (library: string): string =>
+  `The precompiled code in the library "${library}" could not be used with this version of the editor, so its ` +
+  'widgets were compiled now. Previews will be slower until the library is rebuilt or updated.'

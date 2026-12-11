@@ -1,3 +1,4 @@
+/** @jest-environment node */
 /**
  * Tests for the shared library-build orchestrator.
  *
@@ -36,6 +37,13 @@ jest.mock('../build-pipeline', () => ({
   libraryBuildFromTranspiledSt: (...args: unknown[]) => mockLibraryBuild(...args),
 }))
 
+const mockObjectsRequest = jest.fn()
+
+jest.mock('../../hmi/lib-object/library-objects-request', () => ({
+  hmiLibraryObjectsRequest: (...args: unknown[]) => mockObjectsRequest(...args),
+}))
+
+import { decodeEmbeddedObject } from '../../wasm-toolchain/embedded-library-objects'
 import { runLibraryBuildPipeline } from '../library-build-orchestrator'
 
 // ---------------------------------------------------------------------------
@@ -613,5 +621,85 @@ describe('runLibraryBuildPipeline', () => {
     expect(result.success).toBe(false)
     expect(result.error).toMatch(/Could not write lib\.stlib: out of disk space/)
     expect(result.libraryName).toBe('lib')
+  })
+})
+
+describe('runLibraryBuildPipeline: precompiled HMI widgets', () => {
+  const unit = {
+    source: 'hmilib/w/lib_w__part0.cpp',
+    language: 'c++',
+    library: { name: 'lib', kind: 'hmi', key: 'k', part: 0 },
+  }
+  const ok = { ok: true, wasm: new Uint8Array(), stats: { units: 1, cached: 0 }, diagnostics: [] }
+  const withHmi = (objects: Record<string, Uint8Array>) => {
+    const harness = makePort()
+    const compiled: unknown[] = []
+    harness.port.hmiLibraryObjects = {
+      readHmiSources: () => Promise.resolve({ 'core/hmi.h': 'x' }),
+      readRuntimeHeaders: () => Promise.resolve({ 'iec_types.hpp': 'y' }),
+      compileLibraryObjects: (request) => {
+        compiled.push(request)
+        return Promise.resolve({ result: ok as never, objects })
+      },
+    }
+    return { harness, compiled }
+  }
+  const build = async (harness: PortHarness) => {
+    const { events, emit } = captureEvents()
+    const result = await runLibraryBuildPipeline(
+      { projectPath: '/p', projectData: projectDataEmpty() },
+      harness.port,
+      emit,
+    )
+    return {
+      result,
+      events,
+      archive: JSON.parse(harness.files.get('build/lib.stlib') ?? 'null') as Record<string, unknown>,
+    }
+  }
+
+  beforeEach(() => mockObjectsRequest.mockReset())
+
+  it('embeds the object of every library unit, planned from the archive as it was without them', async () => {
+    const seen: string[] = []
+    mockObjectsRequest.mockImplementation((archive: unknown) => {
+      seen.push(JSON.stringify(archive))
+      return Promise.resolve({ ok: true, request: { files: {}, units: [unit] } })
+    })
+    const { harness, compiled } = withHmi({ 'hmi-part0': new Uint8Array([1, 2, 3]) })
+    const { result, archive } = await build(harness)
+    expect(result.success).toBe(true)
+    expect(compiled).toHaveLength(1)
+    expect(seen).toEqual(['{"stub":true}'])
+    const embedded = archive.wasmObjects as Record<string, string>
+    expect(Object.keys(embedded)).toEqual(['hmi-part0'])
+    expect(await decodeEmbeddedObject(embedded['hmi-part0'])).toEqual(new Uint8Array([1, 2, 3]))
+  })
+
+  it('writes the archive without objects, with a warning, when a unit gave none', async () => {
+    mockObjectsRequest.mockResolvedValue({ ok: true, request: { files: {}, units: [unit] } })
+    const { harness } = withHmi({})
+    const { result, events, archive } = await build(harness)
+    expect(result.success).toBe(true)
+    expect(archive).not.toHaveProperty('wasmObjects')
+    expect(events.filter((e) => e.level === 'warning').map((e) => e.message)).toEqual([
+      'The library was built without precompiled HMI widgets (some units gave no object); screen previews compile them instead.',
+    ])
+  })
+
+  it('compiles nothing for a library that declares no widget', async () => {
+    mockObjectsRequest.mockResolvedValue({ ok: true, request: null })
+    const { harness, compiled } = withHmi({})
+    const { archive, events } = await build(harness)
+    expect(compiled).toHaveLength(0)
+    expect(archive).not.toHaveProperty('wasmObjects')
+    expect(events.filter((e) => e.level === 'warning')).toEqual([])
+  })
+
+  it('embeds nothing on a platform without the toolchain', async () => {
+    const harness = makePort()
+    const { archive } = await build(harness)
+    expect(mockObjectsRequest).not.toHaveBeenCalled()
+    expect(archive).not.toHaveProperty('wasmObjects')
   })
 })

@@ -9,22 +9,24 @@ import type {
 import { useOrchestrator, usePlatform, useRuntime } from '../../../../../../../middleware/shared/providers'
 import { ArrowIcon } from '../../../../../../assets/icons/interface/Arrow'
 import { RefreshIcon } from '../../../../../../assets/icons/interface/Refresh'
-import { WarningIcon } from '../../../../../../assets/icons/interface/Warning'
 import { useRuntimeCommercialLicense } from '../../../../../../hooks/use-runtime-commercial-license'
 import { toProjectTargetDevice, toSelectedDevice } from '../../../../../../services/project-target-device'
 import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../../../store'
 import type { SelectedDevice } from '../../../../../../store/slices/device'
 import { cn } from '../../../../../../utils/cn'
+import { RUNTIME_BOARD_NAME, SIMULATOR_BOARD_NAME } from '../../../../../../utils/device'
 import { getErrorMessage } from '../../../../../../utils/get-error-message'
-import { Modal, ModalContent, ModalTitle } from '../../../../../_molecules/modal'
+import { TooltipProvider } from '../../../../../_atoms/tooltip'
 import { DeviceEditorSlot } from '../../../../../_templates/[editors]/device-editor-slot'
+import { plcStatusClasses } from '../_shared/plc-status-classes'
+import { refreshSelection } from '../_shared/refresh-selection'
+import { SwitchVplcModal } from '../_shared/switch-vplc-modal'
+import { useVendorTargetPackage, VENDOR_DEVICE_MISSING_MESSAGE } from '../_shared/use-vendor-target-package'
+import { isActiveTargetLoad, packageLoadAnnouncement, VendorPackageLoad } from '../_shared/vendor-package-load'
 import { RuntimeCommercialLicenseStatus } from '../configuration/components/runtime-commercial-license-status'
 
 // Note: Status and timing stats polling is handled globally by useRuntimePolling hook.
 // This component sets includeTimingStatsInPolling=true on mount to request timing stats.
-
-const SIMULATOR_BOARD_NAME = 'OpenPLC Simulator'
-const RUNTIME_BOARD_NAME = 'OpenPLC Runtime v4'
 
 /**
  * Returns the appropriate status badge styling based on status value
@@ -75,6 +77,9 @@ const BackplaneBadge = () => (
   </span>
 )
 
+const VENDOR_BOARD_CARD_CLASSES =
+  'rounded-lg border border-neutral-200 bg-neutral-50 px-4 py-3 dark:border-neutral-700 dark:bg-neutral-900'
+
 const LICENSE_BADGE: Record<Exclude<PublicRuntimeLicenseStatus, 'unknown'>, { label: string; className: string }> = {
   commercial: {
     label: 'Commercial',
@@ -96,34 +101,6 @@ const RowLicenseBadge = ({ status }: { status: PublicRuntimeLicenseStatus | unde
       {label}
     </span>
   )
-}
-
-/** Same rule for both: absent clears the key, a value writes it. */
-function sameBinding(a: SelectedDevice['vpp'], b: SelectedDevice['vpp']): boolean {
-  if (a === b) return true
-  if (!a || !b) return false
-  return a.packageId === b.packageId && a.version === b.version && a.contentHash === b.contentHash
-}
-
-/** Exported for direct testing: reconciles a stale selection against a fresh poll. */
-export function refreshSelection(
-  selection: SelectedDevice | null,
-  orchestrators: OrchestratorInfo[],
-): SelectedDevice | null {
-  if (!selection) return null
-  const device = orchestrators
-    .find((item) => item.id === selection.orchestratorId)
-    ?.devices.find((item) => item.id === selection.deviceId)
-  if (!device) return selection
-  if (device.backplaneAccess === selection.backplaneAccess && sameBinding(device.vpp, selection.vpp)) {
-    return selection
-  }
-  const updated = { ...selection }
-  if (device.backplaneAccess === undefined) delete updated.backplaneAccess
-  else updated.backplaneAccess = device.backplaneAccess
-  if (device.vpp === undefined) delete updated.vpp
-  else updated.vpp = device.vpp
-  return updated
 }
 
 const OrchestratorsList = () => {
@@ -175,41 +152,13 @@ const OrchestratorsList = () => {
     }
   }, [runtimeConnection.connectionStatus, isSimulatorSelected, deviceActions])
 
-  // What the target vPLC's vendor package offers. The port is the only gate:
-  // it answers empty wherever no vPLC is targeted — the desktop always, and
-  // web until one is picked — which keeps the board rules below inert there
-  // and leaves the two constants above in charge. Deliberately NOT gated on
-  // the connection: the binding comes from the device listing, and a board is
-  // a compile-time choice that must not wait on a runtime login.
-  const [vendorBoards, setVendorBoards] = useState<string[]>([])
-  useEffect(() => {
-    if (!packages) return
-    let cancelled = false
-    const resolve = (): void => {
-      void packages
-        .listTargetBoards()
-        .catch(() => [] as string[])
-        .then((boards) => {
-          if (!cancelled) setVendorBoards(boards)
-        })
-    }
-    resolve()
-    // Switching vPLC reloads the package, and the new board set arrives here.
-    const unsubscribe = packages.onBoardsUpdated(resolve)
-    return () => {
-      cancelled = true
-      unsubscribe()
-    }
-  }, [packages])
-
-  // A vPLC runs the package it was created with, so one board is not a choice
-  // to put to the user. Several is: the package ships more than one device and
-  // only the user knows which is wired up, so the picker below asks.
-  const deviceBoard = useOpenPLCStore((state) => state.deviceDefinitions.configuration.deviceBoard)
-  useEffect(() => {
-    const only = vendorBoards.length === 1 ? vendorBoards[0] : undefined
-    if (only !== undefined && deviceBoard !== only) deviceActions.setDeviceBoard(only)
-  }, [vendorBoards, deviceBoard, deviceActions])
+  const {
+    vendorBoards,
+    targetLoadState,
+    isRetryingTargetLoad,
+    cancelTargetLoad: handleCancelTargetLoad,
+    retryTargetLoad: handleRetryTargetLoad,
+  } = useVendorTargetPackage()
 
   const fetchOrchestrators = useCallback(async () => {
     try {
@@ -498,38 +447,32 @@ const OrchestratorsList = () => {
               </button>
             </div>
 
-            {/* Which board of a multi-device vendor package this vPLC drives.
-                Absent whenever the package names exactly one, which the effect
-                above has already selected, and on every platform that targets
-                no vPLC. */}
-            {vendorBoards.length > 1 && (
-              <div
-                id='vendor-board-picker'
-                className='rounded-lg border border-neutral-200 bg-neutral-50 px-4 py-3 dark:border-neutral-700 dark:bg-neutral-900'
-              >
-                <label htmlFor='vendor-board-select' className='text-sm font-medium text-neutral-900 dark:text-white'>
-                  Vendor board
-                </label>
-                <p className='mt-1 text-xs text-neutral-500 dark:text-neutral-400'>
-                  This vPLC&apos;s vendor package supports several boards. Choose the one wired to the backplane.
-                </p>
-                <select
-                  id='vendor-board-select'
-                  aria-label='Vendor board selection'
-                  value={vendorBoards.includes(deviceBoard) ? deviceBoard : ''}
-                  onChange={(event) => {
-                    if (event.target.value) deviceActions.setDeviceBoard(event.target.value)
-                  }}
-                  className='mt-2 w-full rounded-md border border-neutral-200 bg-white px-2 py-1 text-sm text-neutral-850 outline-none dark:border-neutral-850 dark:bg-neutral-950 dark:text-neutral-300'
-                >
-                  <option value=''>Select a board…</option>
-                  {vendorBoards.map((board) => (
-                    <option key={board} value={board}>
-                      {board}
-                    </option>
-                  ))}
-                </select>
+            {packages && (
+              <p role='status' aria-live='polite' className='sr-only'>
+                {packageLoadAnnouncement(targetLoadState)}
+              </p>
+            )}
+            {packages && isActiveTargetLoad(targetLoadState) ? (
+              <div className={VENDOR_BOARD_CARD_CLASSES}>
+                <p className='text-sm font-medium text-neutral-900 dark:text-white'>Vendor board</p>
+                <div className='mt-2'>
+                  <TooltipProvider>
+                    <VendorPackageLoad
+                      state={targetLoadState}
+                      isRetrying={isRetryingTargetLoad}
+                      onCancel={handleCancelTargetLoad}
+                      onRetry={handleRetryTargetLoad}
+                    />
+                  </TooltipProvider>
+                </div>
               </div>
+            ) : (
+              vendorBoards.length > 1 && (
+                <div data-testid='vendor-device-missing' className={VENDOR_BOARD_CARD_CLASSES}>
+                  <p className='text-sm font-medium text-neutral-900 dark:text-white'>Vendor board</p>
+                  <p className='mt-1 text-xs text-amber-600 dark:text-amber-400'>{VENDOR_DEVICE_MISSING_MESSAGE}</p>
+                </div>
+              )
             )}
 
             {/* Simulator option — always visible */}
@@ -716,17 +659,7 @@ const OrchestratorsList = () => {
                 {runtimeConnection.connectionStatus === 'connected' && runtimeConnection.plcStatus && (
                   <div className='flex items-center gap-2'>
                     <span className='text-xs text-neutral-500 dark:text-neutral-400'>PLC Status:</span>
-                    <span
-                      className={cn(
-                        'text-xs font-medium',
-                        runtimeConnection.plcStatus === 'RUNNING' && 'text-green-600 dark:text-green-400',
-                        runtimeConnection.plcStatus === 'STOPPED' && 'text-red-600 dark:text-red-400',
-                        runtimeConnection.plcStatus === 'EMPTY' && 'text-yellow-600 dark:text-yellow-400',
-                        runtimeConnection.plcStatus === 'INIT' && 'text-blue-600 dark:text-blue-400',
-                        runtimeConnection.plcStatus === 'ERROR' && 'text-red-600 dark:text-red-400',
-                        runtimeConnection.plcStatus === 'UNKNOWN' && 'text-neutral-500 dark:text-neutral-400',
-                      )}
-                    >
+                    <span className={cn('text-xs font-medium', plcStatusClasses(runtimeConnection.plcStatus))}>
                       {runtimeConnection.plcStatus}
                     </span>
                   </div>
@@ -735,39 +668,14 @@ const OrchestratorsList = () => {
               </div>
             )}
 
-            {/* Device Switch Confirmation Modal */}
-            <Modal open={showSwitchConfirmModal} onOpenChange={setShowSwitchConfirmModal}>
-              <ModalContent className='flex h-[320px] w-[400px] select-none flex-col items-center justify-evenly rounded-lg'>
-                <ModalTitle className='hidden'>Switch vPLC</ModalTitle>
-                <div className='flex select-none flex-col items-center gap-6 p-4'>
-                  <WarningIcon className='h-[60px] w-[60px]' />
-                  <div className='text-center'>
-                    <p className='text-sm font-medium text-neutral-900 dark:text-neutral-100'>
-                      You are currently connected to <strong>{runtimeConnection.selectedDevice?.deviceName}</strong>.
-                    </p>
-                    <p className='mt-2 text-sm text-neutral-600 dark:text-neutral-400'>
-                      To connect to <strong>{pendingDeviceSwitch?.deviceName}</strong>, you must disconnect from the
-                      current vPLC first.
-                    </p>
-                  </div>
-
-                  <div className='flex w-full flex-col gap-2'>
-                    <button
-                      onClick={() => void handleConfirmDeviceSwitch()}
-                      className='w-full rounded-lg bg-brand px-4 py-2 text-center text-sm font-medium text-white hover:bg-brand-medium-dark'
-                    >
-                      Disconnect and Switch
-                    </button>
-                    <button
-                      onClick={handleCancelDeviceSwitch}
-                      className='w-full rounded-lg bg-neutral-100 px-4 py-2 text-center text-sm font-medium text-neutral-1000 hover:bg-neutral-200 dark:bg-neutral-850 dark:text-neutral-100'
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                </div>
-              </ModalContent>
-            </Modal>
+            <SwitchVplcModal
+              open={showSwitchConfirmModal}
+              onOpenChange={setShowSwitchConfirmModal}
+              connectedName={runtimeConnection.selectedDevice?.deviceName}
+              pendingName={pendingDeviceSwitch?.deviceName}
+              onConfirm={() => void handleConfirmDeviceSwitch()}
+              onCancel={handleCancelDeviceSwitch}
+            />
           </div>
         </DeviceEditorSlot>
       </div>

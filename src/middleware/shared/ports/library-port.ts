@@ -95,6 +95,10 @@ export interface StlibArchiveDTO {
       baseType?: string
       documentation?: string
       category?: string
+      /** A struct's fields as the archive records them, checked where the archive becomes a `SystemLibrary`. */
+      fields?: readonly unknown[]
+      /** An enumeration's members as the archive records them, checked where the archive becomes a `SystemLibrary`. */
+      members?: readonly unknown[]
     }>
   }
   globalConstants?: Record<string, number>
@@ -148,6 +152,13 @@ export interface LibraryPort {
    * additions/removals without a manual refresh.
    */
   onLibrariesChanged(callback: () => void): Unsubscribe
+
+  /**
+   * Replace the embedded objects (the archive's `wasmObjects` field, store kind to object file) of a user-installed
+   * library, keeping the rest of its archive and its install metadata, then fire `onLibrariesChanged`.  Refuses for
+   * bundled libraries.  Optional: platforms that cannot rewrite an installed archive leave it undefined.
+   */
+  replaceEmbeddedObjects?(name: string, objects: Readonly<Record<string, string>>): Promise<Result>
 
   /**
    * Page through the public library catalog hosted on autonomy-edge.

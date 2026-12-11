@@ -26,7 +26,7 @@ import {
   transpileToSt as runJsonTranspiler,
 } from '@root/backend/shared/transpilers/st-transpiler'
 import type { TranspileToStArgs, TranspileToStResult } from '@root/middleware/shared/ports/compiler-platform-port'
-import type { LibraryBuildPort } from '@root/middleware/shared/ports/library-build-port'
+import type { HmiLibraryObjectsPort, LibraryBuildPort } from '@root/middleware/shared/ports/library-build-port'
 
 /**
  * Subset of the desktop CompilerModule that the port leans on.
@@ -42,10 +42,13 @@ export interface DesktopLibraryBuildPortDeps {
    * pointing message before any heavy step runs.
    */
   loadEnabledArchives(enabledNames: string[]): { archives: unknown[]; missing: string[] }
+  /** The process's WebAssembly toolchain and HMI files, to embed a widget library's compiled objects. */
+  hmiLibraryObjects?: HmiLibraryObjectsPort
 }
 
 export function createDesktopLibraryBuildPort(deps: DesktopLibraryBuildPortDeps): LibraryBuildPort {
   return {
+    ...(deps.hmiLibraryObjects ? { hmiLibraryObjects: deps.hmiLibraryObjects } : {}),
     transpileToSt(
       args: TranspileToStArgs,
       log: (message: string, level: 'info' | 'warning' | 'error') => void,
