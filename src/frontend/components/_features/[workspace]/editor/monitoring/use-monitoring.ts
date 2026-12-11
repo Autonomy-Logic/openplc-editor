@@ -83,6 +83,7 @@ export function useMonitoring(onForceVariable: ForceVariable, options: Monitorin
 
   const [selectedTableId, setSelectedTableId] = useState<string | null>(null)
   const [expandedByTable, setExpandedByTable] = useState<Record<string, Set<string>>>({})
+  const [closingTableId, setClosingTableId] = useState<string | null>(null)
 
   const layout: PLCMonitorLayout = useMemo(() => monitor ?? emptyMonitorLayout(), [monitor])
 
@@ -230,6 +231,26 @@ export function useMonitoring(onForceVariable: ForceVariable, options: Monitorin
     [onForceVariable],
   )
 
+  /** A table that holds tags asks before it closes; an empty one has nothing to lose. */
+  const removeTable = useCallback(
+    (id: string) => {
+      const table = layout.tables.find((candidate) => candidate.id === id)
+      if (!table) return
+      if (table.entries.length > 0) setClosingTableId(id)
+      else commit(removeMonitorTable(layout, id))
+    },
+    [layout, commit],
+  )
+  const closingTable = useMemo(
+    () => layout.tables.find((table) => table.id === closingTableId) ?? null,
+    [layout.tables, closingTableId],
+  )
+  const cancelCloseTable = useCallback(() => setClosingTableId(null), [])
+  const confirmCloseTable = useCallback(() => {
+    if (closingTableId !== null) applyGesture(closingTableId, (current) => removeMonitorTable(current, closingTableId))
+    setClosingTableId(null)
+  }, [closingTableId, applyGesture])
+
   const monitoredCount = useMemo(() => new Set(layout.tables.flatMap((table) => table.entries)).size, [layout.tables])
 
   return {
@@ -249,7 +270,10 @@ export function useMonitoring(onForceVariable: ForceVariable, options: Monitorin
     resizeTable: (id: string, rect: MonitorTableRect) =>
       applyGesture(id, (current) => resizeMonitorTable(current, id, rect)),
     renameTable: (id: string, name: string) => commit(renameMonitorTable(layout, id, name)),
-    removeTable: (id: string) => commit(removeMonitorTable(layout, id)),
+    removeTable,
+    closingTable,
+    confirmCloseTable,
+    cancelCloseTable,
     removeEntry: (id: string, entry: string) => commit(removeEntryFromMonitorTable(layout, id, entry)),
     values: { boolValues, nonBoolValues, forcedVariables },
     canForce,

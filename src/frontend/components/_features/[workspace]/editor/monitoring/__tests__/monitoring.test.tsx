@@ -349,6 +349,40 @@ describe('MonitoringEditor', () => {
     act(() => {
       fireEvent.click(screen.getByLabelText('Close Table 1'))
     })
+    expect(store.getState().project.data.monitor?.tables).toHaveLength(1)
+
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: 'Close table' }))
+    })
+    expect(store.getState().project.data.monitor?.tables).toEqual([])
+  })
+
+  it('keeps a table with tags when the close is cancelled', () => {
+    const { store } = renderScreen()
+
+    act(() => dropTag(canvas(), 'main:motor'))
+    act(() => {
+      fireEvent.click(screen.getByLabelText('Close Table 1'))
+    })
+    expect(screen.getByText('Close Table 1?')).toBeTruthy()
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    })
+
+    expect(screen.queryByText('Close Table 1?')).toBeNull()
+    expect(store.getState().project.data.monitor?.tables[0].entries).toEqual(['main:motor'])
+  })
+
+  it('closes a table with no tag without asking', () => {
+    const { store } = renderScreen()
+
+    act(() => dropTag(canvas(), 'main:motor'))
+    act(() => {
+      fireEvent.click(screen.getByLabelText('Remove main.motor'))
+    })
+    act(() => {
+      fireEvent.click(screen.getByLabelText('Close Table 1'))
+    })
 
     expect(store.getState().project.data.monitor?.tables).toEqual([])
   })
@@ -715,6 +749,9 @@ describe('MonitoringPanel', () => {
 
     act(() => {
       fireEvent.click(screen.getByLabelText('Close Levels'))
+    })
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: 'Close table' }))
     })
     expect(store.getState().project.data.monitor?.tables).toEqual([])
   })

@@ -5,6 +5,7 @@ import { ArrowIcon } from '../../../../../assets/icons/interface/Arrow'
 import { CloseIcon } from '../../../../../assets/icons/interface/Close'
 import { cn } from '../../../../../utils/cn'
 import { monitorTableDensity } from '../../../../../utils/monitor-rows'
+import { CloseTableDialog } from './close-table-dialog'
 import { MONITOR_TAG_MIME } from './drag-payload'
 import { MonitorSection } from './monitor-section'
 import { TagTree } from './tag-tree'
@@ -180,6 +181,11 @@ const MonitoringPanel = ({ onForceVariable }: MonitoringPanelProps) => {
           </p>
         )}
       </div>
+      <CloseTableDialog
+        table={monitoring.closingTable}
+        onConfirm={monitoring.confirmCloseTable}
+        onCancel={monitoring.cancelCloseTable}
+      />
     </aside>
   )
 }

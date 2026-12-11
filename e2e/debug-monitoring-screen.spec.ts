@@ -236,6 +236,7 @@ test.describe('the monitoring screen through the test-only seam', () => {
       await expect(rowOf(page, 'main.motor')).toHaveCount(0)
 
       await page.getByLabel('Close Table 1').click()
+      await page.getByRole('button', { name: 'Close table' }).click()
       await expect(page.getByLabel('Monitor table Table 1')).toHaveCount(0)
     } finally {
       app.process().kill('SIGKILL')

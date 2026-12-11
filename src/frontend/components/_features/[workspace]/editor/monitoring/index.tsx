@@ -3,6 +3,7 @@ import { useCallback, useRef } from 'react'
 
 import type { PLCMonitorLayout } from '../../../../../../middleware/shared/ports/types'
 import { cn } from '../../../../../utils/cn'
+import { CloseTableDialog } from './close-table-dialog'
 import { MONITOR_TAG_MIME } from './drag-payload'
 import { MonitorTable } from './monitor-table'
 import { TagTree } from './tag-tree'
@@ -112,6 +113,11 @@ const MonitoringEditor = ({ onForceVariable }: MonitoringEditorProps) => {
           ))}
         </div>
       </div>
+      <CloseTableDialog
+        table={monitoring.closingTable}
+        onConfirm={monitoring.confirmCloseTable}
+        onCancel={monitoring.cancelCloseTable}
+      />
     </div>
   )
 }
