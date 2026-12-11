@@ -565,7 +565,8 @@ to restore goes first.
   payload over the profile sets `TOO_LONG` (11) on the matching subscriptions; a
   topic too long to buffer sets it on every wildcard subscription. Each refusal
   is reported by the next `subscription_poll` of that subscription, which then
-  resets the code. A QoS 1 PUBLISH is always acknowledged.
+  resets the code; a queue overflow does not replace a pending `TOO_LONG`. A QoS
+  1 PUBLISH is always acknowledged.
 - A connection lost while enabled ends the subscribes in flight with 19; active
   subscriptions keep their queue, readable while down, and are subscribed again
   on the next connection, timed from that send (a refusal or no SUBACK ends

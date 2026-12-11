@@ -908,7 +908,8 @@ bool handle_suback(Conn& c, uint16_t packet_id, uint8_t code)
 }
 
 /** Queues a received message on every active subscription whose filter matches `topic`; a full queue refuses it with
- *  QUEUE_OVERFLOW and counts it lost. The caller checked the lengths against the profile. */
+ *  QUEUE_OVERFLOW and counts it lost, keeping a pending TOO_LONG. The caller checked the lengths against the
+ *  profile. */
 void deliver(Conn& c, const char* topic, size_t topic_len, const uint8_t* payload, size_t payload_len)
 {
     for (uint8_t i = 0; i < MQTT_MAX_SUBSCRIPTIONS; i++)
@@ -919,7 +920,8 @@ void deliver(Conn& c, const char* topic, size_t topic_len, const uint8_t* payloa
         if (s.count == MQTT_QUEUE_DEPTH)
         {
             s.lost_count++;
-            s.last_error = OPENPLC_MQTT_ERR_QUEUE_OVERFLOW;
+            if (s.last_error != OPENPLC_MQTT_ERR_TOO_LONG)
+                s.last_error = OPENPLC_MQTT_ERR_QUEUE_OVERFLOW;
             continue;
         }
         Message& m = s.queue[(s.head + s.count) % MQTT_QUEUE_DEPTH];

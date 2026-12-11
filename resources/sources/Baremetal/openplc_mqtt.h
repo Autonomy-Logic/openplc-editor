@@ -200,6 +200,7 @@ openplc_mqtt_err openplc_mqtt_job_poll(uint8_t slot, uint16_t job, openplc_mqtt_
  * @return OPENPLC_MQTT_ERR_OK, or the subscription's last error code.
  *         TOO_LONG, for a received topic or payload refused since the last
  *         poll, is returned once; that poll resets the code to OK.
+ *         QUEUE_OVERFLOW does not replace a pending TOO_LONG.
  */
 openplc_mqtt_err openplc_mqtt_subscription_poll(uint8_t slot, uint8_t sub,
                                                 openplc_mqtt_subscription_status *status_out);
