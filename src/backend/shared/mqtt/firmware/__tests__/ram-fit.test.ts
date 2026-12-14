@@ -1,4 +1,5 @@
 import { mqttRamMarginMessage, mqttRamOverflowMessage } from '../ram-fit'
+import { AVR_FLASH_FIRST } from './fixtures/toolchain-output'
 
 /** arduino-cli's size report for a build whose static data uses `used` of `maximum` bytes. */
 function sizeReport(used: number, maximum: number): string {
@@ -6,6 +7,19 @@ function sizeReport(used: number, maximum: number): string {
   return [
     'Sketch uses 251234 bytes (19%) of program storage space. Maximum is 1310720 bytes.',
     `Global variables use ${used} bytes (${percent}%) of dynamic memory, leaving ${maximum - used} bytes for local variables. Maximum is ${maximum} bytes.`,
+  ].join('\n')
+}
+
+/** The ESP8266 core's own RAM report for static data of `used` of `maximum` bytes, with its segment lines. */
+function esp8266Report(used: number, maximum: number): string {
+  const percent = Math.round((used * 100) / maximum)
+  return [
+    `. Variables and constants in RAM (global, static), used ${used} / ${maximum} bytes (${percent}%)`,
+    '║   SEGMENT  BYTES    DESCRIPTION',
+    '╠══ DATA     1512     initialized variables',
+    '╠══ RODATA   2992     constants       ',
+    `╚══ BSS      ${used - 1512 - 2992}    zeroed variables`,
+    '. Instruction RAM (IRAM_ATTR, ICACHE_RAM_ATTR), used 60327 / 65536 bytes (92%)',
   ].join('\n')
 }
 
@@ -66,6 +80,14 @@ describe('mqttRamMarginMessage', () => {
     ],
     ['52356 free of 523624, at least 128 KiB', 'Arduino Opta', null, sizeReport(471262, 523624), null],
     ['no size report', 'ESP32-WROOM', 124580, 'Compiling sketch...\nLinking everything together...', null],
+    [
+      "18192 free of 80192 in the ESP8266 core's report",
+      'ESP8266 D1 mini',
+      null,
+      esp8266Report(62000, 80192),
+      { figures: [18192, 20048] },
+    ],
+    ["31912 free of 80192 in the ESP8266 core's report", 'ESP8266 D1 mini', null, esp8266Report(48280, 80192), null],
   ])(
     'with %s on %s refuses naming MQTT, the board and its figures, or passes',
     (_case, board, staticLimit, output, refusal) => {
@@ -84,6 +106,7 @@ describe('mqttRamMarginMessage', () => {
 describe('mqttRamOverflowMessage', () => {
   it.each<[string, string, boolean, number | null, string]>([
     ["arduino-cli's AVR size check", 'Arduino Uno', false, 452, AVR_NOT_ENOUGH_MEMORY],
+    ["arduino-cli's AVR output stopped at the flash check", 'Arduino Uno', false, 16055, AVR_FLASH_FIRST],
     ["GNU ld's region overflow", 'ESP32-WROOM', false, 158592, ESP32_DRAM_OVERFLOW],
     ["GNU ld's region overflow", 'ESP32-WROOM', true, 158592, ESP32_DRAM_OVERFLOW],
     ['a clean output', 'Arduino Uno R4 Minima', false, null, sizeReport(24768, 32768)],

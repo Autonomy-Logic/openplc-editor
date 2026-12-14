@@ -22,6 +22,7 @@ const SEQUENT_ESP32_PI = stockBoard('esp32:esp32:esp32doit-devkit-v1', ['Wi-Fi']
 const NANO_ESP32 = stockBoard('esp32:esp32:nano_nora', ['Wi-Fi'])
 const ESP32_S3 = stockBoard('esp32:esp32:esp32s3:CDCOnBoot=cdc,USBMode=hwcdc', ['Wi-Fi'])
 const ESP32_C3 = stockBoard('esp32:esp32:esp32c3:CDCOnBoot=cdc', ['Wi-Fi'])
+const ESP32_S2 = stockBoard('esp32:esp32:esp32s2:CDCOnBoot=cdc', ['Wi-Fi'])
 const OPTA = stockBoard('arduino:mbed_opta:opta:split=100_0,security=none', ['Ethernet'])
 const D1_MINI = stockBoard('esp8266:esp8266:d1_mini', ['Wi-Fi'])
 const UNLISTED = stockBoard('acme:samd:plc1')
@@ -68,6 +69,7 @@ describe('the MQTT class of a bare-metal board, from its FQBN', () => {
     ['Arduino Nano ESP32', 'L', null, NANO_ESP32],
     ['ESP32-S3', 'L', null, ESP32_S3],
     ['ESP32-C3', 'L', null, ESP32_C3],
+    ['ESP32-S2', 'M', null, ESP32_S2],
     ['Arduino Opta', 'L', null, OPTA],
     ['ESP8266 D1 mini', 'S', null, D1_MINI],
     ['the unlisted acme:samd:plc1', 'S', null, UNLISTED],

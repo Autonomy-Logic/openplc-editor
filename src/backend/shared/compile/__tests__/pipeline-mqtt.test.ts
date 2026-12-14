@@ -25,6 +25,7 @@ import { MIN_MQTT_RUNTIME_VERSION, parseRuntimeVersion } from '../../firmware/ru
 import { BoardInfoResolver, type HalsFileContent } from '../../hardware/board-info-resolver'
 import { bundledBuildLibraries } from '../../library/__tests__/fixtures/bundled-libraries'
 import { generatedMqttConstants, MQTT_DEMO, programSt } from '../../library/__tests__/fixtures/mqtt-demo'
+import { AVR_FLASH_FIRST } from '../../mqtt/firmware/__tests__/fixtures/toolchain-output'
 import { simulatorFirmwareSkeleton } from '../../simulator/__tests__/fixtures/firmware-skeleton'
 import { transpileToSt } from '../../transpilers/st-transpiler'
 import type { TranspileBody, TranspileProject, TranspileVariable } from '../../transpilers/st-transpiler/types'
@@ -593,14 +594,6 @@ describe('TC82: a bare-metal program using MQTT does not build without the netwo
   )
 })
 
-/** arduino-cli's AVR output for static data of 2500 bytes in 2048. */
-const AVR_NOT_ENOUGH_MEMORY = [
-  'Sketch uses 21062 bytes (65%) of program storage space. Maximum is 32256 bytes.',
-  'Global variables use 2500 bytes (122%) of dynamic memory, leaving -452 bytes for local variables. Maximum is 2048 bytes.',
-  'Not enough memory; see https://support.arduino.cc/hc/en-us/articles/360013825179 for tips on reducing your footprint.',
-  'data section exceeds available space in board',
-].join('\n')
-
 /** arduino-cli's size report for static data of 24768 bytes in 32768, leaving 8000 free. */
 const UNO_R4_8000_FREE = [
   'Sketch uses 98304 bytes (37%) of program storage space. Maximum is 262144 bytes.',
@@ -621,8 +614,8 @@ describe('TC81: a bare-metal program using MQTT that is short of RAM does not bu
       'MQTT_CLIENT overflowing the Arduino Uno',
       CLIENT_ONLY,
       stockTarget('Arduino Uno', 'arduino:avr:uno', { interfaces: ['Ethernet'], enabled: true }),
-      { ok: false, output: AVR_NOT_ENOUGH_MEMORY },
-      [/\bMQTT\b/, /Arduino Uno/, /\b452[`'"]? bytes over/],
+      { ok: false, output: AVR_FLASH_FIRST },
+      [/\bMQTT\b/, /Arduino Uno/, /\b16055[`'"]? bytes over/],
     ],
     [
       'MQTT_CLIENT leaving 8000 bytes free on the Uno R4',
