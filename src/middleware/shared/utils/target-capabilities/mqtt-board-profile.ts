@@ -43,13 +43,15 @@ function classRow(platform: string | undefined): MqttBoardClassRow | undefined {
   return undefined
 }
 
-/** Whether a board may use TLS: an `arduino-cli` `esp32:esp32` board whose FQBN board id is allowlisted, without Ethernet. */
+/** Whether a board may use TLS: an `arduino-cli` `esp32:esp32` board whose FQBN board id is allowlisted and which lists
+ *  its network interfaces, none of them Ethernet. */
 function allowsTls(board: MqttBoardLike): boolean {
   return (
     board.compiler === 'arduino-cli' &&
     board.core === 'esp32:esp32' &&
     MQTT_TLS_BOARD_IDS.has(board.platform?.split(':')[2] ?? '') &&
-    !(board.networkInterfaces ?? []).includes('Ethernet')
+    board.networkInterfaces !== undefined &&
+    !board.networkInterfaces.includes('Ethernet')
   )
 }
 

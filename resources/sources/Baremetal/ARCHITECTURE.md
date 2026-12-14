@@ -583,7 +583,8 @@ their code and closes, never a password, key or payload.
 ## TLS
 
 `MQTT_TLS_ENABLED` 1 comes only from a board profile with `tls: true`: dual-core
-`esp32:esp32` boards without Ethernet. `bm_tls.h` stops the build with an
+`esp32:esp32` boards of the editor's allowlist that list their network interfaces,
+none of them Ethernet. `bm_tls.h` stops the build with an
 `#error` on a board without `ARDUINO_ARCH_ESP32` and on a single-core ESP32
 (`CONFIG_FREERTOS_UNICORE`, read from `<sdkconfig.h>`). Off TLS, `bm_tls.cpp` and
 `bm_tls_worker.cpp` compile to nothing.
