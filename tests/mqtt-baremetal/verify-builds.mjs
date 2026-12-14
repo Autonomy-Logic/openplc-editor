@@ -18,9 +18,10 @@
  *
  * The board set: every `arduino-cli` device that ships a `Network` screen, once per distinct FQBN and HAL and per
  * network interface it lists (an SPI Ethernet screen once per `eth_driver` option), with the network on; and every
- * `arduino-cli` device without a `Network` screen once, through the pipeline alone. Each board's class, `staticLimit`
- * and TLS come from the editor (`mqttBoardProfile`, `resolveTargetCapabilities`); the RAM figures from the size
- * report (`mqttRamFit`). Pass or fail is the pipeline's: its network refusal, RAM overflow and RAM margin checks.
+ * `arduino-cli` device without a `Network` screen once, through the pipeline alone (skipped with `--no-mqtt`). Each
+ * board's class, `staticLimit` and TLS come from the editor (`mqttBoardProfile`, `resolveTargetCapabilities`); the RAM
+ * figures from the size report in the text the pipeline received (`mqttRamFit`). Pass or fail is the pipeline's: its
+ * network refusal, RAM overflow and RAM margin checks.
  * Outcomes: `built`, `memory error`, `no network`, `firmware #error`, `library break`, `not built` (a missing core or
  * library, with the command that installs it; nothing is installed), and `failed` for anything else.
  *
@@ -128,8 +129,19 @@ function must(r, what) {
   return r.stdout
 }
 
-/** The commit of the packages checkout; throws when its `origin/development` does not contain it. */
+/**
+ * The commit of the packages checkout; throws when it has modified tracked files or when its `origin/development` does
+ * not contain it.
+ */
 function packagesCommit(packagesDir) {
+  const dirty = must(
+    run('git', ['-C', packagesDir, 'status', '--porcelain', '--untracked-files=no']),
+    'git status --porcelain --untracked-files=no',
+  )
+    .split('\n')
+    .filter((line) => line.trim() !== '')
+    .map((line) => line.slice(3))
+  if (dirty.length > 0) throw new Error(`${packagesDir} has modified tracked files: ${dirty.join(', ')}`)
   const head = must(run('git', ['-C', packagesDir, 'rev-parse', 'HEAD']), 'git rev-parse HEAD').trim()
   const contained = run('git', ['-C', packagesDir, 'merge-base', '--is-ancestor', head, 'origin/development'])
   if (contained.status === 1)
@@ -452,8 +464,8 @@ function compileArgv(editor, info, compilationPath, selectedPlatformOptions, con
 
 /**
  * Builds the class project at `projectDir` for `board` through the shared pipeline and arduino-cli. Returns the
- * pipeline's result, the stage and message it stopped with, and arduino-cli's exit status (null when it never ran)
- * and output.
+ * pipeline's result, the stage and message it stopped with, arduino-cli's exit status (null when it never ran) and
+ * output, and the info text the port passed to the pipeline's `log`.
  */
 async function buildBoard(editor, ctx, board, selection, projectDir) {
   const { resolver, config, work } = ctx
@@ -493,7 +505,7 @@ async function buildBoard(editor, ctx, board, selection, projectDir) {
   const compilationPath = join(projectDir, 'build', board.id)
   const argv = compileArgv(editor, info, compilationPath, deviceConfig.selectedPlatformOptions ?? {}, config, work)
 
-  const seen = { output: '', status: null }
+  const seen = { output: '', logged: [], status: null }
   const refuse = () => Promise.reject(new Error('a step ran that this build does not take'))
   const port = {
     computeMd5: () => Promise.resolve('a'.repeat(32)),
@@ -504,8 +516,15 @@ async function buildBoard(editor, ctx, board, selection, projectDir) {
       seen.output = outputOf(r)
       seen.status = r.status
       if (ctx.log) writeFileSync(join(ctx.log, `${basename(projectDir)}.log`), [argv.join(' '), seen.output].join('\n'))
-      if (r.stdout) log(r.stdout, 'info')
-      if (r.status === 0) return { ok: true }
+      const info = (text) => {
+        seen.logged.push(text)
+        log(text, 'info')
+      }
+      if (r.stdout) info(r.stdout)
+      if (r.status === 0) {
+        if (r.stderr) info(r.stderr)
+        return { ok: true }
+      }
       const message = `Compilation failed with code ${r.status ?? r.signal}\n${r.stderr ?? ''}`
       log(`Arduino compile failed: ${message}`, 'error')
       return { ok: false, errors: [{ message, line: 0, column: 0, severity: 'error' }] }
@@ -561,6 +580,7 @@ async function buildBoard(editor, ctx, board, selection, projectDir) {
     stop: errors.at(-1) ?? null,
     status: seen.status,
     output: seen.output,
+    logged: seen.logged.join('\n'),
     tls: tlsBuiltIn(compilationPath),
   }
 }
@@ -697,6 +717,11 @@ async function main() {
     const devices = packageDevices(opts.packages)
     let boards = boardSet(devices, opts.packages)
     if (opts.only) boards = boards.filter((b) => b.devices.some((id) => opts.only.has(id)))
+    if (opts.noMqtt) {
+      for (const board of boards.filter((b) => b.net === null))
+        console.error(`${board.name}: skipped, no Network screen (--no-mqtt builds network boards only)`)
+      boards = boards.filter((b) => b.net !== null)
+    }
 
     const packages = [...new Set(boards.map((b) => b.pkg))]
     const licensable = packages.filter((pkg) => devices.some((d) => d.pkg === pkg && d.licensable))
@@ -747,7 +772,7 @@ async function main() {
       const verdict = outcomeOf(editor, build, board.name, tls, opts)
       const figures =
         build.status === 0
-          ? { ...flashUsage(build.output), ...ramFigures(editor, build.output, profile.staticLimit) }
+          ? { ...flashUsage(build.logged), ...ramFigures(editor, build.logged, profile.staticLimit) }
           : {}
       records.push({ ...record, ...verdict, ...figures })
       printLine(records.at(-1), opts.json)

@@ -1226,6 +1226,7 @@ class CompilerModule {
       })
       child.on('close', (code) => {
         if (code === 0) {
+          if (stderrData) handleOutputData(stderrData, 'info')
           resolve({ success: true })
         } else {
           reject(new Error(`Compilation failed with code ${code}\n${stderrData}`))

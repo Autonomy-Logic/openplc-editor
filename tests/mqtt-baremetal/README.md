@@ -87,8 +87,9 @@ node tests/mqtt-baremetal/verify-builds.mjs --packages <dir> --no-mqtt --only si
 ```
 
 The packages are the stock ones: `--packages` is a checkout of openplc-packages `origin/development`, and the script
-refuses a checkout whose `HEAD` that checkout's `origin/development` does not contain, naming the commit. A detached
-worktree with its own dependencies does, without creating a branch:
+refuses a checkout whose `HEAD` that checkout's `origin/development` does not contain, naming the commit, and a
+checkout with modified tracked files, naming them (untracked files are allowed). A detached worktree with its own
+dependencies passes both, without creating a branch:
 
 ```bash
 git -C <openplc-packages> fetch origin development
@@ -124,23 +125,27 @@ a scratch user data folder. In a scratch folder it removes at the end, it:
    the board's HAL;
 8. compiles the files the pipeline hands to arduino-cli with the editor's arguments (`buildArduinoCliCompileArgs`,
    `mergeStandardFlags`, the platform options, `--clean`), and gives the pipeline arduino-cli's output as the editor's
-   port does, so the pipeline's own checks judge it: its network refusal, its RAM overflow message and its RAM margin
+   port does (stdout, and on a successful build then stderr, where the ESP8266 core writes its RAM line), so the
+   pipeline's own checks judge it: its network refusal, its RAM overflow message and its RAM margin
    (`src/backend/shared/mqtt/firmware/`);
-9. reads the figures of a build arduino-cli finished: flash used and its maximum (the app partition on ESP32), and
-   the RAM figures from the product's helper `mqttRamFit` (`src/backend/shared/mqtt/firmware/ram-fit.ts`), the one
-   the pipeline's margin check uses: static RAM used, the figure (the board's `staticLimit`, else the size report's
-   maximum), free RAM and the free RAM the margin needs under 128 KiB (none above).
+9. reads the figures of a build arduino-cli finished from the text it gave the pipeline: flash used and its maximum
+   (the app partition on ESP32), and the RAM figures from the product's helper `mqttRamFit`
+   (`src/backend/shared/mqtt/firmware/ram-fit.ts`), the one the pipeline's margin check uses: static RAM used, the
+   figure (the board's `staticLimit`, else the size report's maximum), free RAM and the free RAM the margin needs under
+   128 KiB (none above). The `--log` file keeps arduino-cli's whole stdout and stderr.
 
 The board set is every `arduino-cli` device that ships a `Network` screen, once per distinct FQBN and HAL and per
 network interface it lists, an SPI Ethernet screen once per `eth_driver` option; devices sharing FQBN, HAL and
-choice are built once and listed together (`devices`). Every `arduino-cli` device without a `Network` screen goes
-through the pipeline once, with no core check: the pipeline's network check stops it before arduino-cli runs. `--tls`
+choice are built once and listed together (`devices`). Without `--no-mqtt`, every `arduino-cli` device without a
+`Network` screen goes through the pipeline once, with no core check: the pipeline's network check stops it before
+arduino-cli runs. With `--no-mqtt` that check does not run, so such a device is skipped, with no record, and the line
+"`<board>`: skipped, no Network screen (--no-mqtt builds network boards only)" goes to stderr. `--tls`
 builds only the boards whose resolved capabilities have `mqtt.tls` (the editor's TLS rule): every MQTT_CLIENT of the
 class project gets `TLS := TRUE` and `CA_CERT := 'plant-ca'`, the project lists Plant CA 2026 as `plant-ca`, and a
 build whose `mqtt_config.h` does not set `MQTT_TLS_ENABLED` 1 or that has no `project_certs.h` fails. Any build of a
 board the rule refuses TLS that sets `MQTT_TLS_ENABLED` 1 fails too. `--no-mqtt` builds `projects/no-mqtt/` (one
 program, no MQTT block, the network on; the class S project without its MQTT POUs and variables) instead of the
-class project for the boards `--only` selects; it cannot be combined with `--tls`.
+class project for the boards `--only` selects that have a `Network` screen; it cannot be combined with `--tls`.
 
 Each build records one outcome:
 
