@@ -464,7 +464,7 @@ The bare-metal MQTT client serves the program's MQTT blocks through the C1 API o
 `openplc_mqtt_subscription_poll`, `openplc_mqtt_receive_pop`). It compiles to nothing with the skeleton stub
 `arduino/mqtt_config.h` (`MQTT_ENABLED 0`); the editor writes the real
 `mqtt_config.h` (`generate-mqtt-config-header.ts`) for a program using the MQTT
-blocks on a board declaring `mqttClient`, sized from the board's MQTT profile.
+blocks on a bare-metal board, sized from the profile of its class in the editor's board table.
 
 This folder's `openplc_mqtt.h` is the canonical copy. A board's build tree also
 carries `src/openplc_mqtt.h`, a copy of it made by the composer

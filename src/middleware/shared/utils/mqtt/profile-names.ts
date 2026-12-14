@@ -15,5 +15,5 @@ export const MQTT_PROFILE_DEFINES: Readonly<Record<keyof MqttTargetProfile, stri
   maxTlsConnections: MQTT_MAX_TLS_CONNECTIONS_DEFINE,
 }
 
-/** Firmware define set when the board declares `mqttClient`. */
+/** Firmware define set when the target resolves `mqttClient`. */
 export const MQTT_ENABLED_DEFINE = 'MQTT_ENABLED'

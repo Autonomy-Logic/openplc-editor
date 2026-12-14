@@ -132,7 +132,7 @@ export const RUNTIME_V4_S7_PROFILE: S7TargetProfile = {
   buffers: RUNTIME_S7_BUFFERS,
 }
 
-/** MQTT profile of a board declaring `mqttClient` and no `mqtt` block (class S), without TLS. */
+/** MQTT profile of bare-metal class S, the profile of a board the editor's board table does not list, without TLS. */
 export const DEFAULT_MQTT_PROFILE: MqttTargetProfile = {
   maxConnections: 1,
   maxSubscriptionsPerConnection: 2,
@@ -142,6 +142,23 @@ export const DEFAULT_MQTT_PROFILE: MqttTargetProfile = {
   privateKeyLength: 64,
   tls: false,
   maxTlsConnections: 0,
+}
+
+/** MQTT profile of bare-metal class M, without TLS. */
+export const MQTT_CLASS_M_PROFILE: MqttTargetProfile = {
+  ...DEFAULT_MQTT_PROFILE,
+  maxSubscriptionsPerConnection: 4,
+  queueDepth: 2,
+  maxPayloadBytes: 512,
+}
+
+/** MQTT profile of bare-metal class L, without TLS. */
+export const MQTT_CLASS_L_PROFILE: MqttTargetProfile = {
+  ...DEFAULT_MQTT_PROFILE,
+  maxConnections: 2,
+  maxSubscriptionsPerConnection: 4,
+  queueDepth: 4,
+  maxPayloadBytes: 1024,
 }
 
 /** MQTT profile of Runtime v4, with TLS. */
@@ -289,6 +306,8 @@ export const ARDUINO_CLI_CAPABILITIES: TargetCapabilities = {
   opcuaServer: false,
   s7Server: false,
   networkSockets: null,
+  mqttClient: true,
+  mqtt: DEFAULT_MQTT_PROFILE,
   // Arduino targets speak RTU over USB always; some also speak TCP
   // via an ethernet shield. Both flagged available — the actual
   // user-facing protocol selector picks between them at debug time.

@@ -35,6 +35,13 @@ export function staticRamOverflowBytes(output: string): number | null {
   return SECTION_NOT_FIT.test(output) ? 0 : null
 }
 
+/** Static data used and the maximum from arduino-cli's size report; null when the output has no such report. */
+export function staticRamUsage(output: string): { usedBytes: number; maximumBytes: number } | null {
+  const sizes = GLOBALS_USE.exec(output.replace(/\r?\n/g, ' '))
+  if (!sizes) return null
+  return { usedBytes: Number(sizes[1]), maximumBytes: Number(sizes[2]) }
+}
+
 /** What to tell the user when a build with HMI screens ran out of static RAM; null when the output shows no overflow. */
 export function hmiRamOverflowMessage(output: string): string | null {
   const over = staticRamOverflowBytes(output)

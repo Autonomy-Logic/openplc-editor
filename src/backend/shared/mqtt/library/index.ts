@@ -58,15 +58,9 @@ export function usesMqttClient(generatedFiles: Readonly<Record<string, string>>)
   return Object.values(generatedFiles).some((content) => INCLUDES_MQTT_HEADER.test(content))
 }
 
-/**
- * The refusal of an MQTT block on a target without the MQTT client. A board from a package is asked to be updated to a
- * package version that declares MQTT support.
- */
-export function describeMqttBlockUnavailable(block: string, targetName: string, fromPackage: boolean): string {
-  return (
-    `${block} is not available on ${targetName}.` +
-    (fromPackage ? ' Update the board package to a version that declares MQTT support.' : '')
-  )
+/** The refusal of an MQTT block on a target without the MQTT client, naming the block and the target. */
+export function describeMqttBlockUnavailable(block: string, targetName: string): string {
+  return `${block} is not available on ${targetName}.`
 }
 
 /**
@@ -77,7 +71,6 @@ export function describeUnavailableMqttBlocks(
   diagnostics: readonly ProgramBuildDiagnostic[],
   libraries: PlcBuildLibraries,
   targetName: string,
-  fromPackage: boolean,
 ): ProgramBuildDiagnostic[] {
   const unusable = unusablePous(
     libraryPouRequirements([libraries.mqtt]),
@@ -91,7 +84,7 @@ export function describeUnavailableMqttBlocks(
   return diagnostics.map((diagnostic) => {
     const block = blockByReason.get(diagnostic.raw.message)
     if (block === undefined) return diagnostic
-    const message = describeMqttBlockUnavailable(block, targetName, fromPackage)
+    const message = describeMqttBlockUnavailable(block, targetName)
     return { formatted: message, raw: { ...diagnostic.raw, message } }
   })
 }

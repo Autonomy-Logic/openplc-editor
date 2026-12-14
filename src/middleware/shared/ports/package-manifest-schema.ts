@@ -36,8 +36,6 @@ import { z } from 'zod'
 
 import { isValidVersion } from '../../../frontend/utils/semver'
 import { hmiPanelCapabilitySchema } from '../utils/target-capabilities/hmi-panel'
-import { DEFAULT_MQTT_PROFILE } from '../utils/target-capabilities/presets'
-import type { MqttTargetProfile } from '../utils/target-capabilities/types'
 import type { PackageManifest, RuntimeLicenseMode } from './types'
 
 /**
@@ -102,69 +100,13 @@ const boardManagerUrl = z.string().refine(
   { message: 'must be an https:// URL' },
 )
 
-/** Inclusive integer bounds of each `capabilities.mqtt` key a manifest may declare. */
-export const MQTT_PROFILE_BOUNDS = {
-  maxConnections: { min: 1, max: 16 },
-  maxSubscriptionsPerConnection: { min: 1, max: 16 },
-  queueDepth: { min: 1, max: 16 },
-  maxPayloadBytes: { min: 16, max: 1024 },
-  stringLength: { min: 16, max: 254 },
-  privateKeyLength: { min: 64, max: 2048 },
-  maxTlsConnections: { min: 1, max: 2 },
-} as const satisfies Record<Exclude<keyof MqttTargetProfile, 'tls'>, { min: number; max: number }>
-
-/** An integer within `MQTT_PROFILE_BOUNDS[key]`, optional. */
-function mqttProfileInteger(key: keyof typeof MQTT_PROFILE_BOUNDS) {
-  const { min, max } = MQTT_PROFILE_BOUNDS[key]
-  return z.number().int().min(min).max(max).optional()
-}
-
-/**
- * A declared `capabilities.mqtt` block: integers within `MQTT_PROFILE_BOUNDS`, `tls` a boolean, unknown keys refused,
- * except the retired `payloadLength`, accepted with any value and dropped. `tls: true` and `maxTlsConnections` come
- * together, and `maxTlsConnections` is not above `maxConnections` (1 when absent). Mirrors openplc-packages'
- * `schema/manifest.schema.json`, which refuses `payloadLength`.
- */
-export const mqttProfileSchema = z
-  .object({
-    maxConnections: mqttProfileInteger('maxConnections'),
-    maxSubscriptionsPerConnection: mqttProfileInteger('maxSubscriptionsPerConnection'),
-    queueDepth: mqttProfileInteger('queueDepth'),
-    maxPayloadBytes: mqttProfileInteger('maxPayloadBytes'),
-    stringLength: mqttProfileInteger('stringLength'),
-    privateKeyLength: mqttProfileInteger('privateKeyLength'),
-    tls: z.boolean().optional(),
-    maxTlsConnections: mqttProfileInteger('maxTlsConnections'),
-    payloadLength: z.unknown().optional(),
-  })
-  .strict()
-  .superRefine((profile, ctx) => {
-    const tlsCount = profile.maxTlsConnections
-    if (profile.tls === true && tlsCount === undefined) {
-      ctx.addIssue({ code: 'custom', path: ['maxTlsConnections'], message: 'required when tls is true' })
-    }
-    if (tlsCount !== undefined && profile.tls !== true) {
-      ctx.addIssue({ code: 'custom', path: ['tls'], message: 'must be true when maxTlsConnections is declared' })
-    }
-    const connections = profile.maxConnections ?? DEFAULT_MQTT_PROFILE.maxConnections
-    if (tlsCount !== undefined && tlsCount > connections) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['maxTlsConnections'],
-        message: `${tlsCount} is above maxConnections ${connections}`,
-      })
-    }
-  })
-  .transform(({ payloadLength: _retired, ...profile }) => profile)
-
 /**
  * A package manifest as the editor reads it; every object passes unknown fields through. Declared fields: the
  * compatibility floors (optional, since older packages lack them; typed and format-checked because the install gate
  * compares them, while openplc-packages' `scripts/validate.ts` owns the authoring rules), `runtimeLicense` (read by the
  * licence status; an unknown value is refused here), and per device `target.boardManagerUrl`, `target.uploadMethod`
  * (constrained because it picks the upload path downstream, so a misspelt value is refused rather than taking the
- * serial path), `rs485FixedPins`, `capabilities.hmi`, `capabilities.hmiDataWidgets`, `capabilities.mqttClient` and
- * `capabilities.mqtt`.
+ * serial path), `rs485FixedPins`, `capabilities.hmi` and `capabilities.hmiDataWidgets`.
  */
 export const PackageManifestSchema = z
   .object({
@@ -192,12 +134,7 @@ export const PackageManifestSchema = z
               .optional(),
             rs485FixedPins: z.record(z.string(), z.string()).optional(),
             capabilities: z
-              .object({
-                hmi: hmiPanelCapabilitySchema.nullable().optional(),
-                hmiDataWidgets: z.boolean().optional(),
-                mqttClient: z.boolean().optional(),
-                mqtt: mqttProfileSchema.optional(),
-              })
+              .object({ hmi: hmiPanelCapabilitySchema.nullable().optional(), hmiDataWidgets: z.boolean().optional() })
               .passthrough()
               .optional(),
           })

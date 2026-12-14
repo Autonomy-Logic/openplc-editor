@@ -267,8 +267,8 @@ export interface TargetCapabilities {
   /** The target runs the MQTT client function blocks. Absent reads as false. */
   mqttClient?: boolean
 
-  /** MQTT client dimensions, present only where `mqttClient` is true; `resolveTargetCapabilities` fills what a board
-   *  leaves out from its preset's profile, else from `DEFAULT_MQTT_PROFILE`. */
+  /** MQTT client dimensions, present only where `mqttClient` is true; `resolveTargetCapabilities` takes them from the
+   *  target's preset, or on an `arduino-cli` board from `mqttBoardProfile`, never from a board package. */
   mqtt?: MqttTargetProfile
 
   /** The board's local display, or null when it has none. Absent reads as none. */

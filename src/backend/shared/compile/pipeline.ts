@@ -58,6 +58,7 @@ import { resolveModbusServerProfile } from '../../../middleware/shared/utils/mod
 import { checkNetworkBudget } from '../../../middleware/shared/utils/network-budget'
 import {
   DEFAULT_S7_PROFILE,
+  mqttBoardProfile,
   resolveAddressProducerCapabilities,
   resolveTargetCapabilities,
 } from '../../../middleware/shared/utils/target-capabilities'
@@ -77,6 +78,8 @@ import { composeHmiFirmware } from '../hmi/firmware/compose-hmi-firmware'
 import { hmiRamOverflowMessage } from '../hmi/firmware/ram-overflow'
 import { buildKnownPous, emitCompileErrorEvents } from '../library/program-build-helpers'
 import { runProgramBuildPipeline } from '../library/program-build-pipeline'
+import { mqttNetworkIssue } from '../mqtt/firmware/network-check'
+import { mqttRamMarginMessage, mqttRamOverflowMessage } from '../mqtt/firmware/ram-fit'
 import {
   describeUnavailableMqttBlocks,
   type PlcBuildLibraries,
@@ -753,6 +756,7 @@ async function runCompilePipelineInner(
     masterTarget === 'baremetal' ? resolveServedRtuUart(modbusServer, boardEntry.defaultSerial) : null
   const rs485Pins =
     masterTarget === 'baremetal' ? resolveRs485Pins(vppModbusState ?? {}, rs485Board, rtuServerUart) : {}
+  const buildNetworkEnabled = vppModbusState !== undefined && isBuildNetworkEnabled(vppModbusState, modbusServer)
   const masterIssues = checkModbusMaster({
     devices: remoteDevices,
     profile: masterProfile,
@@ -762,9 +766,7 @@ async function runCompilePipelineInner(
       rs485Pins: masterTarget === 'baremetal' ? storedRs485Pins(vppModbusState ?? {}, rs485Board, rtuServerUart) : {},
     },
     rtuServerUart,
-    networkEnabled:
-      masterTarget !== 'baremetal' ||
-      (vppModbusState !== undefined && isBuildNetworkEnabled(vppModbusState, modbusServer)),
+    networkEnabled: masterTarget !== 'baremetal' || buildNetworkEnabled,
     target: masterTarget,
     hasRemoteDevices: remoteDevices.length > 0,
     boardTarget,
@@ -856,7 +858,7 @@ async function runCompilePipelineInner(
   }
   if (!strucppResult.success) {
     emitCompileErrorEvents(
-      describeUnavailableMqttBlocks(strucppResult.errors, plcLibraries, boardTarget, Boolean(boardEntry.vpp)),
+      describeUnavailableMqttBlocks(strucppResult.errors, plcLibraries, boardTarget),
       (msg, level, compileError) => emit({ stage: 'st', message: msg, level, compileError }),
       'STruC++ compilation failed:',
     )
@@ -884,6 +886,14 @@ async function runCompilePipelineInner(
   const strucppFilesMap: Record<string, string> = {}
   for (const file of strucppResult.files) {
     strucppFilesMap[file.name] = file.content
+  }
+  if (masterTarget === 'baremetal' && usesMqttClient(strucppFilesMap)) {
+    const networkIssue = mqttNetworkIssue({
+      boardName: boardTarget,
+      carriesTcp: modbusProfile.transports.includes('tcp'),
+      networkEnabled: buildNetworkEnabled,
+    })
+    if (networkIssue !== null) return bailError(emit, 'validate', networkIssue)
   }
   const debugMapJson = strucppFilesMap['debug-map.json'] ?? ''
   if (cacheDebugData) {
@@ -1507,6 +1517,8 @@ async function runCompilePipelineInner(
       )
     }
     const output = [...compileOutput, ...(compileResult.errors ?? []).map((e) => e.message)].join('\n')
+    const mqttRam = mqttConfigH !== undefined ? mqttRamOverflowMessage(output, boardTarget, Boolean(hmiFiles)) : null
+    if (mqttRam) return bailError(emit, 'arduino-compile', mqttRam, compileResult.errors)
     const hmiRam = hmiFiles ? hmiRamOverflowMessage(output) : null
     if (hmiRam) return bailError(emit, 'arduino-compile', hmiRam, compileResult.errors)
     const failed = bailError(emit, 'arduino-compile', 'Arduino compilation failed', compileResult.errors)
@@ -1517,6 +1529,15 @@ async function runCompilePipelineInner(
       }
     }
     return failed
+  }
+
+  if (mqttConfigH !== undefined) {
+    const mqttMargin = mqttRamMarginMessage(
+      compileOutput.join('\n'),
+      boardTarget,
+      mqttBoardProfile(boardEntry).staticLimit,
+    )
+    if (mqttMargin !== null) return bailError(emit, 'arduino-compile', mqttMargin)
   }
 
   // Compile-only: skip the physical upload step.

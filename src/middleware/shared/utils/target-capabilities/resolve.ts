@@ -18,6 +18,7 @@
  */
 
 import { resolveHmiPanel } from './hmi-panel'
+import { mqttBoardProfile } from './mqtt-board-profile'
 import {
   ALL_ADDRESS_PRODUCERS_ACTIVE,
   ARDUINO_CLI_CAPABILITIES,
@@ -47,11 +48,14 @@ import type {
  * `modbusRtuMaster` is not declarable by a VPP manifest: the resolver ignores it
  * on a VPP board, so the family preset stands, and the master profile narrows it
  * to the board's spare UARTs. Built-in hals.json entries do declare it.
+ *
+ * `mqtt` is never declarable, and `mqttClient` only by a built-in hals.json entry:
+ * the resolver ignores both on a VPP board and takes the MQTT profile from the
+ * target's preset, or on an `arduino-cli` board from `mqttBoardProfile`.
  */
 export type DeclaredCapabilities = Omit<Partial<TargetCapabilities>, 'opcua' | 's7' | 'mqtt' | 'modbusRtuMaster'> & {
   opcua?: Partial<OpcUaTargetProfile>
   s7?: Partial<S7TargetProfile>
-  mqtt?: Partial<MqttTargetProfile>
 }
 
 export type BoardInfoLike = {
@@ -65,6 +69,12 @@ export type BoardInfoLike = {
    *  came from a VPP package. Used to flip `vppIo` on for v4-derived
    *  VPP boards that didn't ship an explicit capability block. */
   vpp?: unknown
+  /** The board's Arduino core, e.g. `esp32:esp32`; read by the MQTT TLS rule. */
+  core?: string
+  /** The board's FQBN; selects its MQTT size class in the editor's board table. */
+  platform?: string
+  /** TCP carriers the board lists; read by the MQTT TLS rule. */
+  networkInterfaces?: string[]
 }
 
 /**
@@ -175,14 +185,11 @@ function resolveS7Profile(
   return { ...floor, ...declared }
 }
 
-/** The MQTT profile of a target: the values it declares over its preset's profile, or over `DEFAULT_MQTT_PROFILE`
- *  where the preset has none, key by key; `maxTlsConnections` is 0 whenever `tls` is false. */
-export function resolveMqttProfile(
-  declared: Partial<MqttTargetProfile> | undefined,
-  base: MqttTargetProfile | undefined,
-): MqttTargetProfile {
-  const profile = { ...(base ?? DEFAULT_MQTT_PROFILE), ...(declared ?? {}) }
-  return profile.tls ? profile : { ...profile, maxTlsConnections: 0 }
+/** The MQTT profile of a target running the MQTT client: the board rule's on an `arduino-cli` board, else its
+ *  preset's, else `DEFAULT_MQTT_PROFILE`. */
+function targetMqttProfile(boardInfo: BoardInfoLike, base: TargetCapabilities): MqttTargetProfile {
+  if (boardInfo.compiler === 'arduino-cli') return mqttBoardProfile(boardInfo).profile
+  return base.mqtt ?? DEFAULT_MQTT_PROFILE
 }
 
 export function resolveTargetCapabilities(boardInfo: BoardInfoLike | undefined): TargetCapabilities {
@@ -208,11 +215,11 @@ export function resolveTargetCapabilities(boardInfo: BoardInfoLike | undefined):
     merged.s7 = resolveS7Profile(declared?.s7, base.s7)
   }
 
-  if (merged.mqttClient === true) {
-    merged.mqtt = resolveMqttProfile(declared?.mqtt, base.mqtt)
-  } else {
-    delete merged.mqtt
-  }
+  const mqttClient = boardInfo.vpp ? base.mqttClient : merged.mqttClient
+  delete merged.mqttClient
+  delete merged.mqtt
+  if (mqttClient !== undefined) merged.mqttClient = mqttClient
+  if (mqttClient === true) merged.mqtt = targetMqttProfile(boardInfo, base)
 
   if (boardInfo.vpp) {
     merged.modbusRtuMaster = base.modbusRtuMaster

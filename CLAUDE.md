@@ -805,10 +805,15 @@ load does not. A run keeps at most as many interpreters as fit in half of the co
   `maxPayloadBytes` + 1, `privateKeyLength`; the default profile's without one) as STruC++ `globalConstants`, so a text
   or payload one byte over the target's limit reaches `openplc_mqtt.h` and is refused there, never cut. The archive's
   own `globalConstants` are the Runtime v4 and simulator values, which the simulator's library unit uses. A build
-  whose libraries lack `MQTT` fails ("The MQTT library is missing from this installation"). A target without
-  `mqttClient` hides its blocks and refuses a program using one, and Runtime v4 refuses build and upload below
-  `MIN_MQTT_RUNTIME_VERSION`. The simulator leaves out the MQTT client, coreMQTT, streams and TLS units and links
-  `wasm-sim/sim_mqtt.cpp`, which answers `OPENPLC_MQTT_ERR_NOT_AVAILABLE_IN_SIMULATOR` (18) while the client is enabled.
+  whose libraries lack `MQTT` fails ("The MQTT library is missing from this installation"). Every bare-metal
+  board resolves `mqttClient`, its size class and TLS from the editor's FQBN table and TLS rule
+  (`src/middleware/shared/utils/target-capabilities/mqtt-board-profile.ts`); `mqttClient` and `mqtt` keys in a board
+  package are ignored. Runtime v3 hides the blocks and refuses a program using one, and Runtime v4 refuses build and
+  upload below `MIN_MQTT_RUNTIME_VERSION`. A bare-metal build of a program using the blocks is refused when the board
+  has no network interface, its network is off, its static data overflows the RAM, or, on a board under 128 KiB, it
+  leaves less than 25 % and 8 KiB free (`src/backend/shared/mqtt/firmware/`). The simulator leaves out the MQTT
+  client, coreMQTT, streams and TLS units and links `wasm-sim/sim_mqtt.cpp`, which answers
+  `OPENPLC_MQTT_ERR_NOT_AVAILABLE_IN_SIMULATOR` (18) while the client is enabled.
 - **Project certificate list:** `project.json` `data.certificates` (name and PEM, as typed), edited in Device >
   Certificates, shown only when the target's MQTT client has TLS (`showsProjectCertificates`). The rules (name, PEM
   with CERTIFICATE blocks only, no private key, 16 entries, 8 blocks and 16 KiB per entry, 64 KiB in total) live in
