@@ -1,23 +1,23 @@
 /**
  * Generates what run.mjs builds the bare-metal MQTT host harness with, through the real build steps:
  *   - `class-s/mqtt_config.h`, `class-m/mqtt_config.h` and `class-l/mqtt_config.h`, by the MQTT config generator,
- *     from the profiles a board declaring `mqttClient` resolves to with no `mqtt` block (class S) and with the class M
- *     and class L blocks of the packages;
+ *     from the profiles the editor's board rule gives the stock ESP8266 D1 mini (class S), Siemens LOGO! 8 (class M)
+ *     and Arduino Opta (class L), none of them with TLS;
  *   - `one-endpoint/modbus_master_config.h` (192.168.1.50:502) and `two-endpoints/modbus_master_config.h` (and
  *     192.168.1.51:503), the Modbus TCP master's tables for the projects the harness tests run beside MQTT;
  *   - `demo/`, the firmware files the shared compile pipeline hands to arduino-cli when project "mqtt-demo", its broker
- *     set to 127.0.0.1 at <broker-port> (1883 when omitted), is built for a package board declaring `mqttClient`, for
- *     the broker run;
+ *     set to 127.0.0.1 at <broker-port> (1883 when omitted), is built for the stock ESP8266 D1 mini (class S, no TLS)
+ *     over Wi-Fi with the network on, for the broker run;
  *   - `limits/`, the same for the class S program of project "mqtt-limits", its broker literal 10.0.0.5 replaced by
  *     127.0.0.1 at <broker-port>; generation fails unless at least one literal was replaced and none is left;
- *   - `tls/mqtt_config.h`, from the TLS profile of the harness: the class L dual-core profile of Nano ESP32 and ESP32-S3
+ *   - `tls/mqtt_config.h`, from the profile the board rule gives the stock ESP32-S3 over Wi-Fi: class L with TLS
  *     (2 connections, both may use TLS);
  *   - `certs-2026-12-07/project_certs.h` and `certs-2026-06-01/project_certs.h`, by the ESP32 certificate header
  *     generator, for the project list "plant-ca" and "line-ca" of the per-run PKI in <pki-dir> and "broken-ca", a
  *     block that is not DER, with the build time injected (2026-12-07 12:00:00 UTC and 2026-06-01 00:00:00 UTC);
  *   - `demo-tls/`, the firmware files of project "mqtt-demo" over TLS (TLS at its default, CA "plant-ca", broker
- *     127.0.0.1 at <tls-port>) built for the ESP32-WROOM package board at class M with 1 TLS connection, with
- *     "plant-ca" in its list.
+ *     127.0.0.1 at <tls-port>) built for the stock ESP32-WROOM over Wi-Fi with the network on, which the board rule
+ *     gives class M with 1 TLS connection, with "plant-ca" in its list.
  * When the TLS inputs cannot be generated, it says why in `tls-skipped.txt` (and `demo-tls-skipped.txt`) and writes
  * the rest, so the other environments still run.
  * Usage: ts-node -T -r tsconfig-paths/register tests/mqtt-baremetal/generate.ts <out-dir> <pki-dir> [broker-port]
@@ -44,11 +44,16 @@ import type {
   PLCProjectCertificate,
   PLCRemoteDevice,
 } from '../../src/middleware/shared/ports/types'
-import type { MqttTargetProfile } from '../../src/middleware/shared/utils/target-capabilities/types'
 import { resolveModbusMasterProfile } from '../../src/middleware/shared/utils/modbus-master-profile/profile'
 import { resolveTargetCapabilities } from '../../src/middleware/shared/utils/target-capabilities'
+import {
+  ESP32_WROOM,
+  type StockBoard,
+  stockBoard,
+} from '../../src/middleware/shared/utils/target-capabilities/__tests__/fixtures/stock-boards'
+import { mqttBoardProfile } from '../../src/middleware/shared/utils/target-capabilities/mqtt-board-profile'
 
-/** A bare-metal board that runs the Modbus TCP master and declares an MQTT client. */
+/** A bare-metal board that runs the Modbus TCP master. */
 const BOARD: BoardInfo = {
   compiler: 'arduino-cli',
   core: 'esp32:esp32',
@@ -56,30 +61,63 @@ const BOARD: BoardInfo = {
   specs: {},
   serialPorts: ['Serial'],
   defaultSerial: 'Serial',
-  capabilities: { modbusTcpMaster: true, networkSockets: 8, mqttClient: true },
+  capabilities: { modbusTcpMaster: true, networkSockets: 8 },
 }
 
-/** The class M `mqtt` block of the packages' rule (docs/package-format.md, "MQTT client"). */
-const CLASS_M: Partial<MqttTargetProfile> = {
-  maxConnections: 1,
-  maxSubscriptionsPerConnection: 4,
-  queueDepth: 2,
-  maxPayloadBytes: 512,
+/** A stock board the harness builds for, with the size class and TLS state the board rule must give it. */
+interface HarnessBoard {
+  name: string
+  board: StockBoard
+  sizeClass: 'S' | 'M' | 'L'
+  tls: boolean
 }
 
-/** The class L `mqtt` block of the packages' rule (docs/package-format.md, "MQTT client"). */
-const CLASS_L: Partial<MqttTargetProfile> = {
-  maxConnections: 2,
-  maxSubscriptionsPerConnection: 4,
-  queueDepth: 4,
-  maxPayloadBytes: 1024,
+/** The stock ESP8266 D1 mini over Wi-Fi: class S, no TLS. */
+const CLASS_S_BOARD: HarnessBoard = {
+  name: 'ESP8266 D1 mini',
+  board: stockBoard('esp8266:esp8266:d1_mini', ['Wi-Fi']),
+  sizeClass: 'S',
+  tls: false,
 }
 
-/** The TLS profile of the harness: the class L block of the dual-core ESP32 boards, both connections over TLS. */
-const TLS_PROFILE: Partial<MqttTargetProfile> = { ...CLASS_L, tls: true, maxTlsConnections: 2 }
+/** The stock Siemens LOGO! 8 over Ethernet: class M, no TLS. */
+const CLASS_M_BOARD: HarnessBoard = {
+  name: 'Siemens LOGO! 8',
+  board: stockBoard('autonomylogic:tm4c:logo8', ['Ethernet']),
+  sizeClass: 'M',
+  tls: false,
+}
 
-/** The `mqtt` block of ESP32-WROOM in the packages: class M with its 1 connection over TLS. */
-const ESP32_WROOM_TLS: Partial<MqttTargetProfile> = { ...CLASS_M, tls: true, maxTlsConnections: 1 }
+/** The stock Arduino Opta over Ethernet: class L, no TLS. */
+const CLASS_L_BOARD: HarnessBoard = {
+  name: 'Arduino Opta',
+  board: stockBoard('arduino:mbed_opta:opta', ['Ethernet']),
+  sizeClass: 'L',
+  tls: false,
+}
+
+/** The stock ESP32-S3 over Wi-Fi: class L, both connections over TLS. */
+const TLS_BOARD: HarnessBoard = {
+  name: 'ESP32-S3',
+  board: stockBoard('esp32:esp32:esp32s3', ['Wi-Fi']),
+  sizeClass: 'L',
+  tls: true,
+}
+
+/** The stock ESP32-WROOM over Wi-Fi: class M with its 1 connection over TLS. */
+const ESP32_WROOM_TLS_BOARD: HarnessBoard = { name: 'ESP32-WROOM', board: ESP32_WROOM, sizeClass: 'M', tls: true }
+
+/** The MQTT profile the board rule gives `harness`; throws when its class or TLS state is not the one the harness needs. */
+function boardProfile(harness: HarnessBoard) {
+  const profile = resolveTargetCapabilities(harness.board).mqtt
+  const sizeClass = mqttBoardProfile(harness.board).sizeClass
+  if (!profile || sizeClass !== harness.sizeClass || profile.tls !== harness.tls)
+    throw new Error(
+      `the board rule gives ${harness.name} class ${sizeClass}, TLS ${String(profile?.tls)}; ` +
+        `the harness needs class ${harness.sizeClass}, TLS ${String(harness.tls)}`,
+    )
+  return profile
+}
 
 /** A CERTIFICATE block that passes the PEM rule but whose 48 bytes are not DER, so mbedTLS cannot parse it. */
 const NOT_DER_CERTIFICATE = `-----BEGIN CERTIFICATE-----\n${Buffer.alloc(48, 0x41).toString('base64')}\n-----END CERTIFICATE-----\n`
@@ -144,18 +182,17 @@ function masterHeader(devices: PLCRemoteDevice[]): string {
   return generated.header
 }
 
-/** What a package board build adds: the project certificate list and the board's `mqtt` block. */
-interface PackageBoardOptions {
-  certificates?: PLCProjectCertificate[]
-  mqtt?: Partial<MqttTargetProfile>
-}
-
-/** Builds the program `source` for a package board declaring `mqttClient`; the files arduino-cli gets. */
+/**
+ * Builds the program `source` for the stock board of `harness`, with its Network screen and the network on, and
+ * `certificates` as the project list; the files arduino-cli gets.
+ */
 async function packageBoardFirmware(
   name: string,
   source: string,
-  options: PackageBoardOptions = {},
+  harness: HarnessBoard,
+  certificates?: PLCProjectCertificate[],
 ): Promise<Record<string, string>> {
+  boardProfile(harness)
   const seen: { files: Record<string, string> | null } = { files: null }
   const refuse = () => Promise.reject(new Error('a step ran that this build does not take'))
   const port: CompilerPlatformPort = {
@@ -176,11 +213,9 @@ async function packageBoardFirmware(
     readHmiSources: () => Promise.resolve({}),
   }
   const boardEntry: BoardHalsBuildEntry = {
-    compiler: 'arduino-cli',
-    vpp: true,
-    platform: 'esp32:esp32:esp32',
-    core: 'esp32:esp32',
-    capabilities: { pinMapping: true, mqttClient: true, ...(options.mqtt ? { mqtt: options.mqtt } : {}) },
+    ...harness.board,
+    vppScreenNames: ['Network'],
+    capabilities: { pinMapping: true },
   }
   const errors: string[] = []
   await runCompilePipeline(
@@ -192,9 +227,9 @@ async function packageBoardFirmware(
         servers: [],
         remoteDevices: [],
         libraries: [],
-        ...(options.certificates ? { certificates: options.certificates } : {}),
+        ...(certificates ? { certificates } : {}),
       },
-      boardTarget: 'ESP32-WROOM',
+      boardTarget: harness.name,
       boardRuntime: 'arduino-cli',
       boardEntry,
       devicePinMapping: [],
@@ -209,6 +244,7 @@ async function packageBoardFirmware(
       avrLibStdCppInclude: '',
       arduinoCliParallel: false,
       hmi: null,
+      vppModbusState: { network: { enabled: true } },
     },
     port,
     (event: PipelineProgressEvent) => {
@@ -239,12 +275,7 @@ function portOf(arg: string): number {
 
 /** Writes the TLS inputs of the harness environments; returns why it could not, or null. */
 async function writeTlsInputs(out: string, list: PLCProjectCertificate[]): Promise<string | null> {
-  const profile = resolveTargetCapabilities({
-    ...BOARD,
-    capabilities: { ...BOARD.capabilities, mqtt: TLS_PROFILE },
-  }).mqtt
-  if (!profile) return 'the harness board resolved no MQTT profile for TLS'
-  const config = generateMqttConfigHeader(profile)
+  const config = generateMqttConfigHeader(boardProfile(TLS_BOARD))
   if (!/^#define MQTT_TLS_ENABLED 1$/m.test(config))
     return 'the MQTT config generator writes no MQTT_TLS_ENABLED 1 for a profile with tls true'
   const generator = await loadCertsHeaderGenerator()
@@ -267,10 +298,8 @@ async function writeDemoTls(out: string, plantCa: string, tlsPort: number): Prom
     const files = await packageBoardFirmware(
       'mqtt-demo over TLS',
       mqttDemo('127.0.0.1', tlsPort, { caCert: 'plant-ca' }),
-      {
-        certificates: [{ name: 'plant-ca', pem: plantCa }],
-        mqtt: ESP32_WROOM_TLS,
-      },
+      ESP32_WROOM_TLS_BOARD,
+      [{ name: 'plant-ca', pem: plantCa }],
     )
     if (files['src/project_certs.h'] === undefined) return 'the ESP32 TLS build carries no src/project_certs.h'
     if (!/^#define MQTT_TLS_ENABLED 1$/m.test(files['src/mqtt_config.h'] ?? ''))
@@ -288,15 +317,13 @@ async function main(): Promise<void> {
     throw new Error('usage: generate.ts <out-dir> <pki-dir> [broker-port] [tls-port]')
   const brokerPort = portOf(portArg)
   const tlsPort = portOf(tlsPortArg)
-  for (const [dir, mqtt] of [
-    ['class-s', undefined],
-    ['class-m', CLASS_M],
-    ['class-l', CLASS_L],
+  for (const [dir, harness] of [
+    ['class-s', CLASS_S_BOARD],
+    ['class-m', CLASS_M_BOARD],
+    ['class-l', CLASS_L_BOARD],
   ] as const) {
-    const profile = resolveTargetCapabilities({ ...BOARD, capabilities: { ...BOARD.capabilities, mqtt } }).mqtt
-    if (!profile) throw new Error(`the harness board resolved no MQTT profile for ${dir}`)
     mkdirSync(join(out, dir), { recursive: true })
-    writeFileSync(join(out, dir, 'mqtt_config.h'), generateMqttConfigHeader(profile))
+    writeFileSync(join(out, dir, 'mqtt_config.h'), generateMqttConfigHeader(boardProfile(harness)))
   }
 
   const first = slave('First', '192.168.1.50', 502)
@@ -314,7 +341,7 @@ async function main(): Promise<void> {
     ['demo', 'mqtt-demo', mqttDemo('127.0.0.1', brokerPort)],
     ['limits', 'mqtt-limits', limits],
   ] as const) {
-    writeFiles(out, dir, await packageBoardFirmware(name, source))
+    writeFiles(out, dir, await packageBoardFirmware(name, source, CLASS_S_BOARD))
   }
 
   const plantCa = readFileSync(join(pki, 'plant-ca.crt'), 'utf8')

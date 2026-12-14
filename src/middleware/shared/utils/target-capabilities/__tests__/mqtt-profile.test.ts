@@ -29,6 +29,7 @@ const WS3U_14MX = stockBoard('STMicroelectronics:stm32:GenF1:pnum=GENERIC_F103VE
 const FX3U_14M = stockBoard('STMicroelectronics:stm32:GenF1:pnum=GENERIC_F103VCTX,upload_method=serialMethod')
 const IS_ESP32_PLC21 = stockBoard('industrialshields:esp32:esp32plc:cpu=esp32plc21', ['Wi-Fi'])
 const WROOM_WITH_ETHERNET = stockBoard(ESP32_WROOM.platform, ['Ethernet', 'Wi-Fi'])
+const WROOM_WITHOUT_INTERFACES = stockBoard(ESP32_WROOM.platform)
 
 /** The limits and lengths of a resolved MQTT profile, without its TLS keys. */
 function limitsOf(profile: MqttTargetProfile | undefined) {
@@ -105,6 +106,7 @@ describe('the MQTT TLS of a bare-metal board, from the editor allowlist', () => 
     ['ESP8266 D1 mini', false, 0, false, D1_MINI],
     ['the unlisted acme:samd:plc1', false, 0, false, UNLISTED],
     ['an ESP32-WROOM listing Ethernet', false, 0, false, WROOM_WITH_ETHERNET],
+    ['an ESP32-WROOM listing no network interface', false, 0, false, WROOM_WITHOUT_INTERFACES],
     ['Industrial Shields ESP32 PLC 21 (core industrialshields:esp32)', false, 0, false, IS_ESP32_PLC21],
   ])(
     'gives %s TLS %s on %s connections, and the certificate list shown %s',
