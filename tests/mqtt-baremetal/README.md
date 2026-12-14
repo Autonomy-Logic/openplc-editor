@@ -74,59 +74,86 @@ publishes "tick" through the broker's TLS listener.
 
 ## Board builds (`verify-builds.mjs`)
 
-`verify-builds.mjs` builds "mqtt-limits" for the boards of the MQTT board set and checks their RAM headroom. It is
+`verify-builds.mjs` builds "mqtt-limits" for every stock bare-metal board and records each build's outcome. It is
 evidence tooling run by hand where the Arduino cores are installed, never in CI, and has no tests of its own.
 
 ```bash
-node tests/mqtt-baremetal/verify-builds.mjs                     # results table
-node tests/mqtt-baremetal/verify-builds.mjs --json              # the same as JSON
-node tests/mqtt-baremetal/verify-builds.mjs --only p1am-100,esp32-wroom   # some devices only
-node tests/mqtt-baremetal/verify-builds.mjs --log <dir>         # also keep each board's arduino-cli command and output
-node tests/mqtt-baremetal/verify-builds.mjs --string-length 128  # build with stringLength 128 in every board's MQTT profile
+node tests/mqtt-baremetal/verify-builds.mjs --packages <dir>                    # one line per build
+node tests/mqtt-baremetal/verify-builds.mjs --packages <dir> --json             # the builds as JSON
+node tests/mqtt-baremetal/verify-builds.mjs --packages <dir> --tls              # the TLS boards, with TLS on
+node tests/mqtt-baremetal/verify-builds.mjs --packages <dir> --only p1am-100,esp32-wroom   # some devices only
+node tests/mqtt-baremetal/verify-builds.mjs --packages <dir> --log <dir>        # also keep each build's arduino-cli command and output
 ```
 
-It needs the openplc-packages checkout next to this repository (`--packages <dir>` for another), the editor's
-arduino-cli (`resources/bin/<platform>/<arch>/arduino-cli`, from `npm install`), the pinned cores in
-`--arduino-data <dir>` (default `~/.arduino15`) and the libraries in `--arduino-user <dir>` (default the editor's
-`~/.config/open-plc-editor/arduino/user`). Everything runs in one Node process, without Electron and without
-`openplc-cli`; the editor's modules load through ts-node with `electron` stubbed, its `app.getPath` returning a
-scratch user data folder. In a scratch folder it removes at the end, it:
+The packages are the stock ones: `--packages` is a checkout of openplc-packages `origin/development`, and the script
+refuses a checkout whose `HEAD` that checkout's `origin/development` does not contain, naming the commit. A detached
+worktree with its own dependencies does, without creating a branch:
+
+```bash
+git -C <openplc-packages> fetch origin development
+git -C <openplc-packages> worktree add --detach <scratch>/openplc-packages-dev origin/development
+(cd <scratch>/openplc-packages-dev && npm ci)
+```
+
+It also needs the editor's arduino-cli (`resources/bin/<platform>/<arch>/arduino-cli`, from `npm install`), the
+pinned cores in `--arduino-data <dir>` (default `~/.arduino15`) and the libraries in `--arduino-user <dir>` (default
+the editor's `~/.config/open-plc-editor/arduino/user`). Everything runs in one Node process, without Electron and
+without `openplc-cli`; the editor's modules load through ts-node with `electron` stubbed, its `app.getPath` returning
+a scratch user data folder. In a scratch folder it removes at the end, it:
 
 1. writes `User/arduino-cli.yaml` for the scratch user data: the editor's configuration with the data and user
    folders above and a build cache inside the scratch folder;
-2. lists the installed cores and libraries (`arduino-cli core list --json`, `lib list --json`) and, for each board,
-   plans what it needs (its pinned core, its libraries and the global ones) with the editor's dependency planner; a
-   board missing any of them is not built, and the commands that install them are printed instead;
-3. makes a signing key with the packages' `scripts/keygen.ts` and moves the pair out of the checkout;
+2. lists the installed cores and libraries (`arduino-cli core list --json`, `lib list --json`);
+3. makes a signing key with the packages' `scripts/keygen.ts` and moves the pair out of the checkout; a licensable
+   package without `trusted_keys.json` gets one holding a P-256 license key made for the run
+   (`scripts/keygen.ts --type ec-p256`, `scripts/gen-trusted-keys.ts`); that key pair is deleted once written, and
+   the file at the end;
 4. builds each package of the board set with `scripts/build.ts --package <id> --unsigned` and signs the VPP with
    `scripts/sign.ts --key <private key> --keyId <id>`;
 5. extracts each VPP (`extractVppArchive`) and installs it by hand (`installByHand`) into `packages/` of the scratch
    user data;
 6. checks the packages with `PackageManagerModule` and a trust module generated for that key by the trust test kit
    (`generateTestModule`, `loadModule`); the product's trust anchor is not used and not changed;
-7. for each board, copies the class project (`projects/mqtt-limits/class-<s|m|l>`: the class of the device's entry in
-   the packages' `scripts/data/mqtt-class-overrides.json`, else by the board's recorded figure: S under 64 KB, M under
-   256 KB, L from 256 KB), sets its Network screen (Wi-Fi, Ethernet, or the SPI module's driver),
-   resolves the board with `BoardInfoResolver` and `resolveBoardSelection`, checks the package's integrity, and runs
-   `runCompilePipeline` with the project's program, pin mapping, servers and Network state, the firmware skeleton,
-   the STruC++ runtime headers and the board's HAL;
+7. for each build, resolves the board with `BoardInfoResolver` and `resolveBoardSelection` and takes its class,
+   `staticLimit` and TLS from the editor (`mqttBoardProfile`, `resolveTargetCapabilities`), the class source for the
+   whole run; plans what the board needs (its pinned core, its libraries and the global ones) with the editor's
+   dependency planner; copies the class project (`projects/mqtt-limits/class-<s|m|l>`), sets its Network screen to
+   the build's choice with the network on, checks the package's integrity, and runs `runCompilePipeline` with the
+   project's program, pin mapping, servers and Network state, the firmware skeleton, the STruC++ runtime headers and
+   the board's HAL;
 8. compiles the files the pipeline hands to arduino-cli with the editor's arguments (`buildArduinoCliCompileArgs`,
-   `mergeStandardFlags`, the platform options, `--clean`);
-9. reads the size report: static data and `upload.maximum_data_size` ("Global variables use N bytes ... Maximum is M
-   bytes"), flash use and its maximum (the app partition on ESP32), and the RAM overflow of a failed build. On ESP8266
-   it reads the core's own report ("Variables and constants in RAM ... used N / M bytes", "Code in flash ... used N /
-   M bytes"); a core that reports no static data (FACTS SAMD) gets the sizes of `.data` and `.bss` from the ELF
-   arduino-cli exported next to the sketch, and the row says so (`staticDataSource`).
+   `mergeStandardFlags`, the platform options, `--clean`), and gives the pipeline arduino-cli's output as the editor's
+   port does, so the pipeline's own checks judge it: its network refusal, its RAM overflow message and its RAM margin
+   (`src/backend/shared/mqtt/firmware/`);
+9. reads the figures of a build arduino-cli finished: flash used and its maximum (the app partition on ESP32), and
+   static RAM used and its maximum from the size report (`staticRamUsage`). The RAM figure is the board's
+   `staticLimit`, else that maximum; the free RAM needed is the pipeline's margin under 128 KiB, none above.
 
-The board set is the representatives listed in the script, every carrier device whose `maxDataSize` figure is from
-32 KB to under 128 KB, and every MQTT carrier device whose figure comes from `manifestRam`. Headroom: from 32 KB to
-under 128 KB, free RAM (`maximum_data_size` - static data) must be at least 25 % of `maximum_data_size` and at least
-8,192 bytes; a board with a manifest figure must keep its static data below it; every other board must build and fit
-flash. A device in the class override map reports its free RAM against the map's `staticLimit` instead of
-`maximum_data_size`.
+The board set is every `arduino-cli` device that ships a `Network` screen, once per distinct FQBN and HAL and per
+network interface it lists, an SPI Ethernet screen once per `eth_driver` option; devices sharing FQBN, HAL and
+choice are built once and listed together (`devices`). Every `arduino-cli` device without a `Network` screen goes
+through the pipeline once, with no core check: the pipeline's network check stops it before arduino-cli runs. `--tls` builds only the boards whose resolved
+capabilities have `mqtt.tls` (the editor's TLS rule): every MQTT_CLIENT of the class project gets `TLS := TRUE` and
+`CA_CERT := 'plant-ca'`, the project lists Plant CA 2026 as `plant-ca`, and a build whose `mqtt_config.h` does not set
+`MQTT_TLS_ENABLED` 1 or that has no `project_certs.h` fails. Any build of a board the rule refuses TLS that sets
+`MQTT_TLS_ENABLED` 1 fails too.
 
-The table gives the board, its Network choice, FQBN, the recorded figure, the figure used and its source
-(`toolchain`, `manifest` or `table`), the class, the override's `staticLimit`, static data, free RAM, the headroom verdict, flash and whether it
-fits; the socket warnings of a build follow it. Exit code 0 when every board passes, 1 when one fails or does not
-build, 2 on a setup error, and 3 when a board could not be tried (a core, a library or arduino-cli missing, or a
-package that did not build).
+Each build records one outcome:
+
+| Outcome           | When                                                                                                |
+| ----------------- | --------------------------------------------------------------------------------------------------- |
+| `built`           | the pipeline passed; with flash used and maximum, RAM used, the RAM figure, free RAM and RAM needed |
+| `memory error`    | the pipeline's RAM overflow or RAM margin message                                                   |
+| `no network`      | the pipeline's network refusal                                                                      |
+| `firmware #error` | the first `#error` line of arduino-cli's output                                                     |
+| `library break`   | the first compiler error, with the diagnostic that names a core or library file                     |
+| `not built`       | a core or library is missing: the commands that install it; nothing is installed                    |
+| `failed`          | anything else, such as a compiler error in the firmware alone or TLS missing from a `--tls` build   |
+
+`--json` prints an array of `{ id, devices, fqbn, networkInterface, ethDriver?, sizeClass, tls, outcome, message?,
+flashUsed?, flashMax?, ramUsed?, ramFigure?, ramFree?, ramNeeded? }`; `tls` is the board's resolved TLS. Exit code 0
+when every TC75 build of the run's mode (listed in the script: the TLS ones with `--tls`, the others without, narrowed
+by `--only`) ends `built` at its class and every other build ends with one of the first six outcomes; 1 otherwise, or
+when the script itself fails. A passing build proves the static fit and the margin, not the behaviour under load. A
+core whose size report has no "Global variables use N bytes ... Maximum is M bytes" line (ESP8266's `sizes.py`, FACTS
+SAMD) leaves the RAM figures empty, and the pipeline's margin check does not run for it.

@@ -1,37 +1,42 @@
 #!/usr/bin/env node
 /**
- * Builds project "mqtt-limits" for each board of the MQTT board set and checks its RAM headroom (TC75 evidence).
+ * Builds project "mqtt-limits" for every stock bare-metal board and records each build's outcome (TC75 and TC83
+ * evidence).
  *
- * Everything runs in this process, as the editor-only fixture
- * `src/backend/editor/package-trust/__tests__/fixtures/test-package-build.ts` does: the VPPs are built fresh from
- * openplc-packages (`scripts/build.ts --unsigned`) and signed with a key made for this run (`scripts/keygen.ts`,
- * `scripts/sign.ts`); each is extracted and installed by hand (`installByHand`) into a scratch `userData`, which
- * `electron`'s stubbed `app.getPath` returns; `PackageManagerModule` checks them with the trust test kit's verifier for
- * that key; each board is resolved with `BoardInfoResolver` and `resolveBoardSelection`; the class project goes
- * through `runCompilePipeline` with its devices, servers and Network state; and arduino-cli compiles the firmware with
- * the product's arguments (`buildArduinoCliCompileArgs`, `mergeStandardFlags`). No Electron process runs and the
- * product's trust anchor is untouched.
+ * The packages come from a checkout of openplc-packages `origin/development` (`--packages`); the script refuses a
+ * checkout whose `HEAD` that checkout's `origin/development` does not contain. Everything runs in this process, as the
+ * editor-only fixture `src/backend/editor/package-trust/__tests__/fixtures/test-package-build.ts` does: the VPPs are
+ * built fresh (`scripts/build.ts --unsigned`) and signed with a key made for this run (`scripts/keygen.ts`,
+ * `scripts/sign.ts`); a licensable package without `trusted_keys.json` gets one holding a license key made for this
+ * run (`scripts/gen-trusted-keys.ts`, removed at the end); each VPP is extracted and installed by hand
+ * (`installByHand`) into a scratch `userData`, which `electron`'s stubbed `app.getPath` returns;
+ * `PackageManagerModule` checks them with the trust test kit's verifier for that key; each board is resolved with
+ * `BoardInfoResolver` and `resolveBoardSelection`; the class project goes through `runCompilePipeline` with its
+ * devices, servers and Network state; and arduino-cli compiles the firmware with the product's arguments
+ * (`buildArduinoCliCompileArgs`, `mergeStandardFlags`), its output reaching the pipeline as the editor's port gives it.
+ * No Electron process runs and the product's trust anchor is untouched.
  *
- * The board set: the representatives below, every carrier device whose `maxDataSize` figure is from 32 KB to under
- * 128 KB, and every MQTT carrier device whose figure comes from the manifest (`manifestRam`). A board from 32 KB to
- * under 128 KB passes when free RAM (`maximum_data_size` - static data) is at least 25 % of `maximum_data_size` and at
- * least 8,192 bytes; a board with a manifest figure must keep its static data below it; every other board must build
- * and fit flash or its app partition. A device in the packages' class override map (`mqtt-class-overrides.json`) takes
- * the listed class, and its free RAM is reported against the listed `staticLimit`.
+ * The board set: every `arduino-cli` device that ships a `Network` screen, once per distinct FQBN and HAL and per
+ * network interface it lists (an SPI Ethernet screen once per `eth_driver` option), with the network on; and every
+ * `arduino-cli` device without a `Network` screen once, through the pipeline alone. Each board's class, `staticLimit`
+ * and TLS come from the editor (`mqttBoardProfile`, `resolveTargetCapabilities`); used and maximum RAM from the size
+ * report (`staticRamUsage`). Pass or fail is the pipeline's: its network refusal, RAM overflow and RAM margin checks.
+ * Outcomes: `built`, `memory error`, `no network`, `firmware #error`, `library break`, `not built` (a missing core or
+ * library, with the command that installs it; nothing is installed), and `failed` for anything else.
  *
  * arduino-cli is the editor's (`resources/bin/<platform>/<arch>/arduino-cli`); cores come from `--arduino-data`
  * (default ~/.arduino15) and libraries from `--arduino-user` (default the editor's
- * ~/.config/open-plc-editor/arduino/user). A missing core or library is reported with the command that installs it,
- * and that board is not built; nothing is installed.
+ * ~/.config/open-plc-editor/arduino/user).
  *
- *   node tests/mqtt-baremetal/verify-builds.mjs [--json] [--packages <dir>] [--only <id,...>]
- *     [--arduino-data <dir>] [--arduino-user <dir>] [--log <dir>] [--string-length <n>] [--tls]
+ *   node tests/mqtt-baremetal/verify-builds.mjs --packages <origin/development checkout> [--tls] [--json]
+ *     [--only <id,...>] [--log <dir>] [--arduino-data <dir>] [--arduino-user <dir>]
  *
- * `--log <dir>` keeps each board's arduino-cli command and output in `<dir>/<board>.log`. `--string-length <n>` builds
- * every board with `stringLength` n in its MQTT profile instead of the one its manifest gives. `--tls` builds only the
- * TLS boards (`TLS_BOARDS`) with TLS on: every MQTT_CLIENT of the class project gets `TLS := TRUE` and
- * `CA_CERT := 'plant-ca'`, the project lists Plant CA 2026 as `plant-ca`, and a build whose `mqtt_config.h` does not
- * set `MQTT_TLS_ENABLED` 1 or that has no `project_certs.h` fails.
+ * `--log <dir>` keeps each build's arduino-cli command and output in `<dir>/<build>.log`. `--tls` builds only the
+ * boards whose resolved capabilities have `mqtt.tls`, with TLS on: every MQTT_CLIENT of the class project gets
+ * `TLS := TRUE` and `CA_CERT := 'plant-ca'`, the project lists Plant CA 2026 as `plant-ca`, and a build whose
+ * `mqtt_config.h` does not set `MQTT_TLS_ENABLED` 1 or that has no `project_certs.h` fails. Exit 0 when every TC75
+ * build of the run's mode (TLS or not) ends `built` at its class and every other build ends with one of the six
+ * outcomes, 1 otherwise.
  */
 import { spawnSync } from 'node:child_process'
 import {
@@ -47,7 +52,7 @@ import {
 } from 'node:fs'
 import Module, { createRequire } from 'node:module'
 import { homedir, tmpdir } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -56,54 +61,38 @@ const SRC = join(ROOT, 'src')
 const SOURCES = join(ROOT, 'resources', 'sources')
 const PROJECTS = join(HERE, 'projects', 'mqtt-limits')
 const ARDUINO_CLI = join(ROOT, 'resources', 'bin', process.platform, process.arch, 'arduino-cli')
-const KIB = 1024
-const HEADROOM_LOW = 32 * KIB
-const HEADROOM_HIGH = 128 * KIB
-const MIN_FREE_SHARE = 0.25
-const MIN_FREE_BYTES = 8192
-const CLASS_M_FROM = 64 * KIB
-const CLASS_L_FROM = 256 * KIB
 const BUILD_TIMEOUT_MS = 30 * 60 * 1000
-/** The devices `--tls` builds: the dual-core ESP32 boards whose manifests declare MQTT over TLS. */
-const TLS_BOARDS = ['esp32-wroom', 'arduino-nano-esp32', 'sequent-esp32-pi', 'esp32-s3']
 /** The project certificate name the `--tls` programs give CA_CERT. */
 const TLS_CA_NAME = 'plant-ca'
+/** The pipeline's message for an arduino-cli failure it has no more specific message for. */
+const GENERIC_ARDUINO_FAILURE = 'Arduino compilation failed'
 
-/**
- * The representative boards: device id, package, and the Network screen choice the build uses (`interface`, and
- * `eth_driver` for an SPI Ethernet module). A device listed twice is built once per choice.
- */
-const REPRESENTATIVES = [
-  { id: 'esp32-wroom', pkg: 'com.openplc.espressif', net: { interface: 'Wi-Fi' } },
-  { id: 'arduino-nano-esp32', pkg: 'com.openplc.arduino', net: { interface: 'Wi-Fi' } },
-  { id: 'sequent-esp32-pi', pkg: 'com.openplc.sequent-microsystems', net: { interface: 'Wi-Fi' } },
-  { id: 'esp32-s3', pkg: 'com.openplc.espressif', net: { interface: 'Wi-Fi' } },
-  { id: 'esp32-c3', pkg: 'com.openplc.espressif', net: { interface: 'Wi-Fi' } },
-  { id: 'arduino-opta', pkg: 'com.openplc.arduino-industrial', net: { interface: 'Ethernet' } },
-  { id: 'arduino-giga', pkg: 'com.openplc.arduino', net: { interface: 'Wi-Fi' } },
-  { id: 'p1am-200', pkg: 'com.automationdirect.p1am', net: { interface: 'Ethernet' } },
-  { id: 'p1am-100', pkg: 'com.automationdirect.p1am', net: { interface: 'Ethernet' } },
-  { id: 'blackpill-stm32-f411ce-dfu', pkg: 'com.openplc.stm32-community', net: { interface: 'Ethernet' } },
-  { id: 'esp8266-nodemcu', pkg: 'com.openplc.espressif', net: { interface: 'Wi-Fi' } },
-  { id: 'esp8266-d1-mini', pkg: 'com.openplc.espressif', net: { interface: 'Wi-Fi' } },
-  { id: 'mkr-wifi', pkg: 'com.openplc.arduino', net: { interface: 'Wi-Fi' } },
-  { id: 'nano-33-iot', pkg: 'com.openplc.arduino', net: { interface: 'Wi-Fi' } },
-  { id: 'nano-rp2040-connect', pkg: 'com.openplc.arduino', net: { interface: 'Wi-Fi' } },
-  { id: 'raspberry-pico-w', pkg: 'com.openplc.raspberry-pi', net: { interface: 'Wi-Fi' } },
-  { id: 'raspberry-pico-w', pkg: 'com.openplc.raspberry-pi', net: { interface: 'Ethernet', eth_driver: 'wiznet' } },
-  { id: 'arduino-uno-r4', pkg: 'com.openplc.arduino', net: { interface: 'Ethernet', eth_driver: 'wiznet' } },
-  { id: 'arduino-uno-r4', pkg: 'com.openplc.arduino', net: { interface: 'Ethernet', eth_driver: 'enc28j60' } },
+/** The builds TC75 lists: each must end `built` at its class. `driver` is the SPI Ethernet module, when it has one. */
+const TC75_BUILDS = [
+  { id: 'arduino-nano-esp32', interface: 'Wi-Fi', tls: true, sizeClass: 'L' },
+  { id: 'esp32-c3', interface: 'Wi-Fi', tls: false, sizeClass: 'L' },
+  { id: 'arduino-opta', interface: 'Ethernet', tls: false, sizeClass: 'L' },
+  { id: 'p1am-200', interface: 'Ethernet', tls: false, sizeClass: 'L' },
+  { id: 'esp32-wroom', interface: 'Wi-Fi', tls: true, sizeClass: 'M' },
+  { id: 'sequent-esp32-pi', interface: 'Wi-Fi', tls: true, sizeClass: 'M' },
+  { id: 'blackpill-stm32-f411ce-dfu', interface: 'Ethernet', tls: false, sizeClass: 'M' },
+  { id: 'esp8266-d1-mini', interface: 'Wi-Fi', tls: false, sizeClass: 'S' },
+  { id: 'arduino-uno-r4', interface: 'Ethernet', driver: 'wiznet', tls: false, sizeClass: 'S' },
+  { id: 'arduino-uno-r4', interface: 'Ethernet', driver: 'enc28j60', tls: false, sizeClass: 'S' },
+  { id: 'p1am-100', interface: 'Ethernet', tls: false, sizeClass: 'S' },
 ]
+
+/** The outcomes a build may record without failing the run. */
+const OUTCOMES = new Set(['built', 'memory error', 'no network', 'firmware #error', 'library break', 'not built'])
 
 function parseArgs(argv) {
   const opts = {
     json: false,
-    packages: resolve(ROOT, '..', 'openplc-packages'),
+    packages: null,
     only: null,
     arduinoData: join(homedir(), '.arduino15'),
     arduinoUser: join(homedir(), '.config', 'open-plc-editor', 'arduino', 'user'),
     log: null,
-    stringLength: null,
     tls: false,
   }
   for (let i = 0; i < argv.length; i++) {
@@ -113,10 +102,11 @@ function parseArgs(argv) {
     else if (argv[i] === '--arduino-data') opts.arduinoData = resolve(argv[++i])
     else if (argv[i] === '--arduino-user') opts.arduinoUser = resolve(argv[++i])
     else if (argv[i] === '--log') opts.log = resolve(argv[++i])
-    else if (argv[i] === '--string-length') opts.stringLength = Number(argv[++i])
     else if (argv[i] === '--tls') opts.tls = true
     else throw new Error(`unknown argument ${argv[i]}`)
   }
+  if (opts.packages === null)
+    throw new Error('--packages <checkout of openplc-packages origin/development> is required')
   return opts
 }
 
@@ -129,6 +119,16 @@ const outputOf = (r) => `${r.stdout ?? ''}${r.stderr ?? ''}`
 function must(r, what) {
   if (r.status !== 0) throw new Error(`${what} failed (exit ${r.status ?? r.signal}):\n${outputOf(r)}`)
   return r.stdout
+}
+
+/** The commit of the packages checkout; throws when its `origin/development` does not contain it. */
+function packagesCommit(packagesDir) {
+  const head = must(run('git', ['-C', packagesDir, 'rev-parse', 'HEAD']), 'git rev-parse HEAD').trim()
+  const contained = run('git', ['-C', packagesDir, 'merge-base', '--is-ancestor', head, 'origin/development'])
+  if (contained.status === 1)
+    throw new Error(`${packagesDir} is at ${head}, which its origin/development does not contain`)
+  must(contained, 'git merge-base --is-ancestor HEAD origin/development')
+  return head
 }
 
 /**
@@ -163,6 +163,9 @@ function loadEditor(userData) {
     ...from('backend/shared/compile/steps/merge-strucpp-runtime-into-skeleton.ts'),
     ...from('backend/shared/firmware/build-arduino-cli-args.ts'),
     ...from('backend/shared/hmi/firmware/ram-overflow.ts'),
+    ...from('backend/shared/mqtt/firmware/network-check.ts'),
+    ...from('backend/shared/mqtt/firmware/ram-fit.ts'),
+    ...from('middleware/shared/utils/target-capabilities/index.ts'),
     ...from('backend/shared/packages/arduino-dependencies.ts'),
     ...from('backend/shared/library/__tests__/fixtures/bundled-libraries.ts'),
     ...from('backend/shared/library/__tests__/fixtures/mqtt-demo.ts'),
@@ -179,15 +182,20 @@ function loadEditor(userData) {
   }
 }
 
-/** Every arduino-cli device of the packages checkout, with its package and FQBN. */
+/** Every arduino-cli device of the packages checkout, with its package and FQBN; non-licensable packages first. */
 function packageDevices(packagesDir) {
-  const devices = []
   const root = join(packagesDir, 'packages')
-  for (const pkg of readdirSync(root)) {
+  const packages = []
+  for (const pkg of readdirSync(root).sort()) {
     const file = join(root, pkg, 'manifest.json')
     if (!existsSync(file)) continue
     const manifest = JSON.parse(readFileSync(file, 'utf8'))
     const licensable = (manifest.devices ?? []).some((d) => d.capabilities?.isLicensable === true)
+    packages.push({ pkg, licensable, manifest })
+  }
+  packages.sort((a, b) => Number(a.licensable) - Number(b.licensable))
+  const devices = []
+  for (const { pkg, licensable, manifest } of packages) {
     for (const device of manifest.devices ?? []) {
       if (device.target?.type !== 'arduino-cli') continue
       devices.push({ pkg, licensable, id: device.id, name: device.name, fqbn: device.target.platform, device })
@@ -196,60 +204,52 @@ function packageDevices(packagesDir) {
   return devices
 }
 
-/** A recorded figure in bytes: a number, or a `manifestRam` text such as "256 KB". */
-function figureBytes(value) {
-  if (typeof value === 'number') return value
-  const match = /^(\d+)\s*KB$/i.exec(String(value ?? '').trim())
-  return match ? Number(match[1]) * KIB : null
-}
-
-/** The class of a board: its class override entry's, else the one of its RAM figure; null without either. */
-function classOf(override, figure) {
-  if (override) return override.class
-  return figure === null ? null : figure < CLASS_M_FROM ? 'S' : figure < CLASS_L_FROM ? 'M' : 'L'
-}
-
-/** The board's entry in the class override map, or undefined when the map does not list its device id. */
-const overrideOf = (overrides, board) => (Object.hasOwn(overrides, board.id) ? overrides[board.id] : undefined)
-
-/** The carrier gate of the packages' data checks: a `Network` screen and `networkInterfaces` not explicitly empty. */
-function hasCarrier(device) {
-  const interfaces = device.networkInterfaces
-  return device.screens?.Network !== undefined && !(Array.isArray(interfaces) && interfaces.length === 0)
-}
-
-/** The boards to build: the representatives, then the carrier devices from 32 KB to under 128 KB and the manifest-figure MQTT devices. */
-function boardSet(devices, table) {
-  const find = (id, pkg) => devices.find((d) => d.id === id && (pkg === undefined || d.pkg === pkg))
-  const boards = []
-  const seen = new Set()
-  const add = (device, net, reason) => {
-    const key = `${device.pkg}/${device.id}/${JSON.stringify(net)}`
-    if (seen.has(key)) return
-    seen.add(key)
-    boards.push({ ...device, net, reason })
+/** The `eth_driver` option values of a device's Network screen, or [] when the screen has no such field. */
+function ethDrivers(packagesDir, device) {
+  const file = join(packagesDir, 'packages', device.pkg, device.device.screens.Network)
+  const screen = JSON.parse(readFileSync(file, 'utf8'))
+  for (const section of screen.sections ?? []) {
+    const field = (section.fields ?? []).find((f) => f.id === 'eth_driver')
+    if (field) return (field.options ?? []).map((o) => (typeof o === 'string' ? o : o.value))
   }
-  for (const rep of REPRESENTATIVES) {
-    const device = find(rep.id, rep.pkg)
-    if (device) add(device, rep.net, 'representative')
-    else boards.push({ id: rep.id, pkg: rep.pkg, net: rep.net, reason: 'representative', missing: true })
+  return []
+}
+
+/** The Network screen choices of a device: each interface it lists, Ethernet once per `eth_driver` option. */
+function networkChoices(packagesDir, device) {
+  const choices = []
+  for (const iface of device.device.networkInterfaces ?? []) {
+    const drivers = iface === 'Ethernet' ? ethDrivers(packagesDir, device) : []
+    if (drivers.length === 0) choices.push({ interface: iface })
+    else for (const driver of drivers) choices.push({ interface: iface, eth_driver: driver })
   }
-  const covered = new Set(boards.map((b) => b.id))
+  return choices
+}
+
+/**
+ * The builds of the run: one per distinct FQBN and HAL and per Network choice for the devices with a Network screen
+ * (or one with no choice when they list no interface), one per distinct FQBN and HAL for the others (`net` null).
+ * `devices` holds every device id a build stands for.
+ */
+function boardSet(devices, packagesDir) {
+  const builds = new Map()
   for (const device of devices) {
-    if (covered.has(device.id) || device.licensable || !hasCarrier(device.device)) continue
-    const figure = table.maxDataSize[device.fqbn]
-    const fromManifest = table.manifestRam[device.fqbn] !== undefined && device.device.capabilities?.mqttClient === true
-    const inBand = typeof figure === 'number' && figure >= HEADROOM_LOW && figure < HEADROOM_HIGH
-    if (!inBand && !fromManifest) continue
-    const interfaces = device.device.networkInterfaces ?? []
-    const iface = interfaces.length === 0 || interfaces.includes('Ethernet') ? 'Ethernet' : interfaces[0]
-    add(device, { interface: iface }, inBand ? 'carrier 32-128 KB' : 'manifest figure')
-    covered.add(device.id)
+    const hasScreen = device.device.screens?.Network !== undefined
+    const choices = hasScreen ? networkChoices(packagesDir, device) : []
+    for (const net of choices.length > 0 ? choices : [null]) {
+      const key = JSON.stringify([device.fqbn, device.device.hal?.source ?? null, net])
+      const build = builds.get(key)
+      if (build) {
+        if (!build.devices.includes(device.id)) build.devices.push(device.id)
+      } else {
+        builds.set(key, { ...device, net, devices: [device.id] })
+      }
+    }
   }
-  return boards
+  return [...builds.values()]
 }
 
-/** Makes this run's signing key with `scripts/keygen.ts` and moves the pair out of the checkout into `work`. */
+/** Makes this run's package signing key with `scripts/keygen.ts` and moves the pair out of the checkout into `work`. */
 function makeKey(packagesDir, work) {
   const keyId = `verify-builds-${process.pid}`
   must(run('npx', ['tsx', 'scripts/keygen.ts', '--keyId', keyId], { cwd: packagesDir }), 'keygen')
@@ -261,28 +261,52 @@ function makeKey(packagesDir, work) {
   return { keyId, privateKey: moved.private, publicKeyPem: readFileSync(moved.public, 'utf8') }
 }
 
-/** Builds each package unsigned and signs the VPP with the run's key; returns the VPPs by package and the failures. */
+/**
+ * Writes a P-256 license key made for this run (`scripts/keygen.ts --type ec-p256`) as the `trusted_keys.json` of each
+ * package of `licensable` that has none (`scripts/gen-trusted-keys.ts`), adding each file it wrote to `written`; the
+ * key pair is then removed from the checkout.
+ */
+function writeTrustedKeys(packagesDir, licensable, written) {
+  const pending = licensable.filter((pkg) => !existsSync(join(packagesDir, 'packages', pkg, 'trusted_keys.json')))
+  if (pending.length === 0) return
+  const keyId = `verify-builds-license-${process.pid}`
+  const pair = ['private', 'public'].map((kind) => join(packagesDir, 'keys', `${keyId}.${kind}.pem`))
+  try {
+    must(
+      run('npx', ['tsx', 'scripts/keygen.ts', '--keyId', keyId, '--type', 'ec-p256'], { cwd: packagesDir }),
+      'keygen',
+    )
+    for (const pkg of pending) {
+      const out = join('packages', pkg, 'trusted_keys.json')
+      const r = run('npx', ['tsx', 'scripts/gen-trusted-keys.ts', '--keyId', keyId, '--out', out], {
+        cwd: packagesDir,
+      })
+      if (existsSync(join(packagesDir, out))) written.push(join(packagesDir, out))
+      must(r, `gen-trusted-keys ${pkg}`)
+    }
+  } finally {
+    for (const file of pair) rmSync(file, { force: true })
+  }
+}
+
+/** Builds each package unsigned and signs the VPP with the run's key; throws when one does not build or sign. */
 function buildPackages(packagesDir, packages, key, work) {
   const out = join(work, 'vpp')
   mkdirSync(out, { recursive: true })
   const vpps = new Map()
-  const failed = []
   for (const pkg of packages) {
     const r = run('npx', ['tsx', 'scripts/build.ts', '--package', pkg, '--unsigned'], { cwd: packagesDir })
     const built = /Built: (.+\.vpp)/.exec(r.stdout ?? '')
-    if (r.status !== 0 || !built) {
-      failed.push({ pkg, reason: outputOf(r).trim().split('\n').slice(-3).join(' ') })
-      continue
-    }
+    if (r.status !== 0 || !built) throw new Error(`package ${pkg} did not build:\n${outputOf(r)}`)
     const vpp = join(out, basename(built[1].trim()))
     renameSync(built[1].trim(), vpp)
     const s = run('npx', ['tsx', 'scripts/sign.ts', '--key', key.privateKey, '--keyId', key.keyId, vpp], {
       cwd: packagesDir,
     })
-    if (s.status !== 0) failed.push({ pkg, reason: outputOf(s).trim().split('\n').slice(-2).join(' ') })
-    else vpps.set(pkg, vpp)
+    must(s, `signing ${pkg}`)
+    vpps.set(pkg, vpp)
   }
-  return { vpps, failed }
+  return vpps
 }
 
 /** Extracts each signed VPP and installs it by hand into `userData/packages`, as the fixture does. */
@@ -333,18 +357,23 @@ function missingFor(editor, board, installed, opts) {
     .map((args) => `${env} ${JSON.stringify(ARDUINO_CLI)} ${args.map((a) => JSON.stringify(a)).join(' ')}`)
 }
 
+/** The name of a build: its device id and Network choice. */
+const buildName = (board) =>
+  board.net === null ? `${board.id}-none` : `${board.id}-${board.net.interface}-${board.net.eth_driver ?? 'default'}`
+
 /**
- * A copy of the class project for `board`, its Network screen set to the board's choice; with `tls`, every
- * MQTT_CLIENT connects over TLS with CA `TLS_CA_NAME`.
+ * A copy of the class project for `board`, its Network screen set to the board's choice with the network on (left as
+ * the class project has it when the board has no choice); with `tls`, every MQTT_CLIENT connects over TLS with CA
+ * `TLS_CA_NAME`.
  */
 function projectFor(board, cls, work, tls) {
-  const dir = join(work, 'projects', `${board.id}-${board.net.interface}-${board.net.eth_driver ?? 'default'}`)
+  const dir = join(work, 'projects', buildName(board))
   cpSync(join(PROJECTS, `class-${cls.toLowerCase()}`), dir, { recursive: true })
   const file = join(dir, 'devices', 'configuration.json')
   const config = JSON.parse(readFileSync(file, 'utf8'))
   const base = config.vendorScreenData?.network ?? {}
-  const network = { ...base, ...board.net, enabled: true }
-  if (board.net.interface === 'Ethernet') network.mac_address = network.mac_address ?? 'DE:AD:BE:EF:00:01'
+  const network = { ...base, ...(board.net ?? {}), enabled: true }
+  if (network.interface === 'Ethernet') network.mac_address = network.mac_address ?? 'DE:AD:BE:EF:00:01'
   else
     Object.assign(network, {
       wifi_ssid: base.wifi_ssid ?? 'OPENPLC-BENCH',
@@ -414,21 +443,17 @@ function compileArgv(editor, info, compilationPath, selectedPlatformOptions, con
   ]
 }
 
-/** Builds the class project at `projectDir` for `board` through the shared pipeline and arduino-cli. */
-async function buildBoard(editor, ctx, board, projectDir) {
+/**
+ * Builds the class project at `projectDir` for `board` through the shared pipeline and arduino-cli. Returns the
+ * pipeline's result, the stage and message it stopped with, and arduino-cli's exit status (null when it never ran)
+ * and output.
+ */
+async function buildBoard(editor, ctx, board, selection, projectDir) {
   const { resolver, config, work } = ctx
-  const selection = editor.resolveBoardSelection(resolver, board.name)
-  if (!selection.ok) return { ok: false, error: selection.error, output: '' }
-  const capabilities = selection.boardEntry.capabilities
-  if (ctx.stringLength !== null && capabilities?.mqttClient === true)
-    selection.boardEntry.capabilities = {
-      ...capabilities,
-      mqtt: { ...capabilities.mqtt, stringLength: ctx.stringLength },
-    }
   const integrity = ctx.packageManager.verifyBoardPackageIntegrity(board.name)
-  if (!integrity.ok) return { ok: false, error: `package integrity: ${integrity.error ?? 'refused'}`, output: '' }
+  if (!integrity.ok) throw new Error(`${board.name}: package integrity: ${integrity.error ?? 'refused'}`)
   const info = resolver.resolve(board.name)
-  if (!info.halSourceFile) return { ok: false, error: 'the board resolved no HAL source', output: '' }
+  if (!info.halSourceFile) throw new Error(`${board.name}: the board resolved no HAL source`)
 
   const skeleton = arduinoSkeleton(editor)
   const runtimeHeaders = editor.readSourceTree(
@@ -466,13 +491,17 @@ async function buildBoard(editor, ctx, board, projectDir) {
   const port = {
     computeMd5: () => Promise.resolve('a'.repeat(32)),
     transpileToSt: () => Promise.resolve({ ok: true, programSt }),
-    compileArduino: async (args) => {
+    compileArduino: async (args, log) => {
       await editor.syncBuildFolder(compilationPath, args.files, staticFirmwareFiles)
       const r = run(ARDUINO_CLI, argv, { timeout: BUILD_TIMEOUT_MS })
       seen.output = outputOf(r)
       seen.status = r.status
       if (ctx.log) writeFileSync(join(ctx.log, `${basename(projectDir)}.log`), [argv.join(' '), seen.output].join('\n'))
-      return { ok: r.status === 0 }
+      if (r.stdout) log(r.stdout, 'info')
+      if (r.status === 0) return { ok: true }
+      const message = `Compilation failed with code ${r.status ?? r.signal}\n${r.stderr ?? ''}`
+      log(`Arduino compile failed: ${message}`, 'error')
+      return { ok: false, errors: [{ message, line: 0, column: 0, severity: 'error' }] }
     },
     compileToWasm: refuse,
     compileWasmModule: refuse,
@@ -485,7 +514,6 @@ async function buildBoard(editor, ctx, board, projectDir) {
     readHmiSources: () => Promise.resolve({}),
   }
   const errors = []
-  const warnings = []
   const result = await editor.runCompilePipeline(
     {
       projectData: {
@@ -517,27 +545,16 @@ async function buildBoard(editor, ctx, board, projectDir) {
     },
     port,
     (event) => {
-      if (event.level === 'error') errors.push(event.message)
-      if (event.level === 'warning') warnings.push(event.message)
+      if (event.level === 'error' && event.stage !== 'error')
+        errors.push({ stage: event.stage, message: event.message })
     },
   )
-  const tls = tlsBuiltIn(compilationPath)
-  const tlsMissing = ctx.tls && seen.status === 0 && !(tls.enabled && tls.certsHeader)
-  const ok = result.success === true && seen.status === 0 && !tlsMissing
-  const error = ok
-    ? null
-    : tlsMissing
-      ? `TLS was not built in (MQTT_TLS_ENABLED 1: ${tls.enabled}, project_certs.h: ${tls.certsHeader})`
-      : seen.status === null
-        ? errors.join(' | ') || 'the pipeline never reached arduino-cli'
-        : compilerErrors(seen.output)
   return {
-    ok,
-    error,
-    tls: tls.enabled,
+    success: result.success === true,
+    stop: errors.at(-1) ?? null,
+    status: seen.status,
     output: seen.output,
-    socketWarnings: warnings.filter((w) => /sockets needed/.test(w)),
-    elf: ok ? exportedElf(compilationPath) : null,
+    tls: tlsBuiltIn(compilationPath),
   }
 }
 
@@ -548,143 +565,124 @@ function tlsBuiltIn(compilationPath) {
   return { enabled, certsHeader: existsSync(join(compilationPath, 'src', 'project_certs.h')) }
 }
 
-/** The first compiler errors of a failed arduino-cli run, or its last lines when it names none. */
-function compilerErrors(output) {
-  const lines = output.split('\n').map((line) => line.trim())
-  const errors = lines.filter((line) => /: (fatal )?error: |undefined reference to /.test(line))
-  return (errors.length > 0 ? errors.slice(0, 4) : lines.filter(Boolean).slice(-3)).join(' | ')
+/** GCC's diagnostics in a build output: file, kind (`error`, `fatal error` or `note`) and the whole line. */
+function diagnostics(output) {
+  const found = []
+  for (const raw of output.split('\n')) {
+    const line = raw.trim()
+    const match = /^(.+?):\d+(?::\d+)?: (fatal error|error|note): /.exec(line)
+    if (match) found.push({ file: match[1], kind: match[2], line })
+  }
+  return found
 }
 
 /**
- * The size report of a build: static data and its maximum, flash use and its maximum (the app partition on ESP32).
- * Reads arduino-cli's report and, where a core prints its own (ESP8266 `sizes.py`), that one.
+ * The outcome of an arduino-cli run the pipeline failed with its generic message: the first `#error` line, else a
+ * library break when a diagnostic names a file of the cores or libraries, else `failed` with the first errors.
  */
-function sizeReport(output) {
-  const text = output.replace(/\r?\n/g, ' ')
-  const ram =
-    /Global variables use (\d+) bytes[^.]*\.(?: Maximum is (\d+) bytes)?/i.exec(text) ??
-    /Variables and constants in RAM \(global, static\), used (\d+) \/ (\d+) bytes/i.exec(text)
-  const flash =
-    /Sketch uses (\d+) bytes \(\d+%\) of program storage space\. Maximum is (\d+) bytes/i.exec(text) ??
-    /Code in flash \(default, ICACHE_FLASH_ATTR\), used (\d+) \/ (\d+) bytes/i.exec(text)
-  return {
-    staticData: ram ? Number(ram[1]) : null,
-    staticDataSource: ram ? 'size report' : null,
-    maxData: ram?.[2] ? Number(ram[2]) : null,
-    flash: flash ? Number(flash[1]) : null,
-    flashMax: flash ? Number(flash[2]) : null,
-  }
+function compilerOutcome(output, opts) {
+  const lines = output.split('\n').map((line) => line.trim())
+  const firmwareError = lines.find((line) => /#error\b/.test(line))
+  if (firmwareError) return { outcome: 'firmware #error', message: firmwareError }
+  const found = diagnostics(output)
+  const errors = found.filter((d) => d.kind !== 'note').map((d) => d.line)
+  const outside = [opts.arduinoData, opts.arduinoUser, join(homedir(), 'Arduino')].map((dir) => `${dir}${sep}`)
+  const library = found.find((d) => outside.some((dir) => d.file.startsWith(dir)))
+  if (library) return { outcome: 'library break', message: [errors[0], library.line].filter(Boolean).join(' | ') }
+  const message = errors.length > 0 ? errors.slice(0, 4).join(' | ') : lines.filter(Boolean).slice(-3).join(' | ')
+  return { outcome: 'failed', message }
 }
 
-/** Sizes of the `.data` and `.bss` sections of an ELF32 little-endian image, as the SAMD cores' size recipe counts them. */
-function elfStaticData(file) {
-  const elf = readFileSync(file)
-  if (elf.readUInt32BE(0) !== 0x7f454c46 || elf[4] !== 1 || elf[5] !== 1) return null
-  const shoff = elf.readUInt32LE(0x20)
-  const shentsize = elf.readUInt16LE(0x2e)
-  const shnum = elf.readUInt16LE(0x30)
-  const names = shoff + elf.readUInt16LE(0x32) * shentsize + 16
-  const namesOffset = elf.readUInt32LE(names)
-  let total = 0
-  for (let i = 0; i < shnum; i++) {
-    const header = shoff + i * shentsize
-    const nameStart = namesOffset + elf.readUInt32LE(header)
-    const name = elf.toString('latin1', nameStart, elf.indexOf(0, nameStart))
-    if (name === '.data' || name === '.bss') total += elf.readUInt32LE(header + 20)
-  }
-  return total
+/** Flash used and its maximum (the app partition on ESP32) from arduino-cli's size report; nulls without one. */
+function flashUsage(output) {
+  const match = /Sketch uses (\d+) bytes \(\d+%\) of program storage space\. Maximum is (\d+) bytes/i.exec(
+    output.replace(/\r?\n/g, ' '),
+  )
+  return { flashUsed: match ? Number(match[1]) : null, flashMax: match ? Number(match[2]) : null }
 }
 
-/** The ELF arduino-cli exported (`--export-binaries`) next to the sketch of `compilationPath`, or null. */
-function exportedElf(compilationPath) {
-  const dir = join(compilationPath, 'examples', 'Baremetal', 'build')
-  if (!existsSync(dir)) return null
-  for (const board of readdirSync(dir)) {
-    const file = join(dir, board, 'Baremetal.ino.elf')
-    if (existsSync(file)) return file
-  }
-  return null
+/** A build's static RAM used, the figure it is held to, its free RAM and the free RAM the pipeline asks for. */
+function ramFigures(editor, output, staticLimit) {
+  const usage = editor.staticRamUsage(output)
+  if (usage === null) return { ramUsed: null, ramFigure: staticLimit, ramFree: null, ramNeeded: null }
+  const figure = staticLimit ?? usage.maximumBytes
+  const ramNeeded =
+    figure < editor.MQTT_MARGIN_BAND_BYTES
+      ? Math.max(Math.ceil(figure * editor.MQTT_MIN_FREE_SHARE), editor.MQTT_MIN_FREE_BYTES)
+      : null
+  return { ramUsed: usage.usedBytes, ramFigure: figure, ramFree: figure - usage.usedBytes, ramNeeded }
 }
 
-/** One results row: figures, class and the headroom verdict of one built board. */
-function judge(board, table, override, build) {
-  const recorded = figureBytes(table.maxDataSize[board.fqbn] ?? table.manifestRam[board.fqbn])
-  const toolchain = build.maxData
-  const figure = toolchain ?? recorded
-  const source = toolchain !== null ? 'toolchain' : table.manifestRam[board.fqbn] !== undefined ? 'manifest' : 'table'
-  const staticLimit = override?.staticLimit ?? null
-  const limit = staticLimit ?? figure
-  const free = limit !== null && build.staticData !== null ? limit - build.staticData : null
-  let headroom = 'n/a'
-  if (!build.ok) headroom = 'build failed'
-  else if (figure !== null && figure >= HEADROOM_LOW && figure < HEADROOM_HIGH)
-    headroom = free !== null && free >= MIN_FREE_SHARE * figure && free >= MIN_FREE_BYTES ? 'pass' : 'fail'
-  else if (source === 'manifest') headroom = free !== null && free > 0 ? 'pass' : 'fail'
-  return {
-    board: board.name,
-    device: board.id,
-    package: board.pkg,
-    network: `${board.net.interface}${board.net.eth_driver ? ` (${board.net.eth_driver})` : ''}`,
-    fqbn: board.fqbn,
-    recordedFigure: recorded,
-    figure,
-    figureSource: source,
-    figureChanged: toolchain !== null && recorded !== null && toolchain !== recorded,
-    class: classOf(override, figure),
-    staticLimit,
-    staticData: build.staticData,
-    staticDataSource: build.staticDataSource,
-    freeRam: free,
-    headroom,
-    flash: build.flash,
-    flashMax: build.flashMax,
-    partitionFit: build.ok ? build.flash === null || build.flashMax === null || build.flash <= build.flashMax : false,
-    tls: build.tls === true,
-    ramOverflow: build.ramOverflow,
-    socketWarnings: build.socketWarnings ?? [],
-    error: build.ok ? null : build.error,
-  }
-}
-
-function printTable(result) {
-  for (const gap of result.gaps) console.log(`GAP: ${gap}`)
-  for (const f of result.packageFailures) console.log(`package ${f.pkg} not built: ${f.reason}`)
-  for (const m of result.missing) console.log(`${m.board} not built, missing: ${m.commands.join(' && ')}`)
-  const cols = [
-    'board',
-    'network',
-    'fqbn',
-    'recordedFigure',
-    'figure',
-    'figureSource',
-    'class',
-    'staticLimit',
-    'staticData',
-    'freeRam',
-    'headroom',
-    'flash',
-    'flashMax',
-    'partitionFit',
-    'tls',
+/** Whether `stop` is the pipeline's network refusal for `boardName`. */
+function isNetworkRefusal(editor, stop, boardName) {
+  const refusals = [
+    editor.mqttNetworkIssue({ boardName, carriesTcp: false, networkEnabled: true }),
+    editor.mqttNetworkIssue({ boardName, carriesTcp: true, networkEnabled: false }),
   ]
-  const rows = [cols, ...result.rows.map((row) => cols.map((c) => String(row[c] ?? '-')))]
-  const widths = cols.map((_, i) => Math.max(...rows.map((r) => r[i].length)))
-  for (const r of rows) console.log(r.map((cell, i) => cell.padEnd(widths[i])).join('  '))
-  for (const row of result.rows.filter((r) => r.error)) console.log(`${row.board} (${row.network}): ${row.error}`)
-  for (const row of result.rows.filter((r) => r.socketWarnings.length > 0))
-    console.log(`${row.board} (${row.network}): ${row.socketWarnings.join(' ')}`)
+  return stop?.stage === 'validate' && refusals.includes(stop.message)
+}
+
+/** The outcome of one build: the pipeline's verdict, or the compiler's first error behind its generic one. */
+function outcomeOf(editor, build, boardName, tlsAllowed, opts) {
+  if (build.success) {
+    if (build.tls.enabled && !tlsAllowed)
+      return { outcome: 'failed', message: 'MQTT_TLS_ENABLED 1 on a board the TLS rule does not allow' }
+    if (opts.tls && !(build.tls.enabled && build.tls.certsHeader))
+      return {
+        outcome: 'failed',
+        message: `TLS was not built in (MQTT_TLS_ENABLED 1: ${build.tls.enabled}, project_certs.h: ${build.tls.certsHeader})`,
+      }
+    return { outcome: 'built' }
+  }
+  const message = build.stop?.message ?? 'the pipeline stopped without a message'
+  if (build.status === null)
+    return { outcome: isNetworkRefusal(editor, build.stop, boardName) ? 'no network' : 'failed', message }
+  if (build.stop?.stage === 'arduino-compile' && build.stop.message !== GENERIC_ARDUINO_FAILURE)
+    return { outcome: 'memory error', message }
+  return compilerOutcome(build.output, opts)
+}
+
+/** Whether `record` is the build of TC75 entry `t`: one of its devices over the entry's interface and driver. */
+const answers = (record, t) =>
+  record.devices.includes(t.id) &&
+  t.interface === record.networkInterface &&
+  (t.driver ?? null) === (record.ethDriver ?? null)
+
+/**
+ * Whether the run fails: a TC75 build of this run's mode (`--tls` or not, narrowed by `--only`) that is missing or not
+ * `built` at its class, or a build whose outcome is outside the six.
+ */
+function runFails(records, opts) {
+  const required = TC75_BUILDS.filter((t) => t.tls === opts.tls && (opts.only === null || opts.only.has(t.id)))
+  for (const t of required) {
+    const record = records.find((r) => answers(r, t))
+    if (!record || record.outcome !== 'built' || record.sizeClass !== t.sizeClass) return true
+  }
+  return records.some((r) => !OUTCOMES.has(r.outcome))
+}
+
+/** Prints one build's line: on stdout, or on stderr when stdout carries the JSON. */
+function printLine(record, json) {
+  const net = record.networkInterface
+    ? `${record.networkInterface}${record.ethDriver ? ` (${record.ethDriver})` : ''}`
+    : 'no Network screen'
+  const head = `${record.id} [${record.fqbn}] ${net} class ${record.sizeClass}${record.tls ? ' TLS' : ''}: ${record.outcome}`
+  const figures =
+    record.outcome === 'built'
+      ? ` flash ${record.flashUsed ?? '-'}/${record.flashMax ?? '-'}, RAM ${record.ramUsed ?? '-'} of ${record.ramFigure ?? '-'}, free ${record.ramFree ?? '-'}, needed ${record.ramNeeded ?? '-'}`
+      : ''
+  const line = `${head}${figures}${record.message ? ` - ${record.message}` : ''}`
+  if (json) console.error(line)
+  else console.log(line)
 }
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2))
-  const table = readJson(join(opts.packages, 'scripts', 'data', 'max-data-size.json'))
-  const overrides = readJson(join(opts.packages, 'scripts', 'data', 'mqtt-class-overrides.json'))
-  const result = { gaps: [], packageFailures: [], missing: [], rows: [] }
-  if (!existsSync(ARDUINO_CLI)) {
-    result.gaps.push(`no arduino-cli at ${ARDUINO_CLI}: run npm run setup:binaries`)
-    return finish(opts, result, 3)
-  }
+  const commit = packagesCommit(opts.packages)
+  console.error(`packages ${opts.packages} at ${commit}`)
+  if (!existsSync(ARDUINO_CLI)) throw new Error(`no arduino-cli at ${ARDUINO_CLI}: run npm run setup:binaries`)
   const work = mkdtempSync(join(tmpdir(), 'verify-builds-'))
+  const written = []
   try {
     const userData = join(work, 'user-data')
     mkdirSync(userData)
@@ -693,23 +691,15 @@ async function main() {
     const installed = installedArduino(editor, config)
 
     const devices = packageDevices(opts.packages)
-    let boards = boardSet(devices, table)
-    if (opts.only) boards = boards.filter((b) => opts.only.has(b.id))
-    if (opts.tls) boards = boards.filter((b) => TLS_BOARDS.includes(b.id))
-    for (const b of boards.filter((b) => b.missing))
-      result.packageFailures.push({ pkg: b.pkg, reason: `no device ${b.id}` })
-    boards = boards.filter((b) => !b.missing)
-    const buildable = []
-    for (const board of boards) {
-      const commands = missingFor(editor, board, installed, opts)
-      if (commands.length > 0) result.missing.push({ board: board.name, commands })
-      else buildable.push(board)
-    }
+    let boards = boardSet(devices, opts.packages)
+    if (opts.only) boards = boards.filter((b) => b.devices.some((id) => opts.only.has(id)))
 
+    const packages = [...new Set(boards.map((b) => b.pkg))]
+    const licensable = packages.filter((pkg) => devices.some((d) => d.pkg === pkg && d.licensable))
+    writeTrustedKeys(opts.packages, licensable, written)
     const key = makeKey(opts.packages, work)
-    const built = buildPackages(opts.packages, [...new Set(buildable.map((b) => b.pkg))], key, work)
-    result.packageFailures.push(...built.failed)
-    await installPackages(editor, built.vpps, devices, userData, work)
+    const vpps = buildPackages(opts.packages, packages, key, work)
+    await installPackages(editor, vpps, devices, userData, work)
     const verifier = editor.loadModule(
       editor.generateTestModule(editor.SEED_A, { [key.keyId]: key.publicKeyPem }).source,
     )
@@ -722,53 +712,51 @@ async function main() {
       readPackageFile: editor.readPackageFile,
     })
     if (opts.log) mkdirSync(opts.log, { recursive: true })
-    const ctx = {
-      resolver,
-      packageManager,
-      config,
-      work,
-      log: opts.log,
-      stringLength: opts.stringLength,
-      tls: opts.tls,
-    }
+    const ctx = { resolver, packageManager, config, work, log: opts.log, tls: opts.tls }
 
-    for (const board of buildable.filter((b) => built.vpps.has(b.pkg))) {
-      const figure = figureBytes(table.maxDataSize[board.fqbn] ?? table.manifestRam[board.fqbn])
-      const override = overrideOf(overrides, board)
-      const projectDir = projectFor(board, classOf(override, figure) ?? 'S', work, opts.tls)
-      if (!opts.json)
-        console.error(
-          `building ${board.name} (${board.net.interface}${board.net.eth_driver ? `, ${board.net.eth_driver}` : ''})`,
-        )
-      const outcome = await buildBoard(editor, ctx, board, projectDir)
-      const report = sizeReport(outcome.output)
-      if (report.staticData === null && outcome.elf) {
-        report.staticData = elfStaticData(outcome.elf)
-        report.staticDataSource = report.staticData === null ? null : 'elf'
+    const records = []
+    for (const board of boards) {
+      const selection = editor.resolveBoardSelection(resolver, board.name)
+      if (!selection.ok) throw new Error(`${board.name}: ${selection.error}`)
+      const profile = editor.mqttBoardProfile(selection.boardEntry)
+      const tls = editor.resolveTargetCapabilities(selection.boardEntry).mqtt?.tls === true
+      if (opts.tls && !tls) continue
+      const record = {
+        id: board.id,
+        devices: board.devices,
+        fqbn: board.fqbn,
+        networkInterface: board.net?.interface ?? null,
+        ...(board.net?.eth_driver ? { ethDriver: board.net.eth_driver } : {}),
+        sizeClass: profile.sizeClass,
+        tls,
       }
-      const build = {
-        ...outcome,
-        ...report,
-        ramOverflow: outcome.ok ? null : editor.staticRamOverflowBytes(outcome.output),
+      const commands = board.net === null ? [] : missingFor(editor, board, installed, opts)
+      if (commands.length > 0) {
+        records.push({ ...record, outcome: 'not built', message: commands.join(' && ') })
+        printLine(records.at(-1), opts.json)
+        continue
       }
-      result.rows.push(judge(board, table, override, build))
+      console.error(`building ${buildName(board)}`)
+      const projectDir = projectFor(board, profile.sizeClass, work, opts.tls)
+      const build = await buildBoard(editor, ctx, board, selection, projectDir)
+      const verdict = outcomeOf(editor, build, board.name, tls, opts)
+      const figures =
+        build.status === 0
+          ? { ...flashUsage(build.output), ...ramFigures(editor, build.output, profile.staticLimit) }
+          : {}
+      records.push({ ...record, ...verdict, ...figures })
+      printLine(records.at(-1), opts.json)
       rmSync(join(projectDir, 'build'), { recursive: true, force: true })
     }
-    const failed = result.rows.some((r) => r.headroom === 'fail' || r.headroom === 'build failed')
-    const incomplete = result.missing.length > 0 || result.packageFailures.length > 0
-    return finish(opts, result, failed ? 1 : incomplete ? 3 : 0)
+    if (opts.json) console.log(JSON.stringify(records, null, 2))
+    process.exitCode = runFails(records, opts) ? 1 : 0
   } finally {
+    for (const file of written) rmSync(file, { force: true })
     rmSync(work, { recursive: true, force: true })
   }
 }
 
-function finish(opts, result, code) {
-  if (opts.json) console.log(JSON.stringify(result, null, 2))
-  else printTable(result)
-  process.exitCode = code
-}
-
 main().catch((err) => {
   console.error(err instanceof Error ? (err.stack ?? err.message) : err)
-  process.exitCode = 2
+  process.exitCode = 1
 })
