@@ -87,7 +87,7 @@ const ConfirmInstallLibrariesModal = () => {
                 ? 'The following library will be downloaded and installed:'
                 : `${selection.length} libraries will be downloaded and installed:`}
             </p>
-            <ul className='mb-4 flex-1 overflow-auto rounded-md border border-neutral-200 dark:border-neutral-800'>
+            <ul className='mb-4 flex-auto overflow-auto rounded-md border border-neutral-200 dark:border-neutral-800'>
               {selection.map((lib) => (
                 <li
                   key={lib.id}
@@ -163,7 +163,7 @@ const ConfirmInstallLibrariesModal = () => {
               {successCount} succeeded
               {failureCount > 0 ? `, ${failureCount} failed` : ''}.
             </p>
-            <ul className='mb-4 flex-1 overflow-auto rounded-md border border-neutral-200 dark:border-neutral-800'>
+            <ul className='mb-4 flex-auto overflow-auto rounded-md border border-neutral-200 dark:border-neutral-800'>
               {results.map((r) => {
                 const matchedSelection = selection.find((l) => l.id === r.publishedLibraryId)
                 const displayName = r.name ?? matchedSelection?.displayName ?? r.publishedLibraryId

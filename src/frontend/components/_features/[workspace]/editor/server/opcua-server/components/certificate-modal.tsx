@@ -169,7 +169,7 @@ export const CertificateModal = ({ isOpen, onClose, onSave, existingCertificateI
           <ModalTitle>Add Trusted Client Certificate</ModalTitle>
         </ModalHeader>
 
-        <div className='flex flex-1 flex-col gap-4 overflow-y-auto'>
+        <div className='flex flex-auto flex-col gap-4 overflow-y-auto'>
           {/* Certificate ID */}
           <div className='flex flex-col gap-2'>
             <Label className='text-xs font-semibold text-neutral-950 dark:text-white'>Certificate ID</Label>

@@ -26,6 +26,7 @@ const ModalOverlay = forwardRef<
 
 ModalOverlay.displayName = PrimitiveDialog.Overlay.displayName
 
+// A body that scrolls inside this fit-content column takes flex-auto: WebKit sizes a flex-1 (0% basis) body to no height.
 const ModalContent = forwardRef<
   ElementRef<typeof PrimitiveDialog.Content>,
   ComponentPropsWithoutRef<typeof PrimitiveDialog.Content> & { onClose?: () => void }
