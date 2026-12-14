@@ -1,0 +1,32 @@
+{
+  "deviceBoard": "AutomationDirect P1AM-100",
+  "communicationPort": "",
+  "runtimeIpAddress": "",
+  "selectedPlatformOptions": {},
+  "vendorScreenData": {
+    "network": {
+      "enabled": true,
+      "interface": "Ethernet",
+      "mac_address": "DE:AD:BE:EF:00:01",
+      "enable_dhcp": false,
+      "ip_address": "10.0.0.20",
+      "gateway": "10.0.0.1",
+      "subnet": "255.255.255.0",
+      "dns": "10.0.0.1"
+    }
+  },
+  "vendorScreenDataByBoard": {
+    "AutomationDirect P1AM-100": {
+      "network": {
+        "enabled": true,
+        "interface": "Ethernet",
+        "mac_address": "DE:AD:BE:EF:00:01",
+        "enable_dhcp": false,
+        "ip_address": "10.0.0.20",
+        "gateway": "10.0.0.1",
+        "subnet": "255.255.255.0",
+        "dns": "10.0.0.1"
+      }
+    }
+  }
+}

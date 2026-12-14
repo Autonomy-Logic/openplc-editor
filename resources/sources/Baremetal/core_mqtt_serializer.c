@@ -27,6 +27,9 @@
  * @brief Implements the user-facing functions in core_mqtt_serializer.h.
  */
 #include <string.h>
+#if !defined( HOST ) && !defined( NDEBUG )
+    #define NDEBUG
+#endif
 #include <assert.h>
 
 #include "core_mqtt_serializer.h"

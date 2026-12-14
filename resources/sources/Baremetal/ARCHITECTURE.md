@@ -487,7 +487,11 @@ baremetal_net          sockets per adapter branch, connect token
 
 `mqtt_client.cpp` sees only C1 and `bm_stream`, never a network class or
 `baremetal_net.h`. coreMQTT is the same version as the runtime's copy; only its
-serializer is built, with no allocation (`core_mqtt_config.h`).
+serializer is built, with no allocation (`core_mqtt_config.h`). Board builds
+compile the serializer with `NDEBUG`, so its internal `assert()` preconditions
+compile to nothing and no build references `__assert_func`, `abort` or `_exit`
+(the LOGO! 8 core has no `_exit`); its explicit parameter and response checks
+stay. The host harness defines `HOST` and keeps the asserts.
 
 ## Scan integration
 

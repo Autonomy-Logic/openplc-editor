@@ -19,8 +19,8 @@
  * The board set: every `arduino-cli` device that ships a `Network` screen, once per distinct FQBN and HAL and per
  * network interface it lists (an SPI Ethernet screen once per `eth_driver` option), with the network on; and every
  * `arduino-cli` device without a `Network` screen once, through the pipeline alone. Each board's class, `staticLimit`
- * and TLS come from the editor (`mqttBoardProfile`, `resolveTargetCapabilities`); used and maximum RAM from the size
- * report (`staticRamUsage`). Pass or fail is the pipeline's: its network refusal, RAM overflow and RAM margin checks.
+ * and TLS come from the editor (`mqttBoardProfile`, `resolveTargetCapabilities`); the RAM figures from the size
+ * report (`mqttRamFit`). Pass or fail is the pipeline's: its network refusal, RAM overflow and RAM margin checks.
  * Outcomes: `built`, `memory error`, `no network`, `firmware #error`, `library break`, `not built` (a missing core or
  * library, with the command that installs it; nothing is installed), and `failed` for anything else.
  *
@@ -28,7 +28,7 @@
  * (default ~/.arduino15) and libraries from `--arduino-user` (default the editor's
  * ~/.config/open-plc-editor/arduino/user).
  *
- *   node tests/mqtt-baremetal/verify-builds.mjs --packages <origin/development checkout> [--tls] [--json]
+ *   node tests/mqtt-baremetal/verify-builds.mjs --packages <origin/development checkout> [--tls] [--no-mqtt] [--json]
  *     [--only <id,...>] [--log <dir>] [--arduino-data <dir>] [--arduino-user <dir>]
  *
  * `--log <dir>` keeps each build's arduino-cli command and output in `<dir>/<build>.log`. `--tls` builds only the
@@ -36,7 +36,8 @@
  * `TLS := TRUE` and `CA_CERT := 'plant-ca'`, the project lists Plant CA 2026 as `plant-ca`, and a build whose
  * `mqtt_config.h` does not set `MQTT_TLS_ENABLED` 1 or that has no `project_certs.h` fails. Exit 0 when every TC75
  * build of the run's mode (TLS or not) ends `built` at its class and every other build ends with one of the six
- * outcomes, 1 otherwise.
+ * outcomes, 1 otherwise. `--no-mqtt` builds `projects/no-mqtt/` (one program, no MQTT block) instead of the class
+ * project, with no TC75 gate; each record names its `project`.
  */
 import { spawnSync } from 'node:child_process'
 import {
@@ -60,6 +61,8 @@ const ROOT = resolve(HERE, '..', '..')
 const SRC = join(ROOT, 'src')
 const SOURCES = join(ROOT, 'resources', 'sources')
 const PROJECTS = join(HERE, 'projects', 'mqtt-limits')
+/** The project `--no-mqtt` builds: one program, no MQTT block, the network on. */
+const NO_MQTT_PROJECT = join(HERE, 'projects', 'no-mqtt')
 const ARDUINO_CLI = join(ROOT, 'resources', 'bin', process.platform, process.arch, 'arduino-cli')
 const BUILD_TIMEOUT_MS = 30 * 60 * 1000
 /** The project certificate name the `--tls` programs give CA_CERT. */
@@ -94,6 +97,7 @@ function parseArgs(argv) {
     arduinoUser: join(homedir(), '.config', 'open-plc-editor', 'arduino', 'user'),
     log: null,
     tls: false,
+    noMqtt: false,
   }
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--json') opts.json = true
@@ -103,10 +107,13 @@ function parseArgs(argv) {
     else if (argv[i] === '--arduino-user') opts.arduinoUser = resolve(argv[++i])
     else if (argv[i] === '--log') opts.log = resolve(argv[++i])
     else if (argv[i] === '--tls') opts.tls = true
+    else if (argv[i] === '--no-mqtt') opts.noMqtt = true
     else throw new Error(`unknown argument ${argv[i]}`)
   }
   if (opts.packages === null)
     throw new Error('--packages <checkout of openplc-packages origin/development> is required')
+  if (opts.tls && opts.noMqtt)
+    throw new Error('--tls and --no-mqtt cannot be combined: the no-mqtt project has no MQTT_CLIENT')
   return opts
 }
 
@@ -362,13 +369,13 @@ const buildName = (board) =>
   board.net === null ? `${board.id}-none` : `${board.id}-${board.net.interface}-${board.net.eth_driver ?? 'default'}`
 
 /**
- * A copy of the class project for `board`, its Network screen set to the board's choice with the network on (left as
- * the class project has it when the board has no choice); with `tls`, every MQTT_CLIENT connects over TLS with CA
- * `TLS_CA_NAME`.
+ * A copy of the class project for `board` (the no-mqtt project with `noMqtt`), its Network screen set to the board's
+ * choice with the network on (left as the project has it when the board has no choice); with `tls`, every MQTT_CLIENT
+ * connects over TLS with CA `TLS_CA_NAME`.
  */
-function projectFor(board, cls, work, tls) {
+function projectFor(board, cls, work, tls, noMqtt) {
   const dir = join(work, 'projects', buildName(board))
-  cpSync(join(PROJECTS, `class-${cls.toLowerCase()}`), dir, { recursive: true })
+  cpSync(noMqtt ? NO_MQTT_PROJECT : join(PROJECTS, `class-${cls.toLowerCase()}`), dir, { recursive: true })
   const file = join(dir, 'devices', 'configuration.json')
   const config = JSON.parse(readFileSync(file, 'utf8'))
   const base = config.vendorScreenData?.network ?? {}
@@ -601,16 +608,11 @@ function flashUsage(output) {
   return { flashUsed: match ? Number(match[1]) : null, flashMax: match ? Number(match[2]) : null }
 }
 
-/** A build's static RAM used, the figure it is held to, its free RAM and the free RAM the pipeline asks for. */
+/** A build's static RAM used, its figure, its free RAM and the free RAM the pipeline asks for, from `mqttRamFit`. */
 function ramFigures(editor, output, staticLimit) {
-  const usage = editor.staticRamUsage(output)
-  if (usage === null) return { ramUsed: null, ramFigure: staticLimit, ramFree: null, ramNeeded: null }
-  const figure = staticLimit ?? usage.maximumBytes
-  const ramNeeded =
-    figure < editor.MQTT_MARGIN_BAND_BYTES
-      ? Math.max(Math.ceil(figure * editor.MQTT_MIN_FREE_SHARE), editor.MQTT_MIN_FREE_BYTES)
-      : null
-  return { ramUsed: usage.usedBytes, ramFigure: figure, ramFree: figure - usage.usedBytes, ramNeeded }
+  const fit = editor.mqttRamFit(output, staticLimit)
+  if (fit === null) return { ramUsed: null, ramFigure: staticLimit, ramFree: null, ramNeeded: null }
+  return { ramUsed: fit.usedBytes, ramFigure: fit.figureBytes, ramFree: fit.freeBytes, ramNeeded: fit.neededBytes }
 }
 
 /** Whether `stop` is the pipeline's network refusal for `boardName`. */
@@ -649,11 +651,13 @@ const answers = (record, t) =>
   (t.driver ?? null) === (record.ethDriver ?? null)
 
 /**
- * Whether the run fails: a TC75 build of this run's mode (`--tls` or not, narrowed by `--only`) that is missing or not
- * `built` at its class, or a build whose outcome is outside the six.
+ * Whether the run fails: a TC75 build of this run's mode (`--tls` or not, narrowed by `--only`; none with `--no-mqtt`)
+ * that is missing or not `built` at its class, or a build whose outcome is outside the six.
  */
 function runFails(records, opts) {
-  const required = TC75_BUILDS.filter((t) => t.tls === opts.tls && (opts.only === null || opts.only.has(t.id)))
+  const required = opts.noMqtt
+    ? []
+    : TC75_BUILDS.filter((t) => t.tls === opts.tls && (opts.only === null || opts.only.has(t.id)))
   for (const t of required) {
     const record = records.find((r) => answers(r, t))
     if (!record || record.outcome !== 'built' || record.sizeClass !== t.sizeClass) return true
@@ -723,6 +727,7 @@ async function main() {
       if (opts.tls && !tls) continue
       const record = {
         id: board.id,
+        project: opts.noMqtt ? 'no-mqtt' : 'mqtt-limits',
         devices: board.devices,
         fqbn: board.fqbn,
         networkInterface: board.net?.interface ?? null,
@@ -737,7 +742,7 @@ async function main() {
         continue
       }
       console.error(`building ${buildName(board)}`)
-      const projectDir = projectFor(board, profile.sizeClass, work, opts.tls)
+      const projectDir = projectFor(board, profile.sizeClass, work, opts.tls, opts.noMqtt)
       const build = await buildBoard(editor, ctx, board, selection, projectDir)
       const verdict = outcomeOf(editor, build, board.name, tls, opts)
       const figures =

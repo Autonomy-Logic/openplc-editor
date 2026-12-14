@@ -9,6 +9,8 @@ const REGION_OVERFLOW = /region [`'"]?([\w.]+)['"]? overflowed by (\d+) bytes?/g
 const SECTION_NOT_FIT = /section [`'"]?\.[\w.]*(?:bss|data)[\w.]*['"]? will not fit in region/i
 /** arduino-cli's size check: "Global variables use N bytes ... Maximum is M bytes." */
 const GLOBALS_USE = /Global variables use (\d+) bytes.*?Maximum is (\d+) bytes/i
+/** The ESP8266 core's size report: "Variables and constants in RAM (global, static), used N / M bytes". */
+const ESP8266_RAM = /Variables and constants in RAM \(global, static\), used (\d+) \/ (\d+) bytes/i
 const NOT_ENOUGH_MEMORY = /Not enough memory|data section exceeds available space/i
 const CODE_REGION = /iram|irom|flash|rom|text|code/i
 
@@ -24,20 +26,16 @@ export function staticRamOverflowBytes(output: string): number | null {
     if (worst === null || bytes > worst) worst = bytes
   }
   if (worst !== null) return worst
-  if (NOT_ENOUGH_MEMORY.test(output)) {
-    const sizes = GLOBALS_USE.exec(output.replace(/\r?\n/g, ' '))
-    if (sizes) {
-      const over = Number(sizes[1]) - Number(sizes[2])
-      return over > 0 ? over : 0
-    }
-    return 0
-  }
+  const sizes = GLOBALS_USE.exec(output.replace(/\r?\n/g, ' '))
+  if (sizes && Number(sizes[1]) > Number(sizes[2])) return Number(sizes[1]) - Number(sizes[2])
+  if (NOT_ENOUGH_MEMORY.test(output)) return 0
   return SECTION_NOT_FIT.test(output) ? 0 : null
 }
 
-/** Static data used and the maximum from arduino-cli's size report; null when the output has no such report. */
+/** Static data used and the maximum from arduino-cli's size report, else the ESP8266 core's; null when the output has neither. */
 export function staticRamUsage(output: string): { usedBytes: number; maximumBytes: number } | null {
-  const sizes = GLOBALS_USE.exec(output.replace(/\r?\n/g, ' '))
+  const joined = output.replace(/\r?\n/g, ' ')
+  const sizes = GLOBALS_USE.exec(joined) ?? ESP8266_RAM.exec(joined)
   if (!sizes) return null
   return { usedBytes: Number(sizes[1]), maximumBytes: Number(sizes[2]) }
 }

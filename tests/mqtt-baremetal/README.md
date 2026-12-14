@@ -83,6 +83,7 @@ node tests/mqtt-baremetal/verify-builds.mjs --packages <dir> --json             
 node tests/mqtt-baremetal/verify-builds.mjs --packages <dir> --tls              # the TLS boards, with TLS on
 node tests/mqtt-baremetal/verify-builds.mjs --packages <dir> --only p1am-100,esp32-wroom   # some devices only
 node tests/mqtt-baremetal/verify-builds.mjs --packages <dir> --log <dir>        # also keep each build's arduino-cli command and output
+node tests/mqtt-baremetal/verify-builds.mjs --packages <dir> --no-mqtt --only siemens-logo8   # the no-mqtt project
 ```
 
 The packages are the stock ones: `--packages` is a checkout of openplc-packages `origin/development`, and the script
@@ -126,17 +127,20 @@ a scratch user data folder. In a scratch folder it removes at the end, it:
    port does, so the pipeline's own checks judge it: its network refusal, its RAM overflow message and its RAM margin
    (`src/backend/shared/mqtt/firmware/`);
 9. reads the figures of a build arduino-cli finished: flash used and its maximum (the app partition on ESP32), and
-   static RAM used and its maximum from the size report (`staticRamUsage`). The RAM figure is the board's
-   `staticLimit`, else that maximum; the free RAM needed is the pipeline's margin under 128 KiB, none above.
+   the RAM figures from the product's helper `mqttRamFit` (`src/backend/shared/mqtt/firmware/ram-fit.ts`), the one
+   the pipeline's margin check uses: static RAM used, the figure (the board's `staticLimit`, else the size report's
+   maximum), free RAM and the free RAM the margin needs under 128 KiB (none above).
 
 The board set is every `arduino-cli` device that ships a `Network` screen, once per distinct FQBN and HAL and per
 network interface it lists, an SPI Ethernet screen once per `eth_driver` option; devices sharing FQBN, HAL and
 choice are built once and listed together (`devices`). Every `arduino-cli` device without a `Network` screen goes
-through the pipeline once, with no core check: the pipeline's network check stops it before arduino-cli runs. `--tls` builds only the boards whose resolved
-capabilities have `mqtt.tls` (the editor's TLS rule): every MQTT_CLIENT of the class project gets `TLS := TRUE` and
-`CA_CERT := 'plant-ca'`, the project lists Plant CA 2026 as `plant-ca`, and a build whose `mqtt_config.h` does not set
-`MQTT_TLS_ENABLED` 1 or that has no `project_certs.h` fails. Any build of a board the rule refuses TLS that sets
-`MQTT_TLS_ENABLED` 1 fails too.
+through the pipeline once, with no core check: the pipeline's network check stops it before arduino-cli runs. `--tls`
+builds only the boards whose resolved capabilities have `mqtt.tls` (the editor's TLS rule): every MQTT_CLIENT of the
+class project gets `TLS := TRUE` and `CA_CERT := 'plant-ca'`, the project lists Plant CA 2026 as `plant-ca`, and a
+build whose `mqtt_config.h` does not set `MQTT_TLS_ENABLED` 1 or that has no `project_certs.h` fails. Any build of a
+board the rule refuses TLS that sets `MQTT_TLS_ENABLED` 1 fails too. `--no-mqtt` builds `projects/no-mqtt/` (one
+program, no MQTT block, the network on; the class S project without its MQTT POUs and variables) instead of the
+class project for the boards `--only` selects; it cannot be combined with `--tls`.
 
 Each build records one outcome:
 
@@ -150,10 +154,12 @@ Each build records one outcome:
 | `not built`       | a core or library is missing: the commands that install it; nothing is installed                    |
 | `failed`          | anything else, such as a compiler error in the firmware alone or TLS missing from a `--tls` build   |
 
-`--json` prints an array of `{ id, devices, fqbn, networkInterface, ethDriver?, sizeClass, tls, outcome, message?,
-flashUsed?, flashMax?, ramUsed?, ramFigure?, ramFree?, ramNeeded? }`; `tls` is the board's resolved TLS. Exit code 0
-when every TC75 build of the run's mode (listed in the script: the TLS ones with `--tls`, the others without, narrowed
-by `--only`) ends `built` at its class and every other build ends with one of the first six outcomes; 1 otherwise, or
-when the script itself fails. A passing build proves the static fit and the margin, not the behaviour under load. A
-core whose size report has no "Global variables use N bytes ... Maximum is M bytes" line (ESP8266's `sizes.py`, FACTS
-SAMD) leaves the RAM figures empty, and the pipeline's margin check does not run for it.
+`--json` prints an array of `{ id, project, devices, fqbn, networkInterface, ethDriver?, sizeClass, tls, outcome,
+message?, flashUsed?, flashMax?, ramUsed?, ramFigure?, ramFree?, ramNeeded? }`; `project` is `mqtt-limits` or
+`no-mqtt`, and `tls` is the board's resolved TLS. Exit code 0 when every TC75 build of the run's mode (listed in the
+script: the TLS ones with `--tls`, the others without, narrowed by `--only`; none with `--no-mqtt`) ends `built` at
+its class and every other build ends with one of the first six outcomes; 1 otherwise, or when the script itself fails.
+A passing build proves the static fit and the margin, not the behaviour under load. The RAM figures come from
+arduino-cli's "Global variables use N bytes ... Maximum is M bytes" line or, on ESP8266, from its core's own line
+("Variables and constants in RAM (global, static), used N / M bytes"). P1AM-200 (FACTS SAMD) and Portenta Machine
+Control H7 print no size line and are at or above 128 KiB, so their RAM figures stay empty and no margin applies.

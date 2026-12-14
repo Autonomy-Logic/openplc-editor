@@ -25,7 +25,7 @@ export const MQTT_BOARD_CLASSES: Readonly<Record<string, MqttBoardClassRow>> = {
   'esp32:esp32:nano_nora': CLASS_L,
   'esp32:esp32:esp32c3': CLASS_L,
   'esp32:esp32:esp32c6': CLASS_L,
-  'esp32:esp32:esp32s2': CLASS_L,
+  'esp32:esp32:esp32s2': CLASS_M,
   'arduino:mbed_edge': CLASS_L,
   'arduino:mbed_giga': CLASS_L,
   'arduino:mbed_nano': CLASS_L,
