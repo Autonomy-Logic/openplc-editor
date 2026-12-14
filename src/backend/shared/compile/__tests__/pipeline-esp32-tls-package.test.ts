@@ -1,6 +1,7 @@
 /**
  * The ESP32 TLS build through the shared compile pipeline, for a signed ESP32-WROOM test package declaring an OPC-UA
- * server and MQTT with 1 TLS connection, with the MQTT library STruC++ bundles: one build reads the clock once, so
+ * server and Wi-Fi, built with the network on, which the editor's TLS rule gives 1 TLS connection, with the MQTT library
+ * STruC++ bundles: one build reads the clock once, so
  * project_certs.h and opcua_config.h carry the same build time (C11), and the loop test readout is built in only when
  * asked (TD21).
  */
@@ -90,17 +91,15 @@ describe('ESP32 TLS build through the compile pipeline', () => {
     rmSync(userData, { recursive: true, force: true })
   })
 
-  /** "mqtt-demo" over TLS with CA "plant-ca", built for the class M package board with OPC-UA and 1 TLS connection. */
+  /** "mqtt-demo" over TLS with CA "plant-ca", built for the class M package board with OPC-UA over Wi-Fi. */
   const build = (loopTestReadout?: boolean): Promise<TestPackageBuild> =>
     buildForTestPackage({
       userData,
       packageId: 'com.test.esp32-wroom-tls',
       board: 'ESP32-WROOM',
-      capabilities: {
-        opcuaServer: true,
-        mqttClient: true,
-        mqtt: { maxConnections: 1, tls: true, maxTlsConnections: 1 },
-      },
+      capabilities: { opcuaServer: true },
+      networkInterfaces: ['Wi-Fi'],
+      vppModbusState: { network: { enabled: true } },
       programSt: mqttDemo('10.0.0.5', 8883, { caCert: 'plant-ca' }),
       servers: [OPCUA_SERVER],
       certificates: [{ name: 'plant-ca', pem: PLANT_CA_2026 }],

@@ -3,6 +3,7 @@
  * targets build a program using the blocks, what the build ships, and what refuses it. The ports stop at the target
  * toolchain and the device.
  */
+import { readMqttDefines } from '../../../../frontend/utils/__tests__/fixtures/mqtt-config-defines'
 import {
   craftedPem,
   PLANT_CA_2026,
@@ -14,7 +15,11 @@ import type {
   RuntimeV4Bundle,
 } from '../../../../middleware/shared/ports/compiler-platform-port'
 import type { WasmCompileRequest } from '../../../../middleware/shared/ports/wasm-toolchain-types'
-import { DEFAULT_MQTT_PROFILE } from '../../../../middleware/shared/utils/target-capabilities'
+import { MQTT_PROFILE_DEFINES } from '../../../../middleware/shared/utils/mqtt/profile-names'
+import {
+  ESP32_WROOM,
+  stockBoard,
+} from '../../../../middleware/shared/utils/target-capabilities/__tests__/fixtures/stock-boards'
 import { getHalsFile } from '../../firmware/hals-loader'
 import { MIN_MQTT_RUNTIME_VERSION, parseRuntimeVersion } from '../../firmware/runtime-version-gate'
 import { BoardInfoResolver, type HalsFileContent } from '../../hardware/board-info-resolver'
@@ -47,16 +52,31 @@ interface Seen {
   firmware: Record<string, string> | null
 }
 
-function makePort(source: string, runtimeVersion = '4.99.0'): { port: CompilerPlatformPort; seen: Seen } {
+/** What arduino-cli does in a build: whether it succeeds, and the output it prints. */
+interface ArduinoRun {
+  ok: boolean
+  output: string
+}
+
+const ARDUINO_SUCCEEDS: ArduinoRun = { ok: true, output: '' }
+
+function makePort(
+  source: string,
+  runtimeVersion = '4.99.0',
+  arduino: ArduinoRun = ARDUINO_SUCCEEDS,
+): { port: CompilerPlatformPort; seen: Seen } {
   const seen: Seen = { bundle: null, wasmRequest: null, firmware: null }
   const refuse = jest.fn().mockRejectedValue(new Error('a step ran that this target does not take'))
   const port: CompilerPlatformPort = {
     computeMd5: jest.fn().mockResolvedValue('a'.repeat(32)),
     transpileToSt: jest.fn().mockResolvedValue({ ok: true, programSt: source }),
-    compileArduino: jest.fn(({ files }: { files: Record<string, string> }) => {
-      seen.firmware = files
-      return Promise.resolve({ ok: true, binary: new Uint8Array([1]) })
-    }),
+    compileArduino: jest.fn(
+      ({ files }: { files: Record<string, string> }, log: (message: string, level: 'info') => void) => {
+        seen.firmware = files
+        for (const line of arduino.output.split('\n')) if (line !== '') log(line, 'info')
+        return Promise.resolve(arduino.ok ? { ok: true, binary: new Uint8Array([1]) } : { ok: false })
+      },
+    ),
     compileToWasm: jest.fn((request: WasmCompileRequest) => {
       seen.wasmRequest = request
       return Promise.resolve({
@@ -67,7 +87,7 @@ function makePort(source: string, runtimeVersion = '4.99.0'): { port: CompilerPl
       })
     }),
     uploadRuntimeV4: jest.fn().mockResolvedValue({ ok: true }),
-    uploadArduinoBoard: refuse,
+    uploadArduinoBoard: jest.fn().mockResolvedValue({ ok: true }),
     uploadRuntimeV3: refuse,
     checkRuntimeVersion: jest.fn().mockResolvedValue({
       ok: true,
@@ -144,43 +164,50 @@ const SIMULATOR: Partial<RunCompilePipelineArgs> = {
   compileOnly: false,
 }
 
-/** A bare-metal board from an installed package declaring the MQTT client with a 512-byte payload (class M). */
-const MQTT_PACKAGE_BOARD: Partial<RunCompilePipelineArgs> = {
-  boardTarget: 'ESP32-WROOM',
-  boardRuntime: 'arduino-cli',
-  boardEntry: {
-    compiler: 'arduino-cli',
-    vpp: true,
-    platform: 'esp32:esp32:esp32',
-    core: 'esp32:esp32',
-    capabilities: { mqttClient: true, mqtt: { ...DEFAULT_MQTT_PROFILE, maxPayloadBytes: 512 } },
-  },
-  isSimulator: false,
-  isRuntimeV4: false,
-  firmwareSkeleton: simulatorFirmwareSkeleton(),
+/** The network carriers a stock board lists, which ship its Network screen, and whether that screen turns the network on. */
+interface BoardNetwork {
+  interfaces: string[]
+  enabled: boolean
 }
 
-/** A bare-metal board from an installed package whose manifest declares no MQTT client. */
-function packageBoard(boardTarget: string, platform: string): Partial<RunCompilePipelineArgs> {
+/** A stock bare-metal board from an installed package, with no MQTT key in its manifest. */
+function stockTarget(boardTarget: string, platform: string, network?: BoardNetwork): Partial<RunCompilePipelineArgs> {
   const boardEntry: BoardHalsBuildEntry = {
-    compiler: 'arduino-cli',
-    vpp: true,
-    platform,
-    core: platform.split(':').slice(0, 2).join(':'),
-    capabilities: { pinMapping: true, modbusTcpMaster: true },
+    ...stockBoard(platform, network?.interfaces),
+    ...(network ? { vppScreenNames: ['Network'] } : {}),
   }
   return {
     boardTarget,
     boardRuntime: 'arduino-cli',
     boardEntry,
+    ...(network ? { vppModbusState: { network: { enabled: network.enabled } } } : {}),
     isSimulator: false,
     isRuntimeV4: false,
     firmwareSkeleton: simulatorFirmwareSkeleton(),
   }
 }
 
-async function build(source: string, target: Partial<RunCompilePipelineArgs> = {}, runtimeVersion?: string) {
-  const { port, seen } = makePort(source, runtimeVersion)
+/** The stock ESP32-WROOM (class M, TLS on its allowlist) over Wi-Fi with the network on. */
+const ESP32_WROOM_NETWORK_ON = stockTarget('ESP32-WROOM', ESP32_WROOM.platform, {
+  interfaces: ['Wi-Fi'],
+  enabled: true,
+})
+
+const RUNTIME_V3: Partial<RunCompilePipelineArgs> = {
+  boardTarget: 'OpenPLC Runtime v3',
+  boardRuntime: 'openplc-compiler',
+  boardEntry: halsBoardEntry('OpenPLC Runtime v3'),
+  isRuntimeV4: false,
+  isRuntimeV3: true,
+}
+
+async function build(
+  source: string,
+  target: Partial<RunCompilePipelineArgs> = {},
+  runtimeVersion?: string,
+  arduino?: ArduinoRun,
+) {
+  const { port, seen } = makePort(source, runtimeVersion, arduino)
   const events: PipelineProgressEvent[] = []
   const result = await runCompilePipeline({ ...base, ...target }, port, (e) => events.push(e))
   const errors = events.filter((e) => e.level === 'error').map((e) => e.message)
@@ -461,8 +488,9 @@ describe('TC52: one program builds unchanged for every target family', () => {
 })
 
 describe('a build ships the MQTT library code sized for its target', () => {
-  it("gives STruC++ a bare-metal board's MQTT constants, and the library code includes openplc_mqtt.h", async () => {
-    const { result, errors, seen } = await build(MQTT_DEMO, MQTT_PACKAGE_BOARD)
+  it("gives STruC++ and mqtt_config.h the stock ESP32-WROOM's class M values with TLS, and the library code includes openplc_mqtt.h", async () => {
+    const { result, errors, seen } = await build(MQTT_DEMO, ESP32_WROOM_NETWORK_ON)
+    const config = Object.entries(seen.firmware ?? {}).find(([name]) => name.endsWith('mqtt_config.h'))?.[1]
 
     expect(errors).toEqual([])
     expect(result.success).toBe(true)
@@ -470,6 +498,14 @@ describe('a build ships the MQTT library code sized for its target', () => {
       MQTT_STRING_LENGTH: 255,
       MQTT_PAYLOAD_LENGTH: 513,
       MQTT_KEY_LENGTH: 64,
+    })
+    expect(config === undefined ? null : readMqttDefines(config)).toMatchObject({
+      [MQTT_PROFILE_DEFINES.maxConnections]: 1,
+      [MQTT_PROFILE_DEFINES.maxSubscriptionsPerConnection]: 4,
+      [MQTT_PROFILE_DEFINES.queueDepth]: 2,
+      [MQTT_PROFILE_DEFINES.maxPayloadBytes]: 512,
+      [MQTT_PROFILE_DEFINES.tls]: 1,
+      [MQTT_PROFILE_DEFINES.maxTlsConnections]: 1,
     })
     const including = Object.entries(seen.firmware ?? {})
       .filter(([, content]) => /#\s*include\s*"openplc_mqtt\.h"/.test(content))
@@ -512,35 +548,110 @@ describe('TC53: a program written for the v3 MQTT blocks does not build', () => 
   })
 })
 
-describe('TC60: a board without MQTT does not build the blocks', () => {
-  const UPDATE_PACKAGE = 'Update the board package to a version that declares MQTT support.'
-  const notAvailableOn = (board: string): RegExp =>
-    new RegExp(`\\bMQTT_CLIENT\\b[\`'"]? is not available on [\`'"]?${board}\\b`)
-
-  it('refuses MQTT_CLIENT on the Arduino Uno before the toolchain, naming the board and asking for a package update', async () => {
-    const { result, errors, port } = await build(CLIENT_ONLY, packageBoard('Arduino Uno', 'arduino:avr:uno'))
+describe('TC60: Runtime v3 does not build the blocks', () => {
+  it('refuses MQTT_CLIENT on OpenPLC Runtime v3, naming the block and the target, with no package sentence', async () => {
+    const { result, errors } = await build(CLIENT_ONLY, RUNTIME_V3)
 
     expect(result.success).toBe(false)
-    const refusal = errors.find((m) => notAvailableOn('Arduino Uno').test(m)) ?? ''
-    expect(refusal).toContain(UPDATE_PACKAGE)
-    expect(port.compileArduino).not.toHaveBeenCalled()
+    expect(errors.some((message) => message.includes('MQTT_CLIENT is not available on OpenPLC Runtime v3.'))).toBe(true)
+    expect(errors.filter((message) => message.includes('Update the board package'))).toEqual([])
   })
+})
 
-  it('refuses MQTT_CLIENT on a board that is not from a package with the first sentence only', async () => {
-    const { result, errors } = await build(CLIENT_ONLY, {
-      boardTarget: 'Arduino Mega',
-      boardRuntime: 'arduino-cli',
-      boardEntry: { compiler: 'arduino-cli', platform: 'arduino:avr:mega', core: 'arduino:avr' },
-      isSimulator: false,
-      isRuntimeV4: false,
-      firmwareSkeleton: simulatorFirmwareSkeleton(),
-    })
+/** A pattern matching a message that every one of `patterns` matches, in any order. */
+const allOf = (...patterns: RegExp[]): RegExp => new RegExp(patterns.map((p) => `(?=[\\s\\S]*${p.source})`).join(''))
 
-    expect(result.success).toBe(false)
-    const refusal = errors.find((m) => notAvailableOn('Arduino Mega').test(m))
-    expect(refusal).toBeDefined()
-    expect(refusal).not.toContain(UPDATE_PACKAGE)
-  })
+describe('TC82: a bare-metal program using MQTT does not build without the network', () => {
+  it.each<[string, string, Partial<RunCompilePipelineArgs>, RegExp]>([
+    [
+      'Arduino Due',
+      'lists no network interface',
+      stockTarget('Arduino Due', 'autonomylogic:sam:arduino_due_x'),
+      /has no network interface/,
+    ],
+    [
+      'ESP32-WROOM',
+      'has the network off',
+      stockTarget('ESP32-WROOM', ESP32_WROOM.platform, { interfaces: ['Wi-Fi'], enabled: false }),
+      /turn it on in the Network settings/,
+    ],
+    [
+      'Arduino Uno R4 Minima',
+      'has the network off',
+      stockTarget('Arduino Uno R4 Minima', 'arduino:renesas_uno:minima', { interfaces: ['Ethernet'], enabled: false }),
+      /turn it on in the Network settings/,
+    ],
+  ])(
+    'refuses MQTT_CLIENT on %s, which %s, naming MQTT and the board, before arduino-cli',
+    async (board, _why, target, reason) => {
+      const { result, errors, port } = await build(CLIENT_ONLY, target)
+
+      expect(result.success).toBe(false)
+      expect(errors).toContainEqual(expect.stringMatching(allOf(/\bMQTT\b/, new RegExp(escape(board)), reason)))
+      expect(port.compileArduino).not.toHaveBeenCalled()
+    },
+  )
+})
+
+/** arduino-cli's AVR output for static data of 2500 bytes in 2048. */
+const AVR_NOT_ENOUGH_MEMORY = [
+  'Sketch uses 21062 bytes (65%) of program storage space. Maximum is 32256 bytes.',
+  'Global variables use 2500 bytes (122%) of dynamic memory, leaving -452 bytes for local variables. Maximum is 2048 bytes.',
+  'Not enough memory; see https://support.arduino.cc/hc/en-us/articles/360013825179 for tips on reducing your footprint.',
+  'data section exceeds available space in board',
+].join('\n')
+
+/** arduino-cli's size report for static data of 24768 bytes in 32768, leaving 8000 free. */
+const UNO_R4_8000_FREE = [
+  'Sketch uses 98304 bytes (37%) of program storage space. Maximum is 262144 bytes.',
+  'Global variables use 24768 bytes (75%) of dynamic memory, leaving 8000 bytes for local variables. Maximum is 32768 bytes.',
+].join('\n')
+
+const UNO_R4_NETWORK_ON = stockTarget('Arduino Uno R4 Minima', 'arduino:renesas_uno:minima', {
+  interfaces: ['Ethernet'],
+  enabled: true,
+})
+
+/** A program that uses no MQTT block. */
+const NO_MQTT = programSt('    count : INT;\n', '  count := count + 1;')
+
+describe('TC81: a bare-metal program using MQTT that is short of RAM does not build', () => {
+  it.each<[string, string, Partial<RunCompilePipelineArgs>, ArduinoRun, RegExp[] | 'builds']>([
+    [
+      'MQTT_CLIENT overflowing the Arduino Uno',
+      CLIENT_ONLY,
+      stockTarget('Arduino Uno', 'arduino:avr:uno', { interfaces: ['Ethernet'], enabled: true }),
+      { ok: false, output: AVR_NOT_ENOUGH_MEMORY },
+      [/\bMQTT\b/, /Arduino Uno/, /\b452[`'"]? bytes over/],
+    ],
+    [
+      'MQTT_CLIENT leaving 8000 bytes free on the Uno R4',
+      CLIENT_ONLY,
+      UNO_R4_NETWORK_ON,
+      { ok: true, output: UNO_R4_8000_FREE },
+      [/\bMQTT\b/, /Arduino Uno R4 Minima/, /\b8000\b/, /\b8192\b/],
+    ],
+    [
+      'no MQTT block leaving 8000 bytes free on the Uno R4',
+      NO_MQTT,
+      UNO_R4_NETWORK_ON,
+      { ok: true, output: UNO_R4_8000_FREE },
+      'builds',
+    ],
+  ])(
+    'a build of %s stops with the RAM refusal and uploads nothing, or builds',
+    async (_case, source, target, arduino, refusal) => {
+      const { result, errors, port } = await build(source, { ...target, compileOnly: false }, undefined, arduino)
+
+      if (refusal === 'builds') {
+        expect({ success: result.success, errors }).toEqual({ success: true, errors: [] })
+        return
+      }
+      expect(result.success).toBe(false)
+      expect(errors).toContainEqual(expect.stringMatching(allOf(...refusal)))
+      expect(port.uploadArduinoBoard).not.toHaveBeenCalled()
+    },
+  )
 })
 
 describe('TC62: a Runtime v4 below the MQTT minimum is refused with the minimum version', () => {

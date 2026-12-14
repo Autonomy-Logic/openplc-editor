@@ -73,7 +73,7 @@ describe('TC76 wiring: the build warns when MQTT and Modbus exceed the board soc
       userData,
       packageId: 'com.test.four-sockets',
       board: 'FOUR-SOCKETS',
-      capabilities: { modbusTcpMaster: true, networkSockets: 4, mqttClient: true },
+      capabilities: { modbusTcpMaster: true, networkSockets: 4 },
       networkInterfaces: ['Ethernet'],
       programSt: MQTT_DEMO,
       servers: [MODBUS_TCP_SERVER],

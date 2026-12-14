@@ -1,9 +1,9 @@
 /**
- * TC80 (AC16 b6): the MQTT lengths and limits of a bare-metal build come from the board package. A signed ESP32-WROOM
- * package is written at test time with the editor's trust test kit, installed as a user would and resolved by the
- * editor's package manager; project "mqtt-demo" then goes through the shared compile pipeline with the real STruC++,
- * and the firmware handed to arduino-cli carries the package's MQTT dimensions in `mqtt_config.h` and the MQTT library
- * sized from them.
+ * TC80 (AC16 b2, AC16 b6): MQTT values a board package declares are ignored. A signed ESP32-WROOM package declaring
+ * `mqttClient: false`, topic length 64 and 3 subscriptions per connection is written at test time with the editor's
+ * trust test kit, installed as a user would and resolved by the editor's package manager; project "mqtt-demo" then goes
+ * through the shared compile pipeline with the real STruC++, and the firmware handed to arduino-cli carries the class M
+ * values of the editor's board table in `mqtt_config.h` and the MQTT library sized from them.
  */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -21,7 +21,7 @@ import { MQTT_PROFILE_DEFINES } from '../../../../middleware/shared/utils/mqtt/p
 import { buildForTestPackage } from '../../../editor/package-trust/__tests__/fixtures/test-package-build'
 import { generatedMqttConstants, MQTT_DEMO } from '../../library/__tests__/fixtures/mqtt-demo'
 
-describe('TC80: MQTT lengths and limits come from the board package', () => {
+describe('TC80: MQTT values a board package declares are ignored', () => {
   let userData = ''
 
   beforeEach(() => {
@@ -33,12 +33,14 @@ describe('TC80: MQTT lengths and limits come from the board package', () => {
     rmSync(userData, { recursive: true, force: true })
   })
 
-  it('builds "mqtt-demo" unchanged for the ESP32-WROOM package with topic length 64 (STRING 65) and connection limit 1', async () => {
+  it('builds "mqtt-demo" for an ESP32-WROOM package declaring MQTT off, topic length 64 and 3 subscriptions with class M values and TLS', async () => {
     const build = await buildForTestPackage({
       userData,
       packageId: 'com.test.esp32-wroom-mqtt',
       board: 'ESP32-WROOM',
-      capabilities: { mqttClient: true, mqtt: { stringLength: 64, maxConnections: 1 } },
+      capabilities: { mqttClient: false, mqtt: { stringLength: 64, maxSubscriptionsPerConnection: 3 } },
+      networkInterfaces: ['Wi-Fi'],
+      vppModbusState: { network: { enabled: true } },
       programSt: MQTT_DEMO,
     })
     const config = Object.entries(build.files ?? {}).find(([name]) => name.endsWith('mqtt_config.h'))?.[1]
@@ -51,8 +53,14 @@ describe('TC80: MQTT lengths and limits come from the board package', () => {
     }).toMatchObject({
       integrityOk: true,
       errors: [],
-      defines: { [MQTT_PROFILE_DEFINES.stringLength]: 64, [MQTT_PROFILE_DEFINES.maxConnections]: 1 },
-      constants: { MQTT_STRING_LENGTH: 65 },
+      defines: {
+        [MQTT_PROFILE_DEFINES.stringLength]: 254,
+        [MQTT_PROFILE_DEFINES.maxSubscriptionsPerConnection]: 4,
+        [MQTT_PROFILE_DEFINES.maxConnections]: 1,
+        [MQTT_PROFILE_DEFINES.tls]: 1,
+        [MQTT_PROFILE_DEFINES.maxTlsConnections]: 1,
+      },
+      constants: { MQTT_STRING_LENGTH: 255 },
     })
   }, 120_000)
 })
