@@ -69,7 +69,7 @@ describe('the MQTT class of a bare-metal board, from its FQBN', () => {
     ['Arduino Nano ESP32', 'L', null, NANO_ESP32],
     ['ESP32-S3', 'L', null, ESP32_S3],
     ['ESP32-C3', 'L', null, ESP32_C3],
-    ['ESP32-S2', 'M', null, ESP32_S2],
+    ['ESP32-S2', 'S', null, ESP32_S2],
     ['Arduino Opta', 'L', null, OPTA],
     ['ESP8266 D1 mini', 'S', null, D1_MINI],
     ['the unlisted acme:samd:plc1', 'S', null, UNLISTED],
