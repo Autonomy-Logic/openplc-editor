@@ -30,6 +30,7 @@ const EXPECTED: Record<EditorModel['type'], EditorLockPolicy> = {
   'plc-ethercat-device': 'self-locked',
   'plc-ethercat-module': 'self-locked',
   'plc-hmi': 'self-locked',
+  'plc-monitoring': 'self-locked',
 }
 
 const isEditorType = (value: string): value is EditorModel['type'] => value in EXPECTED
@@ -67,6 +68,7 @@ describe('editorLockPolicy', () => {
       'plc-ethercat-device',
       'plc-ethercat-module',
       'plc-vendor-screen',
+      'plc-monitoring',
     ]
 
     for (const type of selfLocked) {

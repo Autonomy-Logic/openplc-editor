@@ -66,6 +66,7 @@ describe('screens that sit under no branch', () => {
     ['plc-package-manager', { type: 'plc-package-manager', meta: { name: 'Package Manager' } }],
     ['plc-library-manager', { type: 'plc-library-manager', meta: { name: 'Library Manager' } }],
     ['plc-diagnostics', { type: 'plc-diagnostics', meta: { name: 'I/O Image Diagnostics' } }],
+    ['plc-monitoring', { type: 'plc-monitoring', meta: { name: 'Monitoring' } }],
   ])('trails %s as Project > screen', (_type, model) => {
     expect(trail(model)).toEqual(['Irrigation Controller', model.meta.name])
   })

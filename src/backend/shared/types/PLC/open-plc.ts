@@ -1051,6 +1051,9 @@ const PLCProjectDataSchema = z.object({
   vppExtensions: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
   /** The project certificate list, in list order; absent reads as an empty list. */
   certificates: z.array(PLCProjectCertificateSchema).optional(),
+  /** Monitoring screen layout. Not checked here: `toMonitorLayout` in `parse-project-files`
+   *  normalizes it, so a hand-edited value cannot cost the user the rest of the project. */
+  monitor: z.unknown().optional(),
 })
 
 type PLCProjectData = z.infer<typeof PLCProjectDataSchema>

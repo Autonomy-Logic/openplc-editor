@@ -23,6 +23,7 @@ import { HmiWidgetIcon } from '../../../assets/icons/project/HmiWidget'
 import { ILIcon } from '../../../assets/icons/project/IL'
 import { LDIcon } from '../../../assets/icons/project/LD'
 import { LibraryManifestIcon } from '../../../assets/icons/project/LibraryManifest'
+import { MonitoringIcon } from '../../../assets/icons/project/Monitoring'
 import { OrchestratorIcon } from '../../../assets/icons/project/Orchestrator'
 import { PLCIcon } from '../../../assets/icons/project/PLC'
 import { ProgramIcon } from '../../../assets/icons/project/Program'
@@ -481,6 +482,7 @@ type IProjectTreeLeafProps = ComponentPropsWithoutRef<'li'> & {
     | 'hmiScreen'
     | 'hmiWidget'
     | 'hmiSettings'
+    | 'monitoring'
   leafType: WorkspaceProjectTreeLeafType
   label?: string
   /**
@@ -496,6 +498,8 @@ type IProjectTreeLeafProps = ComponentPropsWithoutRef<'li'> & {
    * without touching the parent coupler or the other modules on it.
    */
   moduleId?: string
+  /** A leaf that sits beside the branches instead of inside one, so it carries their indentation. */
+  atRootLevel?: boolean
 }
 
 const LeafSources = {
@@ -532,6 +536,7 @@ const LeafSources = {
   hmiScreen: { LeafIcon: HmiScreenIcon },
   hmiWidget: { LeafIcon: HmiWidgetIcon },
   hmiSettings: { LeafIcon: ConfigIcon },
+  monitoring: { LeafIcon: MonitoringIcon },
 }
 const ProjectTreeLeaf = ({
   leafLang,
@@ -541,6 +546,7 @@ const ProjectTreeLeaf = ({
   busName,
   deviceId,
   moduleId,
+  atRootLevel,
   onClick: handleLeafClick,
   ...res
 }: IProjectTreeLeafProps) => {
@@ -898,7 +904,8 @@ const ProjectTreeLeaf = ({
   return (
     <li
       className={cn(
-        'group flex cursor-pointer flex-row items-center py-1 pl-[58px] hover:bg-slate-50 dark:hover:bg-neutral-900',
+        'group flex cursor-pointer flex-row items-center py-1 hover:bg-slate-50 dark:hover:bg-neutral-900',
+        atRootLevel ? 'pl-[44px]' : 'pl-[58px]',
         name === label && 'bg-neutral-100 dark:bg-neutral-900',
       )}
       onClick={(e) => {
@@ -943,7 +950,8 @@ const ProjectTreeLeaf = ({
       leafLang === 'userManagement' ||
       leafLang === 'persistentStorage' ||
       leafLang === 'certificates' ||
-      leafLang === 'hmiSettings' ? null : (
+      leafLang === 'hmiSettings' ||
+      leafLang === 'monitoring' ? null : (
         <Popover.Root open={isPopoverOpen && !isDebuggerVisible} onOpenChange={setPopoverOpen}>
           <Popover.Trigger
             disabled={isDebuggerVisible}

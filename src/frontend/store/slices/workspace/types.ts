@@ -50,6 +50,7 @@ export type WorkspaceProjectTreeLeafType =
   | 'hmi-screen'
   | 'hmi-widget'
   | 'hmi-settings'
+  | 'monitoring'
   | 'ethercat-device'
   | 'ethercat-module'
   | null
@@ -127,6 +128,12 @@ export type WorkspaceState = {
     debugHarness: { programPou: PLCPou; instances: PLCInstance[] } | null
     debugLocalMd5: string | null
     debugGraphList: string[]
+    /** Composite keys the monitoring screen currently shows, so the poller reads them. */
+    debugMonitorKeys: string[]
+    /** Where the monitoring tables show: `isPreferred` picks the side panel over the tab, `isOpen` is that panel on screen. */
+    monitoringDock: { isPreferred: boolean; isOpen: boolean }
+    /** The monitor layout changed since project.json was last written. It asks on close without marking any file as edited. */
+    isMonitorLayoutUnsaved: boolean
     debugDataStale: boolean
     debugMd5Mismatch: { runtimeMd5: string; localMd5: string } | null
     /** Target's native byte order for multi-byte variable values on
@@ -233,6 +240,9 @@ export type WorkspaceActions = {
   setFbSelectedInstance: (fbTypeName: string, key: string) => void
   setDebugLocalMd5: (md5: string | null) => void
   setDebugGraphList: (list: string[]) => void
+  setDebugMonitorKeys: (keys: string[]) => void
+  setMonitoringDock: (dock: { isPreferred: boolean; isOpen: boolean }) => void
+  setIsMonitorLayoutUnsaved: (isUnsaved: boolean) => void
   setDebugDataStale: (stale: boolean) => void
   setDebugMd5Mismatch: (mismatch: { runtimeMd5: string; localMd5: string } | null) => void
   setDebugTargetEndian: (endian: 'le' | 'be') => void

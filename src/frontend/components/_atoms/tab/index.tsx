@@ -16,6 +16,7 @@ import { ILIcon } from '../../../assets/icons/project/IL'
 import { LDIcon } from '../../../assets/icons/project/LD'
 import { LibraryIcon } from '../../../assets/icons/project/Library'
 import { LibraryManifestIcon } from '../../../assets/icons/project/LibraryManifest'
+import { MonitoringIcon } from '../../../assets/icons/project/Monitoring'
 import { OrchestratorIcon } from '../../../assets/icons/project/Orchestrator'
 import { PythonIcon } from '../../../assets/icons/project/Python'
 import { RemoteDeviceIcon } from '../../../assets/icons/project/RemoteDevice'
@@ -67,6 +68,7 @@ const TabIcons: Record<string, React.ReactNode> = {
   'hmi-screen': <HmiScreenIcon className='h-4 w-4 flex-shrink-0' />,
   'hmi-widget': <HmiWidgetIcon className='h-4 w-4 flex-shrink-0' />,
   'hmi-settings': <ConfigIcon className='h-4 w-4 flex-shrink-0' />,
+  monitoring: <MonitoringIcon className='h-4 w-4 flex-shrink-0' />,
   // Same icon as the tree node for this screen, so the tab and the tree
   // agree. Without an entry here the tab rendered with no icon at all,
   // which every other device tab has.
@@ -110,6 +112,7 @@ const Tab = (props: ITabProps) => {
     | 'hmi-screen'
     | 'hmi-widget'
     | 'hmi-settings'
+    | 'monitoring'
     | 'diff-viewer' = 'il'
 
   if (fileDerivation?.type === 'data-type' || fileDerivation?.type === 'device') {
@@ -157,6 +160,9 @@ const Tab = (props: ITabProps) => {
   }
   if (fileDerivation?.type === 'certificates') {
     languageOrDerivation = 'certificates'
+  }
+  if (fileDerivation?.type === 'monitoring') {
+    languageOrDerivation = 'monitoring'
   }
   if (fileDerivation?.type === 'diff-viewer') {
     languageOrDerivation = 'diff-viewer'
