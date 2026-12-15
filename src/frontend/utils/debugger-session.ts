@@ -249,13 +249,17 @@ export function buildDebugVariableTreeMap(
         typeName = typeName.replace(/_ENUM$/, '')
       }
 
+      const compositeKey = `${pou.name}:${localName}`
+      if (treeMap.has(compositeKey)) continue
+
       const node: DebugTreeNode = {
         name: localName,
         fullPath: dv.name,
-        compositeKey: `${pou.name}:${localName}`,
+        compositeKey,
         type: typeName,
         isComplex: false,
         debugIndex: dv.index,
+        isCompilerGenerated: true,
       }
       trees.push(node)
       addNodeAndChildrenToMap(node)

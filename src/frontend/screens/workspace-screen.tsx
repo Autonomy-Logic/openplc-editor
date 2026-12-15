@@ -33,6 +33,7 @@ import { HmiScreenDesigner, HmiSettingsEditor, HmiWidgetEditor } from '../compon
 import { LibraryManagerEditor } from '../components/_features/[workspace]/editor/library-manager'
 import { LibraryManifestEditor } from '../components/_features/[workspace]/editor/library-manifest'
 import { MonacoEditor } from '../components/_features/[workspace]/editor/monaco'
+import { MonitoringEditor, MonitoringPanel } from '../components/_features/[workspace]/editor/monitoring'
 import { PackageManagerEditor } from '../components/_features/[workspace]/editor/package-manager'
 import { PersistentStorageEditor } from '../components/_features/[workspace]/editor/persistent-storage'
 import { ResourcesEditor } from '../components/_features/[workspace]/editor/resource-editor'
@@ -84,6 +85,7 @@ import { buildAllProjectFileContentsPure } from '../services/save-actions'
 import { useOpenPLCStore, useOpenPLCStoreApi } from '../store'
 import { cn } from '../utils/cn'
 import { buildGlobalCompositeKey, GLOBAL_CONFIG_NAME } from '../utils/debug-variable-finder'
+import { MONITORING_PANEL_MAX_SIZE, monitoringPanelDefaultSize } from '../utils/monitor-rows'
 import { toast } from '../utils/toast'
 
 const WorkspaceScreen = () => {
@@ -170,6 +172,7 @@ const WorkspaceScreen = () => {
   const sharedWorkspaceActions = useOpenPLCStore(useCallback((s) => s.sharedWorkspaceActions, []))
 
   const isDebuggerVisible = useIsDebuggerVisible()
+  const isMonitoringDockOpen = useOpenPLCStore((s) => s.workspace.monitoringDock.isOpen)
   const debugBoolValues = useDebugBoolValuesMap()
   const debugNonBoolValues = useDebugNonBoolValuesMap()
   const debugForcedVariables = useDebugForcedVariablesMap()
@@ -308,20 +311,19 @@ const WorkspaceScreen = () => {
       value?: boolean,
       valueBuffer?: Uint8Array,
       lookupKey?: string,
-    ): Promise<void> => {
+    ): Promise<boolean> => {
       const keyForIndexLookup = lookupKey ?? compositeKey
       const variableIndex = debugVariableIndexes.get(keyForIndexLookup)
-      if (variableIndex === undefined) return
+      if (variableIndex === undefined) return false
 
-      if (!debuggerPort.isConnected()) return
+      if (!debuggerPort.isConnected()) return false
 
       if (value === undefined && valueBuffer === undefined) {
-        await releaseDebugVariable(store, debuggerPort, compositeKey, variableIndex)
-      } else {
-        const buffer = valueBuffer ?? new Uint8Array([value ? 1 : 0])
-        // variableType lets the wire-endianness swap skip BOOL/STRING payloads (see services/debug-force-variable).
-        await forceDebugVariable(store, debuggerPort, compositeKey, variableIndex, buffer, value ?? true, variableType)
+        return releaseDebugVariable(store, debuggerPort, compositeKey, variableIndex)
       }
+      const buffer = valueBuffer ?? new Uint8Array([value ? 1 : 0])
+      // variableType lets the wire-endianness swap skip BOOL/STRING payloads (see services/debug-force-variable).
+      return forceDebugVariable(store, debuggerPort, compositeKey, variableIndex, buffer, value ?? true, variableType)
     },
     [debugVariableIndexes, debuggerPort, store],
   )
@@ -398,6 +400,17 @@ const WorkspaceScreen = () => {
   const leftPanelRef = useRef<PanelMethods | null>(null)
   const workspacePanelRef = useRef<PanelMethods | null>(null)
   const consolePanelRef = useRef<PanelMethods | null>(null)
+  const monitoringPanelRef = useRef<ImperativePanelHandle | null>(null)
+
+  useEffect(() => {
+    if (!isMonitoringDockOpen) return
+    const frame = requestAnimationFrame(() => {
+      const group = document.querySelector('[data-panel-group-id="mainContentPanelGroup"]')
+      if (!group) return
+      monitoringPanelRef.current?.resize(monitoringPanelDefaultSize(group.clientWidth))
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [isMonitoringDockOpen])
   const [activeTab, setActiveTab] = useState<BottomPanelTabId>('console')
   const [isBottomPanelOpen, setIsBottomPanelOpen] = useState(false)
   const bottomPanelWasOpenedRef = useRef(false)
@@ -688,6 +701,9 @@ const WorkspaceScreen = () => {
                         )}
                         {editor['type'] === 'plc-server' && editor.meta.protocol === 's7comm' && <S7CommServerEditor />}
                         {editor['type'] === 'plc-server' && editor.meta.protocol === 'opcua' && <OpcUaServerEditor />}
+                        {editor['type'] === 'plc-monitoring' && (
+                          <MonitoringEditor onForceVariable={handleForceVariable} />
+                        )}
                         {editor['type'] === 'plc-diagnostics' && <DiagnosticsEditor />}
                         {editor['type'] === 'plc-package-manager' && <PackageManagerEditor />}
                         {editor['type'] === 'plc-library-manager' && <LibraryManagerEditor />}
@@ -998,6 +1014,26 @@ const WorkspaceScreen = () => {
                 )}
               </div>
             </ResizablePanel>
+            {projectCaps.hasResource && isMonitoringDockOpen && (
+              <>
+                <ResizableHandle
+                  id='monitoringHandle'
+                  hitAreaMargins={{ coarse: 12, fine: 3 }}
+                  className='z-[99] my-[2px] w-[4px] py-2 transition-colors duration-200 data-[resize-handle-active="pointer"]:bg-brand-light data-[resize-handle-state="hover"]:bg-brand-light data-[resize-handle-active="pointer"]:dark:bg-neutral-700 data-[resize-handle-state="hover"]:dark:bg-neutral-700'
+                />
+                <ResizablePanel
+                  ref={monitoringPanelRef}
+                  id='monitoringPanel'
+                  order={3}
+                  defaultSize={monitoringPanelDefaultSize(window.innerWidth)}
+                  minSize={15}
+                  maxSize={MONITORING_PANEL_MAX_SIZE}
+                  className='relative flex h-full min-h-0 w-full'
+                >
+                  <MonitoringPanel onForceVariable={handleForceVariable} />
+                </ResizablePanel>
+              </>
+            )}
             {ChatPanel && capabilities.hasAIAssistant && isChatOpen && isAIEnabled && hasAIConsented && (
               <>
                 <ResizableHandle
@@ -1007,7 +1043,7 @@ const WorkspaceScreen = () => {
                 />
                 <ResizablePanel
                   id='chatPanel'
-                  order={3}
+                  order={4}
                   defaultSize={30}
                   minSize={20}
                   maxSize={50}

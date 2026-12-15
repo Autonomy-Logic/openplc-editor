@@ -87,6 +87,7 @@ interface IpcProjectResponse {
           servers?: unknown[]
           remoteDevices?: unknown[]
           debugVariables?: { global?: string[]; pous?: Record<string, string[]> }
+          monitor?: PLCProjectData['monitor']
         }
       }
       pous: IpcPou[]
@@ -189,6 +190,7 @@ function mapIpcResponse(
           ? { libraryManifest: (content as { libraryManifest?: string }).libraryManifest }
           : {}),
         debugVariables: content.project.data.debugVariables,
+        ...(content.project.data.monitor ? { monitor: content.project.data.monitor } : {}),
       },
       deviceConfiguration: content.deviceConfiguration,
       devicePinMapping: content.devicePinMapping,

@@ -1137,6 +1137,14 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
       )
     },
 
+    setMonitorLayout: (layout) => {
+      setState(
+        produce((slice: ProjectSlice) => {
+          slice.project.data.monitor = layout
+        }),
+      )
+    },
+
     getVppExtension: (packageId, screenId) => {
       return getState().project.data.vppExtensions?.[packageId]?.[screenId]
     },

@@ -39,7 +39,7 @@ type VariablePanelProps = {
     value?: boolean,
     valueBuffer?: Uint8Array,
     lookupKey?: string,
-  ) => Promise<void>
+  ) => Promise<unknown>
 }
 
 /** Height of one debugger panel row, in pixels; matches the `h-5` row of TreeNode. */

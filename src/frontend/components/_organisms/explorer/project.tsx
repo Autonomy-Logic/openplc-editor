@@ -19,6 +19,7 @@ import { isNativeScreenAvailable } from '../../../utils/native-screens'
 import { targetScreenFor } from '../../../utils/target-screen'
 import { useToast } from '../../_features/[app]/toast/use-toast'
 import { CreatePLCElement } from '../../_features/[workspace]/create-element'
+import { useMonitoringPlacement } from '../../_features/[workspace]/editor/monitoring/use-monitoring-placement'
 import {
   ProjectTreeBranch,
   ProjectTreeExpandableLeaf,
@@ -112,6 +113,8 @@ const Project = () => {
   //     screen never offers settings that are inert.
   const showPersistentStorage =
     targetCaps.nativeRetainStore && isNativeScreenAvailable(currentBoardInfo, 'persistent-storage')
+
+  const { open: openMonitoring } = useMonitoringPlacement()
 
   const handleCreateTab = ({ elementType, name, path, configuration: tabConfig }: TabsProps) => {
     const tabToBeCreated = { name, path, elementType, configuration: tabConfig }
@@ -718,6 +721,17 @@ const Project = () => {
                   ),
                 )}
             </ProjectTreeBranch>
+          )}
+
+          {projectCaps.hasResource && (
+            <ProjectTreeLeaf
+              key='Monitoring'
+              leafLang='monitoring'
+              leafType='monitoring'
+              label='Monitoring'
+              atRootLevel
+              onClick={openMonitoring}
+            />
           )}
         </ProjectTreeRoot>
       </div>
