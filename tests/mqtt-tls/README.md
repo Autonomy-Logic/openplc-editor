@@ -249,8 +249,11 @@ core, the worker stack and priority and the watchdog effect are recorded facts, 
 ## TC79 run on the board (product firmware)
 
 TC79 checks the product's TLS worker on ESP32-WROOM: with one MQTT_CLIENT over TLS re-enabled every 5 s until 100
-handshakes complete, no 10 ms scan overruns, the loop's longest interval stays under 11 ms and at most one handshake
-is in progress at once. The firmware counts these only when built with `--loop-test-readout`
+handshakes complete, the run passes with no 10 ms scan overrun, at most one handshake in progress at once, at least
+100 handshakes, and a longest loop interval at most 1 ms above the baseline: the same board and program with the
+client never enabled. The rule is relative because the ESP32 Wi-Fi build's scan jitter already reaches about 12.3 ms
+on a 10 ms task with no MQTT client (bench of 2026-12-15). The firmware counts these only when built with
+`--loop-test-readout`
 (`LOOP_TEST_READOUT`), and `bench/read-loop-stats.mjs` reads them over Modbus TCP (port 502, the debugger's slave id
 1). A product build has neither the counters nor function code 0x51.
 
@@ -280,15 +283,27 @@ is in progress at once. The firmware counts these only when built with `--loop-t
    `<BROKER_IP>` is the bench host's IPv4 address. Each 5 s the client is turned off when it is connected and on
    otherwise, so it makes a new TLS handshake every 10 s.
 
-3. Build with the readout and upload over USB: `openplc-cli upload <project> --port <serial> --loop-test-readout`
+3. Baseline: the same project and build with the client never enabled, so the MQTT code is compiled in and never
+   connects. Change only the client call to
+   `client(ENABLE := FALSE, BROKER := '<BROKER_IP>', CLIENT_ID := 'tc79', CA_CERT := 'plant-ca');`, upload it with
+   `--loop-test-readout` as in step 4, and once the board has joined Wi-Fi start the counts over with
+   `node tests/mqtt-tls/bench/read-loop-stats.mjs <board-ip> --reset`. Let it run as long as the TC79 run (about 17
+   minutes), with the same polling, then read it with `node tests/mqtt-tls/bench/read-loop-stats.mjs <board-ip> --json`:
+   with no baseline there is no verdict, and its `longestIntervalUs` is the baseline. Record the JSON in the evidence,
+   and put the program above back.
+4. Build with the readout and upload over USB: `openplc-cli upload <project> --port <serial> --loop-test-readout`
    (`openplc-cli compile <project> --loop-test-readout` builds without uploading).
-4. Once the board has joined Wi-Fi, start the counts over with
+5. Once the board has joined Wi-Fi, start the counts over with
    `node tests/mqtt-tls/bench/read-loop-stats.mjs <board-ip> --reset`.
-5. Leave it running until `handshakesCompleted` reaches 100 (about 17 minutes); `read-loop-stats.mjs <board-ip>`
+6. Leave it running until `handshakesCompleted` reaches 100 (about 17 minutes); `read-loop-stats.mjs <board-ip>`
    prints the five counters at any time. `docker logs mqtt-tls-bench` shows each connection.
-6. Read the final figures: `node tests/mqtt-tls/bench/read-loop-stats.mjs <board-ip> --json`. The run passes, exit
-   code 0 and `TC79: pass`, when `scanOverruns` is 0, `longestIntervalUs` is under 11,000, `handshakesCompleted` is at
-   least 100 and `maxHandshakesInProgress` is 1. Record the JSON in the evidence.
+7. Read the final figures:
+   `node tests/mqtt-tls/bench/read-loop-stats.mjs <board-ip> --baseline-us <baseline> --json`. The run passes, exit
+   code 0 and `TC79: pass`, when `scanOverruns` is 0, `longestIntervalUs` is at most the baseline + 1,000,
+   `handshakesCompleted` is at least 100 and `maxHandshakesInProgress` is at most 1. Record the JSON in the evidence.
+
+`node tests/mqtt-tls/bench/read-loop-stats.mjs --from-json <file> --baseline-us <n>` judges a saved `--json` readout
+again, for example against another baseline.
 
 | Counter                   | What it counts since the last reset                               |
 | ------------------------- | ----------------------------------------------------------------- |
