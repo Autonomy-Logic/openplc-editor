@@ -12,8 +12,6 @@ import { EventEmitter } from 'node:events'
 import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-
-// The CompilerModule constructor reads Electron's `process.resourcesPath` and `app` paths.
 ;(process as unknown as { resourcesPath: string }).resourcesPath = '/tmp/never-used'
 
 jest.mock('electron', () => ({
