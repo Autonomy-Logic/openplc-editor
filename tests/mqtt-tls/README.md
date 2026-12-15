@@ -288,18 +288,20 @@ on a 10 ms task with no MQTT client (bench of 2026-12-15). The firmware counts t
    `client(ENABLE := FALSE, BROKER := '<BROKER_IP>', CLIENT_ID := 'tc79', CA_CERT := 'plant-ca');`, upload it with
    `--loop-test-readout` as in step 4, and once the board has joined Wi-Fi start the counts over with
    `node tests/mqtt-tls/bench/read-loop-stats.mjs <board-ip> --reset`. Let it run as long as the TC79 run (about 17
-   minutes), with the same polling, then read it with `node tests/mqtt-tls/bench/read-loop-stats.mjs <board-ip> --json`:
+   minutes), with the polling of step 6, then read it with
+   `node tests/mqtt-tls/bench/read-loop-stats.mjs <board-ip> --json`:
    with no baseline there is no verdict, and its `longestIntervalUs` is the baseline. Record the JSON in the evidence,
    and put the program above back.
 4. Build with the readout and upload over USB: `openplc-cli upload <project> --port <serial> --loop-test-readout`
    (`openplc-cli compile <project> --loop-test-readout` builds without uploading).
 5. Once the board has joined Wi-Fi, start the counts over with
    `node tests/mqtt-tls/bench/read-loop-stats.mjs <board-ip> --reset`.
-6. Leave it running until `handshakesCompleted` reaches 100 (about 17 minutes); `read-loop-stats.mjs <board-ip>`
-   prints the five counters at any time. `docker logs mqtt-tls-bench` shows each connection.
+6. Leave it running until `handshakesCompleted` reaches 100 (about 17 minutes), polling the five counters with
+   `read-loop-stats.mjs <board-ip>` every 15 s for the first 5 minutes, then every 60 s. `docker logs mqtt-tls-bench`
+   shows each connection.
 7. Read the final figures:
    `node tests/mqtt-tls/bench/read-loop-stats.mjs <board-ip> --baseline-us <baseline> --json`. The run passes, exit
-   code 0 and `TC79: pass`, when `scanOverruns` is 0, `longestIntervalUs` is at most the baseline + 1,000,
+   code 0 and `"tc79": true`, when `scanOverruns` is 0, `longestIntervalUs` is at most the baseline + 1,000,
    `handshakesCompleted` is at least 100 and `maxHandshakesInProgress` is at most 1. Record the JSON in the evidence.
 
 `node tests/mqtt-tls/bench/read-loop-stats.mjs --from-json <file> --baseline-us <n>` judges a saved `--json` readout
