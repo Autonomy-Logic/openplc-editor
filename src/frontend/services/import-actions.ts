@@ -35,7 +35,10 @@ export async function executeImportPlcopen(
     const parseResult = parsePlcopenXml(picked.content, { systemLibraries: state.libraries.system })
     const { warnings } = parseResult
 
-    const data: OpenProjectResponseData = buildProjectResponseFromPlcopenParse(parseResult, state.project.meta.path)
+    const data: OpenProjectResponseData = {
+      ...buildProjectResponseFromPlcopenParse(parseResult, state.project.meta.path),
+      aiAssistantEnabled: state.workspace.aiAssistantEnabled,
+    }
 
     state.sharedWorkspaceActions.handleOpenProjectResponse(data)
 

@@ -191,6 +191,19 @@ describe('gates before any request', () => {
     provider.dispose()
   })
 
+  it('asks for nothing and reports nothing while the session has the AI assistant off', async () => {
+    store.getState().workspaceActions.setAiAssistantEnabled(false)
+    const { port, requests, telemetry } = makePort(yielding('hello'))
+    const provider = new AIInlineCompletionProvider(store, 'Main', 'st', port)
+
+    const result = await provide(provider, makeModel('x := '), makePosition(1, 6))
+
+    expect(result).toEqual({ items: [] })
+    expect(requests).toHaveLength(0)
+    expect(telemetry).toHaveLength(0)
+    provider.dispose()
+  })
+
   it('asks for nothing while the user has inline suggestions turned off', async () => {
     store.getState().aiActions.setPreference('inlineCompletionsEnabled', false)
     const { port, requests } = makePort(yielding('hello'))

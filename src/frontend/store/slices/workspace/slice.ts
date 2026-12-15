@@ -66,6 +66,7 @@ const createWorkspaceSlice: StateCreator<WorkspaceSlice, [], [], WorkspaceSlice>
     // Persist-permission flag (backend write access on the open project)
     canEdit: true,
     autoSaveOnBuild: true,
+    aiAssistantEnabled: true,
     isEphemeralProject: false,
   },
 
@@ -197,6 +198,7 @@ const createWorkspaceSlice: StateCreator<WorkspaceSlice, [], [], WorkspaceSlice>
           workspace.projectLoadingMessage = ''
           workspace.canEdit = true
           workspace.autoSaveOnBuild = true
+          workspace.aiAssistantEnabled = true
         }),
       )
     },
@@ -505,6 +507,13 @@ const createWorkspaceSlice: StateCreator<WorkspaceSlice, [], [], WorkspaceSlice>
       setState(
         produce(({ workspace }: WorkspaceSlice) => {
           workspace.autoSaveOnBuild = value
+        }),
+      )
+    },
+    setAiAssistantEnabled: (value: boolean) => {
+      setState(
+        produce(({ workspace }: WorkspaceSlice) => {
+          workspace.aiAssistantEnabled = value
         }),
       )
     },

@@ -225,6 +225,8 @@ export type OpenProjectResponseData = {
   canEdit?: boolean
   /** `false` skips the save before a build or debug; only a partner session sends it. Absent means `true`. */
   autoSaveOnBuild?: boolean
+  /** `false` hides the AI assistant; only a session whose AI assistant is off sends it. Absent means `true`. */
+  aiAssistantEnabled?: boolean
 }
 
 export type SharedWorkspaceActions = {
@@ -246,8 +248,8 @@ export type SharedWorkspaceActions = {
    * converted to that layout is marked updated, so the next save writes it back.
    */
   handleOpenProjectResponse: (data: OpenProjectResponseData) => void
-  /** Shared tail of both platforms' retrieve adapters: load the project, and mark it as having no location
-   *  the user chose. */
+  /** Shared tail of both platforms' retrieve adapters: load the project with the current
+   *  `workspace.aiAssistantEnabled`, and mark it as having no location the user chose. */
   openRetrievedProject: (data: OpenProjectResponseData) => void
 }
 
