@@ -45,7 +45,7 @@ describe('editorLockPolicy', () => {
   })
 
   it('should classify every editor type', () => {
-    expect(Object.keys(EXPECTED)).toHaveLength(22)
+    expect(Object.keys(EXPECTED)).toHaveLength(23)
   })
 
   it('should never answer outside the three policies', () => {
