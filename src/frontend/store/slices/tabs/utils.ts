@@ -152,6 +152,11 @@ const CreatePersistentStorageEditor = (name = 'Persistent Storage'): EditorModel
   meta: { name },
 })
 
+const CreateMonitoringEditor = (name = 'Monitoring'): EditorModel => ({
+  type: 'plc-monitoring',
+  meta: { name },
+})
+
 /** Canonical tab name + factory for the Library Project's manifest
  *  editor.  Display label (also the file-slice key the dirty
  *  tracker + save flow look up under); intentionally NOT the on-
@@ -244,6 +249,8 @@ const CreateEditorObjectFromTab = (tab: TabsProps): EditorModel => {
       return CreateUserManagementEditor(name)
     case 'persistent-storage':
       return CreatePersistentStorageEditor(name)
+    case 'monitoring':
+      return CreateMonitoringEditor(name)
     case 'diff-viewer':
       return CreateDiffViewerEditor(name, elementType.filePath)
     case 'hmi-screen':
@@ -268,6 +275,7 @@ export {
   CreateHmiSettingsEditor,
   CreateLibraryManagerEditor,
   CreateLibraryManifestEditor,
+  CreateMonitoringEditor,
   CreatePackageManagerEditor,
   CreatePersistentStorageEditor,
   CreatePLCGraphicalObject,
