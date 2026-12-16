@@ -271,7 +271,7 @@ export const VariableConfigModal = ({
           <ModalTitle>{existingConfig ? 'Edit' : 'Configure'} OPC-UA Node</ModalTitle>
         </ModalHeader>
 
-        <div className='flex flex-1 flex-col gap-4 overflow-y-auto'>
+        <div className='flex flex-auto flex-col gap-4 overflow-y-auto'>
           {/* Variable Info */}
           <div className='rounded-lg border border-neutral-200 bg-neutral-50 p-3 dark:border-neutral-800 dark:bg-neutral-900'>
             <p className='font-caption text-xs text-neutral-600 dark:text-neutral-400'>

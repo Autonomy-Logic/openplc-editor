@@ -146,7 +146,7 @@ const ImportIOGroupsModal = ({ preview, existingGroupNames, onClose, onConfirm }
           </p>
         </ModalHeader>
 
-        <div className='flex min-h-0 flex-1 flex-col gap-3'>
+        <div className='flex min-h-0 flex-auto flex-col gap-3'>
           {hasExistingGroups && preview && preview.result.errors.length === 0 && (
             <fieldset className='flex flex-col gap-1'>
               <legend className='mb-1 text-xs font-medium text-neutral-950 dark:text-white'>
@@ -187,7 +187,7 @@ const ImportIOGroupsModal = ({ preview, existingGroupNames, onClose, onConfirm }
           <IssueList issues={warnings} tone='warning' />
 
           {preview && preview.result.errors.length === 0 && groups.length > 0 && (
-            <div className='min-h-0 flex-1 overflow-auto rounded-md border border-neutral-200 dark:border-neutral-800'>
+            <div className='min-h-0 flex-auto overflow-auto rounded-md border border-neutral-200 dark:border-neutral-800'>
               <table className='w-full'>
                 <thead className='sticky top-0 bg-neutral-100 dark:bg-neutral-900'>
                   <tr>

@@ -193,7 +193,7 @@ export const UserModal = ({
           <ModalTitle>{isEditing ? 'Edit User' : 'Add User'}</ModalTitle>
         </ModalHeader>
 
-        <div className='flex flex-1 flex-col gap-4 overflow-y-auto'>
+        <div className='flex flex-auto flex-col gap-4 overflow-y-auto'>
           {/* Authentication Type */}
           <div className='flex flex-col gap-2'>
             <Label className='text-xs font-semibold text-neutral-950 dark:text-white'>Authentication Type</Label>
