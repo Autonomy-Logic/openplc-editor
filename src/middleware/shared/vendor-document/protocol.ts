@@ -20,8 +20,9 @@ const MAX_IDENTIFIER_LENGTH = 256
 /** The configurator's opaque station archive: non-empty, even-length hex. */
 export const configuratorArchiveSchema = z
   .string()
-  .max(MAX_ARCHIVE_HEX_LENGTH)
-  .regex(/^(?:[0-9a-fA-F]{2})+$/, 'is not hex')
+  .max(MAX_ARCHIVE_HEX_LENGTH, { abort: true })
+  .regex(/^[0-9a-fA-F]+$/, { message: 'is not hex', abort: true })
+  .refine((archive) => archive.length % 2 === 0, 'is not hex')
 
 export const deviceReferenceSchema = z.object({
   guid: z.string().max(MAX_IDENTIFIER_LENGTH),

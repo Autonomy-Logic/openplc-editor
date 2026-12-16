@@ -148,11 +148,13 @@ const WorkspaceScreen = () => {
     isChatOpen,
     isEnabled: isAIEnabled,
     hasConsented: hasAIConsented,
+    aiAssistantEnabled,
   } = useOpenPLCStore(
     useShallow((s) => ({
       isChatOpen: s.ai.isChatOpen,
       isEnabled: s.ai.isEnabled,
       hasConsented: s.ai.hasConsented,
+      aiAssistantEnabled: s.workspace.aiAssistantEnabled,
     })),
   )
 
@@ -588,6 +590,9 @@ const WorkspaceScreen = () => {
       cancelled = true
     }
   }, [packagesPort, projectPath, addLog])
+
+  const isChatPanelShown =
+    capabilities.hasAIAssistant && aiAssistantEnabled && isChatOpen && isAIEnabled && hasAIConsented
 
   return (
     <div className='flex h-full w-full flex-col overflow-hidden bg-brand-dark dark:bg-neutral-950'>
@@ -1040,7 +1045,7 @@ const WorkspaceScreen = () => {
                 </ResizablePanel>
               </>
             )}
-            {ChatPanel && capabilities.hasAIAssistant && isChatOpen && isAIEnabled && hasAIConsented && (
+            {ChatPanel && isChatPanelShown && (
               <>
                 <ResizableHandle
                   id='chatHandle'
@@ -1049,6 +1054,7 @@ const WorkspaceScreen = () => {
                 />
                 <ResizablePanel
                   id='chatPanel'
+                  data-testid='ai-chat-panel'
                   order={4}
                   defaultSize={30}
                   minSize={20}
