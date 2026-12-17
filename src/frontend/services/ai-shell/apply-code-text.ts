@@ -1,0 +1,113 @@
+import type { OpenPLCStore } from '../../store'
+import { validateVariableSet } from '../../store/slices/project/validation/variables'
+import { newGlobalNameCollision } from '../../store/slices/shared/name-collision'
+import { parseIecStringToVariables } from '../../utils/generate-iec-string-to-variables'
+import { parseDataTypeFromText } from '../../utils/PLC/data-type-declarations'
+import { parseGlobalVariableListFromText } from '../../utils/PLC/global-variable-list-text-parser'
+import { parseTextualPouFromString } from '../../utils/PLC/pou-text-parser'
+import { applyDataTypeText, applyPouText } from '../save-actions'
+import type { ProjectFileKind } from './project-files'
+
+export type ApplyResult = { ok: true } | { ok: false; reason: string }
+
+const refuse = (reason: string): ApplyResult => ({ ok: false, reason })
+
+const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+
+const HMI_HEADER = /^\s*(?:\{[^}]*\}\s*)*FUNCTION_BLOCK\s+(\w+)/i
+
+function applyPou(store: OpenPLCStore, name: string, content: string): ApplyResult {
+  const state = store.getState()
+  const pou = state.project.data.pous.find((p) => p.name === name)
+  if (!pou) return refuse(`POU ${name} does not exist`)
+  let parsed
+  try {
+    parsed = parseTextualPouFromString(content, pou.body.language, pou.pouType)
+  } catch (error) {
+    return refuse(errorText(error))
+  }
+  if (parsed.name !== name) {
+    return refuse(`the file declares ${parsed.name}, not ${name}; rename a POU with 'openplc pou rename'`)
+  }
+  try {
+    const variables = parseIecStringToVariables(
+      parsed.variablesText ?? '',
+      state.project.data.pous,
+      state.project.data.dataTypes,
+      state.libraries,
+    )
+    const check = validateVariableSet(variables)
+    if (!check.ok) return refuse(check.errors.map((e) => `${e.title}: ${e.message}`).join('; '))
+  } catch (error) {
+    return refuse(`variable declarations: ${errorText(error)}`)
+  }
+  return applyPouText(store, name, content).success ? { ok: true } : refuse(`POU ${name} could not be applied`)
+}
+
+function applyDataType(store: OpenPLCStore, name: string, content: string): ApplyResult {
+  const parsed = parseDataTypeFromText(content, name)
+  if (!parsed.dataType) return refuse(parsed.error ?? `data type ${name} does not parse`)
+  return applyDataTypeText(store, name, content).success
+    ? { ok: true }
+    : refuse(`data type ${name} could not be applied`)
+}
+
+function applyHmi(store: OpenPLCStore, element: 'screen' | 'widget', name: string, content: string): ApplyResult {
+  const declared = HMI_HEADER.exec(content)?.[1]
+  if (!declared) return refuse(`an HMI ${element} must be a FUNCTION_BLOCK`)
+  if (declared !== name) {
+    return refuse(`the file declares ${declared}, not ${name}; rename with 'openplc hmi rename'`)
+  }
+  store.getState().projectActions.updateHmiSource(element, name, content)
+  return { ok: true }
+}
+
+function applyResourceGlobals(store: OpenPLCStore, content: string): ApplyResult {
+  let variables
+  try {
+    variables = parseIecStringToVariables(content)
+  } catch (error) {
+    return refuse(errorText(error))
+  }
+  const check = validateVariableSet(variables)
+  if (!check.ok) return refuse(check.errors.map((e) => `${e.title}: ${e.message}`).join('; '))
+  const collision = newGlobalNameCollision(
+    store.getState(),
+    variables.map((variable) => variable.name),
+  )
+  if (collision) return refuse(collision)
+  const response = store.getState().projectActions.setGlobalVariables({ variables })
+  return response.ok ? { ok: true } : refuse(response.message ?? response.title ?? 'global variables not applied')
+}
+
+function applyGlobalVariableList(store: OpenPLCStore, name: string, content: string): ApplyResult {
+  const parsed = parseGlobalVariableListFromText(content, name)
+  if (!parsed.globalVariableList) return refuse(parsed.error ?? `global variable list ${name} does not parse`)
+  const actions = store.getState().projectActions
+  actions.updateGlobalVariableList(name, parsed.globalVariableList.variables)
+  actions.updateGlobalVariableListQualifier(name, parsed.globalVariableList.qualifier)
+  return { ok: true }
+}
+
+/** Validates the agent's text for a code file with the editor's own parsers and applies it to `store`. */
+export function applyCodeText(store: OpenPLCStore, kind: ProjectFileKind, content: string): ApplyResult {
+  switch (kind.kind) {
+    case 'pou':
+      if (!kind.editable) return refuse(`${kind.language.toUpperCase()} POUs are read-only for now`)
+      return applyPou(store, kind.name, content)
+    case 'data-type':
+      return applyDataType(store, kind.name, content)
+    case 'hmi':
+      return applyHmi(store, kind.element, kind.name, content)
+    case 'resource-globals':
+      return applyResourceGlobals(store, content)
+    case 'global-variable-list':
+      return applyGlobalVariableList(store, kind.name, content)
+    case 'config':
+      return refuse('configuration files change only through openplc commands')
+    default: {
+      const unreachable: never = kind
+      return unreachable
+    }
+  }
+}

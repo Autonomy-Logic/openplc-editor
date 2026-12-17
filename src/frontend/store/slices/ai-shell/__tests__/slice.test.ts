@@ -1,0 +1,34 @@
+import { createTestStore } from '@root/frontend/store/testing'
+
+import { hasPendingAgentChanges } from '..'
+
+describe('aiShell slice', () => {
+  it('tracks running state, the review and errors, and resets', () => {
+    const store = createTestStore()
+    const actions = store.getState().aiShellActions
+    expect(hasPendingAgentChanges(store.getState())).toBe(false)
+
+    actions.setRunning(true)
+    expect(hasPendingAgentChanges(store.getState())).toBe(true)
+    actions.setRunning(false)
+
+    actions.setReview({
+      textChanges: [{ path: 'pous/programs/Main.st', live: 'a', agent: 'b' }],
+      changeItems: [],
+      failures: ['Task t: task t no longer exists'],
+    })
+    actions.setError('refused')
+    expect(store.getState().aiShell.failures).toHaveLength(1)
+    expect(store.getState().aiShell.error).toBe('refused')
+    expect(hasPendingAgentChanges(store.getState())).toBe(true)
+
+    actions.reset()
+    expect(store.getState().aiShell).toEqual({
+      running: false,
+      textChanges: [],
+      changeItems: [],
+      failures: [],
+      error: null,
+    })
+  })
+})

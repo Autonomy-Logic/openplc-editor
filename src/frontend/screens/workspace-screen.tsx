@@ -19,6 +19,7 @@ import { BranchStatusBar } from '../components/_features/[workspace]/branches'
 import { BranchMergeView } from '../components/_features/[workspace]/branches/branch-merge-view'
 import { CommitHistoryView } from '../components/_features/[workspace]/commit-history'
 import { DataTypeEditor } from '../components/_features/[workspace]/data-type'
+import { AgentReviewEditor } from '../components/_features/[workspace]/editor/agent-review'
 import { DeviceEditor } from '../components/_features/[workspace]/editor/device'
 import {
   EtherCATDeviceEditor,
@@ -735,6 +736,7 @@ const WorkspaceScreen = () => {
                           </HostLockBoundary>
                         )}
                         {editor['type'] === 'diff-viewer' && <DiffViewerEditor />}
+                        {editor['type'] === 'agent-review' && <AgentReviewEditor />}
 
                         <VendorScreenTabs />
 

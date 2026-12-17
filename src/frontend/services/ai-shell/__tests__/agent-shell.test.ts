@@ -1,0 +1,145 @@
+// @vitest-environment node
+import type { OpenPLCStore } from '@root/frontend/store'
+import { createTestStore } from '@root/frontend/store/testing'
+
+import { AgentShell } from '../agent-shell'
+import { AgentOverlay } from '../overlay'
+
+const MAIN = 'pous/programs/main.st'
+
+let store: OpenPLCStore
+let overlay: AgentOverlay
+let shell: AgentShell
+
+const liveBody = (): unknown => store.getState().project.data.pous.find((p) => p.name === 'main')?.body.value
+const shadowBody = async (): Promise<unknown> =>
+  (await overlay.shadowStore()).getState().project.data.pous.find((p) => p.name === 'main')?.body.value
+
+beforeEach(() => {
+  store = createTestStore()
+  expect(store.getState().pouActions.create({ type: 'program', name: 'main', language: 'st' }).ok).toBe(true)
+  store.getState().projectActions.updatePou({ name: 'main', content: { language: 'st', value: 'counter := 1;' } })
+  store.getState().projectActions.setPouVariablesText('main', 'VAR\n  counter : INT;\nEND_VAR', false)
+  overlay = new AgentOverlay(store)
+  shell = new AgentShell(overlay)
+})
+
+describe('AgentShell', () => {
+  it('shows the project as files', async () => {
+    const listing = await shell.run('ls pous/programs && cat pous/programs/main.st')
+    expect(listing.exitCode).toBe(0)
+    expect(listing.stdout).toContain('main.st')
+    expect(listing.stdout).toContain('counter := 1;')
+  })
+
+  it('keeps a valid write in the overlay, out of the live project', async () => {
+    const result = await shell.run(`sed -i 's/counter := 1;/counter := 2;/' ${MAIN}`)
+    expect(result.stderr).toBe('')
+    expect(result.exitCode).toBe(0)
+    expect(liveBody()).toBe('counter := 1;')
+    expect(String(await shadowBody())).toContain('counter := 2;')
+    expect((await overlay.textChanges()).map((c) => c.path)).toEqual([MAIN])
+  })
+
+  it('refuses a write that does not parse and reverts the file', async () => {
+    const result = await shell.run(`sed -i 's/END_PROGRAM//' ${MAIN}; cat ${MAIN}`)
+    expect(result.stderr).toContain(`openplc: /project/${MAIN}: write refused`)
+    expect(result.exitCode).toBe(1)
+    expect(overlay.hasPending()).toBe(false)
+    expect((await shell.run(`cat ${MAIN}`)).stdout).toContain('END_PROGRAM')
+  })
+
+  it('refuses renaming a POU through its text', async () => {
+    const result = await shell.run(`sed -i 's/PROGRAM main/PROGRAM other/' ${MAIN}`)
+    expect(result.stderr).toContain('openplc pou rename')
+    expect(overlay.hasPending()).toBe(false)
+  })
+
+  it.each([
+    ['echo x > pous/programs/extra.st', 'creating files in the project is refused'],
+    ['touch pous/programs/extra.st', 'creating files in the project is refused'],
+    [`rm ${MAIN}`, 'deleting is refused'],
+    [`mv ${MAIN} pous/programs/renamed.st`, 'renaming is refused'],
+    ['mkdir pous/extra', 'creating folders in the project is refused'],
+    ['echo {} > project.json', 'configuration changes only through openplc commands'],
+    [`cp ${MAIN} pous/programs/copy.st`, 'creating files in the project is refused'],
+  ])('refuses %s', async (command, reason) => {
+    const result = await shell.run(command)
+    expect(result.exitCode).not.toBe(0)
+    expect(result.stderr).toContain(reason)
+    expect(overlay.hasPending()).toBe(false)
+    expect((await shell.run('ls pous/programs')).stdout.trim()).toBe('main.st')
+  })
+
+  it('lets the agent use scratch space outside the project', async () => {
+    const result = await shell.run('echo note > /tmp/a.txt && cat /tmp/a.txt')
+    expect(result.stdout).toBe('note\n')
+    expect(overlay.hasPending()).toBe(false)
+  })
+
+  it('refuses a write to a file the user changed since the agent read it', async () => {
+    await shell.run(`cat ${MAIN}`)
+    store.getState().projectActions.updatePou({ name: 'main', content: { language: 'st', value: 'counter := 5;' } })
+    const stale = 'PROGRAM main\nVAR\n  counter : INT;\nEND_VAR\n\ncounter := 6;\n\nEND_PROGRAM\n'
+    const result = await shell.run(`printf '${stale}' > ${MAIN}`)
+    expect(result.stderr).toContain('changed by the user since you last read it')
+    expect(liveBody()).toBe('counter := 5;')
+  })
+
+  it('shows user edits to files the agent has not changed', async () => {
+    store.getState().projectActions.updatePou({ name: 'main', content: { language: 'st', value: 'counter := 7;' } })
+    expect((await shell.run(`cat ${MAIN}`)).stdout).toContain('counter := 7;')
+  })
+
+  it('runs commands one at a time, in order', async () => {
+    const order: string[] = []
+    await Promise.all([
+      shell.run('echo one > /tmp/o').then(() => order.push('one')),
+      shell.run('cat /tmp/o').then((r) => order.push(`two:${r.stdout.trim()}`)),
+    ])
+    expect(order).toEqual(['one', 'two:one'])
+  })
+
+  it('keeps the working directory between commands', async () => {
+    await shell.run('cd pous/programs')
+    expect((await shell.run('pwd')).stdout.trim()).toBe('/project/pous/programs')
+  })
+
+  it('has no network, Python or JavaScript', async () => {
+    for (const command of ['curl https://example.com', 'python3 -c 1', 'node -e 1']) {
+      expect((await shell.run(command)).exitCode).not.toBe(0)
+    }
+  })
+
+  it('cuts long output', async () => {
+    const small = new AgentShell(overlay, { maxOutput: 10 })
+    const result = await small.run('seq 1 100')
+    expect(result.stdout).toContain('[output cut:')
+  })
+})
+
+describe('AgentOverlay review', () => {
+  it('accepts a change into the live project', async () => {
+    await shell.run(`sed -i 's/counter := 1;/counter := 2;/' ${MAIN}`)
+    const [change] = await overlay.textChanges()
+    expect(await overlay.acceptText(MAIN, change.shadow)).toEqual({ ok: true })
+    expect(String(liveBody())).toContain('counter := 2;')
+    expect(overlay.hasPending()).toBe(false)
+  })
+
+  it('refuses accepting a change to a file the user edited afterwards', async () => {
+    await shell.run(`sed -i 's/counter := 1;/counter := 2;/' ${MAIN}`)
+    store.getState().projectActions.updatePou({ name: 'main', content: { language: 'st', value: 'counter := 9;' } })
+    const [change] = await overlay.textChanges()
+    expect(change.conflict).toBeDefined()
+    expect((await overlay.acceptText(MAIN, change.shadow)).ok).toBe(false)
+    expect(liveBody()).toBe('counter := 9;')
+  })
+
+  it('reject all drops every pending change', async () => {
+    await shell.run(`sed -i 's/counter := 1;/counter := 2;/' ${MAIN}`)
+    await overlay.rejectAll()
+    expect(overlay.hasPending()).toBe(false)
+    expect((await shell.run(`cat ${MAIN}`)).stdout).toContain('counter := 1;')
+  })
+})

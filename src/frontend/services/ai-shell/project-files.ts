@@ -1,0 +1,77 @@
+import { classifyHmiPath } from '../../../middleware/shared/utils/hmi/project-files'
+import type { OpenPLCStore } from '../../store'
+import { generateIecVariablesToString } from '../../utils/generate-iec-variables-to-string'
+import { serializeGlobalVariableListToText } from '../../utils/PLC/global-variable-list-serializer'
+import { listProjectFiles, type ProjectFileSpec } from '../save-actions'
+
+/** Languages whose POU files the agent edits as text; Ladder and FBD wait for their text forms. */
+export const TEXTUAL_POU_LANGUAGES: ReadonlySet<string> = new Set(['st', 'il', 'python', 'cpp'])
+
+/** What a project file holds, as far as the agent shell is concerned. */
+export type ProjectFileKind =
+  | { kind: 'pou'; name: string; language: string; editable: boolean }
+  | { kind: 'data-type'; name: string }
+  | { kind: 'hmi'; element: 'screen' | 'widget'; name: string }
+  | { kind: 'resource-globals' }
+  | { kind: 'global-variable-list'; name: string }
+  | { kind: 'config' }
+
+export interface ProjectFile {
+  path: string
+  content: string
+  kind: ProjectFileKind
+}
+
+const POU_PATH = /^pous\/[^/]+\/([^/]+)\.[a-z]+$/
+const DATA_TYPE_PATH = /^datatypes\/([^/]+)\.dt$/
+
+function kindOf(spec: ProjectFileSpec, store: OpenPLCStore): ProjectFileKind {
+  if (spec.category === 'pou') {
+    const name = POU_PATH.exec(spec.path)?.[1] ?? ''
+    const pou = store.getState().project.data.pous.find((p) => p.name === name)
+    const language = pou?.body.language ?? ''
+    return { kind: 'pou', name, language, editable: TEXTUAL_POU_LANGUAGES.has(language) }
+  }
+  if (spec.category === 'data-type') {
+    return { kind: 'data-type', name: DATA_TYPE_PATH.exec(spec.path)?.[1] ?? '' }
+  }
+  if (spec.category === 'hmi') {
+    const hmi = classifyHmiPath(spec.path)
+    if (hmi && hmi.kind !== 'settings') return { kind: 'hmi', element: hmi.kind, name: hmi.name }
+  }
+  return { kind: 'config' }
+}
+
+/** Text views of declarations kept inside project.json; edited like code, saved through project.json. */
+export const RESOURCE_GLOBALS_PATH = 'globals/Resource.var'
+export const globalVariableListPath = (name: string): string => `globals/${name}.gvl`
+
+/**
+ * Every file of the store's project, keyed by its path relative to the project root, plus the text
+ * views of the global variables.
+ */
+export function snapshotProject(store: OpenPLCStore): Map<string, ProjectFile> {
+  const files = new Map<string, ProjectFile>()
+  for (const spec of listProjectFiles(store)) {
+    files.set(spec.path, { path: spec.path, content: spec.content, kind: kindOf(spec, store) })
+  }
+  const data = store.getState().project.data
+  files.set(RESOURCE_GLOBALS_PATH, {
+    path: RESOURCE_GLOBALS_PATH,
+    content: generateIecVariablesToString(data.configurations.resource.globalVariables),
+    kind: { kind: 'resource-globals' },
+  })
+  for (const list of data.globalVariableLists ?? []) {
+    const path = globalVariableListPath(list.name)
+    files.set(path, {
+      path,
+      content: serializeGlobalVariableListToText(list),
+      kind: { kind: 'global-variable-list', name: list.name },
+    })
+  }
+  return files
+}
+
+/** True when the agent may change the file's content as text. */
+export const isTextEditable = (kind: ProjectFileKind): boolean =>
+  kind.kind !== 'config' && (kind.kind !== 'pou' || kind.editable)

@@ -19,7 +19,8 @@
     "allowJs": true,
     "outDir": "configs/dll",
     "paths": {
-      "@root/*": ["./src/*"]
+      "@root/*": ["./src/*"],
+      "just-bash/browser": ["./node_modules/just-bash/dist/browser.d.ts"]
     }
   },
   "include": ["src"],

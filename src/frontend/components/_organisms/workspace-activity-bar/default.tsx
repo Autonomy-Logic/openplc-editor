@@ -50,6 +50,7 @@ import { refreshRuntimeAccount } from '../../../services/runtime-account'
 import { isRuntimeTargetSelected } from '../../../services/runtime-target'
 import { executeSaveProject } from '../../../services/save-actions'
 import { type OpenPLCStore, useOpenPLCStore, useOpenPLCStoreApi } from '../../../store'
+import { hasPendingAgentChanges } from '../../../store/slices/ai-shell'
 import type { RuntimeConnection } from '../../../store/slices/device/types'
 import { cn } from '../../../utils/cn'
 import { logCompilerEvent } from '../../../utils/debugger-session'
@@ -71,10 +72,10 @@ import { TooltipSidebarWrapperButton } from '../../_molecules/workspace-activity
 const AI_PENDING_CHANGES_REFUSAL =
   'The AI assistant has changes waiting for review. Keep or undo them in the AI chat before building.'
 
-// True while an AI review is pending or the agentic loop is running.
+// True while an AI review is pending, the agentic loop is running, or the agent's shell has unreviewed changes.
 const aiChangesUnreviewed = (store: OpenPLCStore): boolean => {
-  const { ai } = store.getState()
-  return ai.pendingReview !== null || ai.isAgenticLoopRunning
+  const state = store.getState()
+  return state.ai.pendingReview !== null || state.ai.isAgenticLoopRunning || hasPendingAgentChanges(state)
 }
 
 const disabledButtonClass = 'cursor-not-allowed opacity-50 [&>*:first-child]:hover:bg-transparent'

@@ -1,0 +1,39 @@
+/** A code file whose agent version differs from the live project. */
+export type AgentTextChange = {
+  path: string
+  /** Live content; undefined while the file exists only in pending changes. */
+  live: string | undefined
+  agent: string
+  /** Set when the user changed the file after the agent wrote it; accepting is refused. */
+  conflict?: string
+}
+
+/** A structure or configuration change made with an openplc command, described by the editor. */
+export type AgentChangeItem = {
+  id: string
+  summary: string
+}
+
+export type AIShellSlice = {
+  aiShell: {
+    /** True while the agent's shell runs a command. */
+    running: boolean
+    textChanges: AgentTextChange[]
+    changeItems: AgentChangeItem[]
+    /** Pending changes that no longer apply to the live project, with the reason. */
+    failures: string[]
+    /** Last review error shown to the user, cleared by the next review action. */
+    error: string | null
+  }
+  aiShellActions: AIShellActions
+}
+
+export type AIShellActions = {
+  setRunning: (running: boolean) => void
+  setReview: (review: { textChanges: AgentTextChange[]; changeItems: AgentChangeItem[]; failures: string[] }) => void
+  setError: (error: string | null) => void
+  reset: () => void
+}
+
+export const hasPendingAgentChanges = (state: AIShellSlice): boolean =>
+  state.aiShell.running || state.aiShell.textChanges.length > 0 || state.aiShell.changeItems.length > 0
