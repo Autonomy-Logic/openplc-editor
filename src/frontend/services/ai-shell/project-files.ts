@@ -3,9 +3,10 @@ import type { OpenPLCStore } from '../../store'
 import { generateIecVariablesToString } from '../../utils/generate-iec-variables-to-string'
 import { serializeGlobalVariableListToText } from '../../utils/PLC/global-variable-list-serializer'
 import { listProjectFiles, type ProjectFileSpec } from '../save-actions'
+import { ladderFileText } from './ladder-file'
 
-/** Languages whose POU files the agent edits as text; Ladder and FBD wait for their text forms. */
-export const TEXTUAL_POU_LANGUAGES: ReadonlySet<string> = new Set(['st', 'il', 'python', 'cpp'])
+/** Languages whose POU files the agent edits as text; Ladder through its text form, FBD waits for its own. */
+export const TEXTUAL_POU_LANGUAGES: ReadonlySet<string> = new Set(['st', 'il', 'python', 'cpp', 'ld'])
 
 /** What a project file holds, as far as the agent shell is concerned. */
 export type ProjectFileKind =
@@ -20,6 +21,8 @@ export interface ProjectFile {
   path: string
   content: string
   kind: ProjectFileKind
+  /** The file as saved, when the agent reads another form of it (a Ladder POU's diagram JSON). */
+  saved?: string
 }
 
 const POU_PATH = /^pous\/[^/]+\/([^/]+)\.[a-z]+$/
@@ -42,6 +45,13 @@ function kindOf(spec: ProjectFileSpec, store: OpenPLCStore): ProjectFileKind {
   return { kind: 'config' }
 }
 
+/** What the agent reads for a file: a Ladder POU as its text form, everything else as saved. */
+function shownContent(store: OpenPLCStore, spec: ProjectFileSpec, kind: ProjectFileKind): string {
+  if (kind.kind !== 'pou' || kind.language !== 'ld') return spec.content
+  const pou = store.getState().project.data.pous.find((p) => p.name === kind.name)
+  return pou ? ladderFileText(store, kind.name, pou.pouType, spec.content) : spec.content
+}
+
 /** Text views of declarations kept inside project.json; edited like code, saved through project.json. */
 export const RESOURCE_GLOBALS_PATH = 'globals/Resource.var'
 export const globalVariableListPath = (name: string): string => `globals/${name}.gvl`
@@ -53,7 +63,14 @@ export const globalVariableListPath = (name: string): string => `globals/${name}
 export function snapshotProject(store: OpenPLCStore): Map<string, ProjectFile> {
   const files = new Map<string, ProjectFile>()
   for (const spec of listProjectFiles(store)) {
-    files.set(spec.path, { path: spec.path, content: spec.content, kind: kindOf(spec, store) })
+    const kind = kindOf(spec, store)
+    const content = shownContent(store, spec, kind)
+    files.set(spec.path, {
+      path: spec.path,
+      content,
+      kind,
+      ...(content === spec.content ? {} : { saved: spec.content }),
+    })
   }
   const data = store.getState().project.data
   files.set(RESOURCE_GLOBALS_PATH, {

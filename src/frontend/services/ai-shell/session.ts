@@ -60,11 +60,12 @@ export class AgentShellSession {
   async publish(): Promise<void> {
     const [changes, failures] = await Promise.all([this.overlay.textChanges(), this.overlay.failures()])
     this.store.getState().aiShellActions.setReview({
-      textChanges: changes.map(({ path, live, shadow, conflict }) => ({
+      textChanges: changes.map(({ path, live, shadow, conflict, saved }) => ({
         path,
         live,
         agent: shadow,
         ...(conflict ? { conflict } : {}),
+        ...(saved ? { diagram: { live: saved.live, agent: saved.shadow } } : {}),
       })),
       changeItems: this.overlay.pendingCommands().map(({ id, summary }) => ({ id, summary })),
       failures,

@@ -5,7 +5,8 @@ import { parseIecStringToVariables } from '../../utils/generate-iec-string-to-va
 import { parseDataTypeFromText } from '../../utils/PLC/data-type-declarations'
 import { parseGlobalVariableListFromText } from '../../utils/PLC/global-variable-list-text-parser'
 import { parseTextualPouFromString } from '../../utils/PLC/pou-text-parser'
-import { applyDataTypeText, applyPouText } from '../save-actions'
+import { applyDataTypeText, applyPouText, listProjectFiles } from '../save-actions'
+import { ladderFileFromText } from './ladder-file'
 import type { ProjectFileKind } from './project-files'
 
 export type ApplyResult = { ok: true } | { ok: false; reason: string }
@@ -15,6 +16,41 @@ const refuse = (reason: string): ApplyResult => ({ ok: false, reason })
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
 const HMI_HEADER = /^\s*(?:\{[^}]*\}\s*)*FUNCTION_BLOCK\s+(\w+)/i
+
+/** Checks a POU's declaration text with the editor's own parser and variable rules. */
+function checkDeclarations(store: OpenPLCStore, variablesText: string): ApplyResult {
+  const state = store.getState()
+  try {
+    const variables = parseIecStringToVariables(
+      variablesText,
+      state.project.data.pous,
+      state.project.data.dataTypes,
+      state.libraries,
+    )
+    const check = validateVariableSet(variables)
+    if (!check.ok) return refuse(check.errors.map((e) => `${e.title}: ${e.message}`).join('; '))
+  } catch (error) {
+    return refuse(`variable declarations: ${errorText(error)}`)
+  }
+  return { ok: true }
+}
+
+const LADDER_PATH = /^pous\/[^/]+\/([^/]+)\.ld$/
+
+/** Converts the agent's Ladder text to the POU file and loads it as the editor loads a changed file. */
+function applyLadder(store: OpenPLCStore, name: string, content: string): ApplyResult {
+  const pou = store.getState().project.data.pous.find((p) => p.name === name)
+  if (!pou) return refuse(`POU ${name} does not exist`)
+  const live = listProjectFiles(store).find((spec) => LADDER_PATH.exec(spec.path)?.[1] === name)
+  if (!live) return refuse(`POU ${name} has no Ladder file`)
+  const converted = ladderFileFromText(store, name, pou.pouType, content, live.content)
+  if (!converted.ok) return refuse(converted.reason)
+  const declarations = checkDeclarations(store, converted.variablesText)
+  if (!declarations.ok) return declarations
+  return applyPouText(store, name, converted.content).success
+    ? { ok: true }
+    : refuse(`POU ${name} could not be applied`)
+}
 
 function applyPou(store: OpenPLCStore, name: string, content: string): ApplyResult {
   const state = store.getState()
@@ -29,18 +65,8 @@ function applyPou(store: OpenPLCStore, name: string, content: string): ApplyResu
   if (parsed.name !== name) {
     return refuse(`the file declares ${parsed.name}, not ${name}; rename a POU with 'openplc pou rename'`)
   }
-  try {
-    const variables = parseIecStringToVariables(
-      parsed.variablesText ?? '',
-      state.project.data.pous,
-      state.project.data.dataTypes,
-      state.libraries,
-    )
-    const check = validateVariableSet(variables)
-    if (!check.ok) return refuse(check.errors.map((e) => `${e.title}: ${e.message}`).join('; '))
-  } catch (error) {
-    return refuse(`variable declarations: ${errorText(error)}`)
-  }
+  const declarations = checkDeclarations(store, parsed.variablesText ?? '')
+  if (!declarations.ok) return declarations
   return applyPouText(store, name, content).success ? { ok: true } : refuse(`POU ${name} could not be applied`)
 }
 
@@ -94,7 +120,7 @@ export function applyCodeText(store: OpenPLCStore, kind: ProjectFileKind, conten
   switch (kind.kind) {
     case 'pou':
       if (!kind.editable) return refuse(`${kind.language.toUpperCase()} POUs are read-only for now`)
-      return applyPou(store, kind.name, content)
+      return kind.language === 'ld' ? applyLadder(store, kind.name, content) : applyPou(store, kind.name, content)
     case 'data-type':
       return applyDataType(store, kind.name, content)
     case 'hmi':

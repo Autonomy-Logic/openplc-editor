@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 
-import { AgentShellSession,agentShellSession } from '../../../../../services/ai-shell/session'
+import { AgentShellSession, agentShellSession } from '../../../../../services/ai-shell/session'
 import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../../store'
 import type { AgentTextChange } from '../../../../../store/slices/ai-shell'
 import { cn } from '../../../../../utils/cn'
@@ -19,10 +19,30 @@ function hunkLabel(type: string, startLine: number, endLine: number): string {
 function FileReview({ change, busy, run }: { change: AgentTextChange; busy: boolean; run: Runner }) {
   const hunks = useMemo(() => AgentShellSession.hunks(change.live, change.agent), [change.live, change.agent])
   const isDark = document.documentElement.classList.contains('dark')
+  const [view, setView] = useState<'diagram' | 'text'>('diagram')
+  const diagram = view === 'diagram' ? change.diagram : undefined
   return (
     <div className='flex min-h-0 flex-1 flex-col'>
       <div className='flex shrink-0 flex-wrap items-center gap-2 border-b border-neutral-200 px-3 py-2 dark:border-neutral-800'>
         <p className='flex-1 truncate font-mono text-xs text-neutral-600 dark:text-neutral-400'>{change.path}</p>
+        {change.diagram && (
+          <div className='flex overflow-hidden rounded-md border border-neutral-300 text-xs dark:border-neutral-700'>
+            {(['diagram', 'text'] as const).map((option) => (
+              <button
+                key={option}
+                type='button'
+                aria-pressed={view === option}
+                className={cn(
+                  'cursor-pointer px-2 py-1 capitalize text-neutral-700 dark:text-neutral-300',
+                  view === option && 'bg-neutral-200 dark:bg-neutral-800',
+                )}
+                onClick={() => setView(option)}
+              >
+                {option}
+              </button>
+            ))}
+          </div>
+        )}
         {change.conflict && (
           <span className='rounded bg-yellow-500/10 px-2 py-0.5 text-xs text-yellow-600'>
             You changed this file after the agent wrote it
@@ -72,7 +92,17 @@ function FileReview({ change, busy, run }: { change: AgentTextChange; busy: bool
         ))}
       </div>
       <div className='min-h-0 flex-1'>
-        <FileDiffView filePath={change.path} original={change.live ?? ''} current={change.agent} isDark={isDark} />
+        {diagram ? (
+          <FileDiffView filePath={change.path} original={diagram.live} current={diagram.agent} isDark={isDark} />
+        ) : (
+          // The text form is not the saved file: shown as plain text, not routed to the diagram view.
+          <FileDiffView
+            filePath={change.diagram ? `${change.path}.txt` : change.path}
+            original={change.live ?? ''}
+            current={change.agent}
+            isDark={isDark}
+          />
+        )}
       </div>
     </div>
   )

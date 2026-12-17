@@ -28,6 +28,8 @@ export interface TextChange {
   shadow: string
   /** Set when the user changed the file after the agent wrote it. */
   conflict?: string
+  /** Both sides as saved, for a file the agent reads in another form (a Ladder POU). */
+  saved?: { live: string; shadow: string }
 }
 
 const refuse = (reason: string): ApplyResult => ({ ok: false, reason })
@@ -181,7 +183,15 @@ export class AgentOverlay {
           op && op.baseLive !== undefined && op.baseLive !== live
             ? 'changed by the user after the agent wrote it'
             : undefined
-        changes.push({ path, live, shadow: file.content, ...(conflict ? { conflict } : {}) })
+        const liveSaved = liveFiles.get(path)?.saved
+        const saved = file.saved !== undefined ? { live: liveSaved ?? '', shadow: file.saved } : undefined
+        changes.push({
+          path,
+          live,
+          shadow: file.content,
+          ...(conflict ? { conflict } : {}),
+          ...(saved ? { saved } : {}),
+        })
       }
       return changes
     })

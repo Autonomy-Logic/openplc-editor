@@ -6,6 +6,8 @@ export type AgentTextChange = {
   agent: string
   /** Set when the user changed the file after the agent wrote it; accepting is refused. */
   conflict?: string
+  /** A Ladder POU's diagrams as saved, live and agent, for the graphical diff. */
+  diagram?: { live: string; agent: string }
 }
 
 /** A structure or configuration change made with an openplc command, described by the editor. */

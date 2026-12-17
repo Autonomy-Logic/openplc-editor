@@ -59,10 +59,15 @@ export const serializeGraphicalPouToString = (pou: SerializablePou): string => {
     throw new Error(`serializeGraphicalPouToString only supports LD and FBD languages, got: ${pou.body.language}`)
   }
 
+  return serializeGraphicalPouWithBody(pou, JSON.stringify(pou.body.value, null, 2))
+}
+
+/** A graphical POU file with `body` in place of the JSON body: header and declarations as the file has them. */
+export const serializeGraphicalPouWithBody = (pou: SerializablePou, body: string): string => {
   let result = formatDocumentation(pou.documentation)
   result += buildDeclaration(pou)
   result += buildVariables(pou) + '\n\n'
-  result += JSON.stringify(pou.body.value, null, 2) + '\n'
+  result += body + '\n'
   result += getEndKeyword(pou.pouType)
 
   return result
