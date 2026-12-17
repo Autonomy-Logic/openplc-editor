@@ -149,7 +149,7 @@ enum PacketResult : uint8_t
 };
 
 /** One publish or unsubscribe job, an unsubscribe's filter in `topic`. The handle changes on every start, so a stale
- *  handle never reads it. */
+ *  handle never reads it. `end_read` is set once job_poll answered its end for the current handle. */
 struct Job
 {
     JobState state;
@@ -157,6 +157,7 @@ struct Job
     uint16_t handle;
     uint16_t generation;
     openplc_mqtt_err error_code;
+    bool end_read;
     uint32_t order;
     uint32_t finished_seq;
     uint32_t start_ms;
@@ -532,7 +533,7 @@ void generate_client_id(Conn& c)
     c.generated_id[GENERATED_ID_LEN] = '\0';
 }
 
-/** Ends a job: DONE, or FAILED with `code`, readable by job_poll until the slot is taken again. */
+/** Ends a job: DONE, or FAILED with `code`, readable by job_poll until the job is taken again. */
 void finish_job(Conn& c, Job& j, JobState state, openplc_mqtt_err code)
 {
     j.finished_seq = ++c.finished_seq;
@@ -1579,22 +1580,34 @@ Conn* connected_conn(uint8_t slot)
     return c;
 }
 
-/** Takes a free job, or the job that ended longest ago; NULL when every job is in flight. */
+/** Whether `j` ended before `other`, by their finish order. */
+bool ended_before(const Job& j, const Job& other)
+{
+    return (int32_t)(j.finished_seq - other.finished_seq) < 0;
+}
+
+/** Takes a free job, else the job that ended longest ago among those whose end was read, else the job that ended
+ *  longest ago; NULL when every job is in flight. */
 Job* claim_job(Conn& c, uint8_t* index_out)
 {
-    uint8_t best = JOBS_PER_CONNECTION;
+    uint8_t oldest_read = JOBS_PER_CONNECTION;
+    uint8_t oldest = JOBS_PER_CONNECTION;
     for (uint8_t i = 0; i < JOBS_PER_CONNECTION; i++)
     {
         const Job& j = c.jobs[i];
         if (j.state == JOB_FREE)
         {
-            best = i;
-            break;
+            *index_out = i;
+            return &c.jobs[i];
         }
-        if ((j.state == JOB_DONE || j.state == JOB_FAILED) &&
-            (best == JOBS_PER_CONNECTION || (int32_t)(j.finished_seq - c.jobs[best].finished_seq) < 0))
-            best = i;
+        if (j.state != JOB_DONE && j.state != JOB_FAILED)
+            continue;
+        if (oldest == JOBS_PER_CONNECTION || ended_before(j, c.jobs[oldest]))
+            oldest = i;
+        if (j.end_read && (oldest_read == JOBS_PER_CONNECTION || ended_before(j, c.jobs[oldest_read])))
+            oldest_read = i;
     }
+    const uint8_t best = oldest_read != JOBS_PER_CONNECTION ? oldest_read : oldest;
     if (best == JOBS_PER_CONNECTION)
         return NULL;
     *index_out = best;
@@ -1627,6 +1640,7 @@ openplc_mqtt_err start_job(uint8_t slot, JobKind kind, const char* topic, size_t
     j->start_ms = millis();
     j->order = c->next_order++;
     j->error_code = OPENPLC_MQTT_ERR_OK;
+    j->end_read = false;
     j->handle = (uint16_t)((j->generation << JOB_INDEX_BITS) | index);
     j->state = JOB_QUEUED;
     *job_out = j->handle;
@@ -1779,7 +1793,7 @@ openplc_mqtt_err openplc_mqtt_job_poll(uint8_t slot, uint16_t job, openplc_mqtt_
     Conn* c = slot_conn(slot);
     if (c == NULL)
         return status_out->error_code;
-    const Job& j = c->jobs[job & ((1u << JOB_INDEX_BITS) - 1u)];
+    Job& j = c->jobs[job & ((1u << JOB_INDEX_BITS) - 1u)];
     if (j.handle != job)
         return status_out->error_code;
     switch (j.state)
@@ -1792,9 +1806,11 @@ openplc_mqtt_err openplc_mqtt_job_poll(uint8_t slot, uint16_t job, openplc_mqtt_
         case JOB_DONE:
             status_out->done = true;
             status_out->error = false;
+            j.end_read = true;
             break;
         case JOB_FAILED:
             status_out->error_code = j.error_code;
+            j.end_read = true;
             break;
         case JOB_FREE:
             break;

@@ -1,5 +1,4 @@
 /** Completion items of PLC documents: library POUs a PLC build cannot use are not offered. */
-import { PLC_PROVIDED_HEADERS } from '../../../middleware/shared/utils/hmi/widget-libraries'
 import {
   type LibraryPouRequirements,
   plcUnusablePous,
@@ -17,8 +16,8 @@ export interface ProjectLibraryState {
   pouRequirements: readonly LibraryPouRequirements[]
   bundledLibraryNames: readonly string[]
   enabledLibraries: readonly string[]
-  /** The project's target, resolved; without it only `PLC_PROVIDED_HEADERS` are provided. */
-  capabilities?: TargetCapabilities
+  /** The project's target, resolved. */
+  capabilities: TargetCapabilities
 }
 
 /** Names `projectPlcUnusablePous` returned, by the map they came from. */
@@ -32,7 +31,7 @@ export function projectPlcUnusablePous(state: ProjectLibraryState): string[] {
   const unusable = plcUnusablePous(
     state.pouRequirements,
     projectLibraryNames(state.bundledLibraryNames, state.enabledLibraries),
-    state.capabilities ? plcProvidedHeaders(state.capabilities) : PLC_PROVIDED_HEADERS,
+    plcProvidedHeaders(state.capabilities),
   )
   const cached = namesCache.get(unusable)
   if (cached) return cached

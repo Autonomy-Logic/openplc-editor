@@ -997,15 +997,17 @@ async function runCompilePipelineInner(
       level: 'info',
     })
 
-    let certificateTable: string | null
-    try {
-      certificateTable = generateProjectCertTable(projectData.certificates ?? [])
-    } catch (error) {
-      return bailError(
-        emit,
-        'runtime-v4-bundle',
-        `Error generating certificate table: ${error instanceof Error ? error.message : String(error)}`,
-      )
+    let certificateTable: string | null = null
+    if (usesMqtt) {
+      try {
+        certificateTable = generateProjectCertTable(projectData.certificates ?? [])
+      } catch (error) {
+        return bailError(
+          emit,
+          'runtime-v4-bundle',
+          `Error generating certificate table: ${error instanceof Error ? error.message : String(error)}`,
+        )
+      }
     }
     if (certificateTable !== null) {
       bundle[PROJECT_CERT_TABLE_FILE] = certificateTable

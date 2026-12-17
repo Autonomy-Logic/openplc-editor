@@ -16,7 +16,11 @@ export const MQTT_ERROR_CODES: readonly MqttErrorCodeRow[] = [
   { value: 10, cName: 'OPENPLC_MQTT_ERR_NOT_CONNECTED', message: 'not connected' },
   { value: 11, cName: 'OPENPLC_MQTT_ERR_TOO_LONG', message: 'too long' },
   { value: 12, cName: 'OPENPLC_MQTT_ERR_QUEUE_OVERFLOW', message: 'queue overflow' },
-  { value: 13, cName: 'OPENPLC_MQTT_ERR_LIMIT_REACHED', message: 'connection or subscription limit' },
+  {
+    value: 13,
+    cName: 'OPENPLC_MQTT_ERR_LIMIT_REACHED',
+    message: 'connection, subscription or jobs-in-flight limit reached',
+  },
   { value: 14, cName: 'OPENPLC_MQTT_ERR_SUBSCRIPTION_REFUSED', message: 'subscription refused' },
   { value: 15, cName: 'OPENPLC_MQTT_ERR_ACK_TIMEOUT', message: 'acknowledgement timeout' },
   { value: 16, cName: 'OPENPLC_MQTT_ERR_PROTOCOL_VIOLATION', message: 'protocol violation' },

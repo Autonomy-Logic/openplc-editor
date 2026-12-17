@@ -13,7 +13,7 @@
  * hit is the steady-state path.
  */
 
-import { useOpenPLCStore } from '@root/frontend/store'
+import { type RootState, useOpenPLCStore } from '@root/frontend/store'
 import type { BoardInfo } from '@root/middleware/shared/ports/types'
 import { resolveTargetCapabilities, type TargetCapabilities } from '@root/middleware/shared/utils/target-capabilities'
 
@@ -25,9 +25,12 @@ interface CapabilitiesCache {
 
 let cache: CapabilitiesCache | null = null
 
-export function useTargetCapabilities(): TargetCapabilities {
-  const deviceBoard = useOpenPLCStore((s) => s.deviceDefinitions.configuration.deviceBoard)
-  const availableBoards = useOpenPLCStore((s) => s.deviceAvailableOptions.availableBoards)
+/** Capabilities of the target the store state selects, the same object while its board and board list are unchanged. */
+export function targetCapabilitiesOf(
+  state: Pick<RootState, 'deviceDefinitions' | 'deviceAvailableOptions'>,
+): TargetCapabilities {
+  const deviceBoard = state.deviceDefinitions.configuration.deviceBoard
+  const availableBoards = state.deviceAvailableOptions.availableBoards
 
   if (cache && cache.deviceBoard === deviceBoard && cache.availableBoards === availableBoards) {
     return cache.capabilities
@@ -36,4 +39,8 @@ export function useTargetCapabilities(): TargetCapabilities {
   const capabilities = resolveTargetCapabilities(availableBoards.get(deviceBoard))
   cache = { deviceBoard, availableBoards, capabilities }
   return capabilities
+}
+
+export function useTargetCapabilities(): TargetCapabilities {
+  return useOpenPLCStore(targetCapabilitiesOf)
 }

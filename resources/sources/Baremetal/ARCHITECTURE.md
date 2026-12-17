@@ -513,8 +513,10 @@ the jobs in flight with `CONNECTION_LOST` (19), wipes the credentials and frees
 the slot. A PLC that leaves RUN closes every slot the same way.
 
 Each connection has 4 jobs (`JOBS_PER_CONNECTION`), shared by publishes and
-unsubscribes. A start with every job in flight is `LIMIT_REACHED` (13); a finished job stays readable until it is the
-oldest finished one and is taken again. A handle carries a generation, so a
+unsubscribes. A start with every job in flight is `LIMIT_REACHED` (13). A start takes a free job, else the finished job
+that ended longest ago among those whose end `job_poll` already answered (DONE, or FAILED with its code), else the
+finished job that ended longest ago; a finished job nobody read stays readable while a read one can be taken. A
+handle carries a generation, so a
 stale handle answers `CONNECTION_LOST` (19), as after a release on Runtime v4.
 
 ## Connection lifecycle
