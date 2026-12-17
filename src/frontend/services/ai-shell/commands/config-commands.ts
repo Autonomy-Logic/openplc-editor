@@ -35,8 +35,9 @@ import {
   requireFlag,
 } from './values'
 
-const SERVER_PROTOCOLS = ['modbus-tcp', 's7comm', 'ethernet-ip', 'opcua'] as const
-const REMOTE_PROTOCOLS = ['modbus-tcp', 'ethernet-ip', 'ethercat', 'profinet'] as const
+const SERVER_PROTOCOLS = ['modbus-tcp', 's7comm', 'opcua'] as const
+// EtherNet/IP and PROFINET have no configuration in the editor yet, so the shell does not create them either.
+const REMOTE_PROTOCOLS = ['modbus-tcp', 'ethercat'] as const
 const PARITIES = ['N', 'E', 'O'] as const
 const FUNCTION_CODES = ['1', '2', '3', '4', '5', '6', '15', '16'] as const
 const ERROR_HANDLING = ['keep-last-value', 'set-to-zero'] as const

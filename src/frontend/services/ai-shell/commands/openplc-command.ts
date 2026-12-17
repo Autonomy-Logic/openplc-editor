@@ -7,6 +7,7 @@ import { buildWith, type BuiltCommand, usage } from './command-kit'
 import { buildConfigCommand, CONFIG_HELP } from './config-commands'
 import { buildDeviceCommand, describeDevice, DEVICE_HELP } from './device-commands'
 import { buildElementCommand, ELEMENT_HELP } from './element-commands'
+import { ETHERCAT_HELP, ethercatCommand } from './ethercat-commands'
 import { buildIoCommand, buildPinCommand, describeIo, describePins, IO_HELP, PIN_HELP } from './io-commands'
 import { buildLibraryCommand, describeLibraries, LIBRARY_HELP } from './library-commands'
 import { buildOpcUaCommand, describeOpcUa, OPCUA_HELP } from './opcua-commands'
@@ -18,6 +19,7 @@ export const HELP_LINES: readonly string[] = [
   ...ELEMENT_HELP,
   ...CONFIG_HELP,
   ...OPCUA_HELP,
+  ...ETHERCAT_HELP.slice(1),
   ...LIBRARY_HELP,
   ...PIN_HELP,
   ...IO_HELP,
@@ -105,13 +107,21 @@ export function createOpenplcCommand(overlay: AgentOverlay, tree: ProjectTree): 
       const answer = describe(await overlay.shadowStore(), verb ?? '', args)
       if (answer !== undefined) return result(answer, '', 0)
     }
-    const built =
-      buildSettingsCommand(noun, verb ?? '', args) ??
-      buildOpcUaCommand(noun, verb ?? '', args) ??
-      buildElementCommand(noun, verb ?? '', args) ??
-      buildConfigCommand(noun, verb ?? '', args) ??
-      (noun === 'device' ? buildWith(DEVICE_HELP.join('\n  '), () => deviceOrUsage(verb ?? '', args)) : undefined) ??
-      EXTRA[noun]?.(verb ?? '', args)
+    let built: BuiltCommand | undefined
+    if (noun === 'ethercat') {
+      await tree.reconcile()
+      const outcome = await ethercatCommand(await overlay.shadowStore(), verb ?? '', args)
+      if ('text' in outcome) return result(outcome.text, '', 0)
+      built = outcome
+    } else {
+      built =
+        buildSettingsCommand(noun, verb ?? '', args) ??
+        buildOpcUaCommand(noun, verb ?? '', args) ??
+        buildElementCommand(noun, verb ?? '', args) ??
+        buildConfigCommand(noun, verb ?? '', args) ??
+        (noun === 'device' ? buildWith(DEVICE_HELP.join('\n  '), () => deviceOrUsage(verb ?? '', args)) : undefined) ??
+        EXTRA[noun]?.(verb ?? '', args)
+    }
     if (!built) return result('', `openplc: unknown command '${noun}'\n${HELP}`, 2)
     if (!built.ok) return result('', `usage: ${built.usage}\n`, 2)
     await tree.reconcile()

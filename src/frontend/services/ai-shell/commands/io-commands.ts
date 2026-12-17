@@ -54,9 +54,9 @@ const boardInfo = (store: OpenPLCStore) => store.getState().deviceAvailableOptio
 const pinsOf = (store: OpenPLCStore): DevicePin[] =>
   store.getState().deviceDefinitions.pinMapping.pinsByBoard[boardName(store)] ?? []
 
-/** Why `alias` cannot name the channel `source`, by the rule every I/O screen of the editor applies. */
-export function aliasProblem(store: OpenPLCStore, alias: string, source: AliasSource): string | undefined {
-  const pool = buildAddressPool(
+/** Every I/O address and alias the project claims, across the producers the board has. */
+export function addressPool(store: OpenPLCStore) {
+  return buildAddressPool(
     {
       pinMapping: { pins: pinsOf(store) },
       vendorIoMapping: { entries: ioEntries(store) },
@@ -64,7 +64,11 @@ export function aliasProblem(store: OpenPLCStore, alias: string, source: AliasSo
     },
     resolveAddressProducerCapabilities(boardInfo(store)),
   )
-  const validation = validateAliasEdit(buildAliasRegistry(pool), alias, source)
+}
+
+/** Why `alias` cannot name the channel `source`, by the rule every I/O screen of the editor applies. */
+export function aliasProblem(store: OpenPLCStore, alias: string, source: AliasSource): string | undefined {
+  const validation = validateAliasEdit(buildAliasRegistry(addressPool(store)), alias, source)
   return validation.ok ? undefined : describeAliasRejection(validation, alias).description
 }
 
