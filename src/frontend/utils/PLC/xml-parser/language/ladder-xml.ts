@@ -707,6 +707,14 @@ function buildNativeRails(rungId: string): { left: RailNode; right: RailNode } {
 }
 
 /** A signature for an extensible block with `inputCount` extensible inputs; other signatures are returned as is. */
+/** The inputs an extensible block needs for the pins written: the highest `INn`, so a skipped input still exists. */
+export function extensibleInputCount(pins: readonly string[]): number {
+  return pins.reduce((most, pin) => {
+    const match = /^IN(\d+)$/i.exec(pin)
+    return match ? Math.max(most, Number(match[1])) : most
+  }, 0)
+}
+
 export function withExtensibleInputCount(signature: BlockSignature, inputCount: number): BlockSignature {
   if (!signature.extensible) return signature
   const { fixedInputs, extensibleInputs } = classifyBlockVariables(signature.variables)

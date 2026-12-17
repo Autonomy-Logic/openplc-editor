@@ -6,6 +6,7 @@ import { parseDataTypeFromText } from '../../utils/PLC/data-type-declarations'
 import { parseGlobalVariableListFromText } from '../../utils/PLC/global-variable-list-text-parser'
 import { parseTextualPouFromString } from '../../utils/PLC/pou-text-parser'
 import { applyDataTypeText, applyPouText, listProjectFiles } from '../save-actions'
+import { fbdFileFromText } from './fbd-file'
 import { ladderFileFromText } from './ladder-file'
 import type { ProjectFileKind } from './project-files'
 
@@ -35,15 +36,21 @@ function checkDeclarations(store: OpenPLCStore, variablesText: string): ApplyRes
   return { ok: true }
 }
 
-const LADDER_PATH = /^pous\/[^/]+\/([^/]+)\.ld$/
+const GRAPHICAL_PATH = /^pous\/[^/]+\/([^/]+)\.(ld|fbd)$/
 
-/** Converts the agent's Ladder text to the POU file and loads it as the editor loads a changed file. */
-function applyLadder(store: OpenPLCStore, name: string, content: string): ApplyResult {
+/** Converts the agent's Ladder or FBD text to the POU file and loads it as the editor loads a changed file. */
+function applyGraphical(store: OpenPLCStore, name: string, language: 'ld' | 'fbd', content: string): ApplyResult {
   const pou = store.getState().project.data.pous.find((p) => p.name === name)
   if (!pou) return refuse(`POU ${name} does not exist`)
-  const live = listProjectFiles(store).find((spec) => LADDER_PATH.exec(spec.path)?.[1] === name)
-  if (!live) return refuse(`POU ${name} has no Ladder file`)
-  const converted = ladderFileFromText(store, name, pou.pouType, content, live.content)
+  const live = listProjectFiles(store).find((spec) => {
+    const match = GRAPHICAL_PATH.exec(spec.path)
+    return match?.[1] === name && match[2] === language
+  })
+  if (!live) return refuse(`POU ${name} has no ${language === 'ld' ? 'Ladder' : 'FBD'} file`)
+  const converted =
+    language === 'ld'
+      ? ladderFileFromText(store, name, pou.pouType, content, live.content)
+      : fbdFileFromText(store, name, pou.pouType, content, live.content)
   if (!converted.ok) return refuse(converted.reason)
   const declarations = checkDeclarations(store, converted.variablesText)
   if (!declarations.ok) return declarations
@@ -120,7 +127,9 @@ export function applyCodeText(store: OpenPLCStore, kind: ProjectFileKind, conten
   switch (kind.kind) {
     case 'pou':
       if (!kind.editable) return refuse(`${kind.language.toUpperCase()} POUs are read-only for now`)
-      return kind.language === 'ld' ? applyLadder(store, kind.name, content) : applyPou(store, kind.name, content)
+      return kind.language === 'ld' || kind.language === 'fbd'
+        ? applyGraphical(store, kind.name, kind.language, content)
+        : applyPou(store, kind.name, content)
     case 'data-type':
       return applyDataType(store, kind.name, content)
     case 'hmi':

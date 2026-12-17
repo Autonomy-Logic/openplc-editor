@@ -12,7 +12,7 @@ const ACCEPT = `${BUTTON} bg-brand text-white hover:bg-brand-medium-dark`
 const REJECT = `${BUTTON} border border-neutral-300 text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800`
 
 function hunkLabel(type: string, startLine: number, endLine: number): string {
-  const lines = startLine === endLine ? `line ${startLine}` : `lines ${startLine}–${endLine}`
+  const lines = endLine <= startLine ? `line ${startLine}` : `lines ${startLine}–${endLine}`
   return `${type === 'removed' ? 'Removed near' : type === 'added' ? 'Added at' : 'Changed at'} ${lines}`
 }
 
@@ -20,6 +20,8 @@ function FileReview({ change, busy, run }: { change: AgentTextChange; busy: bool
   const hunks = useMemo(() => AgentShellSession.hunks(change.live, change.agent), [change.live, change.agent])
   const isDark = document.documentElement.classList.contains('dark')
   const [view, setView] = useState<'diagram' | 'text'>('diagram')
+  // An FBD line can name an element another change adds, so its changes are taken as one.
+  const wholeFile = change.path.endsWith('.fbd')
   const diagram = view === 'diagram' ? change.diagram : undefined
   return (
     <div className='flex min-h-0 flex-1 flex-col'>
@@ -72,22 +74,26 @@ function FileReview({ change, busy, run }: { change: AgentTextChange; busy: bool
             className='flex items-center gap-2 text-xs text-neutral-700 dark:text-neutral-300'
           >
             <span className='flex-1'>{hunkLabel(hunk.type, hunk.startLine, hunk.endLine)}</span>
-            <button
-              type='button'
-              className={ACCEPT}
-              disabled={busy || Boolean(change.conflict)}
-              onClick={() => run((session) => session.acceptHunk(change.path, index))}
-            >
-              Accept
-            </button>
-            <button
-              type='button'
-              className={REJECT}
-              disabled={busy}
-              onClick={() => run((session) => session.rejectHunk(change.path, index))}
-            >
-              Reject
-            </button>
+            {wholeFile ? null : (
+              <>
+                <button
+                  type='button'
+                  className={ACCEPT}
+                  disabled={busy || Boolean(change.conflict)}
+                  onClick={() => run((session) => session.acceptHunk(change.path, index))}
+                >
+                  Accept
+                </button>
+                <button
+                  type='button'
+                  className={REJECT}
+                  disabled={busy}
+                  onClick={() => run((session) => session.rejectHunk(change.path, index))}
+                >
+                  Reject
+                </button>
+              </>
+            )}
           </div>
         ))}
       </div>

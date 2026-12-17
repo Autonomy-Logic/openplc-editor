@@ -169,6 +169,11 @@ describe('Ladder text form', () => {
     }
   })
 
+  it('grows an extensible block to its highest input when an input in between is left empty', () => {
+    const rung = build('RUNG r4\n  b0 & ADD(EN, IN1 := 1, IN3 := 3) -> b2;')
+    expect(printRung(rungToText(rung, context, () => ''))).toBe('RUNG r4\n  b0 & ADD(EN, IN1 := 1, IN3 := 3) -> b2;')
+  })
+
   it('normalizes pin order to the block, so text written in any order reads back the same', () => {
     const rung = build('RUNG r3\n  b0 & C0:CTU(PV := 3, R := {b1}) -> b2;')
     expect(printRung(rungToText(rung, context, () => ''))).toBe('RUNG r3\n  b0 & C0:CTU(R := {b1}, PV := 3) -> b2;')

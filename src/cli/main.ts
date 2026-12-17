@@ -41,8 +41,8 @@ import { type DebugContext, runDebug } from './commands/debug'
 import { runDevices } from './commands/devices'
 import { runInspect } from './commands/inspect'
 import { runInstallCli } from './commands/install-cli'
-import { runLadder } from './commands/ladder'
 import { runPackages } from './commands/packages'
+import { runPouText } from './commands/pou-text'
 import { processInterrupt, runSimulate } from './commands/simulate'
 import { runDaemonFromStdin } from './daemon-entry'
 import { ErrorCode, ExitCode, type ExitCodeValue } from './exit-codes'
@@ -79,7 +79,7 @@ const BOOLEAN_FLAGS = [
   'all',
 ] as const
 
-const COMMANDS_WITH_SUBCOMMANDS = ['debug', 'inspect', 'ladder', 'packages'] as const
+const COMMANDS_WITH_SUBCOMMANDS = ['debug', 'inspect', 'packages'] as const
 
 const USAGE = `openplc-cli — headless OpenPLC Editor
 
@@ -92,8 +92,8 @@ Usage
   openplc-cli devices [--timeout <ms>]
   openplc-cli inspect image <project> [--target <board>] [--verbose]
                             (I/O image sizes, producers and located vars — no build)
-  openplc-cli ladder export <project> <pou> [--out <file>]    (a Ladder POU as text, one block per rung)
-  openplc-cli ladder import <project> <pou> <file>           (write the POU from that text; unchanged rungs kept)
+  openplc-cli export-text <project> <pou> [--out <file>]      (a Ladder or FBD POU as text)
+  openplc-cli import-text <project> <pou> <file>             (write the POU from that text; unchanged parts kept)
   openplc-cli packages list                                 (boards --target accepts, and their pins)
   openplc-cli packages install <file.vpp|dir>...            (same checks as the GUI: schema + signature)
   openplc-cli compile <project> [--target <board>] [--port <serial>] [--clean]
@@ -219,8 +219,9 @@ async function dispatch(args: ParsedArgs, reporter: Reporter): Promise<ExitCodeV
       return (await runInspect(createOpenPLCStore(), args, reporter)).exitCode
     case 'packages':
       return (await runPackages(args, reporter)).exitCode
-    case 'ladder':
-      return (await runLadder(createOpenPLCStore(), args, reporter)).exitCode
+    case 'export-text':
+    case 'import-text':
+      return (await runPouText(createOpenPLCStore(), args, reporter)).exitCode
     case 'compile':
       return (await runBuild(createOpenPLCStore(), args, reporter, { withUpload: false })).exitCode
     case 'simulate': {

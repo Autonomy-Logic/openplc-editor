@@ -30,6 +30,7 @@ import {
 import { newGraphicalEditorNodeID } from '../../../../utils/new-graphical-editor-node-id'
 import {
   buildLadderRung,
+  extensibleInputCount,
   type LadderPinNetwork,
   withExtensibleInputCount,
 } from '../../../../utils/PLC/xml-parser/language/ladder-xml'
@@ -231,7 +232,7 @@ class Builder {
     const found = this.context.resolveBlock(expr.type)
     if (!found)
       throw new LadderTextError(expr.at, `block type ${expr.type} is not defined in the project or its libraries`)
-    const extensibleInputs = expr.pins.filter((pin) => /^IN\d+$/i.test(pin.pin)).length
+    const extensibleInputs = extensibleInputCount(expr.pins.map((pin) => pin.pin))
     const signature = withExtensibleInputCount(found, extensibleInputs)
     let instance: PLCVariable | undefined
     if (signature.type === 'function-block') {

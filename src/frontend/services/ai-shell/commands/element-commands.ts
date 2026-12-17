@@ -5,7 +5,7 @@ import type { ParsedArgs } from './args'
 import { built, type BuiltCommand, fromResponse, usage } from './command-kit'
 
 const POU_TYPES = ['program', 'function', 'function-block'] as const
-const POU_LANGUAGES = ['st', 'il', 'python', 'cpp', 'ld'] as const
+const POU_LANGUAGES = ['st', 'il', 'python', 'cpp', 'ld', 'fbd'] as const
 const DATA_TYPE_KINDS = ['structure', 'enumerated', 'array'] as const
 const HMI_KINDS = ['screen', 'widget'] as const
 
@@ -15,7 +15,14 @@ type PouLanguage = (typeof POU_LANGUAGES)[number]
 const pick = <T extends string>(allowed: readonly T[], value: string | undefined): T | undefined =>
   allowed.find((item) => item === value)
 
-const LANGUAGE_LABEL: Record<PouLanguage, string> = { st: 'ST', il: 'IL', python: 'Python', cpp: 'C/C++', ld: 'Ladder' }
+const LANGUAGE_LABEL: Record<PouLanguage, string> = {
+  st: 'ST',
+  il: 'IL',
+  python: 'Python',
+  cpp: 'C/C++',
+  ld: 'Ladder',
+  fbd: 'FBD',
+}
 
 function pouCommand(verb: string, args: ParsedArgs): BuiltCommand {
   const [name, newName] = args.positional

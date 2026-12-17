@@ -398,6 +398,8 @@ const KNOWN_EXCEPTIONS: Record<string, LayerName[]> = {
   'frontend/store/slices/ladder/slice.ts': ['components'],
   // Ladder text form — builds contacts, coils and blocks with nodesBuilder, the same builders the editor uses
   'frontend/store/slices/ladder/utils/rung-text.ts': ['components'],
+  // FBD text form — builds blocks, variables, connectors and comments with the FBD editor's own node builders.
+  'frontend/store/slices/fbd/utils/fbd-text.ts': ['components'],
   // AI rung-spec builder — needs nodesBuilder and connectNodes to turn a logical rung spec into a real
   // xyflow graph, same as the interactive editor does; layout comes from ladder-layout
   'frontend/store/slices/ladder/utils/rung-spec.ts': ['components'],
@@ -465,6 +467,8 @@ const KNOWN_EXCEPTIONS: Record<string, LayerName[]> = {
   // Agent shell Ladder files — a rung the text form cannot express is shown read-only with the ST the compiler's
   // own LD walker emits for it (`emitLdBody`), so the agent reads what the build would produce.
   'frontend/services/ai-shell/ladder-file.ts': ['backend-shared'],
+  // A read-only FBD body shows the ST the FBD walker emits for it (`emitFbdBody`).
+  'frontend/services/ai-shell/fbd-file.ts': ['backend-shared'],
   // I/O image diagnostics — reads the compile pipeline's own sizer and the two
   // emitters it feeds (`computeIoImage`, `generateImageConf`,
   // `generateProcessImageDefines`). The point of the tool is to answer what a

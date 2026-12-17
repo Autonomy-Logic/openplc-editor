@@ -6,7 +6,7 @@ import { agentShellSession, endAgentShellSession } from '@root/frontend/services
 import type { OpenPLCStore } from '@root/frontend/store'
 import { createTestStore } from '@root/frontend/store/testing'
 
-import { runLadder } from '../commands/ladder'
+import { runPouText } from '../commands/pou-text'
 import { Reporter, type WriterStreams } from '../output'
 import { type LoadProjectResult } from '../project/load'
 
@@ -54,22 +54,37 @@ ${RUNGS}
 END_PROGRAM
 `
 
+const FBD_FILE = `PROGRAM Flow
+  VAR
+    Start : BOOL;
+    Lamp : BOOL;
+    T0 : TON;
+  END_VAR
+
+@t0 = T0:TON(IN := Start, PT := T#2s)
+@lamp = OUT Lamp := @t0.Q
+END_PROGRAM
+`
+
 beforeEach(async () => {
   store = createTestStore()
   const session = agentShellSession(store)
   await session.run('openplc pou create Main --type program --language ld')
   await session.acceptAll()
   await session.run(`cat > pous/programs/Main.ld <<'EOF'\n${FILE}EOF`)
+  await session.run('openplc pou create Flow --type program --language fbd')
+  await session.acceptAll()
+  await session.run(`cat > pous/programs/Flow.fbd <<'EOF'\n${FBD_FILE}EOF`)
   await session.acceptAll()
   endAgentShellSession(store)
 })
 
-describe('openplc-cli ladder', () => {
+describe('openplc-cli export-text and import-text', () => {
   it('exports a Ladder POU as text, pin networks included', async () => {
     const { reporter, out } = capture()
-    const result = await runLadder(
+    const result = await runPouText(
       store,
-      { command: 'ladder', subcommand: 'export', positionals: ['/project', 'Main'], flags: {} },
+      { command: 'export-text', positionals: ['/project', 'Main'], flags: {} },
       reporter,
     )
     expect(result.exitCode).toBe(0)
@@ -84,9 +99,9 @@ describe('openplc-cli ladder', () => {
     const edited = join(project, 'Main.txt')
     writeFileSync(edited, FILE.replace('R := {(Reset | Clear)}', 'R := {Reset & !Start | Clear}'))
     const { reporter } = capture()
-    const result = await runLadder(
+    const result = await runPouText(
       store,
-      { command: 'ladder', subcommand: 'import', positionals: [project, 'Main', edited], flags: {} },
+      { command: 'import-text', positionals: [project, 'Main', edited], flags: {} },
       reporter,
     )
     expect(result.exitCode).toBe(0)
@@ -100,12 +115,41 @@ describe('openplc-cli ladder', () => {
     const edited = join(project, 'Main.txt')
     writeFileSync(edited, FILE.replace('-> Done;', '-> ;'))
     const { reporter, out } = capture()
-    const result = await runLadder(
+    const result = await runPouText(
       store,
-      { command: 'ladder', subcommand: 'import', positionals: [project, 'Main', edited], flags: {} },
+      { command: 'import-text', positionals: [project, 'Main', edited], flags: {} },
       reporter,
     )
     expect(result.exitCode).not.toBe(0)
     expect(out.join('')).toMatch(/line 15, column \d+: a coil needs a variable/)
+  })
+
+  it('exports an FBD POU as one line per element', async () => {
+    const { reporter, out } = capture()
+    const result = await runPouText(
+      store,
+      { command: 'export-text', positionals: ['/project', 'Flow'], flags: {} },
+      reporter,
+    )
+    expect(result.exitCode).toBe(0)
+    expect(JSON.parse(out[0])).toMatchObject({ ok: true, pou: 'Flow', language: 'fbd' })
+    expect(out[0]).toContain('@t0 = T0:TON(IN := Start, PT := T#2s)')
+  })
+
+  it('imports edited FBD text into the .fbd file', async () => {
+    const project = mkdtempSync(join(tmpdir(), 'fbd-cli-'))
+    mkdirSync(join(project, 'pous', 'programs'), { recursive: true })
+    const edited = join(project, 'Flow.txt')
+    writeFileSync(edited, FBD_FILE.replace('PT := T#2s', 'PT := T#9s'))
+    const { reporter } = capture()
+    const result = await runPouText(
+      store,
+      { command: 'import-text', positionals: [project, 'Flow', edited], flags: {} },
+      reporter,
+    )
+    expect(result.exitCode).toBe(0)
+    const written = readFileSync(join(project, 'pous', 'programs', 'Flow.fbd'), 'utf-8')
+    expect(written).toContain('T#9s')
+    expect(written).toContain('"id": "t0"')
   })
 })

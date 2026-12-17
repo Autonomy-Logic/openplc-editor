@@ -1,0 +1,668 @@
+import type { Edge, Node } from '@xyflow/react'
+
+import type { FBDRungState, PLCVariable } from '../../../../../middleware/shared/ports/types'
+import { ldSinkBuckets } from '../../../../../middleware/shared/utils/ladder-layout'
+import {
+  buildBlockNode,
+  buildCommentNode,
+  buildConnectionNode,
+  buildVariableNode,
+} from '../../../../components/_atoms/graphical-editor/fbd/buildNodes'
+import type { BlockVariant } from '../../../../components/_atoms/graphical-editor/ladder/utils/types'
+import {
+  type FbdElement,
+  type FbdSource,
+  type FbdText,
+  FbdTextError,
+  isFbdId,
+  printFbd,
+} from '../../../../utils/fbd-text/syntax'
+import { newGraphicalEditorNodeID } from '../../../../utils/new-graphical-editor-node-id'
+import { extensibleInputCount, withExtensibleInputCount } from '../../../../utils/PLC/xml-parser/language/ladder-xml'
+
+export interface FbdTextContext {
+  variables: readonly PLCVariable[]
+  resolveBlock: (type: string) => BlockVariant | undefined
+}
+
+export type FbdBuildResult = { ok: true; rung: FBDRungState } | { ok: false; error: FbdTextError }
+
+type Data = Record<string, unknown>
+
+const record = (value: unknown): Data | undefined =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? Object.fromEntries(Object.entries(value))
+    : undefined
+const text = (data: Data | undefined, key: string): string => {
+  const value = data?.[key]
+  return typeof value === 'string' ? value : ''
+}
+const count = (data: Data | undefined, key: string): number => {
+  const value = data?.[key]
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0
+}
+const variableName = (node: Node): string => text(record(node.data.variable), 'name')
+const handleIds = (node: Node, key: 'inputHandles' | 'outputHandles'): string[] => {
+  const handles = node.data[key]
+  if (!Array.isArray(handles)) return []
+  return handles.map((handle) => text(record(handle), 'id')).filter((id) => id !== '')
+}
+const findVariable = (variables: readonly PLCVariable[], name: string): PLCVariable | undefined =>
+  variables.find((variable) => variable.name.toLowerCase() === name.toLowerCase())
+
+type Kind = FbdElement['kind']
+const KIND_OF_TYPE: Record<string, Kind | undefined> = {
+  block: 'block',
+  'input-variable': 'in',
+  'output-variable': 'out',
+  'inout-variable': 'inout',
+  connector: 'connector',
+  continuation: 'continuation',
+  comment: 'comment',
+}
+const PREFIX: Record<Kind, string> = {
+  block: 'b',
+  in: 'i',
+  out: 'o',
+  inout: 'io',
+  connector: 'k',
+  continuation: 'n',
+  comment: 'c',
+}
+const kindOf = (node: Node): Kind | undefined => KIND_OF_TYPE[node.type ?? '']
+const hasOutput = (kind: Kind): boolean =>
+  kind === 'block' || kind === 'in' || kind === 'inout' || kind === 'continuation'
+
+class Inexpressible extends Error {}
+
+/* ───────────────────────────── ids ───────────────────────────── */
+
+/** Sinks in the order the compiler runs them, then the other elements by position. */
+function inEmissionOrder(nodes: readonly Node[]): Node[] {
+  const { ordered, others } = ldSinkBuckets([{ nodes }])
+  const sinks = [...ordered, ...others]
+  const placed = new Set(sinks.map((node) => node.id))
+  const byPosition = (a: Node, b: Node) => a.position.y - b.position.y || a.position.x - b.position.x
+  const rest = nodes.filter((node) => !placed.has(node.id))
+  const leading = rest.filter((node) => node.type !== 'comment').sort(byPosition)
+  const comments = rest.filter((node) => node.type === 'comment').sort(byPosition)
+  return [...leading, ...sinks, ...comments]
+}
+
+/**
+ * The text id of each node: its own id when it is a short identifier, otherwise a kind prefix and a number in emission
+ * order. Computed from the diagram alone, so the same diagram always gives the same ids.
+ */
+function textIds(nodes: readonly Node[]): Map<string, string> {
+  const ordered = inEmissionOrder(nodes)
+  const own = new Map<string, number>()
+  for (const node of nodes)
+    if (isFbdId(node.id)) own.set(node.id.toLowerCase(), (own.get(node.id.toLowerCase()) ?? 0) + 1)
+  const taken = new Set(nodes.map((node) => node.id.toLowerCase()))
+  const ids = new Map<string, string>()
+  const next: Partial<Record<Kind, number>> = {}
+  for (const node of ordered) {
+    if (isFbdId(node.id) && own.get(node.id.toLowerCase()) === 1) {
+      ids.set(node.id, node.id)
+      continue
+    }
+    const kind = kindOf(node) ?? 'block'
+    let id: string
+    do {
+      next[kind] = (next[kind] ?? 0) + 1
+      id = `${PREFIX[kind]}${next[kind]}`
+    } while (taken.has(id.toLowerCase()))
+    taken.add(id.toLowerCase())
+    ids.set(node.id, id)
+  }
+  return ids
+}
+
+/* ───────────────────────────── diagram → text ───────────────────────────── */
+
+function readDiagram(rung: FBDRungState, context: FbdTextContext): FbdText {
+  const byId = new Map(rung.nodes.map((node) => [node.id, node]))
+  for (const node of rung.nodes) {
+    if (kindOf(node) === undefined) throw new Inexpressible(`element type ${node.type ?? '(none)'} is not supported`)
+  }
+  const ids = textIds(rung.nodes)
+  const incoming = new Map<string, Edge>()
+  const outgoing = new Set<string>()
+  for (const edge of rung.edges) {
+    const source = byId.get(edge.source)
+    const target = byId.get(edge.target)
+    if (!source || !target) throw new Inexpressible('a wire ends on an element that does not exist')
+    const sourceKind = kindOf(source)
+    if (sourceKind === undefined || !hasOutput(sourceKind))
+      throw new Inexpressible('a wire starts on an element with no output')
+    const key = `${edge.target}\u0000${edge.targetHandle ?? ''}`
+    if (incoming.has(key)) {
+      throw new Inexpressible(
+        `pin ${edge.targetHandle ?? ''} of ${ids.get(edge.target) ?? edge.target} has two sources`,
+      )
+    }
+    if (sourceKind === 'block' && !handleIds(source, 'outputHandles').includes(edge.sourceHandle ?? '')) {
+      throw new Inexpressible(`a wire starts on a pin ${ids.get(source.id) ?? source.id} does not have`)
+    }
+    if (kindOf(target) === 'block' && !handleIds(target, 'inputHandles').includes(edge.targetHandle ?? '')) {
+      throw new Inexpressible(`a wire ends on a pin ${ids.get(target.id) ?? target.id} does not have`)
+    }
+    incoming.set(key, edge)
+    outgoing.add(edge.source)
+  }
+
+  const sourceOf = (node: Node, handle: string | undefined): FbdSource | undefined => {
+    const edge =
+      handle !== undefined
+        ? incoming.get(`${node.id}\u0000${handle}`)
+        : rung.edges.find((candidate) => candidate.target === node.id)
+    if (!edge) return undefined
+    const source = byId.get(edge.source)
+    if (!source) return undefined
+    const at = { line: 0, column: 0 }
+    if (kindOf(source) === 'in' && outgoing.has(source.id) && variableName(source) !== '') {
+      const expr = variableName(source)
+      if (/\s/.test(expr) && !/^(['"]).*\1$/.test(expr))
+        throw new Inexpressible(`input variable "${expr}" contains spaces`)
+      return { kind: 'expr', text: expr, at }
+    }
+    const id = ids.get(source.id) ?? source.id
+    return kindOf(source) === 'block'
+      ? { kind: 'element', id, pin: edge.sourceHandle ?? '', at }
+      : { kind: 'element', id, at }
+  }
+
+  const named = (node: Node, what: string): string => {
+    const name = variableName(node)
+    if (name === '') throw new Inexpressible(`${what} ${ids.get(node.id) ?? node.id} has no name`)
+    if (/\s/.test(name) && !/^(['"]).*\1$/.test(name)) throw new Inexpressible(`${what} "${name}" contains spaces`)
+    return name
+  }
+
+  const elements: FbdElement[] = []
+  const at = { line: 0, column: 0 }
+  for (const node of inEmissionOrder(rung.nodes)) {
+    const id = ids.get(node.id) ?? node.id
+    const order = count(node.data, 'executionOrder')
+    switch (kindOf(node)) {
+      case 'block': {
+        const variant = record(node.data.variant)
+        const type = text(variant, 'name')
+        if (type === '' || !context.resolveBlock(type))
+          throw new Inexpressible(`block type ${type || '(none)'} is not defined`)
+        const instance = text(variant, 'type') === 'function-block' ? variableName(node) : undefined
+        if (instance === '') throw new Inexpressible(`function block ${id} has no instance name`)
+        const pins = handleIds(node, 'inputHandles').flatMap((pin) => {
+          const source = sourceOf(node, pin)
+          return source ? [{ pin, source, at }] : []
+        })
+        elements.push({
+          kind: 'block',
+          id,
+          type,
+          instance,
+          executionControl: node.data.executionControl === true,
+          pins,
+          order,
+          at,
+        })
+        break
+      }
+      case 'in':
+        if (!outgoing.has(node.id) || variableName(node) === '') {
+          elements.push({ kind: 'in', id, expr: named(node, 'input variable'), order, at })
+        }
+        break
+      case 'out':
+      case 'inout': {
+        const kind = kindOf(node) === 'out' ? 'out' : 'inout'
+        elements.push({
+          kind,
+          id,
+          expr: named(node, `${kind === 'out' ? 'output' : 'in-out'} variable`),
+          source: sourceOf(node, undefined),
+          order,
+          at,
+        })
+        break
+      }
+      case 'connector':
+        elements.push({ kind: 'connector', id, name: named(node, 'connector'), source: sourceOf(node, undefined), at })
+        break
+      case 'continuation':
+        elements.push({ kind: 'continuation', id, name: named(node, 'continuation'), at })
+        break
+      case 'comment':
+        elements.push({ kind: 'comment', id, text: text(node.data, 'content'), at })
+        break
+    }
+  }
+  return { kind: 'diagram', elements }
+}
+
+/**
+ * The FBD body as text. A diagram the text cannot express, or one that does not read back to the same text, comes back
+ * read-only with `stEquivalent()` as its body.
+ */
+export function fbdToText(rung: FBDRungState, context: FbdTextContext, stEquivalent: () => string): FbdText {
+  try {
+    const diagram = readDiagram(rung, context)
+    const rebuilt = buildFbdFromText(diagram, context, rung)
+    if (!rebuilt.ok) throw new Inexpressible(rebuilt.error.reason)
+    if (printFbd(readDiagram(rebuilt.rung, context)) !== printFbd(diagram)) {
+      throw new Inexpressible('the diagram does not read back the same')
+    }
+    return diagram
+  } catch (error) {
+    if (error instanceof Inexpressible) return { kind: 'readonly', reason: error.message, st: stEquivalent() }
+    throw error
+  }
+}
+
+/* ───────────────────────────── text → diagram ───────────────────────────── */
+
+const COLUMN = 260
+const ROW_GAP = 40
+const INPUT_GAP = 48
+const INPUT_WIDTH = 128
+
+interface Built {
+  element: FbdElement
+  node: Node
+  kept: boolean
+}
+
+function withoutUiState(node: Node): Node {
+  const { selected: _selected, dragging: _dragging, ...rest } = node
+  return { ...rest, selected: false }
+}
+
+const handleY = (node: Node, handle: string): number => {
+  const handles = node.data.handles
+  if (Array.isArray(handles)) {
+    for (const raw of handles) {
+      const found = record(raw)
+      if (text(found, 'id') !== handle) continue
+      const position = record(found?.glbPosition)
+      if (position) return count(position, 'y')
+    }
+  }
+  return node.position.y
+}
+
+class FbdBuilder {
+  private readonly liveById = new Map<string, Node>()
+  private readonly liveEdges: Edge[]
+  private readonly elements = new Map<string, FbdElement>()
+  private numeric: number
+  private readonly blockSignatures = new Map<string, BlockVariant>()
+
+  constructor(
+    private readonly context: FbdTextContext,
+    live: FBDRungState | undefined,
+  ) {
+    this.liveEdges = live?.edges ?? []
+    if (live) {
+      const ids = textIds(live.nodes)
+      for (const node of live.nodes) this.liveById.set((ids.get(node.id) ?? node.id).toLowerCase(), node)
+    }
+    this.numeric = 1_000_000_000 + Math.floor(Math.random() * 900_000) * 1_000
+  }
+
+  private nextNumericId(): string {
+    this.numeric += 1
+    return String(this.numeric)
+  }
+
+  build(text: Extract<FbdText, { kind: 'diagram' }>, comment: string): FBDRungState {
+    for (const element of text.elements) this.elements.set(element.id.toLowerCase(), element)
+    for (const element of text.elements) this.check(element)
+
+    const built: Built[] = text.elements.map((element) => this.node(element))
+    const placed = this.layout(built)
+    const { nodes, edges } = this.wire(placed)
+    return { comment, nodes, edges, selectedNodes: [] }
+  }
+
+  private signature(element: Extract<FbdElement, { kind: 'block' }>): BlockVariant {
+    const cached = this.blockSignatures.get(element.id)
+    if (cached) return cached
+    const found = this.context.resolveBlock(element.type)
+    if (!found)
+      throw new FbdTextError(element.at, `block type ${element.type} is not defined in the project or its libraries`)
+    const extensible = extensibleInputCount(element.pins.map((pin) => pin.pin))
+    const signature = withExtensibleInputCount(found, extensible)
+    this.blockSignatures.set(element.id, signature)
+    return signature
+  }
+
+  private outputsOf(element: FbdElement): string[] {
+    if (element.kind !== 'block') return []
+    const signature = this.signature(element)
+    const outputs = signature.variables
+      .filter((variable) => variable.class === 'output' || variable.class === 'inOut')
+      .map((variable) => variable.name)
+    return element.executionControl ? ['ENO', ...outputs] : outputs
+  }
+
+  private inputsOf(element: Extract<FbdElement, { kind: 'block' }>): string[] {
+    const inputs = this.signature(element)
+      .variables.filter((variable) => variable.class === 'input' || variable.class === 'inOut')
+      .map((variable) => variable.name)
+    return element.executionControl ? ['EN', ...inputs] : inputs
+  }
+
+  private checkSource(source: FbdSource | undefined): void {
+    if (!source || source.kind === 'expr') return
+    const target = this.elements.get(source.id.toLowerCase())
+    if (!target) throw new FbdTextError(source.at, `no element @${source.id}`)
+    if (!hasOutput(target.kind))
+      throw new FbdTextError(
+        source.at,
+        `@${target.id} is ${target.kind === 'comment' ? 'a comment' : `an ${target.kind.toUpperCase()}`} and has no output`,
+      )
+    if (target.kind === 'block') {
+      if (source.pin === undefined)
+        throw new FbdTextError(source.at, `name the output of @${target.id}: @${target.id}.PIN`)
+      const outputs = this.outputsOf(target)
+      if (!outputs.some((pin) => pin.toUpperCase() === source.pin?.toUpperCase())) {
+        throw new FbdTextError(
+          source.at,
+          `${target.type} has no output pin ${source.pin} (outputs: ${outputs.join(', ')})`,
+        )
+      }
+    } else if (source.pin !== undefined) {
+      throw new FbdTextError(source.at, `@${target.id} has one output: write @${target.id} without a pin`)
+    }
+  }
+
+  private check(element: FbdElement): void {
+    switch (element.kind) {
+      case 'block': {
+        const signature = this.signature(element)
+        if (signature.type === 'function-block' && element.instance === undefined) {
+          throw new FbdTextError(
+            element.at,
+            `${signature.name} is a function block: write Instance:${signature.name}(...)`,
+          )
+        }
+        if (signature.type !== 'function-block' && element.instance !== undefined) {
+          throw new FbdTextError(element.at, `${signature.name} is a function and takes no instance`)
+        }
+        const inputs = this.inputsOf(element)
+        for (const pin of element.pins) {
+          if (!inputs.some((input) => input.toUpperCase() === pin.pin.toUpperCase())) {
+            throw new FbdTextError(
+              pin.at,
+              `${signature.name} has no input pin ${pin.pin} (inputs: ${inputs.join(', ')})`,
+            )
+          }
+          this.checkSource(pin.source)
+        }
+        return
+      }
+      case 'out':
+      case 'inout':
+      case 'connector':
+        this.checkSource(element.source)
+        return
+      default:
+        return
+    }
+  }
+
+  private reference(name: string): PLCVariable | { id: string; name: string } {
+    return findVariable(this.context.variables, name) ?? { id: '', name }
+  }
+
+  private keepVariable(live: Node, name: string): unknown {
+    return variableName(live) === name ? live.data.variable : this.reference(name)
+  }
+
+  /** The element's node: the live one with its fields updated when it is the same kind, otherwise a new one. */
+  private node(element: FbdElement): Built {
+    const live = this.liveById.get(element.id.toLowerCase())
+    const same = live !== undefined && kindOf(live) === element.kind ? live : undefined
+    const id = same?.id ?? live?.id ?? (isFbdId(element.id) ? element.id : newGraphicalEditorNodeID('FBD'))
+    const position = same?.position ?? { x: 0, y: 0 }
+    const numericId = same ? text(same.data, 'numericId') || this.nextNumericId() : this.nextNumericId()
+    const finish = (node: Node): Built => ({
+      element,
+      node: withoutUiState({ ...node, data: { ...node.data, numericId } }),
+      kept: same !== undefined,
+    })
+    switch (element.kind) {
+      case 'block': {
+        const signature = this.signature(element)
+        const pinsFit =
+          same !== undefined &&
+          text(record(same.data.variant), 'name').toUpperCase() === signature.name.toUpperCase() &&
+          same.data.executionControl === element.executionControl &&
+          this.inputsOf(element).every((pin) => handleIds(same, 'inputHandles').includes(pin)) &&
+          handleIds(same, 'inputHandles').length === this.inputsOf(element).length
+        const base =
+          pinsFit && same
+            ? same
+            : buildBlockNode({ id, position, variant: signature, executionControl: element.executionControl })
+        const variable =
+          element.instance !== undefined
+            ? same
+              ? this.keepVariable(same, element.instance)
+              : this.reference(element.instance)
+            : base.data.variable
+        return finish({ ...base, data: { ...base.data, variable, executionOrder: element.order } })
+      }
+      case 'in':
+      case 'out':
+      case 'inout': {
+        const variant =
+          element.kind === 'in' ? 'input-variable' : element.kind === 'out' ? 'output-variable' : 'inout-variable'
+        const base = same ?? buildVariableNode({ id, position, variant })
+        const variable = same ? this.keepVariable(same, element.expr) : this.reference(element.expr)
+        return finish({ ...base, data: { ...base.data, variable, executionOrder: element.order } })
+      }
+      case 'connector':
+      case 'continuation': {
+        const base = same ?? buildConnectionNode({ id, position, variant: element.kind, label: element.name })
+        const variable = { ...record(base.data.variable), id: 'connection', name: element.name }
+        return finish({ ...base, data: { ...base.data, variable } })
+      }
+      case 'comment': {
+        const base = same ?? buildCommentNode({ id, position })
+        return finish({ ...base, data: { ...base.data, content: element.text } })
+      }
+    }
+  }
+
+  /** New elements go below the kept ones, one row each in text order, in columns by how far they sit from their sources. */
+  private layout(built: Built[]): Built[] {
+    const kept = built.filter((entry) => entry.kept)
+    const bottom = kept.reduce((max, entry) => Math.max(max, entry.node.position.y + (entry.node.height ?? 0)), 0)
+    let cursor = kept.length > 0 ? bottom + ROW_GAP * 2 : 0
+    const depth = new Map<string, number>()
+    const visiting = new Set<string>()
+    const depthOf = (element: FbdElement): number => {
+      const key = element.id.toLowerCase()
+      const known = depth.get(key)
+      if (known !== undefined) return known
+      if (visiting.has(key)) return 0
+      visiting.add(key)
+      const sources: FbdSource[] =
+        element.kind === 'block'
+          ? element.pins.map((pin) => pin.source)
+          : element.kind === 'out' || element.kind === 'inout' || element.kind === 'connector'
+            ? element.source
+              ? [element.source]
+              : []
+            : []
+      let result = 0
+      for (const source of sources) {
+        const from = source.kind === 'element' ? this.elements.get(source.id.toLowerCase()) : undefined
+        result = Math.max(result, from ? depthOf(from) + 1 : 1)
+      }
+      visiting.delete(key)
+      depth.set(key, result)
+      return result
+    }
+    return built.map((entry) => {
+      if (entry.kept) return entry
+      const position = { x: INPUT_WIDTH + INPUT_GAP + depthOf(entry.element) * COLUMN, y: cursor }
+      cursor += (entry.node.height ?? 0) + ROW_GAP
+      const node = this.moved(entry, position)
+      return { ...entry, node }
+    })
+  }
+
+  private moved(entry: Built, position: { x: number; y: number }): Node {
+    const { element, node } = entry
+    if (element.kind === 'block') {
+      const rebuilt = buildBlockNode({
+        id: node.id,
+        position,
+        variant: this.signature(element),
+        executionControl: element.executionControl,
+      })
+      return withoutUiState({
+        ...rebuilt,
+        data: { ...rebuilt.data, ...pick(node.data, ['variable', 'executionOrder', 'numericId']) },
+      })
+    }
+    const variant = text(node.data, 'variant')
+    const fresh =
+      element.kind === 'comment'
+        ? buildCommentNode({ id: node.id, position })
+        : element.kind === 'connector' || element.kind === 'continuation'
+          ? buildConnectionNode({ id: node.id, position, variant: element.kind, label: element.name })
+          : buildVariableNode({
+              id: node.id,
+              position,
+              variant:
+                variant === 'output-variable'
+                  ? 'output-variable'
+                  : variant === 'inout-variable'
+                    ? 'inout-variable'
+                    : 'input-variable',
+            })
+    const geometry = pick(fresh.data, ['handles', 'inputHandles', 'outputHandles', 'inputConnector', 'outputConnector'])
+    return withoutUiState({ ...node, position, data: { ...node.data, ...geometry } })
+  }
+
+  private wire(built: Built[]): { nodes: Node[]; edges: Edge[] } {
+    const nodeOf = new Map(built.map((entry) => [entry.element.id.toLowerCase(), entry]))
+    const inputs: Node[] = []
+    const edges: Edge[] = []
+    const reused = new Map<string, Node>()
+
+    const connect = (source: Node, sourceHandle: string, target: Node, targetHandle: string) => {
+      const live = this.liveEdges.find(
+        (edge) =>
+          edge.source === source.id &&
+          edge.target === target.id &&
+          (edge.sourceHandle ?? '') === sourceHandle &&
+          (edge.targetHandle ?? '') === targetHandle,
+      )
+      edges.push(
+        live
+          ? stripEdge(live)
+          : {
+              id: `xy-edge__${source.id}${sourceHandle}-${target.id}${targetHandle}`,
+              source: source.id,
+              sourceHandle,
+              target: target.id,
+              targetHandle,
+              type: 'smoothstep',
+            },
+      )
+    }
+
+    const inputFor = (expr: string, target: Node, targetHandle: string): Node => {
+      const liveEdge = this.liveEdges.find(
+        (edge) => edge.target === target.id && (edge.targetHandle ?? '') === targetHandle,
+      )
+      const liveSource = liveEdge ? this.liveNode(liveEdge.source) : undefined
+      if (liveSource && liveSource.type === 'input-variable' && variableName(liveSource) === expr) {
+        const known = reused.get(liveSource.id)
+        if (known) return known
+        const kept = withoutUiState(liveSource)
+        reused.set(liveSource.id, kept)
+        inputs.push(kept)
+        return kept
+      }
+      const y = handleY(target, targetHandle) - 16
+      const position = { x: target.position.x - INPUT_WIDTH - INPUT_GAP, y }
+      const node = buildVariableNode({ id: newGraphicalEditorNodeID('FBD'), position, variant: 'input-variable' })
+      const made = withoutUiState({
+        ...node,
+        data: { ...node.data, variable: this.reference(expr), numericId: this.nextNumericId() },
+      })
+      inputs.push(made)
+      return made
+    }
+
+    const bind = (source: FbdSource, target: Node, targetHandle: string) => {
+      if (source.kind === 'expr') {
+        const input = inputFor(source.text, target, targetHandle)
+        connect(input, handleIds(input, 'outputHandles')[0] ?? 'output-variable', target, targetHandle)
+        return
+      }
+      const from = nodeOf.get(source.id.toLowerCase())
+      if (!from) return
+      const sourceHandle =
+        from.element.kind === 'block'
+          ? (handleIds(from.node, 'outputHandles').find((pin) => pin.toUpperCase() === source.pin?.toUpperCase()) ?? '')
+          : (handleIds(from.node, 'outputHandles')[0] ?? '')
+      connect(from.node, sourceHandle, target, targetHandle)
+    }
+
+    for (const { element, node } of built) {
+      if (element.kind === 'block') {
+        for (const pin of element.pins) {
+          const handle =
+            handleIds(node, 'inputHandles').find((id) => id.toUpperCase() === pin.pin.toUpperCase()) ?? pin.pin
+          bind(pin.source, node, handle)
+        }
+      } else if (
+        (element.kind === 'out' || element.kind === 'inout' || element.kind === 'connector') &&
+        element.source
+      ) {
+        bind(element.source, node, handleIds(node, 'inputHandles')[0] ?? 'input-variable')
+      }
+    }
+    return { nodes: [...inputs, ...built.map((entry) => entry.node)], edges }
+  }
+
+  private liveNode(id: string): Node | undefined {
+    for (const node of this.liveById.values()) if (node.id === id) return node
+    return undefined
+  }
+}
+
+function pick(data: Data, keys: readonly string[]): Data {
+  return Object.fromEntries(keys.filter((key) => key in data).map((key) => [key, data[key]]))
+}
+
+function stripEdge(edge: Edge): Edge {
+  const { selected: _selected, ...rest } = edge
+  return rest
+}
+
+/**
+ * Builds the FBD body from its text. Elements whose id names a live element of the same kind keep its node, position
+ * and size; new ones are laid out below. Input variable boxes are reused when the same variable still feeds the same
+ * pin. Errors carry the line and column of the text.
+ */
+export function buildFbdFromText(
+  text: FbdText,
+  context: FbdTextContext,
+  live: FBDRungState | undefined,
+): FbdBuildResult {
+  if (text.kind === 'readonly') {
+    return { ok: false, error: new FbdTextError({ line: 1, column: 1 }, 'a read-only FBD body cannot be rebuilt') }
+  }
+  try {
+    return { ok: true, rung: new FbdBuilder(context, live).build(text, live?.comment ?? '') }
+  } catch (error) {
+    if (error instanceof FbdTextError) return { ok: false, error }
+    throw error
+  }
+}
