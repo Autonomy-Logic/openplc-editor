@@ -415,16 +415,15 @@ function pdoMappingRewrite(pdo: PersistedPdo, label: 'Rx' | 'Tx', completeAccess
  * Process-data block of one sync manager, in the order: `0x1C1n:0 = 0`; per assigned PDO in
  * assignment order, the mapping rewrite (not Fixed, `PdoConfig`) then `0x1C1n:k = index`
  * (`PdoAssign`); finally `0x1C1n:0 = count`, or the whole list in one Complete Access write.
- * Without `PdoAssign` no `0x1C1n` object is written.
+ * With no assigned PDO the clear is the only write. Without `PdoAssign` no `0x1C1n` object is
+ * written.
  */
 function syncManagerBlock(
   sm: 2 | 3,
-  pdos: PersistedPdo[] | undefined,
+  assigned: readonly PersistedPdo[],
   label: 'Rx' | 'Tx',
   flags: CoeFlags,
 ): RuntimeSdoConfig[] {
-  if (pdos === undefined || pdos.length === 0) return []
-  const assigned = pdos.filter((p) => p.assigned !== false)
   const base = `0x1C1${sm}`
   const out: RuntimeSdoConfig[] = []
   if (flags.pdoAssign) {
@@ -446,7 +445,7 @@ function syncManagerBlock(
       })
     }
   })
-  if (flags.pdoAssign) {
+  if (flags.pdoAssign && assigned.length > 0) {
     if (flags.completeAccess) {
       const indices = assigned.map((p) => parseNumericValue(p.index))
       out.push({
@@ -475,11 +474,22 @@ function syncManagerBlock(
   return out
 }
 
-/** The slave's process-data block: SM2 (RxPDOs) then SM3 (TxPDOs). Nothing without `PdoAssign` or `PdoConfig`. */
+/**
+ * The slave's process-data block: SM2 (RxPDOs) then SM3 (TxPDOs), each over the PDOs the bus
+ * configuration lists for that direction. Nothing without `PdoAssign` or `PdoConfig`.
+ */
 function buildProcessDataSdos(device: ConfiguredEtherCATDevice): RuntimeSdoConfig[] {
   const flags = device.config?.coeFlags
   if (flags === undefined || (!flags.pdoAssign && !flags.pdoConfig)) return []
-  return [...syncManagerBlock(2, device.rxPdos, 'Rx', flags), ...syncManagerBlock(3, device.txPdos, 'Tx', flags)]
+  const modular = device.isModularCoupler === true || (device.modules ?? []).length > 0
+  const block = (sm: 2 | 3, direction: 'rx' | 'tx', label: 'Rx' | 'Tx'): RuntimeSdoConfig[] => {
+    const assigned = orderedAssignedPdos(device, direction).map((item) => item.pdo)
+    const declared = (direction === 'rx' ? device.rxPdos : device.txPdos) ?? []
+    // A slave that takes no modules and declares no PDO for a direction may lack that sync manager.
+    if (assigned.length === 0 && declared.length === 0 && !modular) return []
+    return syncManagerBlock(sm, assigned, label, flags)
+  }
+  return [...block(2, 'rx', 'Rx'), ...block(3, 'tx', 'Tx')]
 }
 
 function moduleListTransition(device: ConfiguredEtherCATDevice): string {
@@ -562,14 +572,18 @@ function sameIndex(a: string | undefined, b: string): boolean {
   return x !== 0 && x === parseNumericValue(b)
 }
 
+interface OrderedPdo {
+  /** `Alignment` of the PDO's `ModulePdoGroup` in bytes, 0 for none. */
+  alignment: number
+  pdo: PersistedPdo
+}
+
 /**
- * Assigned PDOs of one direction as the bus configuration lists them: the coupler's own PDOs in
- * assignment order, merged with module PDOs, ordered by `ModulePdoGroup` and then by slot. A
- * coupler PDO that a group names sorts first in that group; one no group names sorts before all
- * groups. A PDO of a group with `Alignment` n starts on an n-byte boundary, padded at the end of
- * the previous PDO.
+ * Assigned PDOs of one direction in bus order: the coupler's own PDOs in assignment order,
+ * merged with module PDOs, ordered by `ModulePdoGroup` and then by slot. A coupler PDO that a
+ * group names sorts first in that group; one no group names sorts before all groups.
  */
-function buildBusPdos(device: ConfiguredEtherCATDevice, direction: 'rx' | 'tx'): RuntimePdo[] {
+function orderedAssignedPdos(device: ConfiguredEtherCATDevice, direction: 'rx' | 'tx'): OrderedPdo[] {
   const groups = device.modulePdoGroups ?? []
   const groupIndex = (g: ESIModulePdoGroup): string | undefined => (direction === 'rx' ? g.rxPdoIndex : g.txPdoIndex)
   const items: Array<{ group: number; slot: number; alignment: number; pdo: PersistedPdo }> = []
@@ -588,14 +602,20 @@ function buildBusPdos(device: ConfiguredEtherCATDevice, direction: 'rx' | 'tx'):
       })
     }
   }
-  const ordered = items
+  return items
     .map((item, order) => ({ ...item, order }))
     .filter((item) => item.pdo.assigned !== false)
     .sort((a, b) => a.group - b.group || a.slot - b.slot || a.order - b.order)
+}
 
+/**
+ * Assigned PDOs of one direction as the bus configuration lists them. A PDO of a group with
+ * `Alignment` n starts on an n-byte boundary, padded at the end of the previous PDO.
+ */
+function buildBusPdos(device: ConfiguredEtherCATDevice, direction: 'rx' | 'tx'): RuntimePdo[] {
   const out: RuntimePdo[] = []
   let bits = 0
-  for (const item of ordered) {
+  for (const item of orderedAssignedPdos(device, direction)) {
     const boundary = item.alignment * 8
     const previous = out[out.length - 1]
     const pad = boundary > 0 ? (boundary - (bits % boundary)) % boundary : 0
