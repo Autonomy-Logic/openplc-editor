@@ -7,8 +7,13 @@ import { buildWith, type BuiltCommand, usage } from './command-kit'
 import { buildConfigCommand, CONFIG_HELP } from './config-commands'
 import { buildDeviceCommand, describeDevice, DEVICE_HELP } from './device-commands'
 import { buildElementCommand, ELEMENT_HELP } from './element-commands'
+import { buildSettingsCommand, SETTINGS_HELP } from './settings-commands'
 
-const HELP = ['Usage:', ...[...ELEMENT_HELP, ...CONFIG_HELP, ...DEVICE_HELP].map((line) => `  ${line}`), ''].join('\n')
+const HELP = [
+  'Usage:',
+  ...[...ELEMENT_HELP, ...CONFIG_HELP, ...DEVICE_HELP, ...SETTINGS_HELP].map((line) => `  ${line}`),
+  '',
+].join('\n')
 
 const result = (stdout: string, stderr: string, exitCode: number) => ({ stdout, stderr, exitCode })
 
@@ -33,6 +38,7 @@ export function createOpenplcCommand(overlay: AgentOverlay, tree: ProjectTree): 
       if (answer !== undefined) return result(answer, '', 0)
     }
     const built =
+      buildSettingsCommand(noun, verb ?? '', args) ??
       buildElementCommand(noun, verb ?? '', args) ??
       buildConfigCommand(noun, verb ?? '', args) ??
       (noun === 'device' ? buildWith(DEVICE_HELP.join('\n  '), () => deviceOrUsage(verb ?? '', args)) : undefined)
