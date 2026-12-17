@@ -130,8 +130,10 @@ export class AgentOverlay {
       }
       const last = this.lastTextOp(path)
       const baseLive = last ? last.op.baseLive : liveContent
-      if (last && this.ops.slice(last.index + 1).every((op) => op.type === 'text')) this.ops.splice(last.index, 1)
-      this.ops.push({ type: 'text', path, content, baseLive })
+      const replaceable = last !== undefined && this.ops.slice(last.index + 1).every((op) => op.type === 'text')
+      if (last && replaceable) this.ops.splice(last.index, 1)
+      // Writing the live content back leaves nothing to review for this file.
+      if (content !== liveContent || (last && !replaceable)) this.ops.push({ type: 'text', path, content, baseLive })
       this.builtFrom = this.live.getState()
       return { ok: true }
     })

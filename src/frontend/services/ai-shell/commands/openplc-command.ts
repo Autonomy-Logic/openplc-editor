@@ -8,10 +8,11 @@ import { buildConfigCommand, CONFIG_HELP } from './config-commands'
 import { buildDeviceCommand, describeDevice, DEVICE_HELP } from './device-commands'
 import { buildElementCommand, ELEMENT_HELP } from './element-commands'
 import { buildSettingsCommand, SETTINGS_HELP } from './settings-commands'
+import { runTestCommand, TEST_HELP } from './test-command'
 
 const HELP = [
   'Usage:',
-  ...[...ELEMENT_HELP, ...CONFIG_HELP, ...DEVICE_HELP, ...SETTINGS_HELP].map((line) => `  ${line}`),
+  ...[...ELEMENT_HELP, ...CONFIG_HELP, ...DEVICE_HELP, ...SETTINGS_HELP, ...TEST_HELP].map((line) => `  ${line}`),
   '',
 ].join('\n')
 
@@ -29,9 +30,13 @@ export interface ProjectTree {
  * through it, on the editor's own code paths. A change lands in the overlay, pending review.
  */
 export function createOpenplcCommand(overlay: AgentOverlay, tree: ProjectTree): CustomCommand {
-  return defineCommand('openplc', async (argv) => {
+  return defineCommand('openplc', async (argv, ctx) => {
     const [noun, verb, ...rest] = argv
     if (!noun || noun === 'help' || noun === '--help') return result(HELP, '', 0)
+    if (noun === 'test') {
+      await tree.reconcile()
+      return runTestCommand(overlay, ctx.fs, ctx.cwd, argv.slice(1))
+    }
     const args = parseArgs(rest)
     if (noun === 'device') {
       const answer = describeDevice(await overlay.shadowStore(), verb ?? '')

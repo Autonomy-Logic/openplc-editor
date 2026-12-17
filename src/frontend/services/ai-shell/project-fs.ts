@@ -11,6 +11,9 @@ import type { AgentOverlay } from './overlay'
 import { isTextEditable, type ProjectFileKind } from './project-files'
 import { READ_ONLY_ROOTS } from './reference-files'
 
+/** Where the agent keeps its unit tests: outside the project, never reviewed, gone once nothing is pending. */
+export const TESTS_ROOT = '/tests'
+
 type WriteOptions = Parameters<InMemoryFs['writeFile']>[2]
 type ReadOptions = Parameters<InMemoryFs['readFile']>[1]
 
@@ -49,6 +52,13 @@ export class ProjectFs extends InMemoryFs {
     super()
     this.mkdirSync(PROJECT_ROOT, { recursive: true })
     this.mkdirSync('/tmp', { recursive: true })
+    this.mkdirSync(TESTS_ROOT, { recursive: true })
+  }
+
+  /** Deletes the agent's unit tests. */
+  async clearTests(): Promise<void> {
+    await super.rm(TESTS_ROOT, { recursive: true, force: true })
+    this.mkdirSync(TESTS_ROOT, { recursive: true })
   }
 
   private relative(path: string): string | undefined {

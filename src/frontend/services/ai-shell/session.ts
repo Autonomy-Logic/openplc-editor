@@ -76,6 +76,7 @@ export class AgentShellSession {
     const actions = this.store.getState().aiShellActions
     actions.setError(null)
     const result = await task()
+    if (!this.overlay.hasPending()) await this.shell.fs.clearTests()
     await this.publish()
     if (result && !result.ok) {
       actions.setError(result.reason)

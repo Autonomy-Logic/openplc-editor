@@ -125,7 +125,19 @@ const configuration: webpack.Configuration = {
     minimizer: [new TerserPlugin(), new CssMinimizerPlugin()],
   },
 
+  resolve: {
+    alias: {
+      // The package's `./browser` export has an `import` condition only, which this CommonJS build does not match.
+      'just-bash/browser$': join(webpackPaths.rootPath, 'node_modules/just-bash/dist/bundle/browser.js'),
+    },
+  },
+
   plugins: [
+    // Node modules the shell's browser bundle imports for commands the agent shell does not offer (gzip, ...).
+    new webpack.NormalModuleReplacementPlugin(
+      /^node:(zlib|module|async_hooks|dns)$/,
+      join(webpackPaths.rootPath, 'configs/webpack/empty-module.js'),
+    ),
     /**
      * Create global constants which can be configured at compile time.
      *

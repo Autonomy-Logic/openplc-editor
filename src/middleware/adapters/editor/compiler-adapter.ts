@@ -17,12 +17,21 @@ import {
 } from '../../../backend/shared/library/inject-library-blocks'
 import { collectNativePous, type NativePouRef } from '../../../backend/shared/library/native-pou-list'
 import { buildLibraryArchives, listedLibraryNames } from '../../../backend/shared/library/select-library-archives'
+import {
+  buildUnitTests,
+  unitTestPous,
+  unitTestUnsupportedReason,
+} from '../../../backend/shared/testing/strucpp-unit-tests'
+import { transpileToSt } from '../../../backend/shared/transpilers/st-transpiler'
+import { fromPortShape } from '../../../backend/shared/transpilers/transpile-from-port'
 import { preprocessPous } from '../../../backend/shared/utils/PLC/preprocess-pous'
 import type {
   CompileLibraryArgs,
   CompileProgramArgs,
   CompilerPort,
   DebugCompileArgs,
+  RunUnitTestsArgs,
+  UnitTestRun,
 } from '../../shared/ports/compiler-port'
 import type { StlibArchiveDTO } from '../../shared/ports/library-port'
 import type {
@@ -170,6 +179,64 @@ export interface EditorCompilerAdapterDeps {
 export function createEditorCompilerAdapter(deps: EditorCompilerAdapterDeps = {}): CompilerPort {
   return {
     compileToWasm: (request) => window.bridge.wasmToolchainCompile(request),
+
+    /**
+     * Builds the project and the tests as the simulator build does, on the wasm toolchain, and runs them in a worker
+     * thread of the main process, inside the WebAssembly sandbox.
+     */
+    async runUnitTests({ projectData, tests }: RunUnitTestsArgs): Promise<UnitTestRun> {
+      const loaded = await window.bridge.loadBuildLibraries(listedLibraryNames(projectData.libraries))
+      if (loaded.missing.length > 0) {
+        const output = `the project enables libraries that are not installed: ${loaded.missing.join(', ')}`
+        return { ok: false, stage: 'program', output }
+      }
+      const archives = buildLibraryArchives(loaded.archives)
+      const missingSources = findLibrariesMissingNativeSources(projectData, archives)
+      if (missingSources.length > 0) {
+        const output = `these libraries ship C/C++ or Python blocks without their source: ${missingSources.join(', ')}`
+        return { ok: false, stage: 'unsupported', output }
+      }
+      const grafted = injectLibraryBlocks(projectData, archives)
+      const unsupported = unitTestUnsupportedReason(grafted.pous)
+      if (unsupported) return { ok: false, stage: 'unsupported', output: unsupported }
+      const messages: string[] = []
+      const preprocessed = preprocessPous(
+        grafted,
+        true,
+        (level, message) => {
+          if (level === 'error') messages.push(message)
+        },
+        undefined,
+        archives.map((archive) => ({ functionBlocks: archive.manifest.functionBlocks })),
+      )
+      if (preprocessed.validationFailed) {
+        const output = preprocessed.validationError ?? messages.join('\n')
+        return { ok: false, stage: 'program', output: output || 'the project failed validation' }
+      }
+      const transpiled = transpileToSt(fromPortShape(preprocessed.projectData))
+      if (transpiled.programSt === null || transpiled.errors.length > 0) {
+        return {
+          ok: false,
+          stage: 'program',
+          output: transpiled.errors.join('\n') || 'no Structured Text was generated',
+        }
+      }
+      const [runtimeHeaders, testHeader] = await Promise.all([
+        window.bridge.hmiPreviewReadRuntimeHeaders(),
+        window.bridge.unitTestsReadTestHeader(),
+      ])
+      const built = await buildUnitTests({
+        programSt: transpiled.programSt,
+        pous: unitTestPous(preprocessed.projectData.pous),
+        tests,
+        libraries: archives,
+        runtimeHeaders,
+        testHeader,
+        compileToWasm: (request) => window.bridge.wasmToolchainCompile(request),
+      })
+      if (!built.ok) return built
+      return { ok: true, ...(await window.bridge.unitTestsRun(built.wasm)) }
+    },
 
     /**
      * The Build / Build & Upload flow.

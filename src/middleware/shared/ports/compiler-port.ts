@@ -29,6 +29,25 @@ import type {
 } from './types'
 import type { WasmCompileRequest, WasmCompileResult } from './wasm-toolchain-types'
 
+/** A STruC++ test file (`TEST ... END_TEST` cases), by name. */
+export interface UnitTestFile {
+  fileName: string
+  source: string
+}
+
+export interface RunUnitTestsArgs {
+  projectData: PLCProjectData
+  tests: UnitTestFile[]
+}
+
+/**
+ * A unit test run: what the test runner printed and its exit code, or why it did not run. `stage` says what failed:
+ * the project is not supported, its ST or the tests do not compile, or the toolchain failed.
+ */
+export type UnitTestRun =
+  | { ok: true; stdout: string; stderr: string; exitCode: number }
+  | { ok: false; stage: 'unsupported' | 'program' | 'tests' | 'toolchain'; output: string }
+
 export interface CompileProgramArgs {
   projectData: PLCProjectData
   boardTarget: string
@@ -111,6 +130,12 @@ export interface CompilerPort {
    * unchanged sources are reused within the session. Compiler output comes back in `diagnostics`.
    */
   compileToWasm(request: WasmCompileRequest): Promise<WasmCompileResult>
+
+  /**
+   * Builds the project and STruC++ test files into one test runner with the same toolchain and runs it in a
+   * WebAssembly sandbox. Absent where the toolchain cannot build tests.
+   */
+  runUnitTests?(args: RunUnitTestsArgs): Promise<UnitTestRun>
 
   /**
    * Subscribe to compilation output logs (stdout/stderr streaming).
