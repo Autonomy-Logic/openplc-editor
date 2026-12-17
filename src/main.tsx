@@ -3,9 +3,15 @@ import './frontend/locales/i18n'
 import { createRoot } from 'react-dom/client'
 
 import App from './App'
+import { webCryptoSkillCrypto } from './backend/shared/skills/skill-archive'
+import { httpSkillSource, loadPublishedSkills, SKILL_PACKAGE_ID } from './backend/shared/skills/skill-catalog'
+import { TRUSTED_SKILL_KEYS } from './backend/shared/skills/trusted-skill-keys'
 import { appStore, editorPorts } from './composition-root'
+import { APP_VERSION } from './frontend/data/constants/app-version'
+import { installSkillBundle } from './frontend/services/ai-shell/skills'
 import { CreateEditorObjectFromTab } from './frontend/store/slices/tabs/utils'
 import { installMonacoCancellationGuard } from './frontend/utils/monaco-cancellation'
+import { catalogBaseUrl } from './middleware/adapters/editor/package-adapter'
 import { setShellEsiPort } from './middleware/shared/ports/esi-port-registry'
 import { setProgramChecker } from './middleware/shared/ports/program-checker'
 import { setUnitTestRunner } from './middleware/shared/ports/unit-test-runner'
@@ -20,6 +26,18 @@ setProgramChecker(editorPorts.compiler.checkProgram?.bind(editorPorts.compiler) 
 
 // How the agent's `openplc ethercat` reads the ESI repository.
 setShellEsiPort(editorPorts.esi ?? null)
+
+// The agent's skills: the newest published release this editor supports replaces the ones it started with.
+void loadPublishedSkills({
+  packageId: SKILL_PACKAGE_ID,
+  editorVersion: APP_VERSION,
+  source: httpSkillSource(catalogBaseUrl()),
+  trustedKeys: TRUSTED_SKILL_KEYS,
+  crypto: webCryptoSkillCrypto,
+}).then((result) => {
+  if (result.ok) installSkillBundle(result.skills)
+  else console.info(`[skills] keeping the installed skills: ${result.reason}`)
+})
 
 // End-to-end builds only: drives the agent's shell from a test until the chat panel does.
 if (process.env.OPENPLC_E2E_DEBUG_SEAM === '1') {
