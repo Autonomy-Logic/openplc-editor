@@ -7,6 +7,7 @@ import { buildWith, type BuiltCommand, usage } from './command-kit'
 import { buildConfigCommand, CONFIG_HELP } from './config-commands'
 import { buildDeviceCommand, describeDevice, DEVICE_HELP } from './device-commands'
 import { buildElementCommand, ELEMENT_HELP } from './element-commands'
+import { buildIoCommand, buildPinCommand, describeIo, describePins, IO_HELP, PIN_HELP } from './io-commands'
 import { buildLibraryCommand, describeLibraries, LIBRARY_HELP } from './library-commands'
 import { buildSettingsCommand, SETTINGS_HELP } from './settings-commands'
 import { runTestCommand, TEST_HELP } from './test-command'
@@ -16,6 +17,8 @@ export const HELP_LINES: readonly string[] = [
   ...ELEMENT_HELP,
   ...CONFIG_HELP,
   ...LIBRARY_HELP,
+  ...PIN_HELP,
+  ...IO_HELP,
   ...DEVICE_HELP,
   ...SETTINGS_HELP,
   ...TEST_HELP,
@@ -48,6 +51,19 @@ type Reader = (store: OpenPLCStore, verb: string, args: ParsedArgs) => string | 
 const READERS: Record<string, Reader | undefined> = {
   device: describeDevice,
   library: describeLibraries,
+  pin: describePins,
+  io: describeIo,
+}
+
+const withHelp =
+  (help: readonly string[], build: (verb: string, args: ParsedArgs) => BuiltCommand) =>
+  (verb: string, args: ParsedArgs): BuiltCommand =>
+    buildWith(help.join('\n  '), () => build(verb, args))
+
+const EXTRA: Record<string, ((verb: string, args: ParsedArgs) => BuiltCommand) | undefined> = {
+  library: withHelp(LIBRARY_HELP, buildLibraryCommand),
+  pin: withHelp(PIN_HELP, buildPinCommand),
+  io: withHelp(IO_HELP, buildIoCommand),
 }
 
 const result = (stdout: string, stderr: string, exitCode: number) => ({ stdout, stderr, exitCode })
@@ -91,9 +107,7 @@ export function createOpenplcCommand(overlay: AgentOverlay, tree: ProjectTree): 
       buildElementCommand(noun, verb ?? '', args) ??
       buildConfigCommand(noun, verb ?? '', args) ??
       (noun === 'device' ? buildWith(DEVICE_HELP.join('\n  '), () => deviceOrUsage(verb ?? '', args)) : undefined) ??
-      (noun === 'library'
-        ? buildWith(LIBRARY_HELP.join('\n  '), () => buildLibraryCommand(verb ?? '', args))
-        : undefined)
+      EXTRA[noun]?.(verb ?? '', args)
     if (!built) return result('', `openplc: unknown command '${noun}'\n${HELP}`, 2)
     if (!built.ok) return result('', `usage: ${built.usage}\n`, 2)
     await tree.reconcile()
