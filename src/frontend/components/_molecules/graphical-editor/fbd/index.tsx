@@ -32,6 +32,7 @@ import {
   useDebugForcedVariablesMap,
   useIsDebuggerVisible,
 } from '../../../../hooks/use-debug-value'
+import { useIsEditingLocked } from '../../../../hooks/use-editing-lock'
 import { usePouSnapshot } from '../../../../hooks/use-pou-snapshot'
 import { useStableCallback } from '../../../../hooks/use-stable-callback'
 import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../store'
@@ -95,6 +96,7 @@ export const FBDBody = ({ rung, nodeDivergences = [], isDebuggerActive = false }
     state.project.data.configurations.resource.instances.some((instance) => instance.program === pouName),
   )
   const isDebuggerVisible = useIsDebuggerVisible()
+  const isLocked = useIsEditingLocked() || isDebuggerActive
   const debugVariableValues = useDebugBoolValuesMap()
   const debugForcedVariables = useDebugForcedVariablesMap()
   const { captureAndPush } = usePouSnapshot()
@@ -673,18 +675,18 @@ export const FBDBody = ({ rung, nodeDivergences = [], isDebuggerActive = false }
 
           defaultEdgeOptions: DEFAULT_EDGE_OPTIONS,
 
-          nodesDraggable: !isDebuggerActive,
-          nodesConnectable: !isDebuggerActive,
+          nodesDraggable: !isLocked,
+          nodesConnectable: !isLocked,
           elementsSelectable: true,
 
-          onDelete: isDebuggerActive ? undefined : onDelete,
-          onConnect: isDebuggerActive ? undefined : onConnect,
-          onNodeDoubleClick: isDebuggerActive ? undefined : onNodeDoubleClick,
+          onDelete: isLocked ? undefined : onDelete,
+          onConnect: isLocked ? undefined : onConnect,
+          onNodeDoubleClick: isLocked ? undefined : onNodeDoubleClick,
 
-          onDragEnter: isDebuggerActive ? undefined : onDragEnterViewport,
-          onDragLeave: isDebuggerActive ? undefined : onDragLeaveViewport,
-          onDragOver: isDebuggerActive ? undefined : onDragOver,
-          onDrop: isDebuggerActive ? undefined : onDrop,
+          onDragEnter: isLocked ? undefined : onDragEnterViewport,
+          onDragLeave: isLocked ? undefined : onDragLeaveViewport,
+          onDragOver: isLocked ? undefined : onDragOver,
+          onDrop: isLocked ? undefined : onDrop,
 
           onNodesChange: onNodesChange,
           onEdgesChange: onEdgesChange,

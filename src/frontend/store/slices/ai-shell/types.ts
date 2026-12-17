@@ -26,6 +26,10 @@ export type AIShellSlice = {
     failures: string[]
     /** Last review error shown to the user, cleared by the next review action. */
     error: string | null
+    /** Counts the published reviews: what is derived from a review is rebuilt when it changes. */
+    revision: number
+    /** The changed file the review tab shows, for files with no editor of their own. */
+    selectedPath: string | null
   }
   aiShellActions: AIShellActions
 }
@@ -34,6 +38,7 @@ export type AIShellActions = {
   setRunning: (running: boolean) => void
   setReview: (review: { textChanges: AgentTextChange[]; changeItems: AgentChangeItem[]; failures: string[] }) => void
   setError: (error: string | null) => void
+  selectPath: (path: string | null) => void
   reset: () => void
 }
 

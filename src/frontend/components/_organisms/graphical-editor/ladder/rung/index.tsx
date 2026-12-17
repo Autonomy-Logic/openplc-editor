@@ -17,6 +17,11 @@ import { useIsEditingLocked } from '../../../../../hooks/use-editing-lock'
 import { useOpenPLCStore } from '../../../../../store'
 import type { RungLadderState } from '../../../../../store/slices/ladder'
 import { cn } from '../../../../../utils/cn'
+import {
+  ACCEPT_BUTTON,
+  REJECT_BUTTON,
+  useAgentPouReview,
+} from '../../../../_features/[workspace]/editor/agent-review/pou-review'
 import { useBoundPou } from '../../../../_features/[workspace]/editor/graphical/active-context'
 import { RungBody } from '../../../../_molecules/graphical-editor/ladder/rung/body'
 import { RungCommentLine } from '../../../../_molecules/graphical-editor/ladder/rung/comment-line'
@@ -27,6 +32,14 @@ import { RungMenu, type RungMenuItem } from '../../../../_molecules/graphical-ed
 
 /** Height of a collapsed rung's single line, in px. */
 const COLLAPSED_HEIGHT = 28
+/** How a rung under agent review is tinted and named, by its mark. */
+const REVIEW_MARK = {
+  added: { tint: 'bg-green-500/10 ring-1 ring-inset ring-green-500/40', label: 'New rung' },
+  modified: { tint: 'bg-green-500/10 ring-1 ring-inset ring-green-500/40', label: 'Changed rung' },
+  before: { tint: 'bg-red-500/10 ring-1 ring-inset ring-red-500/40 opacity-80', label: 'Before' },
+  removed: { tint: 'bg-red-500/10 ring-1 ring-inset ring-red-500/40 opacity-80', label: 'Removed rung' },
+} as const
+
 /** Top padding of the rung body above its canvas, in px. */
 const BODY_TOP = 4
 
@@ -75,6 +88,9 @@ const Rung = ({
   const openModal = useOpenPLCStore((state) => state.modalActions.openModal)
   const updateModelLadder = useOpenPLCStore((state) => state.editorActions.updateModelLadder)
   const isOpen = useIsRungOpen(rung.id)
+  const agentReview = useAgentPouReview()
+  const reviewed = agentReview?.review.rungs.get(rung.id)
+  const reviewMark = reviewed ? REVIEW_MARK[reviewed.mark] : undefined
   const canvas = useLadderPouCanvas()
   const mainWireY = canvas?.layouts.get(rung)?.mainWireY ?? LADDER_STYLE.padT
 
@@ -140,6 +156,7 @@ const Rung = ({
       className={cn(
         'group relative w-full',
         !isOpen && 'border-y border-neutral-200 dark:border-neutral-800',
+        reviewMark?.tint,
         className,
       )}
       id={id}
@@ -186,7 +203,41 @@ const Rung = ({
         onSelect={(event) => onSelect?.(rung.id, { extend: event.shiftKey })}
         onContextMenu={handleContextMenu}
       />
-      {index >= 0 && !editingComment && (
+      {agentReview && reviewed && reviewMark && (
+        <div
+          aria-label={`${reviewMark.label} ${reviewed.rungId}`}
+          className='absolute right-3 top-1 z-20 flex items-center gap-1.5'
+        >
+          <span className='rounded bg-white/80 px-1.5 py-0.5 text-[11px] font-medium text-neutral-700 dark:bg-neutral-900/80 dark:text-neutral-300'>
+            {reviewMark.label}
+          </span>
+          {reviewed.mark !== 'before' && (
+            <>
+              <button
+                type='button'
+                className={ACCEPT_BUTTON}
+                disabled={agentReview.busy}
+                onClick={() =>
+                  agentReview.run((session) => session.acceptRung(agentReview.review.path, reviewed.rungId))
+                }
+              >
+                Accept
+              </button>
+              <button
+                type='button'
+                className={REJECT_BUTTON}
+                disabled={agentReview.busy}
+                onClick={() =>
+                  agentReview.run((session) => session.rejectRung(agentReview.review.path, reviewed.rungId))
+                }
+              >
+                Reject
+              </button>
+            </>
+          )}
+        </div>
+      )}
+      {index >= 0 && !editingComment && !agentReview && (
         <RungActions
           actions={actions}
           pinned={menuAt !== null}

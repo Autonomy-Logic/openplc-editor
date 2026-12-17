@@ -3,7 +3,13 @@ import type { OpenPLCStore } from '@root/frontend/store'
 import { hasPendingAgentChanges } from '@root/frontend/store/slices/ai-shell'
 import { createTestStore } from '@root/frontend/store/testing'
 
-import { AGENT_REVIEW_TAB, agentShellSession, AgentShellSession, endAgentShellSession } from '../session'
+import {
+  AGENT_REVIEW_TAB,
+  agentShellSession,
+  AgentShellSession,
+  endAgentShellSession,
+  openAgentChange,
+} from '../session'
 
 const MAIN = 'pous/programs/Main.st'
 
@@ -28,13 +34,54 @@ beforeEach(async () => {
 afterEach(() => endAgentShellSession(store))
 
 describe('agent shell session', () => {
-  it('publishes changes when a command ends and opens the review tab', async () => {
+  it('publishes changes when a command ends and shows them in the chat, opening no tab', async () => {
     expect(hasPendingAgentChanges(store.getState())).toBe(false)
     await run(`sed -i 's/END_VAR/  speedSetpoint : INT;\\nEND_VAR/' ${MAIN}`)
     expect(review().textChanges.map((change) => change.path)).toEqual([MAIN])
     expect(review().running).toBe(false)
-    expect(store.getState().tabs.some((tab) => tab.name === AGENT_REVIEW_TAB)).toBe(true)
+    expect(store.getState().ai.isChatOpen).toBe(true)
+    expect(store.getState().tabs.some((tab) => tab.name === AGENT_REVIEW_TAB)).toBe(false)
     expect(hasPendingAgentChanges(store.getState())).toBe(true)
+  })
+
+  it('opens a changed POU in its own tab, and other files or the text view in the review tab', async () => {
+    await run(`sed -i 's/END_VAR/  speedSetpoint : INT;\\nEND_VAR/' ${MAIN}`)
+    await run('openplc pou create Extra --type function-block --language st')
+    openAgentChange(store, MAIN)
+    expect(store.getState().tabs.some((tab) => tab.name === AGENT_REVIEW_TAB)).toBe(false)
+    expect(store.getState().editor.meta.name).toBe('Main')
+    openAgentChange(store, MAIN, 'text')
+    expect(store.getState().aiShell.selectedPath).toBe(MAIN)
+    expect(store.getState().tabs.some((tab) => tab.name === AGENT_REVIEW_TAB)).toBe(true)
+    const created = review().textChanges.find((change) => change.path.endsWith('Extra.st'))
+    openAgentChange(store, created?.path ?? '')
+    expect(store.getState().aiShell.selectedPath).toBe(created?.path)
+    expect(store.getState().editor.meta.name).toBe(AGENT_REVIEW_TAB)
+  })
+
+  it('reviews the body of a text POU hunk by hunk, as its editor shows it', async () => {
+    await run(`sed -i 's/END_PROGRAM/a := 1;\\nx := 0;\\ny := 0;\\nz := 0;\\nb := 2;\\nEND_PROGRAM/' ${MAIN}`)
+    await session.acceptAll()
+    await run(`sed -i 's/^a := 1;$/a := 10;/; s/^b := 2;$/b := 2;\\nc := 3;/; s/END_VAR/  c : INT;\\nEND_VAR/' ${MAIN}`)
+    const pending = session.reviewOf('Main')
+    expect(pending?.language).toBe('st')
+    expect(pending?.isNew).toBe(false)
+    expect(pending?.store.getState().workspace.isReviewOnly).toBe(true)
+    expect(store.getState().workspace.isReviewOnly).toBe(false)
+    expect(pending?.variables.map((variable) => `${variable.mark} ${variable.name}`)).toEqual(['added c'])
+    expect(session.bodyHunks('Main')).toHaveLength(2)
+
+    expect(await session.rejectBodyHunk('Main', 0)).toBe(true)
+    expect(session.bodyHunks('Main')).toHaveLength(1)
+    expect(session.reviewOf('Main')?.body?.agent).toContain('a := 1;')
+
+    expect(await session.acceptBodyHunk('Main', 0)).toBe(true)
+    const body = store.getState().project.data.pous.find((pou) => pou.name === 'Main')?.body.value
+    expect(body).toContain('c := 3;')
+    expect(body).toContain('a := 1;')
+    expect(session.bodyHunks('Main')).toEqual([])
+    expect(await session.acceptBodyHunk('Main', 4)).toBe(false)
+    expect(session.reviewOf('Nothing')).toBeUndefined()
   })
 
   it('accepts one hunk and leaves the other pending', async () => {

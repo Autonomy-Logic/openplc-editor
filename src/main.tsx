@@ -19,6 +19,13 @@ if (process.env.OPENPLC_E2E_DEBUG_SEAM === '1') {
       openplcAgentShell: {
         run: (command: string) => agentShellSession(appStore).run(command),
         review: () => openAgentReview(appStore),
+        // The changes list lives in the chat panel, which stays closed until the assistant is set up.
+        showChat: () => {
+          const actions = appStore.getState().aiActions
+          actions.setAIEnabled(true)
+          actions.setAIConsented(true)
+          actions.setChatOpen(true)
+        },
       },
     })
   })

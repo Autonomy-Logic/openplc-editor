@@ -18,6 +18,9 @@ describe('aiShell slice', () => {
       failures: ['Task t: task t no longer exists'],
     })
     actions.setError('refused')
+    actions.selectPath('pous/programs/Main.st')
+    expect(store.getState().aiShell.revision).toBe(1)
+    expect(store.getState().aiShell.selectedPath).toBe('pous/programs/Main.st')
     expect(store.getState().aiShell.failures).toHaveLength(1)
     expect(store.getState().aiShell.error).toBe('refused')
     expect(hasPendingAgentChanges(store.getState())).toBe(true)
@@ -29,6 +32,8 @@ describe('aiShell slice', () => {
       changeItems: [],
       failures: [],
       error: null,
+      revision: 0,
+      selectedPath: null,
     })
   })
 })

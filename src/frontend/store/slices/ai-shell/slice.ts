@@ -9,6 +9,8 @@ const initialState = (): AIShellSlice['aiShell'] => ({
   changeItems: [],
   failures: [],
   error: null,
+  revision: 0,
+  selectedPath: null,
 })
 
 const createAIShellSlice: StateCreator<AIShellSlice, [], [], AIShellSlice> = (setState) => ({
@@ -26,12 +28,19 @@ const createAIShellSlice: StateCreator<AIShellSlice, [], [], AIShellSlice> = (se
           draft.aiShell.textChanges = textChanges
           draft.aiShell.changeItems = changeItems
           draft.aiShell.failures = failures
+          draft.aiShell.revision += 1
         }),
       ),
     setError: (error) =>
       setState(
         produce((draft: AIShellSlice) => {
           draft.aiShell.error = error
+        }),
+      ),
+    selectPath: (path) =>
+      setState(
+        produce((draft: AIShellSlice) => {
+          draft.aiShell.selectedPath = path
         }),
       ),
     reset: () => setState({ aiShell: initialState() }),

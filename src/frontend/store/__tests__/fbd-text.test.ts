@@ -249,3 +249,81 @@ describe('FBD text form', () => {
     }
   })
 })
+
+describe('layout of elements written as text', () => {
+  const at = (rung: FBDRungState, id: string) => {
+    const node = rung.nodes.find((candidate) => candidate.id === id)
+    if (!node) throw new Error(`no element ${id}`)
+    return { x: node.position.x, y: node.position.y, right: node.position.x + (node.width ?? 0) }
+  }
+
+  it('lays a chain of connected blocks out left to right on one line', () => {
+    const rung = build(
+      ['@a = AND(IN1 := Start, IN2 := Ready)', '@t = T0:TON(IN := @a.OUT, PT := T#5s)', '@o = OUT Done := @t.Q'].join(
+        '\n',
+      ),
+    )
+    expect(at(rung, 't').x).toBeGreaterThan(at(rung, 'a').right)
+    expect(at(rung, 'o').x).toBeGreaterThan(at(rung, 't').right)
+    expect(at(rung, 't').y).toBe(at(rung, 'a').y)
+    const inputs = rung.nodes.filter((node) => node.type === 'input-variable')
+    for (const input of inputs) expect(input.position.x).toBeLessThan(at(rung, 't').x)
+  })
+
+  it('starts an unconnected chain on a new row below, back at the left', () => {
+    const rung = build(
+      [
+        '@a = AND(IN1 := Start, IN2 := Ready)',
+        '@o = OUT Run := @a.OUT',
+        '@s = SEL(G := Fast, IN0 := 10, IN1 := 20)',
+        '@p = OUT Speed := @s.OUT',
+      ].join('\n'),
+    )
+    const firstRow = Math.max(...['a', 'o'].map((id) => at(rung, id).y))
+    expect(at(rung, 's').y).toBeGreaterThan(firstRow)
+    expect(at(rung, 's').x).toBeLessThan(at(rung, 'o').x)
+    expect(at(rung, 'p').x).toBeGreaterThan(at(rung, 's').right)
+  })
+
+  it('overlaps no two elements, and reads back in the order it was written', () => {
+    const text = [
+      '@latch = L0:SR(S1 := Start, R := Stop)',
+      '@ready = AND(IN1 := @latch.Q1, IN2 := Full)',
+      '@timer = T0:TON(IN := @ready.OUT, PT := T#30s)',
+      '@mixing = OUT Mixing := @ready.OUT',
+      '@count = C0:CTU(CU := @timer.Q, R := Reset, PV := 10)',
+      '@done = OUT Done := @count.Q',
+      '@speed = SEL(G := Mixing, IN0 := 0, IN1 := 1200)',
+      '@speedOut = OUT Speed := @speed.OUT',
+    ].join('\n')
+    const rung = build(text)
+    const boxes = rung.nodes.map((node) => ({
+      id: node.id,
+      left: node.position.x,
+      top: node.position.y,
+      right: node.position.x + (node.width ?? 0),
+      bottom: node.position.y + (node.height ?? 0),
+    }))
+    for (const one of boxes) {
+      for (const other of boxes) {
+        if (one.id >= other.id) continue
+        const apart =
+          one.right <= other.left || other.right <= one.left || one.bottom <= other.top || other.bottom <= one.top
+        expect(`${one.id}/${other.id} apart: ${String(apart)}`).toBe(`${one.id}/${other.id} apart: true`)
+      }
+    }
+    const order = [...textOf(rung).matchAll(/^@(\w+) = (?!IN\b)/gm)].map((match) => match[1])
+    expect(order.filter((id) => text.includes(`@${id} =`))).toEqual([
+      'latch',
+      'ready',
+      'timer',
+      'mixing',
+      'count',
+      'done',
+      'speed',
+      'speedOut',
+    ])
+    expect(at(rung, 'timer').y).toBe(at(rung, 'latch').y)
+    expect(at(rung, 'speed').y).toBeGreaterThan(at(rung, 'count').y)
+  })
+})

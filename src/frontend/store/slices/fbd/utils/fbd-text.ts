@@ -261,7 +261,9 @@ export function fbdToText(rung: FBDRungState, context: FbdTextContext, stEquival
 
 /* ───────────────────────────── text → diagram ───────────────────────────── */
 
-const COLUMN = 260
+const WIRE_GAP = 72
+/** The compiler runs unordered elements by Y first unless they are within this many units, then by X. */
+const POSITION_BAND = 10
 const ROW_GAP = 40
 const INPUT_GAP = 48
 const INPUT_WIDTH = 128
@@ -474,42 +476,170 @@ class FbdBuilder {
     }
   }
 
-  /** New elements go below the kept ones, one row each in text order, in columns by how far they sit from their sources. */
-  private layout(built: Built[]): Built[] {
-    const kept = built.filter((entry) => entry.kept)
-    const bottom = kept.reduce((max, entry) => Math.max(max, entry.node.position.y + (entry.node.height ?? 0)), 0)
-    let cursor = kept.length > 0 ? bottom + ROW_GAP * 2 : 0
-    const depth = new Map<string, number>()
-    const visiting = new Set<string>()
-    const depthOf = (element: FbdElement): number => {
-      const key = element.id.toLowerCase()
-      const known = depth.get(key)
-      if (known !== undefined) return known
-      if (visiting.has(key)) return 0
-      visiting.add(key)
-      const sources: FbdSource[] =
-        element.kind === 'block'
-          ? element.pins.map((pin) => pin.source)
-          : element.kind === 'out' || element.kind === 'inout' || element.kind === 'connector'
-            ? element.source
-              ? [element.source]
-              : []
-            : []
-      let result = 0
-      for (const source of sources) {
-        const from = source.kind === 'element' ? this.elements.get(source.id.toLowerCase()) : undefined
-        result = Math.max(result, from ? depthOf(from) + 1 : 1)
-      }
-      visiting.delete(key)
-      depth.set(key, result)
-      return result
+  /** The element sources of an element with the input handle each one feeds. */
+  private feeds(entry: Built): { source: FbdSource; handle: string }[] {
+    const { element, node } = entry
+    if (element.kind === 'block') {
+      const handles = handleIds(node, 'inputHandles')
+      return element.pins.map((pin) => ({
+        source: pin.source,
+        handle: handles.find((id) => id.toUpperCase() === pin.pin.toUpperCase()) ?? pin.pin,
+      }))
     }
+    if ((element.kind === 'out' || element.kind === 'inout' || element.kind === 'connector') && element.source) {
+      return [{ source: element.source, handle: handleIds(node, 'inputHandles')[0] ?? '' }]
+    }
+    return []
+  }
+
+  /**
+   * Lays out the new elements below the kept ones as a ladder reads: a statement element goes to the right of what
+   * feeds it, on the line of the pin it reads, and a chain with no source starts a new row below. Unordered statement
+   * elements keep the position order of the text, since that is the order they run in. Depends only on that order, on
+   * ORDER values and on the wiring, so printing a built diagram and building it again gives the same layout.
+   */
+  private layout(built: Built[]): Built[] {
+    const fresh = built.filter((entry) => !entry.kept)
+    if (fresh.length === 0) return built
+    const keyOf = (entry: Built): string => entry.element.id.toLowerCase()
+    const probes = new Map(fresh.map((entry) => [keyOf(entry), this.moved(entry, { x: 0, y: 0 })]))
+    const entries = new Map(fresh.map((entry) => [keyOf(entry), entry]))
+    const probe = (key: string): Node => probes.get(key) ?? { id: key, position: { x: 0, y: 0 }, data: {} }
+    const width = (key: string): number => probe(key).width ?? 0
+    const height = (key: string): number => probe(key).height ?? 0
+    const isStatement = (key: string): boolean => {
+      const kind = entries.get(key)?.element.kind
+      return kind === 'block' || kind === 'out' || kind === 'inout' || kind === 'connector'
+    }
+    const isOrdered = (key: string): boolean => {
+      const element = entries.get(key)?.element
+      return element !== undefined && 'order' in element && (element.order ?? 0) > 0
+    }
+
+    interface Link {
+      from: string
+      fromHandle: string
+      toHandle: string
+    }
+    const linksTo = new Map<string, Link[]>()
+    const hasText = new Set<string>()
+    for (const entry of fresh) {
+      const key = keyOf(entry)
+      const links: Link[] = []
+      for (const { source, handle } of this.feeds({ ...entry, node: probe(key) })) {
+        if (source.kind === 'expr') {
+          hasText.add(key)
+          continue
+        }
+        const from = source.id.toLowerCase()
+        const origin = probes.get(from)
+        if (!origin) continue
+        const outputs = handleIds(origin, 'outputHandles')
+        const fromHandle = outputs.find((pin) => pin.toUpperCase() === source.pin?.toUpperCase()) ?? outputs[0] ?? ''
+        links.push({ from, fromHandle, toHandle: handle })
+      }
+      linksTo.set(key, links)
+    }
+
+    interface Box {
+      left: number
+      right: number
+      top: number
+      bottom: number
+    }
+    const kept = built.filter((entry) => entry.kept)
+    const start = kept.reduce((max, entry) => Math.max(max, entry.node.position.y + (entry.node.height ?? 0)), 0)
+    const origin = kept.length > 0 ? start + ROW_GAP * 2 : 0
+    const boxes: Box[] = []
+    const position = new Map<string, { x: number; y: number }>()
+    const unordered: { x: number; y: number }[] = []
+    const floor = (): number => boxes.reduce((max, box) => Math.max(max, box.bottom), origin - ROW_GAP * 2)
+    const clear = (box: Omit<Box, 'bottom'>, size: number): number => {
+      let top = box.top
+      for (let moved = true; moved; ) {
+        moved = false
+        for (const other of boxes) {
+          const beside = box.left < other.right && box.right > other.left
+          if (beside && top < other.bottom + ROW_GAP && top + size + ROW_GAP > other.top) {
+            top = other.bottom + ROW_GAP
+            moved = true
+          }
+        }
+      }
+      return top
+    }
+    const runsAfter = (earlier: { x: number; y: number }, x: number, y: number): boolean => {
+      const gap = Math.trunc(y) - Math.trunc(earlier.y)
+      return Math.abs(gap) >= POSITION_BAND ? gap > 0 : Math.trunc(x) > Math.trunc(earlier.x)
+    }
+
+    const placeStatement = (key: string, seen: ReadonlySet<string> = new Set()): void => {
+      if (position.has(key) || seen.has(key)) return
+      const links = linksTo.get(key) ?? []
+      for (const link of links) {
+        if (isStatement(link.from) && isOrdered(link.from)) placeStatement(link.from, new Set([...seen, key]))
+      }
+      const sources = links.filter((link) => isStatement(link.from) && position.has(link.from))
+      const lazy = links.filter((link) => !isStatement(link.from) && !position.has(link.from))
+      const lane =
+        hasText.has(key) || lazy.length > 0 || sources.length === 0
+          ? Math.max(INPUT_WIDTH, ...lazy.map((link) => width(link.from))) + INPUT_GAP
+          : 0
+      const right = sources.reduce(
+        (max, link) => Math.max(max, (position.get(link.from)?.x ?? 0) + width(link.from)),
+        0,
+      )
+      const x = sources.length > 0 ? right + WIRE_GAP + lane : lane
+      const lead = sources[0]
+      const leadAt = lead ? position.get(lead.from) : undefined
+      const wanted =
+        lead && leadAt
+          ? leadAt.y + handleY(probe(lead.from), lead.fromHandle) - handleY(probe(key), lead.toHandle)
+          : floor() + ROW_GAP * 2
+      const span = { left: x - lane, right: x + width(key) }
+      let y = clear({ ...span, top: Math.max(wanted, origin) }, height(key))
+      // An unordered element runs after the earlier ones: it moves down just far enough to keep that order.
+      for (let late = !isOrdered(key); late; ) {
+        late = false
+        for (const earlier of unordered) {
+          if (runsAfter(earlier, x, y)) continue
+          const level = Math.trunc(x) > Math.trunc(earlier.x) ? earlier.y : earlier.y + POSITION_BAND
+          y = clear({ ...span, top: Math.max(y + 1, level) }, height(key))
+          late = true
+        }
+      }
+      position.set(key, { x, y })
+      if (!isOrdered(key)) unordered.push({ x, y })
+      for (const link of lazy) {
+        if (position.has(link.from)) continue
+        position.set(link.from, {
+          x: x - INPUT_GAP - width(link.from),
+          y: y + handleY(probe(key), link.toHandle) - handleY(probe(link.from), link.fromHandle),
+        })
+      }
+      const tops = lazy.map((link) => position.get(link.from)?.y ?? y)
+      const bottoms = lazy.map((link) => (position.get(link.from)?.y ?? y) + height(link.from))
+      boxes.push({ ...span, top: Math.min(y, ...tops), bottom: Math.max(y + height(key), ...bottoms) })
+    }
+
+    const order = fresh.map(keyOf)
+    for (const key of order) if (isStatement(key) && !isOrdered(key)) placeStatement(key)
+    const ordered = order.filter((key) => isStatement(key) && isOrdered(key))
+    const orderOf = (key: string): number => {
+      const element = entries.get(key)?.element
+      return element !== undefined && 'order' in element ? (element.order ?? 0) : 0
+    }
+    for (const key of ordered.sort((a, b) => orderOf(a) - orderOf(b))) placeStatement(key)
+    for (const key of order) {
+      if (position.has(key)) continue
+      const y = floor() + ROW_GAP * 2
+      position.set(key, { x: 0, y })
+      boxes.push({ left: 0, right: width(key), top: y, bottom: y + height(key) })
+    }
+
     return built.map((entry) => {
-      if (entry.kept) return entry
-      const position = { x: INPUT_WIDTH + INPUT_GAP + depthOf(entry.element) * COLUMN, y: cursor }
-      cursor += (entry.node.height ?? 0) + ROW_GAP
-      const node = this.moved(entry, position)
-      return { ...entry, node }
+      const at = position.get(keyOf(entry))
+      return entry.kept || !at ? entry : { ...entry, node: this.moved(entry, at) }
     })
   }
 

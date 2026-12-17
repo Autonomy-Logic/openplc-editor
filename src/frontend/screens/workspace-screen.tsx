@@ -20,6 +20,10 @@ import { BranchMergeView } from '../components/_features/[workspace]/branches/br
 import { CommitHistoryView } from '../components/_features/[workspace]/commit-history'
 import { DataTypeEditor } from '../components/_features/[workspace]/data-type'
 import { AgentReviewEditor } from '../components/_features/[workspace]/editor/agent-review'
+import {
+  AgentPouReviewBar,
+  AgentPouReviewBoundary,
+} from '../components/_features/[workspace]/editor/agent-review/pou-review'
 import { DeviceEditor } from '../components/_features/[workspace]/editor/device'
 import {
   EtherCATDeviceEditor,
@@ -851,7 +855,9 @@ const WorkspaceScreen = () => {
                                     const isActive = editor.meta.name === model.meta.name
                                     return (
                                       <div key={model.meta.name} className={cn('h-full w-full', !isActive && 'hidden')}>
-                                        <VariablesEditor name={model.meta.name} isActive={isActive} />
+                                        <AgentPouReviewBoundary name={model.meta.name}>
+                                          {() => <VariablesEditor name={model.meta.name} isActive={isActive} />}
+                                        </AgentPouReviewBoundary>
                                       </div>
                                     )
                                   })}
@@ -874,20 +880,29 @@ const WorkspaceScreen = () => {
                                     const isActive = editor.meta.name === model.meta.name
                                     return (
                                       <div key={model.meta.name} className={cn('h-full w-full', !isActive && 'hidden')}>
-                                        {model.type === 'plc-textual' ? (
-                                          <MonacoEditor
-                                            name={model.meta.name}
-                                            language={model.meta.language}
-                                            path={model.meta.path}
-                                            isActive={isActive}
-                                          />
-                                        ) : (
-                                          <GraphicalEditor
-                                            name={model.meta.name}
-                                            language={model.meta.language}
-                                            isActive={isActive}
-                                          />
-                                        )}
+                                        <AgentPouReviewBoundary name={model.meta.name}>
+                                          {(review) => (
+                                            <div className='flex h-full w-full flex-col'>
+                                              {review && <AgentPouReviewBar />}
+                                              <div className='min-h-0 w-full flex-1'>
+                                                {model.type === 'plc-textual' ? (
+                                                  <MonacoEditor
+                                                    name={model.meta.name}
+                                                    language={model.meta.language}
+                                                    path={model.meta.path}
+                                                    isActive={isActive}
+                                                  />
+                                                ) : (
+                                                  <GraphicalEditor
+                                                    name={model.meta.name}
+                                                    language={model.meta.language}
+                                                    isActive={isActive}
+                                                  />
+                                                )}
+                                              </div>
+                                            </div>
+                                          )}
+                                        </AgentPouReviewBoundary>
                                       </div>
                                     )
                                   })}
