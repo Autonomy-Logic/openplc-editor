@@ -11,6 +11,7 @@ import type { HmiElementKind, HmiReferenceLocation } from '../../../../middlewar
 import type { DataTypeReferenceImpactAnalysis } from '../../../utils/data-type-references/types'
 import type { ReferenceImpactAnalysis } from '../../../utils/variable-references/types'
 import type { AISlice } from '../ai'
+import type { AIShellSlice } from '../ai-shell'
 import type { ConsoleSlice } from '../console'
 import type { DeviceSlice } from '../device'
 import type { EditorSlice } from '../editor'
@@ -29,6 +30,7 @@ import type { VersionControlSlice } from '../version-control'
 import type { WorkspaceSlice } from '../workspace'
 
 export type SharedRootState = AISlice &
+  AIShellSlice &
   HmiDesignerSlice &
   ProjectSlice &
   FileSlice &

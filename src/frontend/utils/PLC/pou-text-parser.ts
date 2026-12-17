@@ -461,6 +461,95 @@ export const parseHybridPouFromString = (content: string, language: string, type
   }
 }
 
+/** The sections of a graphical POU file: header, declarations and the raw body text with the line it starts on. */
+export interface GraphicalPouSections {
+  documentation: string
+  name: string
+  returnType: string | undefined
+  variables: PLCVariable[]
+  variablesText: string
+  body: string
+  /** 1-based line of the body's first character in the file. */
+  bodyLine: number
+}
+
+const TEXT_BODY_LINE = /^[ \t]*(?:RUNG[ \t]+[A-Za-z0-9_]|@[A-Za-z_])/m
+
+/**
+ * Index of the first line that opens a text-form body, `RUNG <id>` or `@<id>`, at or after `fromIndex`, or -1.
+ * Comments and strings are skipped, and the scan stops at a JSON body.
+ */
+const findTextBodyStartIndex = (content: string, fromIndex: number): number => {
+  const jsonBodyStart = findGraphicalBodyStartIndex(content, fromIndex)
+  const region = content.slice(fromIndex, jsonBodyStart === -1 ? undefined : jsonBodyStart)
+  const offset = blankTrivia(region).search(TEXT_BODY_LINE)
+  return offset === -1 ? -1 : fromIndex + offset
+}
+
+/**
+ * Splits a graphical POU file into its sections without reading the body.
+ * @throws Error with the line of the problem when the header or the declarations do not parse
+ */
+export const readGraphicalPouSections = (content: string, type: string): GraphicalPouSections => {
+  const { documentation, remainingContent } = extractDocumentation(content)
+
+  const typeKeyword = POU_TYPE_KEYWORDS[type]
+  if (!typeKeyword) {
+    throw new Error(formatParseError(`Unsupported POU type: ${type}`))
+  }
+
+  const declarationMatch = remainingContent.match(
+    new RegExp(`^\\s*(${typeKeyword})\\s+(\\w+)(?:\\s*:\\s*(\\w+))?`, 'i'),
+  )
+
+  if (!declarationMatch) {
+    throw new Error(formatParseError(`Could not find ${typeKeyword} declaration`))
+  }
+
+  const pouName = declarationMatch[2]
+  const returnType = declarationMatch[3]
+
+  if (type === 'function' && !returnType) {
+    throw new Error(formatParseError(`Function ${pouName} must have a return type`))
+  }
+
+  // A text-form body can quote END_VAR in a rung comment: the declarations end before its first line.
+  const textBodyStart = findTextBodyStartIndex(remainingContent, declarationMatch[0].length)
+  const section = extractVariablesSection(
+    textBodyStart === -1 ? remainingContent : remainingContent.slice(0, textBodyStart),
+    declarationMatch[0].length,
+    { boundAtGraphicalBody: true },
+  )
+  assertSectionTerminated(section, documentationLineCount(content, remainingContent))
+  const variablesString = section.text
+  const bodyStartIndex = section.bodyStartIndex
+
+  const variables: PLCVariable[] = variablesString.trim()
+    ? parseIecStringToVariables(variablesString).map((v) => ({ ...v, debug: false }))
+    : []
+
+  // The last one: a rung comment or an embedded source in the body can hold the keyword too.
+  const endKeyword = POU_END_KEYWORDS[type]
+  const endIndex = lastKeywordIndex(remainingContent, endKeyword, bodyStartIndex)
+
+  if (endIndex === -1) {
+    throw new Error(formatParseError(`Could not find ${endKeyword}`))
+  }
+
+  const rawBody = remainingContent.slice(bodyStartIndex, endIndex)
+  const leading = rawBody.length - rawBody.trimStart().length
+  const bodyOffset = content.length - remainingContent.length + bodyStartIndex + leading
+  return {
+    documentation,
+    name: pouName,
+    returnType,
+    variables,
+    variablesText: variablesString,
+    body: rawBody.trim(),
+    bodyLine: content.slice(0, bodyOffset).split('\n').length,
+  }
+}
+
 /**
  * Parse a graphical POU (LD, FBD) from string to PLCPou object.
  * Graphical POUs store their body as JSON between the variable declarations and the END keyword.
@@ -472,48 +561,12 @@ export const parseHybridPouFromString = (content: string, language: string, type
  */
 export const parseGraphicalPouFromString = (content: string, language: string, type: string): PLCPou => {
   try {
-    const { documentation, remainingContent } = extractDocumentation(content)
-
-    const typeKeyword = POU_TYPE_KEYWORDS[type]
-    if (!typeKeyword) {
-      throw new Error(formatParseError(`Unsupported POU type: ${type}`))
-    }
-
-    const declarationMatch = remainingContent.match(
-      new RegExp(`^\\s*(${typeKeyword})\\s+(\\w+)(?:\\s*:\\s*(\\w+))?`, 'i'),
-    )
-
-    if (!declarationMatch) {
-      throw new Error(formatParseError(`Could not find ${typeKeyword} declaration`))
-    }
-
-    const pouName = declarationMatch[2]
-    const returnType = declarationMatch[3]
-
-    if (type === 'function' && !returnType) {
-      throw new Error(formatParseError(`Function ${pouName} must have a return type`))
-    }
-
-    const section = extractVariablesSection(remainingContent, declarationMatch[0].length, {
-      boundAtGraphicalBody: true,
-    })
-    assertSectionTerminated(section, documentationLineCount(content, remainingContent))
-    const variablesString = section.text
-    const bodyStartIndex = section.bodyStartIndex
-
-    const variables: PLCVariable[] = variablesString.trim()
-      ? parseIecStringToVariables(variablesString).map((v) => ({ ...v, debug: false }))
-      : []
-
-    const endKeyword = POU_END_KEYWORDS[type]
-    const endKeywordRegex = new RegExp(`\\b${endKeyword}\\b`, 'i')
-    const endMatch = remainingContent.slice(bodyStartIndex).search(endKeywordRegex)
-
-    if (endMatch === -1) {
-      throw new Error(formatParseError(`Could not find ${endKeyword}`))
-    }
-
-    const bodyContent = remainingContent.slice(bodyStartIndex, bodyStartIndex + endMatch).trim()
+    const sections = readGraphicalPouSections(content, type)
+    const { documentation, variables } = sections
+    const pouName = sections.name
+    const returnType = sections.returnType
+    const variablesString = sections.variablesText
+    const bodyContent = sections.body
 
     let parsedBody: unknown
     try {

@@ -13,6 +13,10 @@ import {
   VariableNode,
 } from '@root/frontend/components/_atoms/graphical-editor/ladder/utils/types'
 import { buildEdge } from '@root/frontend/components/_molecules/graphical-editor/ladder/rung/ladder-utils/edges'
+import {
+  addRailBranchHandle,
+  deriveHandleBranches,
+} from '@root/frontend/components/_molecules/graphical-editor/ladder/rung/ladder-utils/elements/handle-branch'
 import { LadderFlowType, RungLadderState } from '@root/frontend/store/slices'
 import { newUuid } from '@root/frontend/utils/new-uuid'
 import {
@@ -700,6 +704,114 @@ function buildNativeRails(rungId: string): { left: RailNode; right: RailNode } {
     handleY: height / 2,
   })
   return { left, right }
+}
+
+/** The inputs an extensible block needs for the pins written: the highest `INn`, so a skipped input still exists. */
+export function extensibleInputCount(pins: readonly string[]): number {
+  return pins.reduce((most, pin) => {
+    const match = /^IN(\d+)$/i.exec(pin)
+    return match ? Math.max(most, Number(match[1])) : most
+  }, 0)
+}
+
+/** A signature for an extensible block with `inputCount` extensible inputs; other signatures are returned as is. */
+export function withExtensibleInputCount(signature: BlockSignature, inputCount: number): BlockSignature {
+  if (!signature.extensible) return signature
+  const { fixedInputs, extensibleInputs } = classifyBlockVariables(signature.variables)
+  if (inputCount <= extensibleInputs.length) return signature
+  return {
+    ...signature,
+    variables: rebuildVariablesForInputCount(signature.variables, fixedInputs.length + inputCount),
+  }
+}
+
+export type LadderRungElement = ContactNode | CoilNode | BlockNode<BlockVariant>
+
+/** Elements wired between a rail and a block's secondary pin: from the left rail to an input, from an output to the right rail. */
+export interface LadderPinNetwork {
+  blockId: string
+  handleId: string
+  direction: 'input' | 'output'
+  expr: SeriesParallel<LadderRungElement>
+}
+
+/**
+ * The rung with fresh numeric ids of one width, ascending along the node array: the ST generator orders operands by
+ * id, so equal text always emits equal ST. A random block keeps them apart from other rungs' ids; 10 digits stay
+ * inside a 32-bit PLCopen localId.
+ */
+function inDrawingOrder(rung: RungLadderState): RungLadderState {
+  const block = 1_000_000_000 + Math.floor(Math.random() * 900_000) * 1_000
+  let next = 0
+  return {
+    ...rung,
+    nodes: rung.nodes.map((node) => {
+      if (typeof node.data.numericId !== 'string' || next >= 1_000) return node
+      return { ...node, data: { ...node.data, numericId: String(block + next++) } }
+    }),
+  }
+}
+
+/**
+ * Wires a series-parallel tree of contacts, coils and blocks between new rails, plus the networks on block pins, and
+ * lays the rung out as the editor would. Networks are emitted in order, after the main path.
+ */
+export function buildLadderRung(
+  rungId: string,
+  comment: string,
+  expr: SeriesParallel<LadderRungElement>,
+  labelSource: LadderLabelSource,
+  networks: readonly LadderPinNetwork[] = [],
+): RungLadderState {
+  const rails = buildNativeRails(rungId)
+  const nodes: NativeNode[] = [rails.left]
+  const edges: Edge[] = []
+  const end = emitSeriesParallel(expr, { node: rails.left, handle: RAIL_OUTPUT_HANDLE }, nodes, edges)
+  connectEndpoint(edges, end, rails.right, RAIL_INPUT_HANDLE)
+  const pending: { network: LadderPinNetwork; first: number; last: number }[] = []
+  for (const network of networks) {
+    const branchHandle = `branch_${network.blockId}_${network.handleId}`
+    const first = nodes.length
+    if (network.direction === 'input') {
+      const networkEnd = emitSeriesParallel(network.expr, { node: rails.left, handle: branchHandle }, nodes, edges)
+      edges.push(
+        buildEdge(networkEnd.node.id, network.blockId, {
+          sourceHandle: networkEnd.handle,
+          targetHandle: network.handleId,
+        }),
+      )
+    } else {
+      const block = nodes.find((node) => node.id === network.blockId)
+      if (block === undefined) continue
+      const networkEnd = emitSeriesParallel(network.expr, { node: block, handle: network.handleId }, nodes, edges)
+      connectEndpoint(edges, networkEnd, rails.right, branchHandle)
+    }
+    pending.push({ network, first, last: nodes.length })
+  }
+  nodes.push(rails.right)
+  let withHandles: RungLadderState['nodes'] = nodes
+  for (const { network, first, last } of pending) {
+    const branchContext = { blockId: network.blockId, handleId: network.handleId, direction: network.direction }
+    withHandles = withHandles.map((node, index) =>
+      index >= first && index < last ? { ...node, data: { ...node.data, branchContext } } : node,
+    )
+  }
+  for (const { network } of pending) {
+    withHandles = addRailBranchHandle(withHandles, network.blockId, network.handleId, network.direction, 0)
+  }
+  const rung: RungLadderState = {
+    id: rungId,
+    comment,
+    defaultBounds: [...NEW_RUNG_BOUNDS],
+    reactFlowViewport: [...NEW_RUNG_BOUNDS],
+    selectedNodes: [],
+    nodes: withHandles,
+    edges,
+  }
+  const laidOut = inDrawingOrder(
+    relayoutRung(pending.length > 0 ? { ...rung, handleBranches: deriveHandleBranches(rung) } : rung, labelSource),
+  )
+  return pending.length > 0 ? { ...laidOut, handleBranches: deriveHandleBranches(laidOut) } : laidOut
 }
 
 /**

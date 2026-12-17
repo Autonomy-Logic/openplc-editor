@@ -21,6 +21,7 @@ import { pouDebugExpressions, pouExternalNames } from '../../../../../utils/debu
 import { getExtensionFromLanguage, getFolderFromPouType } from '../../../../../utils/PLC/pou-file-extensions'
 import { Modal, ModalContent, ModalTitle } from '../../../../_molecules/modal'
 import { toast } from '../../../[app]/toast/use-toast'
+import { usePouDiff } from '../pou-diff/context'
 import { renderDiffReview } from './ai-diff-review'
 import { type AiLspCoexistenceController, installAiLspCoexistenceKeybindings } from './ai-lsp-coexistence'
 import {
@@ -89,6 +90,7 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
     workspace: {
       systemConfigs: { shouldUseDarkMode },
       isDebuggerVisible,
+      isReviewOnly,
       fbSelectedInstance,
       fbDebugInstances,
       aiAssistantEnabled,
@@ -135,6 +137,26 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
 
   /** Bumped on every editor remount so the diff-review effect re-attaches to the fresh instance. */
   const [editorInstanceId, setEditorInstanceId] = useState(0)
+
+  // Under an agent review the editor shows the agent's body read-only, with each change against the project marked.
+  const pouDiff = usePouDiff()
+  const isDiffShown = pouDiff !== null || isReviewOnly
+  const agentReview = pouDiff?.review ?? null
+  const agentBody = pouDiff?.diff.body
+  useEffect(() => {
+    const editor = editorRef.current
+    if (!editor || !agentReview || !agentBody) return
+    const hunks = computeHunks(agentBody.live, agentBody.agent)
+    if (hunks.length === 0) return
+    const indexOf = (hunkId: string) => hunks.findIndex((hunk) => hunk.id === hunkId)
+    return renderDiffReview(
+      editor,
+      hunks,
+      (hunkId) => agentReview.run((session) => session.acceptBodyHunk(name, indexOf(hunkId))),
+      (hunkId) => agentReview.run((session) => session.rejectBodyHunk(name, indexOf(hunkId))),
+    )
+    // `localText` is a dep so the marks are drawn again once the model holds the agent's body.
+  }, [agentReview, agentBody, name, editorInstanceId, localText])
 
   const [templatesInjected, setTemplatesInjected] = useState<Set<string>>(new Set())
 
@@ -279,6 +301,8 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
 
   useEffect(() => {
     if (!capabilities.hasFileWatcher) return
+    // A diff draws a store of its own, whose body is not the file's.
+    if (isDiffShown) return
 
     const currentProjectPath = store.getState().project.meta.path
     if (!currentProjectPath || !pou) return
@@ -337,7 +361,7 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
         watchedFilePathRef.current = null
       }
     }
-  }, [pou?.pouType, name, language, capabilities.hasFileWatcher, store])
+  }, [pou?.pouType, name, language, capabilities.hasFileWatcher, store, isDiffShown])
 
   // onMount only fires once, so onDidChangeModel detects later model switches (tab changes
   // with keepCurrentModel) and bumps modelVersion to trigger debugVarPositions recomputation.
@@ -352,8 +376,8 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
 
   // Update readOnly when debugger visibility changes (editor-only)
   useEffect(() => {
-    editorRef.current?.updateOptions({ readOnly: isDebuggerVisible })
-  }, [isDebuggerVisible])
+    editorRef.current?.updateOptions({ readOnly: isDebuggerVisible || pouDiff !== null })
+  }, [isDebuggerVisible, pouDiff])
 
   // Applies a programmatic cursor jump (e.g. a compile-error click) to a mounted editor;
   // onMount only covers the initial position. The editor's own cursor moves are never
@@ -799,7 +823,7 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
       applyThemeNow(monacoInstance, isDark)
     }
 
-    if (capabilities.hasFileWatcher) {
+    if (capabilities.hasFileWatcher && !isDiffShown) {
       void (async () => {
         const isSaved = store.getState().fileActions.getSavedState({ name })
         if (!isSaved) return
@@ -1134,7 +1158,7 @@ void loop()
   const monacoEditorUserOptions: monacoEditorOptionsType = {
     minimap: { enabled: false },
     dropIntoEditor: { enabled: true },
-    readOnly: isDebuggerVisible,
+    readOnly: isDebuggerVisible || pouDiff !== null,
     // Forces Monaco's classic textarea input instead of EditContext: Safari's support is
     // immature and its Tab keydown never reaches Monaco's keybinding service, silently
     // breaking Tab-accept of AI suggestions.

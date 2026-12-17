@@ -12,8 +12,9 @@ import { type MouseEvent, type ReactNode, useEffect, useRef, useState } from 're
 import { useDebugger } from '../../../../../middleware/shared/providers'
 import { useDebugCompositeKey } from '../../../../hooks/use-debug-composite-key'
 import { useDebugValue, useIsDebuggerVisible } from '../../../../hooks/use-debug-value'
+import { useIsEditingLocked } from '../../../../hooks/use-editing-lock'
 import { forceDebugVariable, releaseDebugVariable } from '../../../../services/debug-force-variable'
-import { isExpressionValidForType } from '../../../../services/graphical-scope'
+import { isDeclaredExpression, isExpressionValidForType } from '../../../../services/graphical-scope'
 import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../store'
 import { cn } from '../../../../utils/cn'
 import { edgeTriggerInstanceName, edgeTriggerTypeForVariant } from '../../../../utils/PLC/edge-trigger-instance'
@@ -176,6 +177,7 @@ export const LadderCellElement = ({ kind, ...block }: LadderCellProps & { kind: 
 
   const debugger_ = useDebugger()
   const isDebuggerVisible = useIsDebuggerVisible()
+  const isEditingLocked = useIsEditingLocked()
   const getCompositeKey = useDebugCompositeKey()
   const compositeKey = getCompositeKey(data.variable.name)
   const { value: debugValue, isForced, forcedValue, debugIndex } = useDebugValue(compositeKey)
@@ -184,7 +186,7 @@ export const LadderCellElement = ({ kind, ...block }: LadderCellProps & { kind: 
   const { value: edgeOutputValue } = useDebugValue(edgeTriggerName ? getCompositeKey(`${edgeTriggerName}.Q`) : '')
 
   const [wrongVariable, setWrongVariable] = useState<boolean>(false)
-  const [editing, setEditing] = useState<boolean>(() => (selected ?? false) && !isDebuggerVisible)
+  const [editing, setEditing] = useState<boolean>(() => (selected ?? false) && !isEditingLocked)
   const [nameValue, setNameValue] = useState<string>(data.variable.name)
   const [openAutocomplete, setOpenAutocomplete] = useState<boolean>(false)
   const [keyPressed, setKeyPressed] = useState<string>('')
@@ -194,6 +196,11 @@ export const LadderCellElement = ({ kind, ...block }: LadderCellProps & { kind: 
 
   useEffect(() => {
     const name = data.variable?.name?.trim() ?? ''
+    // A diff draws a version the language server does not hold: check the name against that version's declarations.
+    if (store.getState().workspace.isReviewOnly) {
+      setWrongVariable(!isDeclaredExpression(store.getState().project.data, pouName, name))
+      return
+    }
     let cancelled = false
     void isExpressionValidForType(pouName, name, 'BOOL').then((valid) => {
       if (!cancelled) setWrongVariable(!valid)
@@ -201,11 +208,11 @@ export const LadderCellElement = ({ kind, ...block }: LadderCellProps & { kind: 
     return () => {
       cancelled = true
     }
-  }, [pous, pouName, data.variable.name])
+  }, [store, pous, pouName, data.variable.name])
 
   useEffect(() => {
-    if (isDebuggerVisible) setEditing(false)
-  }, [isDebuggerVisible])
+    if (isEditingLocked) setEditing(false)
+  }, [isEditingLocked])
 
   useEffect(() => {
     if (data.variable.name !== '') setNameValue(data.variable.name)
@@ -317,7 +324,7 @@ export const LadderCellElement = ({ kind, ...block }: LadderCellProps & { kind: 
             testId={`ld-name-${id}`}
             palette={palette}
             fill={wrongVariable ? LADDER_ERROR_COLOUR : palette.text}
-            editable={!isDebuggerVisible}
+            editable={!isEditingLocked}
             editing={editing}
             onEditingChange={setEditing}
             value={nameValue}

@@ -35,3 +35,16 @@ if (typeof globalThis.crypto?.subtle === 'undefined') {
     configurable: true,
   })
 }
+
+// jsdom's Uint8Array is not the one Node's TextEncoder returns, so `instanceof Uint8Array` checks in
+// libraries (the agent shell's filesystem) fail and bytes get stringified. Encode into this realm's array.
+{
+  const NativeTextEncoder = globalThis.TextEncoder
+  if (!(new NativeTextEncoder().encode('') instanceof Uint8Array)) {
+    globalThis.TextEncoder = class extends NativeTextEncoder {
+      override encode(input?: string): Uint8Array<ArrayBuffer> {
+        return new Uint8Array(super.encode(input))
+      }
+    }
+  }
+}

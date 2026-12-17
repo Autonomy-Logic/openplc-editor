@@ -142,7 +142,7 @@ export {
 } from './plc-schemas'
 
 // --- Port parameter/result types ---
-export type { CompileProgramArgs, DebugCompileArgs } from './compiler-port'
+export type { CompileProgramArgs, DebugCompileArgs, RunUnitTestsArgs, UnitTestFile, UnitTestRun } from './compiler-port'
 export type { OrchestratorDevice, OrchestratorInfo } from './orchestrator-port'
 export type {
   CreatePouParams,
@@ -169,16 +169,4 @@ export type {
   UsersInfoResult,
 } from './runtime-port'
 export type { ThemeVariant } from './theme-port'
-export type {
-  Branch,
-  Commit,
-  CommitFile,
-  CommitInfo,
-  DiffStatus,
-  FlowData,
-  GraphicalDiffResult,
-  ListCommitsOptions,
-  ParsedVariable,
-  PendingChange,
-  VarDiffEntry,
-} from './version-control-port'
+export type { Branch, Commit, CommitFile, CommitInfo, ListCommitsOptions, PendingChange } from './version-control-port'

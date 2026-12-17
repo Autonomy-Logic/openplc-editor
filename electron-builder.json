@@ -28,6 +28,10 @@
       "to": "./strucpp/runtime/include"
     },
     {
+      "from": "./node_modules/strucpp/src/runtime/test",
+      "to": "./strucpp/runtime/test"
+    },
+    {
       "from": "./node_modules/strucpp/libs",
       "to": "./strucpp/libs"
     },

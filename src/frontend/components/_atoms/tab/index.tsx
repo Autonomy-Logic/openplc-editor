@@ -73,6 +73,7 @@ const TabIcons: Record<string, React.ReactNode> = {
   // which every other device tab has.
   'runtime-status': <ConfigIcon className='h-4 w-4 flex-shrink-0' />,
   'diff-viewer': <GitCompare className='h-4 w-4 flex-shrink-0 text-[#0464FB]' />,
+  'agent-review': <GitCompare className='h-4 w-4 flex-shrink-0 text-[#0464FB]' />,
 }
 
 const Tab = (props: ITabProps) => {
@@ -111,7 +112,8 @@ const Tab = (props: ITabProps) => {
     | 'hmi-widget'
     | 'hmi-settings'
     | 'monitoring'
-    | 'diff-viewer' = 'il'
+    | 'diff-viewer'
+    | 'agent-review' = 'il'
 
   if (fileDerivation?.type === 'data-type' || fileDerivation?.type === 'device') {
     languageOrDerivation = fileDerivation?.derivation
@@ -161,6 +163,9 @@ const Tab = (props: ITabProps) => {
   }
   if (fileDerivation?.type === 'diff-viewer') {
     languageOrDerivation = 'diff-viewer'
+  }
+  if (fileDerivation?.type === 'agent-review') {
+    languageOrDerivation = 'agent-review'
   }
   if (
     fileDerivation?.type === 'hmi-screen' ||

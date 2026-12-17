@@ -20,6 +20,12 @@ describe('isMonacoCancellation', () => {
     expect(isMonacoCancellation(canceled())).toBe(true)
   })
 
+  it('accepts the error a diff editor rejects with when it is closed before its diff arrives', () => {
+    expect(isMonacoCancellation(new Error('no diff result available'))).toBe(true)
+    expect(isMonacoCancellation(new TypeError('no diff result available'))).toBe(false)
+    expect(isMonacoCancellation(new Error('no diff result available for this file'))).toBe(false)
+  })
+
   it('rejects an error that only borrows the name', () => {
     const error = new Error('Request cancelled by the user')
     error.name = 'Canceled'

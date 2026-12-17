@@ -25,9 +25,10 @@ import {
 import { useEffect, useMemo, useState } from 'react'
 
 import { useIsEditingLocked } from '../../../../hooks/use-editing-lock'
-import { GraphicalDiffViewer, isGraphicalFile } from '../editor/diff-viewer'
+import { isGraphicalFile } from '../editor/diff-viewer'
 import { useDiffEditorTeardown, useDiffModelPaths } from '../editor/diff-viewer/use-diff-editor-teardown'
 import { ensureOpenplcThemes } from '../editor/monaco/theme-utils'
+import { PouFileDiffView } from '../editor/pou-diff'
 import { TextConflictResolver } from './merge-text-conflict-resolver'
 
 type FileStatus = 'A' | 'M' | 'D' | 'U' | 'C' | 'R'
@@ -744,35 +745,40 @@ export function BranchMergeView({ projectId, sourceBranch, targetParam, onBack, 
                               </button>
                             </div>
                           </div>
-                          <div className='min-h-0 flex-1 overflow-y-auto'>
+                          <div className='flex min-h-0 flex-1 flex-col'>
                             {selected.baseContent !== null ? (
                               <>
                                 <SideHeader side='source' branch={sourceBranch} />
-                                <GraphicalDiffViewer
-                                  originalContent={selected.baseContent}
-                                  currentContent={selected.sourceContent}
-                                  filePath={selected.path}
-                                  isDark={isDark}
-                                  showOriginalSide={false}
-                                />
+                                <div className='min-h-0 flex-1'>
+                                  <PouFileDiffView
+                                    filePath={selected.path}
+                                    original={selected.baseContent}
+                                    current={selected.sourceContent}
+                                  />
+                                </div>
                                 <SideHeader side='target' branch={targetBranch} />
-                                <GraphicalDiffViewer
-                                  originalContent={selected.baseContent}
-                                  currentContent={selected.targetContent}
-                                  filePath={selected.path}
-                                  isDark={isDark}
-                                  showOriginalSide={false}
-                                />
+                                <div className='min-h-0 flex-1'>
+                                  <PouFileDiffView
+                                    filePath={selected.path}
+                                    original={selected.baseContent}
+                                    current={selected.targetContent}
+                                  />
+                                </div>
                               </>
                             ) : (
-                              <GraphicalDiffViewer
-                                originalContent={selected.targetContent}
-                                currentContent={selected.sourceContent}
-                                filePath={selected.path}
-                                isDark={isDark}
-                                originalLabel={`${targetBranch} (target)`}
-                                currentLabel={`${sourceBranch} (source)`}
-                              />
+                              <>
+                                <p className='shrink-0 px-3 py-1 text-[10px] text-neutral-500 dark:text-neutral-400'>
+                                  <span className='font-mono'>{targetBranch}</span> (target) →{' '}
+                                  <span className='font-mono'>{sourceBranch}</span> (source)
+                                </p>
+                                <div className='min-h-0 flex-1'>
+                                  <PouFileDiffView
+                                    filePath={selected.path}
+                                    original={selected.targetContent}
+                                    current={selected.sourceContent}
+                                  />
+                                </div>
+                              </>
                             )}
                           </div>
                         </div>
@@ -824,11 +830,10 @@ export function BranchMergeView({ projectId, sourceBranch, targetParam, onBack, 
                     </div>
                     <div className='min-h-0 flex-1'>
                       {isGraphicalFile(selected.path) ? (
-                        <GraphicalDiffViewer
-                          originalContent={selected.targetContent}
-                          currentContent={selected.sourceContent}
+                        <PouFileDiffView
                           filePath={selected.path}
-                          isDark={isDark}
+                          original={selected.targetContent}
+                          current={selected.sourceContent}
                         />
                       ) : (
                         <DiffEditor

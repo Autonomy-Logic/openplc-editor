@@ -147,6 +147,30 @@ describe('Build and upload refuse unreviewed AI changes', () => {
     expect(compileProgram).not.toHaveBeenCalled()
   })
 
+  it("refuses to build while the agent's shell has changes waiting for review", async () => {
+    store.getState().aiShellActions.setReview({
+      textChanges: [],
+      changeItems: [{ id: 'c1', summary: 'Task fast added' }],
+      failures: [],
+    })
+    renderBar()
+
+    chooseBuildOption('Build and upload')
+
+    await waitFor(() => expect(loggedMessages()).toContain(REFUSAL))
+    expect(compileProgram).not.toHaveBeenCalled()
+  })
+
+  it("refuses to build while the agent's shell is running a command", async () => {
+    store.getState().aiShellActions.setRunning(true)
+    renderBar()
+
+    chooseBuildOption('Build and upload')
+
+    await waitFor(() => expect(loggedMessages()).toContain(REFUSAL))
+    expect(compileProgram).not.toHaveBeenCalled()
+  })
+
   it('builds once the review is closed', async () => {
     openReview()
     store.getState().aiActions.closeAIReview()

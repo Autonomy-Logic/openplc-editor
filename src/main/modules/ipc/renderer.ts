@@ -592,6 +592,10 @@ const rendererProcessBridge = {
   hmiPreviewReadShipped: (name: string): Promise<Uint8Array | null> =>
     ipcRenderer.invoke('hmi-preview:read-shipped', name),
 
+  unitTestsReadTestHeader: (): Promise<string> => ipcRenderer.invoke('unit-tests:read-test-header'),
+  unitTestsRun: (wasm: Uint8Array): Promise<{ stdout: string; stderr: string; exitCode: number }> =>
+    ipcRenderer.invoke('unit-tests:run', wasm),
+
   getPreviewImage: (image: string, packagePath?: string): Promise<string> =>
     ipcRenderer.invoke('util:get-preview-image', image, packagePath),
   log: (level: 'info' | 'error', message: string) => ipcRenderer.send('util:log', { level, message }),

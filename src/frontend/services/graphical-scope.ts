@@ -19,7 +19,7 @@
  *     expression, for red/valid validation.
  */
 
-import type { PLCVariable } from '../../middleware/shared/ports/types'
+import type { PLCProjectData, PLCVariable } from '../../middleware/shared/ports/types'
 import type { OpenPLCStore } from '../store'
 import type { BoundBlockPin } from '../utils/PLC/validate-variable-type'
 import {
@@ -154,6 +154,14 @@ export async function resolveScopeExpressionType(pouName: string, expression: st
   if (!match || !match.type) return { status: 'unknown' }
 
   return { status: 'resolved', type: match.type }
+}
+
+/**
+ * True when `expression` starts with a name declared in `pouName`'s scope of `project`. The scope check for a POU the
+ * language server does not hold, such as one side of a diff: a literal or an unknown name is not declared.
+ */
+export function isDeclaredExpression(project: PLCProjectData, pouName: string, expression: string): boolean {
+  return collectDeclaredRoots(project, pouName).has(rootIdentifierOf(expression))
 }
 
 /**

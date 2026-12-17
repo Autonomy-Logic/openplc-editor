@@ -26,6 +26,7 @@ import { executeSaveProject } from '../../../../services/save-actions'
 import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../store'
 import type { AIReviewCheckpoint } from '../../../../store/slices/ai/types'
 import { EdgeSignInModal } from '../../../_organisms/edge-sign-in-modal'
+import { AgentChangesList } from './agent-changes-list'
 import { AIChatInput } from './ai-chat-input'
 import { AIChatTurn } from './ai-chat-message'
 import { AIChatSignInNotice } from './ai-chat-sign-in'
@@ -704,6 +705,7 @@ export const AIChatPanel = ({ transpileProject }: AIChatPanelProps = {}) => {
             </div>
           )}
         </div>
+        <AgentChangesList />
         {showKeepUndoBar && (
           <div className='flex shrink-0 gap-2 border-t border-neutral-100 bg-white px-3.5 py-2.5 dark:border-white/5 dark:bg-neutral-950'>
             <button

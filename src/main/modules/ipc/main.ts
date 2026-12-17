@@ -143,8 +143,8 @@ import { randomUUID } from 'crypto'
 import type { IpcMainEvent, IpcMainInvokeEvent, MessagePortMain, WebContents } from 'electron'
 import { app, dialog, nativeTheme, shell } from 'electron'
 import { readFile, realpathSync, stat, statSync, unwatchFile, watchFile } from 'fs'
-import { unlink, writeFile } from 'fs/promises'
-import { isAbsolute, join, relative, resolve, sep } from 'path'
+import { readFile as readTextFile, unlink, writeFile } from 'fs/promises'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'path'
 import { platform } from 'process'
 import { z } from 'zod'
 
@@ -178,6 +178,7 @@ import { BootloaderApiClient, capabilitiesTimeoutMs } from '../../../backend/edi
 import { RuntimeApiClient } from '../../../backend/editor/runtime/runtime-api-client'
 import { logger } from '../../../backend/editor/services'
 import { createDesktopSimulator } from '../../../backend/editor/simulator/desktop-simulator'
+import { runUnitTestModule } from '../../../backend/editor/testing/unit-test-thread'
 import {
   getOpenProjectPath,
   getPdfExportSavePath,
@@ -204,6 +205,7 @@ import {
   resolveDeviceLicense,
 } from '../../../backend/shared/license/license-flow'
 import { VirtualSerialPort } from '../../../backend/shared/simulator/virtual-serial-port'
+import type { WasiRun } from '../../../backend/shared/testing/strucpp-unit-tests'
 import {
   interpretPluginCommandResponse,
   PLUGIN_COMMAND_TIMEOUT_MS,
@@ -1040,6 +1042,8 @@ class MainProcessBridge implements MainIpcModule {
     this.registerHandle('hmi-preview:read-sources', this.handleHmiPreviewReadSources)
     this.registerHandle('hmi-preview:read-runtime-headers', this.handleHmiPreviewReadRuntimeHeaders)
     this.registerHandle('hmi-preview:read-shipped', this.handleHmiPreviewReadShipped)
+    this.registerHandle('unit-tests:read-test-header', this.handleUnitTestsReadTestHeader)
+    this.registerHandle('unit-tests:run', this.handleUnitTestsRun)
 
     this.registerHandle('debugger:verify-md5', this.handleDebuggerVerifyMd5)
     this.registerHandle('debugger:plc-control', this.handleDebuggerPlcControl)
@@ -2362,6 +2366,15 @@ class MainProcessBridge implements MainIpcModule {
 
   handleHmiPreviewReadRuntimeHeaders = (): Promise<Record<string, string>> =>
     readFolderText(this.compilerModule.strucppRuntimeDir)
+
+  /** The STruC++ test runner header, next to the runtime headers in `runtime/test/`. */
+  handleUnitTestsReadTestHeader = (): Promise<string> =>
+    readTextFile(join(dirname(this.compilerModule.strucppRuntimeDir), 'test', 'iec_test.hpp'), 'utf-8')
+
+  handleUnitTestsRun = (_event: IpcMainInvokeEvent, wasm: unknown): Promise<WasiRun> =>
+    wasm instanceof Uint8Array
+      ? runUnitTestModule(wasm)
+      : Promise.reject(new Error('unit-tests:run takes the test module bytes'))
 
   handleHmiPreviewReadShipped = (_event: IpcMainInvokeEvent, name: unknown): Promise<Uint8Array | null> =>
     typeof name === 'string'
