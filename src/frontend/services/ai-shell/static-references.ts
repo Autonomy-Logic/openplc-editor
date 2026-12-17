@@ -1,4 +1,5 @@
 import { HELP_LINES, HELP_TOPICS } from './commands/openplc-command'
+import { fbdReference, ladderReference, limitsReference, unitTestReference } from './reference-docs'
 import { REFERENCE_ROOT } from './reference-files'
 
 /** Usage of every openplc command, one section per noun, built from the lines the command itself prints. */
@@ -13,7 +14,11 @@ export function commandsReference(): string {
 const README = [
   'Facts about this editor build (read-only). Generated from the editor itself, so they match what it accepts.',
   '',
-  'commands.md   every openplc command',
+  'commands.md     every openplc command',
+  'ladder.md       how a Ladder POU is written as text, with examples',
+  'fbd.md          how a Function Block Diagram POU is written as text, with examples',
+  'unit-tests.md   how tests are written and run',
+  'limits.md       what this editor does not have, and what is left to the user',
   '',
 ].join('\n')
 
@@ -22,5 +27,9 @@ export function staticReferenceFiles(): Map<string, string> {
   return new Map([
     [`${REFERENCE_ROOT}/README`, README],
     [`${REFERENCE_ROOT}/commands.md`, commandsReference()],
+    [`${REFERENCE_ROOT}/ladder.md`, ladderReference()],
+    [`${REFERENCE_ROOT}/fbd.md`, fbdReference()],
+    [`${REFERENCE_ROOT}/unit-tests.md`, unitTestReference()],
+    [`${REFERENCE_ROOT}/limits.md`, limitsReference()],
   ])
 }
