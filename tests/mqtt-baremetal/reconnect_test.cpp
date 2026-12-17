@@ -3,7 +3,8 @@
 /*
 reconnect_test.cpp - the bare-metal client over harness time: the reconnection
 backoff and the subscriptions restored after it (TC66), the 10 s acknowledgement
-bound, and requests in flight when the connection drops or is disabled (TD25).
+bound, requests in flight when the connection drops or is disabled (TD25), and a
+QoS 0 publish after a drop that left bytes unsent.
 */
 
 #include "harness.h"
@@ -406,4 +407,69 @@ HARNESS_ROW(td25_in_flight_ends_connection_lost, program_disables_client)
     idle_for(f.client, {&f.active, &f.leaving, &f.pending}, 2000);
     EXPECT(!subscribed_on(b, 2, "plant/line1/cmd") && !f.active.status.subscribed,
            "a subscription came back with no new rising edge of EXECUTE");
+}
+
+/**
+ * A drop with the bytes of QoS 0 publish "a" still unsent ends "a" with CONNECTION_LOST; after the reconnection, QoS 0
+ * publish "b" ends DONE once its bytes are written, not BUSY until ACK_TIMEOUT.
+ */
+HARNESS_TEST(qos0_publish_after_drop_with_bytes_unsent_ends_done)
+{
+    Peer &b = broker(10, 0, 0, 5, 1883);
+    MqttClient client;
+    EXPECT(connect(client), "MQTT_CLIENT never connected: " + code_names(client.codes));
+    Stats stats;
+
+    b.tx_room = 0;
+    MqttPublish unsent;
+    pass([&] {
+        client.scan();
+        unsent.start(client, "plant/line1/state", "a", 0, false);
+        unsent.scan();
+    });
+    EXPECT(unsent.started == OPENPLC_MQTT_ERR_OK, std::string("publish_start of \"a\" returned ") +
+                                                      code_name(unsent.started));
+    passes(3, [&] {
+        client.scan();
+        unsent.scan();
+    },
+           stats);
+    EXPECT(unsent.status.busy && publishes(b, 1).empty(), "\"a\" left the client before the drop: " + unsent.states);
+
+    drop(b);
+    run_until([&] {
+        client.scan();
+        unsent.scan();
+    },
+              [&] { return !unsent.status.busy; }, 1000, stats);
+    EXPECT(unsent.codes.size() == 1 && unsent.codes[0] == OPENPLC_MQTT_ERR_CONNECTION_LOST && !unsent.status.done,
+           "\"a\", dropped unsent, reported " + code_names(unsent.codes) + " (states " + unsent.states +
+               "), not OPENPLC_MQTT_ERR_CONNECTION_LOST alone");
+
+    b.tx_room = SIZE_MAX;
+    EXPECT(idle_until(client, {}, [&] { return b.connections.size() >= 2 && client.status.connected; }, 10000),
+           "MQTT_CLIENT did not connect again after the drop: " + code_names(client.codes));
+    MqttPublish after;
+    const uint64_t started_ms = now_ms();
+    pass([&] {
+        client.scan();
+        after.start(client, "plant/line1/state", "b", 0, false);
+        after.scan();
+    });
+    EXPECT(after.started == OPENPLC_MQTT_ERR_OK, std::string("publish_start of \"b\" returned ") +
+                                                     code_name(after.started));
+    run_until([&] {
+        client.scan();
+        after.scan();
+    },
+              [&] { return after.status.done || after.status.error; }, ACK_TIMEOUT_MS + 2000, stats);
+    const uint64_t after_ms = now_ms() - started_ms;
+
+    const std::vector<Packet> sent = publishes(b, 2);
+    EXPECT(sent.size() == 1 && parse_publish(sent[0]).payload == "b",
+           "the broker got " + std::to_string(sent.size()) + " PUBLISH packets on the new connection, not \"b\" alone");
+    EXPECT(after.status.done && !after.status.error && !reported(after.codes, OPENPLC_MQTT_ERR_ACK_TIMEOUT),
+           "\"b\", written in full after the reconnection, reported " + code_names(after.codes) + " (states " +
+               after.states + ") after " + std::to_string(after_ms) + " ms instead of DONE");
+    EXPECT(after_ms <= 2000, "\"b\" ended DONE " + std::to_string(after_ms) + " ms after its start, not within 2 s");
 }

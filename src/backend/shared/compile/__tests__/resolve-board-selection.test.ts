@@ -40,7 +40,7 @@ describe('resolveBoardSelection', () => {
   it('returns ok=false with a clear message when the boardTarget is unknown', () => {
     const resolver = makeResolver({})
     const result = resolveBoardSelection(resolver, 'No Such Board')
-    expect(result.ok).toBe(false)
+    expect(result).toMatchObject({ ok: false, notFound: true })
     if (!result.ok) {
       expect(result.error).toMatch(/"No Such Board"/)
       expect(result.error).toMatch(/hals\.json/)
@@ -276,7 +276,7 @@ describe('resolveBoardSelection with an unreadable Serial screen', () => {
   it('refuses the board instead of building it as a legacy board', () => {
     const resolver = makeResolver({}, { packageManager, readPackageFile: missingFile })
     const result = resolveBoardSelection(resolver, 'Arduino Mega')
-    expect(result.ok).toBe(false)
+    expect(result).toMatchObject({ ok: false, notFound: false })
   })
 
   it("reports the resolver's message, naming the package and the screen", () => {
