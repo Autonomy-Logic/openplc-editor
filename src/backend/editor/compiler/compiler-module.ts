@@ -2722,9 +2722,14 @@ class CompilerModule {
       return
     }
 
-    const debugResolver = await this.#createBoardInfoResolver()
-    const debugBoard = debugResolver.resolve(boardTarget)
-    const { boardRuntime, isRuntimeV3, isRuntimeV4 } = debugBoard
+    const debugSelection = resolveBoardSelection(await this.#createBoardInfoResolver(), boardTarget)
+    if (!debugSelection.ok) {
+      _mainProcessPort.postMessage({ logLevel: 'error', message: debugSelection.error })
+      _mainProcessPort.postMessage({ logLevel: 'error', message: 'Stopping debug compilation process.' })
+      _mainProcessPort.close()
+      return
+    }
+    const { boardEntry: debugBoardEntry, boardRuntime, isRuntimeV3, isRuntimeV4 } = debugSelection
     const wipeBuildFolder = shouldWipeBuildFolder({ cleanBuild: false, isRuntimeV3, isRuntimeV4 })
     // Same reason as the compile path: a cloud project has no directory to build in.
     const normalizedProjectPath = resolveBuildWorkspace(projectPath.replace('project.json', ''))
@@ -2830,7 +2835,7 @@ class CompilerModule {
         archives: libraries,
         providedHeaders,
         globalConstants,
-      } = plcBuildLibraries(enabledArchives, resolveTargetCapabilities(debugBoard))
+      } = plcBuildLibraries(enabledArchives, resolveTargetCapabilities(debugBoardEntry))
       await this.handleCompileSTtoCpp(
         sourceTargetFolderPath,
         (data, logLevel, compileError) => {
