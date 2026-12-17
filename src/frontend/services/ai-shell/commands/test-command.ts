@@ -1,8 +1,13 @@
-import type { UnitTestFile, UnitTestRun } from '../../../../middleware/shared/ports/compiler-port'
+import type { ProgramCheck, UnitTestFile, UnitTestRun } from '../../../../middleware/shared/ports/compiler-port'
+import { getProgramChecker } from '../../../../middleware/shared/ports/program-checker'
 import { getUnitTestRunner } from '../../../../middleware/shared/ports/unit-test-runner'
 import type { IFileSystem } from '../../../vendor/just-bash/browser'
 import type { AgentOverlay } from '../overlay'
 import { normalizePath, PROJECT_ROOT, TESTS_ROOT } from '../project-fs'
+
+export const BUILD_HELP = [
+  'build --check               compile the project with the pending changes, without building for a device',
+]
 
 export const TEST_HELP = [
   `test [FILE...]              compile the project with the pending changes and run the STruC++ tests (default: every .st file under ${TESTS_ROOT})`,
@@ -90,5 +95,40 @@ export async function runTestCommand(
   }
   if (!run.ok)
     return { stdout: '', stderr: `openplc test: ${STAGE_MESSAGE[run.stage]}\n${run.output.trimEnd()}\n`, exitCode: 1 }
-  return { stdout: run.stdout, stderr: run.stderr, exitCode: run.exitCode }
+  return { stdout: run.stdout, stderr: `${standInNote(run.standIns)}${run.stderr}`, exitCode: run.exitCode }
+}
+
+/** Says which blocks the build left empty, so a passing run is not read as a test of them. */
+const standInNote = (standIns: string[] | undefined): string =>
+  standIns === undefined || standIns.length === 0
+    ? ''
+    : `note: C/C++ and Python blocks are not built here; they ran as empty stand-ins whose outputs keep their initial values (${standIns.join(', ')}). Verify them in a debug session.\n`
+
+/**
+ * Runs `openplc build --check`: compiles the project as the overlay has it, pending changes included, and reports
+ * the compiler's errors. Nothing is built for a device and nothing is uploaded.
+ */
+export async function runBuildCommand(overlay: AgentOverlay, args: string[]): Promise<CommandOutput> {
+  const fail = (message: string, exitCode: number): CommandOutput => ({
+    stdout: '',
+    stderr: `openplc build: ${message}\n`,
+    exitCode,
+  })
+  if (args.length !== 1 || args[0] !== '--check') {
+    return fail('usage: openplc build --check (building for a device and uploading are done by the user)', 2)
+  }
+  const checker = getProgramChecker()
+  if (!checker) return fail('unavailable: this editor cannot compile the project here', 1)
+  const projectData = (await overlay.shadowStore()).getState().projectActions.getCompileReadyProjectData()
+  let check: ProgramCheck
+  try {
+    check = await checker({ projectData })
+  } catch (error) {
+    return fail(`the check failed: ${error instanceof Error ? error.message : String(error)}`, 1)
+  }
+  if (!check.ok) {
+    const reason = check.stage === 'program' ? 'the project does not compile' : 'this project cannot be checked'
+    return fail(`${reason}\n${check.output.trimEnd()}`, 1)
+  }
+  return { stdout: 'The project compiles.\n', stderr: standInNote(check.standIns), exitCode: 0 }
 }

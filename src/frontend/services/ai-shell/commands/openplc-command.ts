@@ -12,7 +12,7 @@ import { buildIoCommand, buildPinCommand, describeIo, describePins, IO_HELP, PIN
 import { buildLibraryCommand, describeLibraries, LIBRARY_HELP } from './library-commands'
 import { buildOpcUaCommand, describeOpcUa, OPCUA_HELP } from './opcua-commands'
 import { buildSettingsCommand, SETTINGS_HELP } from './settings-commands'
-import { runTestCommand, TEST_HELP } from './test-command'
+import { BUILD_HELP, runBuildCommand, runTestCommand, TEST_HELP } from './test-command'
 
 /** Every usage line of the command, in the order the full help prints them. */
 export const HELP_LINES: readonly string[] = [
@@ -26,6 +26,7 @@ export const HELP_LINES: readonly string[] = [
   ...DEVICE_HELP,
   ...SETTINGS_HELP,
   ...TEST_HELP,
+  ...BUILD_HELP,
 ].map((line) => (line.startsWith('openplc ') ? line : `openplc ${line}`))
 
 const topicOf = (line: string): string => line.split(/\s+/)[1] ?? ''
@@ -95,6 +96,10 @@ export function createOpenplcCommand(overlay: AgentOverlay, tree: ProjectTree): 
       return lines === undefined
         ? result('', `openplc: no command '${topic}'; commands: ${HELP_TOPICS.join(', ')}\n`, 2)
         : result(lines, '', 0)
+    }
+    if (noun === 'build') {
+      await tree.reconcile()
+      return runBuildCommand(overlay, argv.slice(1))
     }
     if (noun === 'test') {
       await tree.reconcile()

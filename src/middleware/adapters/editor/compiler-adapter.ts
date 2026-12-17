@@ -19,17 +19,21 @@ import { collectNativePous, type NativePouRef } from '../../../backend/shared/li
 import { buildLibraryArchives, listedLibraryNames } from '../../../backend/shared/library/select-library-archives'
 import {
   buildUnitTests,
+  checkProgramSt,
   unitTestPous,
-  unitTestUnsupportedReason,
+  withNativeStandIns,
 } from '../../../backend/shared/testing/strucpp-unit-tests'
 import { transpileToSt } from '../../../backend/shared/transpilers/st-transpiler'
 import { fromPortShape } from '../../../backend/shared/transpilers/transpile-from-port'
 import { preprocessPous } from '../../../backend/shared/utils/PLC/preprocess-pous'
+import type { KnownPou } from '../../../backend/shared/utils/PLC/split-program-st'
 import type {
+  CheckProgramArgs,
   CompileLibraryArgs,
   CompileProgramArgs,
   CompilerPort,
   DebugCompileArgs,
+  ProgramCheck,
   RunUnitTestsArgs,
   UnitTestRun,
 } from '../../shared/ports/compiler-port'
@@ -176,6 +180,49 @@ export interface EditorCompilerAdapterDeps {
   findPackageUpdateNotice?: (packageId: string) => Promise<string | null>
 }
 
+type TestProgram =
+  | { ok: true; programSt: string; pous: KnownPou[]; archives: StlibArchiveDTO[]; standIns: string[] }
+  | { ok: false; stage: 'unsupported' | 'program'; output: string }
+
+/**
+ * The project's Structured Text as the unit test build compiles it: library blocks grafted in, C/C++ and Python
+ * POUs replaced by empty stand-ins, preprocessed as the simulator build is.
+ */
+async function prepareTestProgram(projectData: PLCProjectData): Promise<TestProgram> {
+  const loaded = await window.bridge.loadBuildLibraries(listedLibraryNames(projectData.libraries))
+  if (loaded.missing.length > 0) {
+    const output = `the project enables libraries that are not installed: ${loaded.missing.join(', ')}`
+    return { ok: false, stage: 'program', output }
+  }
+  const archives = buildLibraryArchives(loaded.archives)
+  const missingSources = findLibrariesMissingNativeSources(projectData, archives)
+  if (missingSources.length > 0) {
+    const output = `these libraries ship C/C++ or Python blocks without their source: ${missingSources.join(', ')}`
+    return { ok: false, stage: 'unsupported', output }
+  }
+  const { projectData: testable, standIns } = withNativeStandIns(injectLibraryBlocks(projectData, archives))
+  const messages: string[] = []
+  const preprocessed = preprocessPous(
+    testable,
+    true,
+    (level, message) => {
+      if (level === 'error') messages.push(message)
+    },
+    undefined,
+    archives.map((archive) => ({ functionBlocks: archive.manifest.functionBlocks })),
+  )
+  if (preprocessed.validationFailed) {
+    const output = preprocessed.validationError ?? messages.join('\n')
+    return { ok: false, stage: 'program', output: output || 'the project failed validation' }
+  }
+  const transpiled = transpileToSt(fromPortShape(preprocessed.projectData))
+  if (transpiled.programSt === null || transpiled.errors.length > 0) {
+    return { ok: false, stage: 'program', output: transpiled.errors.join('\n') || 'no Structured Text was generated' }
+  }
+  const pous = unitTestPous(preprocessed.projectData.pous)
+  return { ok: true, programSt: transpiled.programSt, pous, archives, standIns }
+}
+
 export function createEditorCompilerAdapter(deps: EditorCompilerAdapterDeps = {}): CompilerPort {
   return {
     compileToWasm: (request) => window.bridge.wasmToolchainCompile(request),
@@ -185,49 +232,16 @@ export function createEditorCompilerAdapter(deps: EditorCompilerAdapterDeps = {}
      * thread of the main process, inside the WebAssembly sandbox.
      */
     async runUnitTests({ projectData, tests }: RunUnitTestsArgs): Promise<UnitTestRun> {
-      const loaded = await window.bridge.loadBuildLibraries(listedLibraryNames(projectData.libraries))
-      if (loaded.missing.length > 0) {
-        const output = `the project enables libraries that are not installed: ${loaded.missing.join(', ')}`
-        return { ok: false, stage: 'program', output }
-      }
-      const archives = buildLibraryArchives(loaded.archives)
-      const missingSources = findLibrariesMissingNativeSources(projectData, archives)
-      if (missingSources.length > 0) {
-        const output = `these libraries ship C/C++ or Python blocks without their source: ${missingSources.join(', ')}`
-        return { ok: false, stage: 'unsupported', output }
-      }
-      const grafted = injectLibraryBlocks(projectData, archives)
-      const unsupported = unitTestUnsupportedReason(grafted.pous)
-      if (unsupported) return { ok: false, stage: 'unsupported', output: unsupported }
-      const messages: string[] = []
-      const preprocessed = preprocessPous(
-        grafted,
-        true,
-        (level, message) => {
-          if (level === 'error') messages.push(message)
-        },
-        undefined,
-        archives.map((archive) => ({ functionBlocks: archive.manifest.functionBlocks })),
-      )
-      if (preprocessed.validationFailed) {
-        const output = preprocessed.validationError ?? messages.join('\n')
-        return { ok: false, stage: 'program', output: output || 'the project failed validation' }
-      }
-      const transpiled = transpileToSt(fromPortShape(preprocessed.projectData))
-      if (transpiled.programSt === null || transpiled.errors.length > 0) {
-        return {
-          ok: false,
-          stage: 'program',
-          output: transpiled.errors.join('\n') || 'no Structured Text was generated',
-        }
-      }
+      const prepared = await prepareTestProgram(projectData)
+      if (!prepared.ok) return prepared
+      const { programSt, pous, archives, standIns } = prepared
       const [runtimeHeaders, testHeader] = await Promise.all([
         window.bridge.hmiPreviewReadRuntimeHeaders(),
         window.bridge.unitTestsReadTestHeader(),
       ])
       const built = await buildUnitTests({
-        programSt: transpiled.programSt,
-        pous: unitTestPous(preprocessed.projectData.pous),
+        programSt,
+        pous,
         tests,
         libraries: archives,
         runtimeHeaders,
@@ -235,7 +249,16 @@ export function createEditorCompilerAdapter(deps: EditorCompilerAdapterDeps = {}
         compileToWasm: (request) => window.bridge.wasmToolchainCompile(request),
       })
       if (!built.ok) return built
-      return { ok: true, ...(await window.bridge.unitTestsRun(built.wasm)) }
+      const run = await window.bridge.unitTestsRun(built.wasm)
+      return standIns.length > 0 ? { ok: true, ...run, standIns } : { ok: true, ...run }
+    },
+
+    async checkProgram({ projectData }: CheckProgramArgs): Promise<ProgramCheck> {
+      const prepared = await prepareTestProgram(projectData)
+      if (!prepared.ok) return prepared
+      const checked = checkProgramSt(prepared.programSt, prepared.pous, prepared.archives)
+      if (!checked.ok) return { ok: false, stage: 'program', output: checked.output }
+      return { ok: true, standIns: prepared.standIns }
     },
 
     /**

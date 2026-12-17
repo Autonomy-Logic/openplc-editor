@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import type { WasmCompileRequest, WasmCompileResult } from '../../wasm-toolchain/compile-to-wasm'
 import {
   buildUnitTests,
+  checkProgramSt,
   createUnitTestRunCollector,
   isWasiOutputChunk,
   prepareUnitTests,
@@ -12,7 +13,6 @@ import {
   UNIT_TEST_DIR,
   UNIT_TEST_FAULT_UNIT,
   unitTestPous,
-  unitTestUnsupportedReason,
   unitTestWasmRequest,
   withoutExceptions,
 } from '../strucpp-unit-tests'
@@ -268,17 +268,13 @@ describe('unitTestPous', () => {
   })
 })
 
-describe('unitTestUnsupportedReason', () => {
-  it('names C/C++ and Python POUs and accepts the IEC languages', () => {
-    const pous = [
-      { name: 'Main', body: { language: 'st' } },
-      { name: 'Ladder', body: { language: 'ld' } },
-      { name: 'Driver', body: { language: 'cpp' } },
-      { name: 'Script', body: { language: 'python' } },
-    ]
-
-    expect(unitTestUnsupportedReason(pous.slice(0, 2))).toBeNull()
-    expect(unitTestUnsupportedReason(pous)).toBe('unit tests cannot build C/C++ or Python POUs yet (Driver, Script)')
+describe('checkProgramSt', () => {
+  it('accepts a program that compiles and reports the errors of one that does not, by POU', () => {
+    expect(checkProgramSt(PROGRAM, POUS, [])).toEqual({ ok: true })
+    const broken = checkProgramSt(PROGRAM.replace('Start OR Motor', 'Start OR Missing'), POUS, [])
+    expect(broken.ok).toBe(false)
+    expect(broken.ok ? '' : broken.output).toContain('Missing')
+    expect(broken.ok ? '' : broken.output).toContain('Conveyor')
   })
 })
 

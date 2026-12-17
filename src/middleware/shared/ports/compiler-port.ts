@@ -42,11 +42,24 @@ export interface RunUnitTestsArgs {
 
 /**
  * A unit test run: what the test runner printed and its exit code, or why it did not run. `stage` says what failed:
- * the project is not supported, its ST or the tests do not compile, or the toolchain failed.
+ * the project is not supported, its ST or the tests do not compile, or the toolchain failed. `standIns` names the
+ * C/C++ and Python POUs that ran with an empty body.
  */
 export type UnitTestRun =
-  | { ok: true; stdout: string; stderr: string; exitCode: number }
+  | { ok: true; stdout: string; stderr: string; exitCode: number; standIns?: string[] }
   | { ok: false; stage: 'unsupported' | 'program' | 'tests' | 'toolchain'; output: string }
+
+export interface CheckProgramArgs {
+  projectData: PLCProjectData
+}
+
+/**
+ * Whether the project compiles, without building for a device. `standIns` names the C/C++ and Python POUs, which
+ * are checked by their interface only: this build has no native toolchain, so their bodies are left out.
+ */
+export type ProgramCheck =
+  | { ok: true; standIns: string[] }
+  | { ok: false; stage: 'unsupported' | 'program'; output: string }
 
 export interface CompileProgramArgs {
   projectData: PLCProjectData
@@ -136,6 +149,9 @@ export interface CompilerPort {
    * WebAssembly sandbox. Absent where the toolchain cannot build tests.
    */
   runUnitTests?(args: RunUnitTestsArgs): Promise<UnitTestRun>
+
+  /** Compiles the project as the unit test build does, with no tests and no device. */
+  checkProgram?(args: CheckProgramArgs): Promise<ProgramCheck>
 
   /**
    * Subscribe to compilation output logs (stdout/stderr streaming).
