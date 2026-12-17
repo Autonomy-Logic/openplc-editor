@@ -87,7 +87,7 @@ describe('isMqttCapableRuntime', () => {
           ? `${min.major}.${min.minor - 1}.99`
           : `${min.major - 1}.99.99`
 
-    expect(MIN_MQTT_RUNTIME_VERSION).toBe('4.4.1')
+    expect(MIN_MQTT_RUNTIME_VERSION).toBe('4.4.2')
     expect(isMqttCapableRuntime(MIN_MQTT_RUNTIME_VERSION)).toBe(true)
     expect(isMqttCapableRuntime(`v${min.major}.${min.minor}.${min.patch + 1}`)).toBe(true)
     expect(isMqttCapableRuntime(below)).toBe(false)

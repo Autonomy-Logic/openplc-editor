@@ -3,8 +3,8 @@
 /*
 publish_test.cpp - MQTT_PUBLISH on bare metal: one message per rising edge
 (TC55), QoS 0 with retain, a partial send, a publish while not connected (TC59),
-the 10 s acknowledgement bound and a publish in flight when the connection ends
-(TD25).
+the 10 s acknowledgement bound, a publish in flight when the connection ends
+(TD25) and a new publish taking a job whose end was read before an unread one.
 */
 
 #include "harness.h"
@@ -230,4 +230,51 @@ HARNESS_ROW(td25_inflight_publish_ends_connection_lost, program_disables_client)
     BrokerScript script;
     script.puback = false;
     td25_in_flight(script, [](MqttClient &client) { client.enable = false; });
+}
+
+/**
+ * A publish that ended unread stays readable while a job whose end was read can be taken: "a" ends unpolled, three
+ * publishes are read to DONE, and a fifth one on the four jobs of the connection takes a read job.
+ */
+HARNESS_TEST(publish_recycles_a_read_job_before_an_unread_one)
+{
+    MqttClient client;
+    Peer *b = connected_broker(client);
+    EXPECT(b != nullptr, "MQTT_CLIENT never connected: " + code_names(client.codes));
+    Stats stats;
+    MqttPublish unread;
+    pass([&] {
+        client.scan();
+        unread.start(client, TOPIC, "a", 0, false);
+    });
+    EXPECT(unread.started == OPENPLC_MQTT_ERR_OK, std::string("publish_start of \"a\" returned ") +
+                                                      code_name(unread.started));
+    run_for([&] { client.scan(); }, 1000, stats);
+    EXPECT(publishes(*b, 1).size() == 1, "\"a\" did not reach the broker before the next publishes");
+
+    MqttPublish read[3];
+    for (MqttPublish &publish : read)
+    {
+        pass([&] {
+            client.scan();
+            publish.start(client, TOPIC, "read", 0, false);
+            publish.scan();
+        });
+        settle(client, publish, 1000);
+        EXPECT(publish.status.done && !publish.status.error,
+               "a publish polled to its end did not end DONE: " + code_names(publish.codes));
+    }
+
+    MqttPublish fifth;
+    pass([&] {
+        client.scan();
+        fifth.start(client, TOPIC, "fifth", 0, false);
+    });
+    EXPECT(fifth.started == OPENPLC_MQTT_ERR_OK, std::string("the fifth publish_start returned ") +
+                                                     code_name(fifth.started));
+
+    unread.scan();
+    EXPECT(unread.status.done && !unread.status.error,
+           "\"a\" ended unread and was polled after the fifth publish started: " + code_names(unread.codes) +
+               " instead of DONE");
 }

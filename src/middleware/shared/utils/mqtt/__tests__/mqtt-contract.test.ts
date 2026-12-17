@@ -29,7 +29,7 @@ const C9: MqttErrorCodeRow[] = [
   row(10, 'NOT_CONNECTED', 'not connected'),
   row(11, 'TOO_LONG', 'too long'),
   row(12, 'QUEUE_OVERFLOW', 'queue overflow'),
-  row(13, 'LIMIT_REACHED', 'connection or subscription limit'),
+  row(13, 'LIMIT_REACHED', 'connection, subscription or jobs-in-flight limit reached'),
   row(14, 'SUBSCRIPTION_REFUSED', 'subscription refused'),
   row(15, 'ACK_TIMEOUT', 'acknowledgement timeout'),
   row(16, 'PROTOCOL_VIOLATION', 'protocol violation'),

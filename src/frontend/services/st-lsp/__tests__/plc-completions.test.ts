@@ -1,4 +1,5 @@
 import { libraryPouRequirements } from '../../../../middleware/shared/utils/library/pou-requirements'
+import { RUNTIME_V4_CAPABILITIES } from '../../../../middleware/shared/utils/target-capabilities'
 import { hmiFileUri } from '../../hmi-code/uris'
 import { HMI_GLUE_URI } from '../hmi-sync'
 import { plcCompletionItems, projectPlcUnusablePous } from '../plc-completions'
@@ -54,12 +55,22 @@ describe('projectPlcUnusablePous', () => {
   const pouRequirements = libraryPouRequirements([widgets, extra])
 
   it('hides widgets of the bundled libraries from PLC completions', () => {
-    const state = { pouRequirements, bundledLibraryNames: ['widgets'], enabledLibraries: [] }
+    const state = {
+      pouRequirements,
+      bundledLibraryNames: ['widgets'],
+      enabledLibraries: [],
+      capabilities: RUNTIME_V4_CAPABILITIES,
+    }
     expect(projectPlcUnusablePous(state)).toEqual(['HMIELEMENT'])
   })
 
   it('works over the libraries the project uses, so a listed library reaching an unused one loses those POUs', () => {
-    const state = { pouRequirements, bundledLibraryNames: [], enabledLibraries: ['extra'] }
+    const state = {
+      pouRequirements,
+      bundledLibraryNames: [],
+      enabledLibraries: ['extra'],
+      capabilities: RUNTIME_V4_CAPABILITIES,
+    }
     expect(projectPlcUnusablePous(state)).toEqual(['USESFMT'])
   })
 })

@@ -701,4 +701,13 @@ describe('the Runtime v4 build carries the project certificate table', () => {
     ])
     expect(port.materializeRuntimeV4Bundle).not.toHaveBeenCalled()
   })
+
+  it('leaves the table out of a program using no MQTT block, whatever the list holds, so the bundle needs no openplc_mqtt.h', async () => {
+    const { result, errors, seen } = await build(NO_MQTT, {
+      projectData: { ...projectData, ...certificateList(PLANT_CA_2026) },
+    })
+
+    expect({ success: result.success, errors }).toEqual({ success: true, errors: [] })
+    expect(Object.keys(seen.bundle ?? {})).not.toContain('openplc_project_certs.cpp')
+  })
 })
