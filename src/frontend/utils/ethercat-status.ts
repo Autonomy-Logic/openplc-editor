@@ -1,12 +1,11 @@
 import type { EtherCATMasterStatus, EtherCATRuntimeStatusResponse } from '@root/middleware/shared/ports/ethercat-types'
 
 /**
- * Return the masters array from a runtime status response, or an empty list
- * when the runtime hasn't reported any. Lives as a helper so call sites can
- * treat the response uniformly without re-implementing the null guard.
+ * Masters of a runtime status response, or an empty list when the runtime reported none. Each
+ * master's `plugin_state` is the state the reply carries under either name.
  */
 export function normalizeEthercatStatus(
   status: EtherCATRuntimeStatusResponse | null | undefined,
 ): EtherCATMasterStatus[] {
-  return status?.masters ?? []
+  return (status?.masters ?? []).map((master) => ({ ...master, plugin_state: master.plugin_state ?? master.state }))
 }
