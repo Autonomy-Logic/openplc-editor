@@ -1,3 +1,4 @@
+import type { OpenPLCStore } from '../../../store'
 import { type CustomCommand, defineCommand } from '../../../vendor/just-bash/browser'
 import type { AgentOverlay } from '../overlay'
 import type { ParsedArgs } from './args'
@@ -6,14 +7,48 @@ import { buildWith, type BuiltCommand, usage } from './command-kit'
 import { buildConfigCommand, CONFIG_HELP } from './config-commands'
 import { buildDeviceCommand, describeDevice, DEVICE_HELP } from './device-commands'
 import { buildElementCommand, ELEMENT_HELP } from './element-commands'
+import { buildLibraryCommand, describeLibraries, LIBRARY_HELP } from './library-commands'
 import { buildSettingsCommand, SETTINGS_HELP } from './settings-commands'
 import { runTestCommand, TEST_HELP } from './test-command'
 
+/** Every usage line of the command, in the order the full help prints them. */
+export const HELP_LINES: readonly string[] = [
+  ...ELEMENT_HELP,
+  ...CONFIG_HELP,
+  ...LIBRARY_HELP,
+  ...DEVICE_HELP,
+  ...SETTINGS_HELP,
+  ...TEST_HELP,
+].map((line) => (line.startsWith('openplc ') ? line : `openplc ${line}`))
+
+const topicOf = (line: string): string => line.split(/\s+/)[1] ?? ''
+
+/** The nouns `openplc help <noun>` accepts. */
+export const HELP_TOPICS: readonly string[] = [...new Set(HELP_LINES.map(topicOf))]
+
 const HELP = [
   'Usage:',
-  ...[...ELEMENT_HELP, ...CONFIG_HELP, ...DEVICE_HELP, ...SETTINGS_HELP, ...TEST_HELP].map((line) => `  ${line}`),
+  ...HELP_LINES.map((line) => `  ${line}`),
+  '',
+  `One command: openplc help <${HELP_TOPICS.join('|')}>`,
   '',
 ].join('\n')
+
+/** The usage lines of one noun, or undefined when no command has that noun. */
+export function helpFor(topic: string): string | undefined {
+  const lines = HELP_LINES.filter((line) => topicOf(line) === topic)
+  return lines.length === 0 ? undefined : ['Usage:', ...lines.map((line) => `  ${line}`), ''].join('\n')
+}
+
+const wantsHelp = (argv: readonly string[]): boolean => argv.includes('--help') || argv.includes('-h')
+
+/** Answers a question about the project as the agent sees it; undefined when the verb is not a question. */
+type Reader = (store: OpenPLCStore, verb: string, args: ParsedArgs) => string | undefined
+
+const READERS: Record<string, Reader | undefined> = {
+  device: describeDevice,
+  library: describeLibraries,
+}
 
 const result = (stdout: string, stderr: string, exitCode: number) => ({ stdout, stderr, exitCode })
 
@@ -31,21 +66,34 @@ export interface ProjectTree {
 export function createOpenplcCommand(overlay: AgentOverlay, tree: ProjectTree): CustomCommand {
   return defineCommand('openplc', async (argv, ctx) => {
     const [noun, verb, ...rest] = argv
-    if (!noun || noun === 'help' || noun === '--help') return result(HELP, '', 0)
+    if (!noun || noun === '--help' || noun === '-h') return result(HELP, '', 0)
+    if (noun === 'help' || wantsHelp(argv) || verb === 'help') {
+      const topic = noun === 'help' ? verb : noun
+      if (!topic || topic.startsWith('-')) return result(HELP, '', 0)
+      const lines = helpFor(topic)
+      return lines === undefined
+        ? result('', `openplc: no command '${topic}'; commands: ${HELP_TOPICS.join(', ')}\n`, 2)
+        : result(lines, '', 0)
+    }
     if (noun === 'test') {
       await tree.reconcile()
       return runTestCommand(overlay, ctx.fs, ctx.cwd, argv.slice(1))
     }
     const args = parseArgs(rest)
-    if (noun === 'device') {
-      const answer = describeDevice(await overlay.shadowStore(), verb ?? '')
+    const describe = READERS[noun]
+    if (describe) {
+      await tree.reconcile()
+      const answer = describe(await overlay.shadowStore(), verb ?? '', args)
       if (answer !== undefined) return result(answer, '', 0)
     }
     const built =
       buildSettingsCommand(noun, verb ?? '', args) ??
       buildElementCommand(noun, verb ?? '', args) ??
       buildConfigCommand(noun, verb ?? '', args) ??
-      (noun === 'device' ? buildWith(DEVICE_HELP.join('\n  '), () => deviceOrUsage(verb ?? '', args)) : undefined)
+      (noun === 'device' ? buildWith(DEVICE_HELP.join('\n  '), () => deviceOrUsage(verb ?? '', args)) : undefined) ??
+      (noun === 'library'
+        ? buildWith(LIBRARY_HELP.join('\n  '), () => buildLibraryCommand(verb ?? '', args))
+        : undefined)
     if (!built) return result('', `openplc: unknown command '${noun}'\n${HELP}`, 2)
     if (!built.ok) return result('', `usage: ${built.usage}\n`, 2)
     await tree.reconcile()

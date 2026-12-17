@@ -47,11 +47,19 @@ export class ProjectFs extends InMemoryFs {
   private references = new Set<string>()
   private notes: string[] = []
 
-  constructor(private readonly overlay: AgentOverlay) {
+  /** `fixed` holds read-only files that do not depend on the project, by absolute path. */
+  constructor(
+    private readonly overlay: AgentOverlay,
+    fixed: ReadonlyMap<string, string> = new Map(),
+  ) {
     super()
     this.mkdirSync(PROJECT_ROOT, { recursive: true })
     this.mkdirSync('/tmp', { recursive: true })
     this.mkdirSync(TESTS_ROOT, { recursive: true })
+    for (const [path, content] of fixed) {
+      this.mkdirSync(path.slice(0, path.lastIndexOf('/')) || '/', { recursive: true })
+      this.writeFileSync(path, content)
+    }
   }
 
   /** Deletes the agent's unit tests. */
@@ -106,10 +114,22 @@ export class ProjectFs extends InMemoryFs {
   private async syncReferences(): Promise<void> {
     const files = await this.overlay.references()
     for (const path of this.references) {
-      if (!files.has(path)) await super.rm(path, { force: true })
+      if (files.has(path)) continue
+      await super.rm(path, { force: true })
+      await this.removeEmptiedFolders(path)
     }
     for (const [path, content] of files) this.writeFileSync(path, content)
     this.references = new Set(files.keys())
+  }
+
+  /** Removes the folders a deleted reference file left empty, up to its read-only root. */
+  private async removeEmptiedFolders(path: string): Promise<void> {
+    let folder = path.slice(0, path.lastIndexOf('/'))
+    while (folder.lastIndexOf('/') > 0 && (await super.exists(folder))) {
+      if ((await super.readdir(folder)).length > 0) return
+      await super.rm(folder, { force: true, recursive: true })
+      folder = folder.slice(0, folder.lastIndexOf('/'))
+    }
   }
 
   private isReadOnly(path: string): boolean {

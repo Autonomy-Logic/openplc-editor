@@ -22,6 +22,25 @@ describe('openplc command', () => {
   it('prints help', async () => {
     const result = await shell.run('openplc help')
     expect(result.stdout).toContain('openplc pou create')
+    expect(result.stdout).toContain('openplc test [FILE...]')
+    expect(result.stdout).toContain('One command: openplc help <pou|')
+  })
+
+  it('prints the help of one command, asked in any of three ways', async () => {
+    const byTopic = await shell.run('openplc help server')
+    expect(byTopic.exitCode).toBe(0)
+    expect(byTopic.stdout).toContain('openplc server create')
+    expect(byTopic.stdout).toContain('openplc server data-block add')
+    expect(byTopic.stdout).not.toContain('openplc pou create')
+    expect((await shell.run('openplc server --help')).stdout).toBe(byTopic.stdout)
+    expect((await shell.run('openplc server help')).stdout).toBe(byTopic.stdout)
+    expect(overlay.pendingCommands()).toEqual([])
+  })
+
+  it('names the commands when help is asked for one that does not exist', async () => {
+    const result = await shell.run('openplc help motors')
+    expect(result.exitCode).toBe(2)
+    expect(result.stderr).toContain("no command 'motors'; commands: pou, datatype, hmi")
   })
 
   it('creates a POU in the overlay, then lets the agent edit its text', async () => {

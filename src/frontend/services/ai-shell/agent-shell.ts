@@ -2,6 +2,8 @@ import { Bash, type CustomCommand } from '../../vendor/just-bash/browser'
 import { createOpenplcCommand } from './commands/openplc-command'
 import type { AgentOverlay } from './overlay'
 import { PROJECT_ROOT, ProjectFs } from './project-fs'
+import { installedSkillBundle, type SkillBundle, skillFiles } from './skills'
+import { staticReferenceFiles } from './static-references'
 
 export interface ShellResult {
   stdout: string
@@ -13,6 +15,8 @@ export interface AgentShellOptions {
   /** Characters of stdout and of stderr returned to the model; the rest is cut with a note. */
   maxOutput?: number
   customCommands?: CustomCommand[]
+  /** The skills served under /skills; the installed bundle when left out. */
+  skills?: SkillBundle
 }
 
 const CWD_MARKER = '__OPENPLC_CWD__'
@@ -29,6 +33,8 @@ const errorText = (error: unknown): string => (error instanceof Error ? error.me
  */
 export class AgentShell {
   readonly fs: ProjectFs
+  /** The skills this shell started with; a bundle installed later goes to the next shell. */
+  readonly skills: SkillBundle
   private readonly bash: Bash
   private readonly maxOutput: number
   private cwd = PROJECT_ROOT
@@ -37,7 +43,8 @@ export class AgentShell {
 
   constructor(overlay: AgentOverlay, options: AgentShellOptions = {}) {
     overlay.markAllRead()
-    this.fs = new ProjectFs(overlay)
+    this.skills = options.skills ?? installedSkillBundle()
+    this.fs = new ProjectFs(overlay, new Map([...staticReferenceFiles(), ...skillFiles(this.skills)]))
     this.maxOutput = options.maxOutput ?? DEFAULT_MAX_OUTPUT
     this.bash = new Bash({
       fs: this.fs,
