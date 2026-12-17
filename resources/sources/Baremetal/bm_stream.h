@@ -138,12 +138,13 @@ public:
         return total;
     }
 
-    /** Drops everything queued, wiping it. */
+    /** Drops everything queued, wiping it, and counts every byte ever queued as sent. */
     void clear()
     {
         memset(buf_, 0, tail_);
         head_ = 0;
         tail_ = 0;
+        sent_ = queued_;
     }
 
 private:

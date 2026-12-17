@@ -10,7 +10,7 @@ export type ResolvedBoardSelection =
       isRuntimeV4: boolean
       isRuntimeV3: boolean
     }
-  | { ok: false; error: string }
+  | { ok: false; error: string; notFound: boolean }
 
 export function resolveBoardSelection(resolver: BoardInfoResolver, boardTarget: string): ResolvedBoardSelection {
   // `BoardInfoResolver.resolve` covers both hals.json and installed
@@ -69,11 +69,12 @@ export function resolveBoardSelection(resolver: BoardInfoResolver, boardTarget: 
     }
   } catch (error) {
     if (error instanceof Error && !(error instanceof BoardNotFoundError)) {
-      return { ok: false, error: error.message }
+      return { ok: false, error: error.message, notFound: false }
     }
     return {
       ok: false,
       error: `Board "${boardTarget}" not found in hals.json or installed VPP packages.`,
+      notFound: error instanceof BoardNotFoundError,
     }
   }
 }
