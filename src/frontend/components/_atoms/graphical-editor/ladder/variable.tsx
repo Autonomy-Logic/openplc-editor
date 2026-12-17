@@ -7,7 +7,7 @@ import { useDebugger } from '../../../../../middleware/shared/providers'
 import { useDebugCompositeKey } from '../../../../hooks/use-debug-composite-key'
 import { useDebugValue, useIsDebuggerVisible } from '../../../../hooks/use-debug-value'
 import { forceDebugVariable, releaseDebugVariable } from '../../../../services/debug-force-variable'
-import { resolveScopeExpressionType } from '../../../../services/graphical-scope'
+import { isDeclaredExpression, resolveScopeExpressionType } from '../../../../services/graphical-scope'
 import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../store'
 import { RungLadderState } from '../../../../store/slices/ladder'
 import { cn } from '../../../../utils/cn'
@@ -129,6 +129,12 @@ const VariableElement = (block: VariableProps) => {
       setInputError(false)
       return
     }
+    // A diff draws a version the language server does not hold: check the name against that version's declarations.
+    if (store.getState().workspace.isReviewOnly) {
+      setIsAVariable(isDeclaredExpression(store.getState().project.data, pouName, name))
+      setInputError(false)
+      return
+    }
     let cancelled = false
     void resolveScopeExpressionType(pouName, name).then((res) => {
       if (cancelled) return
@@ -146,7 +152,7 @@ const VariableElement = (block: VariableProps) => {
     return () => {
       cancelled = true
     }
-  }, [pous, pouName, data.variable?.name, data.block.variableType.type.value])
+  }, [store, pous, pouName, data.variable?.name, data.block.variableType.type.value])
 
   /**
    * Handle with the variable input onBlur event

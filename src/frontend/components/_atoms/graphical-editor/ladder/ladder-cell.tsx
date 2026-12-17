@@ -13,7 +13,7 @@ import { useDebugger } from '../../../../../middleware/shared/providers'
 import { useDebugCompositeKey } from '../../../../hooks/use-debug-composite-key'
 import { useDebugValue, useIsDebuggerVisible } from '../../../../hooks/use-debug-value'
 import { forceDebugVariable, releaseDebugVariable } from '../../../../services/debug-force-variable'
-import { isExpressionValidForType } from '../../../../services/graphical-scope'
+import { isDeclaredExpression, isExpressionValidForType } from '../../../../services/graphical-scope'
 import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../store'
 import { cn } from '../../../../utils/cn'
 import { edgeTriggerInstanceName, edgeTriggerTypeForVariant } from '../../../../utils/PLC/edge-trigger-instance'
@@ -194,6 +194,11 @@ export const LadderCellElement = ({ kind, ...block }: LadderCellProps & { kind: 
 
   useEffect(() => {
     const name = data.variable?.name?.trim() ?? ''
+    // A diff draws a version the language server does not hold: check the name against that version's declarations.
+    if (store.getState().workspace.isReviewOnly) {
+      setWrongVariable(!isDeclaredExpression(store.getState().project.data, pouName, name))
+      return
+    }
     let cancelled = false
     void isExpressionValidForType(pouName, name, 'BOOL').then((valid) => {
       if (!cancelled) setWrongVariable(!valid)
@@ -201,7 +206,7 @@ export const LadderCellElement = ({ kind, ...block }: LadderCellProps & { kind: 
     return () => {
       cancelled = true
     }
-  }, [pous, pouName, data.variable.name])
+  }, [store, pous, pouName, data.variable.name])
 
   useEffect(() => {
     if (isDebuggerVisible) setEditing(false)
