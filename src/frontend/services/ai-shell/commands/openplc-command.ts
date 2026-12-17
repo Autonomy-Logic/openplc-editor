@@ -9,6 +9,7 @@ import { buildDeviceCommand, describeDevice, DEVICE_HELP } from './device-comman
 import { buildElementCommand, ELEMENT_HELP } from './element-commands'
 import { buildIoCommand, buildPinCommand, describeIo, describePins, IO_HELP, PIN_HELP } from './io-commands'
 import { buildLibraryCommand, describeLibraries, LIBRARY_HELP } from './library-commands'
+import { buildOpcUaCommand, describeOpcUa, OPCUA_HELP } from './opcua-commands'
 import { buildSettingsCommand, SETTINGS_HELP } from './settings-commands'
 import { runTestCommand, TEST_HELP } from './test-command'
 
@@ -16,6 +17,7 @@ import { runTestCommand, TEST_HELP } from './test-command'
 export const HELP_LINES: readonly string[] = [
   ...ELEMENT_HELP,
   ...CONFIG_HELP,
+  ...OPCUA_HELP,
   ...LIBRARY_HELP,
   ...PIN_HELP,
   ...IO_HELP,
@@ -53,6 +55,7 @@ const READERS: Record<string, Reader | undefined> = {
   library: describeLibraries,
   pin: describePins,
   io: describeIo,
+  server: describeOpcUa,
 }
 
 const withHelp =
@@ -104,6 +107,7 @@ export function createOpenplcCommand(overlay: AgentOverlay, tree: ProjectTree): 
     }
     const built =
       buildSettingsCommand(noun, verb ?? '', args) ??
+      buildOpcUaCommand(noun, verb ?? '', args) ??
       buildElementCommand(noun, verb ?? '', args) ??
       buildConfigCommand(noun, verb ?? '', args) ??
       (noun === 'device' ? buildWith(DEVICE_HELP.join('\n  '), () => deviceOrUsage(verb ?? '', args)) : undefined) ??
