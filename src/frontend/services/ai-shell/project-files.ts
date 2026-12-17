@@ -6,7 +6,7 @@ import { listProjectFiles, type ProjectFileSpec } from '../save-actions'
 import { fbdFileText } from './fbd-file'
 import { ladderFileText } from './ladder-file'
 
-/** Languages whose POU files the agent edits as text; Ladder through its text form, FBD waits for its own. */
+/** Languages whose POU files the agent edits as text; Ladder and FBD through their text forms. */
 export const TEXTUAL_POU_LANGUAGES: ReadonlySet<string> = new Set(['st', 'il', 'python', 'cpp', 'ld', 'fbd'])
 
 /** What a project file holds, as far as the agent shell is concerned. */

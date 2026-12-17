@@ -5,7 +5,7 @@ import {
 import { emitLdBody } from '@root/backend/shared/transpilers/st-transpiler/walker/ld'
 import type { RFRung } from '@root/backend/shared/transpilers/st-transpiler/walker/types'
 import type { RungLadderState } from '@root/frontend/store/slices'
-import { buildRungFromText, rungToText, type RungTextContext } from '@root/frontend/store/slices/ladder/utils/rung-text'
+import { buildWrittenRung, rungToText, type RungTextContext } from '@root/frontend/store/slices/ladder/utils/rung-text'
 import { createTestStore } from '@root/frontend/store/testing'
 import { parseRungs, printRung } from '@root/frontend/utils/ladder-text/syntax'
 import { createBlockSignatureResolver } from '@root/frontend/utils/PLC/xml-parser/block-signatures'
@@ -36,10 +36,18 @@ const st = (rung: RungLadderState): string => {
   })
 }
 
+/** The rungs each corpus project is expected to show read-only, as `<pou>#<rung number>`; a project not listed has none. */
+const READONLY_RUNGS: Record<string, readonly string[]> = {
+  // Its CTU has the expression NOT(man_mode) on pin R, which is neither a variable nor a literal.
+  'ld-corpus-imported': ['main_ld#3'],
+}
+
 describe('Ladder text form over the corpus', () => {
   for (const projectName of CORPUS_PROJECTS) {
     const project = loadCorpusProject(projectName)
     const resolveBlock = createBlockSignatureResolver(project.pous, systemLibraries, undefined)
+    const expectedReadonly = READONLY_RUNGS[projectName] ?? []
+    const readonly: string[] = []
     for (const pou of project.pous.filter((p) => p.body.language === 'ld')) {
       const body: unknown = pou.body.value
       const rungs: RungLadderState[] =
@@ -50,20 +58,23 @@ describe('Ladder text form over the corpus', () => {
         labelSource: pouLabelSource(project, pou.name),
       }
       rungs.forEach((rung, index) => {
+        const key = `${pou.name}#${index + 1}`
+        if (rungToText(rung, context, () => '').kind === 'readonly') readonly.push(key)
         it(`${projectName}/${pou.name} rung ${index + 1} (${rung.comment.split('\n')[0]})`, () => {
           const text = rungToText(rung, context, () => st(rung))
           const printed = printRung(text)
-          console.log(`${projectName}/${pou.name}#${index + 1}\n${printed}`)
           const [reparsed] = parseRungs(printed)
           expect(printRung(reparsed)).toBe(printed)
-          if (text.kind !== 'rung') return
-          const rebuilt = buildRungFromText(text, context)
+          expect(`${key} ${text.kind}`).toBe(`${key} ${expectedReadonly.includes(key) ? 'readonly' : 'rung'}`)
+          if (reparsed.kind !== 'rung') return
+          const rebuilt = buildWrittenRung(reparsed, context)
           if (!rebuilt.ok) throw rebuilt.error
-          if (st(rebuilt.rung) !== st(rung))
-            console.log(`DIFF\n--- original\n${st(rung)}\n--- rebuilt\n${st(rebuilt.rung)}`)
           expect(st(rebuilt.rung)).toBe(st(rung))
         })
       })
     }
+    it(`${projectName} has ${expectedReadonly.length} read-only rungs`, () => {
+      expect(readonly).toEqual(expectedReadonly)
+    })
   }
 })

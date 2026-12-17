@@ -2,7 +2,7 @@ import type { OpenPLCStore } from '../../../store'
 import { findAllReferencesToDataType } from '../../../utils/data-type-references'
 import type { ApplyResult } from '../apply-code-text'
 import type { ParsedArgs } from './args'
-import { built, type BuiltCommand, fromResponse, usage } from './command-kit'
+import { built, type BuiltCommand, fromResponse, refuse, usage } from './command-kit'
 
 const POU_TYPES = ['program', 'function', 'function-block'] as const
 const POU_LANGUAGES = ['st', 'il', 'python', 'cpp', 'ld', 'fbd'] as const
@@ -37,9 +37,12 @@ function pouCommand(verb: string, args: ParsedArgs): BuiltCommand {
     )
   }
   if (verb === 'delete' && name) {
-    return built(`Delete POU ${name}`, (store) =>
-      fromResponse(store.getState().pouActions.delete(name), `POU ${name} not deleted`),
-    )
+    return built(`Delete POU ${name}`, (store) => {
+      if (!store.getState().project.data.pous.some((pou) => pou.name === name)) {
+        return refuse(`POU ${name} does not exist`)
+      }
+      return fromResponse(store.getState().pouActions.delete(name), `POU ${name} not deleted`)
+    })
   }
   if (verb === 'rename' && name && newName) {
     return built(`Rename POU ${name} to ${newName}`, (store) =>
@@ -81,6 +84,9 @@ function dataTypeCommand(verb: string, args: ParsedArgs): BuiltCommand {
   }
   if (verb === 'delete' && name) {
     return built(`Delete data type ${name}`, (store) => {
+      if (!store.getState().project.data.dataTypes.some((dataType) => dataType.name === name)) {
+        return refuse(`data type ${name} does not exist`)
+      }
       const references = dataTypeReferences(store, name)
       if (references > 0) return { ok: false, reason: `${name} is still used in ${references} place(s)` }
       return fromResponse(store.getState().datatypeActions.delete(name), `data type ${name} not deleted`)
@@ -115,9 +121,12 @@ function hmiCommand(verb: string, args: ParsedArgs): BuiltCommand {
     )
   }
   if (verb === 'delete') {
-    return built(`Delete HMI ${kind} ${name}`, (store) =>
-      fromResponse(store.getState().hmiActions.delete(kind, name), `HMI ${kind} ${name} not deleted`),
-    )
+    return built(`Delete HMI ${kind} ${name}`, (store) => {
+      const hmi = store.getState().project.data.hmi
+      const elements = kind === 'screen' ? hmi?.screens : hmi?.widgets
+      if (!elements?.some((element) => element.name === name)) return refuse(`HMI ${kind} ${name} does not exist`)
+      return fromResponse(store.getState().hmiActions.delete(kind, name), `HMI ${kind} ${name} not deleted`)
+    })
   }
   if (verb === 'rename' && newName) {
     return built(`Rename HMI ${kind} ${name} to ${newName}, with its references`, (store) =>

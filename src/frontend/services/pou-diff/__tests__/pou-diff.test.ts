@@ -3,8 +3,17 @@ import type { OpenPLCStore } from '@root/frontend/store'
 import { createTestStore } from '@root/frontend/store/testing'
 
 import { buildAllProjectFileContentsPure } from '../../save-actions'
-import { buildPouFileDiff, ladderSections, pouFileChanged, pouOfPath, withRungFrom } from '../pou-diff'
+import {
+  buildPouDiff,
+  buildPouFileDiff,
+  ladderSections,
+  pouFileChanged,
+  pouOfPath,
+  rungReviewRef,
+  withRungFrom,
+} from '../pou-diff'
 import { agentShellSession, AgentShellSession, endAgentShellSession } from '../../ai-shell/session'
+import { createShadowStore } from '../../ai-shell/shadow-store'
 
 const LADDER = 'pous/programs/Belt.ld'
 const DIAGRAM = 'pous/programs/Mixer.fbd'
@@ -150,7 +159,6 @@ describe('review of a Ladder POU', () => {
       'alarm:removed',
     ])
     expect(review?.rungs.get('seal::before')?.rungId).toBe('seal')
-    expect(review?.diagramChanged).toBe(true)
     expect(review?.store.getState().workspace.isReviewOnly).toBe(true)
     const changed = shown.find((rung) => rung.id === 'seal')
     const marked = changed?.nodes.filter((node) => (node.className ?? '').length > 0) ?? []
@@ -180,6 +188,103 @@ describe('review of a Ladder POU', () => {
   })
 })
 
+describe('review of a Ladder POU whose rungs changed place', () => {
+  const [SEAL, COUNT, ALARM] = [RUNGS.slice(0, 2), RUNGS.slice(2, 4), RUNGS.slice(4, 6)]
+  const reorder = (...rungs: string[][]) => write(LADDER, ladderFile(rungs.flat()))
+  const review = () => session.reviewOf('Belt')
+  const drawn = () => {
+    const shown =
+      review()
+        ?.store.getState()
+        .ladderFlows.find((flow) => flow.name === 'Belt')?.rungs ?? []
+    return shown.map((rung) => `${rung.id}:${review()?.rungs.get(rung.id)?.mark ?? 'same'}`)
+  }
+  const mark = (id: string) => {
+    const found = review()?.rungs.get(id)
+    if (!found) throw new Error(`no mark on ${id}`)
+    return found
+  }
+  const order = () => liveRungs().map((rung) => rung.id)
+  const pending = () => store.getState().aiShell.textChanges.map((change) => change.path)
+
+  it('draws one of two swapped rungs removed where it was and added where it is', async () => {
+    await reorder(SEAL, ALARM, COUNT)
+    expect(drawn()).toEqual(['seal:same', 'alarm:added', 'count:same', 'alarm::old:removed'])
+    expect(mark('alarm')).toEqual({ rungId: 'alarm', mark: 'added', moved: true })
+    expect(mark('alarm::old')).toEqual({ rungId: 'alarm', mark: 'removed', moved: true })
+    expect(order()).toEqual(['seal', 'count', 'alarm'])
+  })
+
+  it('marks only the rung that moved across several others', async () => {
+    await reorder(ALARM, SEAL, COUNT)
+    expect(drawn()).toEqual(['alarm:added', 'seal:same', 'count:same', 'alarm::old:removed'])
+    await reorder(COUNT, ALARM, SEAL)
+    expect(drawn()).toEqual(['seal::old:removed', 'count:same', 'alarm:same', 'seal:added'])
+  })
+
+  it('draws a rung that changed and moved as removed and added, with no changed pair', async () => {
+    await reorder([ALARM[0], '  Done & !Motor & Jog -> Alarm;'], SEAL, COUNT)
+    expect(drawn()).toEqual(['alarm:added', 'seal:same', 'count:same', 'alarm::old:removed'])
+    expect(await session.acceptRung(LADDER, rungReviewRef(mark('alarm'), 'accept'))).toBe(true)
+    expect(order()).toEqual(['alarm', 'seal', 'count'])
+    expect(buildAllProjectFileContentsPure(store)[LADDER]).toContain('"Jog"')
+    expect(pending()).toEqual([])
+  })
+
+  it('moves the rung in the project when its new place is accepted', async () => {
+    await reorder(ALARM, SEAL, COUNT)
+    expect(await session.acceptRung(LADDER, rungReviewRef(mark('alarm'), 'accept'))).toBe(true)
+    expect(order()).toEqual(['alarm', 'seal', 'count'])
+    expect(pending()).toEqual([])
+  })
+
+  it('takes the rung out of the project when its old place is accepted, and the new place stays to accept', async () => {
+    await reorder(ALARM, SEAL, COUNT)
+    expect(await session.acceptRung(LADDER, rungReviewRef(mark('alarm::old'), 'accept'))).toBe(true)
+    expect(order()).toEqual(['seal', 'count'])
+    expect(drawn()).toEqual(['alarm:added', 'seal:same', 'count:same'])
+    expect(mark('alarm').moved).toBeUndefined()
+    expect(await session.acceptRung(LADDER, rungReviewRef(mark('alarm'), 'accept'))).toBe(true)
+    expect(order()).toEqual(['alarm', 'seal', 'count'])
+    expect(pending()).toEqual([])
+  })
+
+  it('puts the rung back when its old place is rejected', async () => {
+    await reorder(ALARM, SEAL, COUNT)
+    expect(await session.rejectRung(LADDER, rungReviewRef(mark('alarm::old'), 'reject'))).toBe(true)
+    expect(pending()).toEqual([])
+    expect(review()).toBeUndefined()
+    expect(order()).toEqual(['seal', 'count', 'alarm'])
+  })
+
+  it('drops the rung from the new place when that is rejected, and the old place stays to reject', async () => {
+    await reorder(ALARM, SEAL, COUNT)
+    expect(await session.rejectRung(LADDER, rungReviewRef(mark('alarm'), 'reject'))).toBe(true)
+    expect(drawn()).toEqual(['seal:same', 'count:same', 'alarm:removed'])
+    expect(mark('alarm').moved).toBeUndefined()
+    expect(await session.rejectRung(LADDER, rungReviewRef(mark('alarm'), 'reject'))).toBe(true)
+    expect(pending()).toEqual([])
+    expect(order()).toEqual(['seal', 'count', 'alarm'])
+  })
+
+  it('accepts two moved rungs one at a time without marking the first again', async () => {
+    await reorder(ALARM, COUNT, SEAL)
+    const moved = [...(review()?.rungs.values() ?? [])].filter((rung) => rung.moved && rung.mark === 'added')
+    expect(moved).toHaveLength(2)
+    expect(await session.acceptRung(LADDER, rungReviewRef(moved[0], 'accept'))).toBe(true)
+    const left = [...(review()?.rungs.values() ?? [])].filter((rung) => rung.mark === 'added')
+    expect(left.map((rung) => rung.rungId)).toEqual([moved[1].rungId])
+    expect(await session.acceptRung(LADDER, rungReviewRef(left[0], 'accept'))).toBe(true)
+    expect(order()).toEqual(['alarm', 'count', 'seal'])
+    expect(pending()).toEqual([])
+  })
+
+  it('names the rung itself for a mark of a rung that kept its place', () => {
+    expect(rungReviewRef({ rungId: 'seal', mark: 'modified' }, 'accept')).toBe('seal')
+    expect(rungReviewRef({ rungId: 'seal', mark: 'removed' }, 'reject')).toBe('seal')
+  })
+})
+
 describe('review of an FBD POU', () => {
   it('marks added, changed and removed elements on the diagram the editor draws', async () => {
     const edited = [
@@ -193,7 +298,6 @@ describe('review of an FBD POU', () => {
     const shown = review?.store.getState().fbdFlows.find((flow) => flow.name === 'Mixer')?.rung
     const live = store.getState().fbdFlows.find((flow) => flow.name === 'Mixer')?.rung
     const marked = shown?.nodes.filter((node) => (node.className ?? '').length > 0) ?? []
-    expect(review?.diagramChanged).toBe(true)
     expect(marked.some((node) => node.id === 'either')).toBe(true)
     expect(marked.some((node) => node.id === 'count')).toBe(true)
     expect(shown?.nodes.some((node) => node.id === 'count')).toBe(true)
@@ -201,6 +305,71 @@ describe('review of an FBD POU', () => {
     expect(shown?.nodes.find((node) => node.id === 'lamp')?.className ?? '').toBe('')
     expect(shown?.nodes.length).toBeGreaterThan(live?.nodes.length ?? 0)
     expect(shown?.edges.some((edge) => edge.style?.stroke !== undefined)).toBe(true)
+  })
+
+  describe('elements that read the same under a new id', () => {
+    const variable = (id: string, name: string, y: number) => ({
+      id,
+      type: 'input-variable',
+      position: { x: 0, y },
+      data: { variable: { name } },
+    })
+    const block = (id: string, name: string, y: number) => ({
+      id,
+      type: 'block',
+      position: { x: 200, y },
+      data: { variant: { name }, variable: { name: '' } },
+    })
+    const wire = (source: string, target: string) => ({
+      id: `${source}-${target}`,
+      source,
+      target,
+      sourceHandle: 'OUT',
+      targetHandle: 'IN',
+    })
+    type Diagram = { nodes: ReturnType<typeof variable>[]; edges: ReturnType<typeof wire>[] }
+    const withDiagram = (diagram: Diagram) => {
+      const copy = createShadowStore(store)
+      copy.setState({
+        fbdFlows: copy
+          .getState()
+          .fbdFlows.map((flow) => (flow.name === 'Mixer' ? { ...flow, rung: { ...flow.rung, ...diagram } } : flow)),
+      })
+      return copy
+    }
+    const merged = (before: Diagram, after: Diagram) => {
+      const diff = buildPouDiff(withDiagram(before), withDiagram(after), { path: DIAGRAM, live: '', agent: '' })
+      const rung = diff?.store.getState().fbdFlows.find((flow) => flow.name === 'Mixer')?.rung
+      return {
+        nodes: (rung?.nodes ?? []).map((node) => `${node.id}:${node.className ?? ''}`),
+        edges: (rung?.edges ?? []).map((edge) => `${edge.source}>${edge.target}:${String(edge.style?.stroke ?? '')}`),
+      }
+    }
+
+    it('draws a removed wire on the element that took the place of its end', () => {
+      const shown = merged(
+        { nodes: [variable('old', 'Start', 0), block('gate', 'AND', 0)], edges: [wire('old', 'gate')] },
+        { nodes: [variable('new', 'Start', 0), block('gate', 'AND', 0)], edges: [] },
+      )
+      expect(shown.nodes).toEqual(['new:', 'gate:'])
+      expect(shown.edges).toEqual(['new>gate:#ef4444'])
+    })
+
+    it('pairs elements that read the same by what they are wired to, so no wire is marked', () => {
+      const blocks = [block('first', 'AND', 0), block('second', 'OR', 100)]
+      const shown = merged(
+        {
+          nodes: [variable('old1', 'Reset', 0), variable('old2', 'Reset', 100), ...blocks],
+          edges: [wire('old1', 'first'), wire('old2', 'second')],
+        },
+        {
+          nodes: [variable('new1', 'Reset', 100), variable('new2', 'Reset', 0), ...blocks],
+          edges: [wire('new1', 'second'), wire('new2', 'first')],
+        },
+      )
+      expect(shown.nodes).toEqual(['new1:', 'new2:', 'first:', 'second:'])
+      expect(shown.edges).toEqual(['new1>second:', 'new2>first:'])
+    })
   })
 
   it('has no review for a POU without a pending change', () => {
@@ -253,6 +422,22 @@ describe('diff of two versions of a diagram file', () => {
     expect(pouFileChanged(store, 'pous/programs/Main.st', 'a', 'b')).toBe(true)
   })
 
+  it('calls a file changed when its text does not describe the diagram and the stored files differ', () => {
+    const stored = buildAllProjectFileContentsPure(store)[LADDER] ?? ''
+    const from = stored.indexOf('{')
+    const to = stored.lastIndexOf('}') + 1
+    const body: { rungs: { nodes: { id: string; type: string }[] }[] } = JSON.parse(stored.slice(from, to))
+    const contact = body.rungs[0].nodes.find((node) => node.type === 'contact')
+    if (!contact) throw new Error('no contact')
+    // A contact no wire reaches: the rung has no text form and reads READONLY.
+    body.rungs[0].nodes.push({ ...contact, id: 'CONTACT_stray' })
+    const opaque = `${stored.slice(0, from)}${JSON.stringify(body, null, 2)}${stored.slice(to)}`
+    const moved = opaque.replace(/"reactFlowViewport": \[[^\]]*\]/, '"reactFlowViewport": [9999, 9999]')
+    expect(moved).not.toBe(opaque)
+    expect(pouFileChanged(store, LADDER, opaque, moved)).toBe(true)
+    expect(pouFileChanged(store, LADDER, opaque, opaque)).toBe(false)
+  })
+
   it('draws an added file as all new and a deleted file as all removed', () => {
     const content = stored(LADDER)
     const added = buildPouFileDiff(store, LADDER, '', content)
@@ -275,7 +460,6 @@ describe('diff of two versions of a diagram file', () => {
     const after = stored(DIAGRAM)
     expect(pouFileChanged(store, DIAGRAM, before, after)).toBe(true)
     const diff = buildPouFileDiff(store, DIAGRAM, before, after)
-    expect(diff?.diagramChanged).toBe(true)
     const nodes = diff?.store.getState().fbdFlows.find((flow) => flow.name === 'Mixer')?.rung.nodes ?? []
     const marks = (color: string) => nodes.filter((node) => node.className?.includes(`ring-${color}-500`)).length
     expect(marks('red')).toBeGreaterThan(0)

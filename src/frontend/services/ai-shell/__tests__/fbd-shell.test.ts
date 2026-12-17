@@ -112,4 +112,53 @@ describe('FBD POUs in the agent shell', () => {
     expect(result.stderr).toContain('line 13, column 21: TON has no output pin QQ')
     expect(store.getState().aiShell.textChanges).toHaveLength(0)
   })
+
+  it.each([
+    [
+      '@c0 = C0:CTU(CU := Start, R := !Reset, PV := 5)',
+      "line 12, column 32: an FBD pin takes a variable, a literal or @element.PIN, not '!Reset'",
+    ],
+    ['@c0 = T0:CTU(CU := Start, PV := 5)', 'line 12, column 1: T0 is declared as TON, not CTU'],
+    ['@o = OUT 5 := Start', 'line 12, column 10: OUT needs a variable to write to, not the literal 5'],
+    ['@c = COMMENT "50\\% duty"', 'line 12, column 14: invalid string escape'],
+  ])('refuses %j with its position in the file, and changes nothing', async (line, message) => {
+    const result = await writeBody(line)
+    expect(result.exitCode).not.toBe(0)
+    expect(result.stderr).toContain(message)
+    expect(store.getState().aiShell.textChanges).toHaveLength(0)
+  })
+
+  it('reads a comment that quotes END_VAR or END_PROGRAM as a comment', async () => {
+    const body = `${BODY}\n@note = COMMENT "declared before END_VAR, runs until END_PROGRAM"`
+    const write = await writeBody(body)
+    expect(write.stderr).toBe('')
+    expect(await session.acceptAll()).toBe(true)
+    expect((await run(`cat ${MAIN}`)).stdout).toContain(
+      '@note = COMMENT "declared before END_VAR, runs until END_PROGRAM"',
+    )
+  })
+
+  it('keeps the text id of every other element when one drawn in the editor is deleted', async () => {
+    await writeBody(BODY)
+    await session.acceptAll()
+    const drawn = diagram()
+    if (!drawn) throw new Error('no diagram')
+    const editorId = (id: string): string => `NODE_3f2a9c1e-77b4-4d0a-9e51-${id.padStart(12, '0').slice(-12)}`
+    store.getState().fbdFlowActions.setRung({
+      editorName: 'Main',
+      rung: {
+        ...drawn,
+        nodes: drawn.nodes.map((node) => ({ ...node, id: editorId(node.id) })),
+        edges: drawn.edges.map((edge) => ({ ...edge, source: editorId(edge.source), target: editorId(edge.target) })),
+      },
+    })
+    const before = (await run(`cat ${MAIN}`)).stdout.split('\n').filter((line) => line.startsWith('@'))
+    expect(before).toHaveLength(4)
+    const count = before.find((line) => line.includes('OUT Count'))
+    if (!count) throw new Error('no Count line')
+    await run(`sed -i '/OUT Count/d' ${MAIN}`)
+    expect(await session.acceptAll()).toBe(true)
+    const after = (await run(`cat ${MAIN}`)).stdout.split('\n').filter((line) => line.startsWith('@'))
+    expect(after).toEqual(before.filter((line) => line !== count))
+  })
 })

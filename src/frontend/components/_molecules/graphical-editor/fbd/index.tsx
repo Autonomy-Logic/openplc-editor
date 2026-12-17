@@ -141,7 +141,7 @@ export const FBDBody = ({ rung, nodeDivergences = [], isDebuggerActive = false }
   }, [tracksDebugView, rungLocal.nodes, rungLocal.edges, reportDebugView, scheduleDebugView])
 
   const placement = useGraphicalPlacement()
-  const armedElement = placement?.language === 'fbd' && !isDebuggerActive ? placement.armed : null
+  const armedElement = placement?.language === 'fbd' && !isLocked ? placement.armed : null
   const swallowUntilRef = useRef(0)
 
   const insideViewportRef = useRef(false)

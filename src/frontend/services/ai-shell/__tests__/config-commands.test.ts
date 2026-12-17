@@ -75,6 +75,25 @@ describe('server commands', () => {
     expect((await shell.run('ls devices/servers')).stdout).not.toContain('plc.json')
   })
 
+  it('refuses deleting a server or remote device that does not exist, or an element of another kind', async () => {
+    await run('openplc server create mb --protocol modbus-tcp')
+    await run('openplc remote-device create io1 --protocol modbus-tcp')
+    const refused = async (command: string, reason: string) => {
+      const result = await shell.run(command)
+      expect(result.exitCode).toBe(1)
+      expect(result.stderr).toContain(reason)
+    }
+    await refused('openplc server delete nope', 'server nope does not exist')
+    await refused('openplc server delete main', 'server main does not exist')
+    await refused('openplc server delete io1', 'server io1 does not exist')
+    await refused('openplc remote-device delete mb', 'remote device mb does not exist')
+    expect(summaries()).toHaveLength(2)
+    expect((await run('ls devices/servers devices/remote pous/programs')).stdout).toContain('main.st')
+    await acceptAll()
+    expect(store.getState().project.data.pous.map((pou) => pou.name)).toEqual(['main'])
+    expect(store.getState().project.data.servers?.map((server) => server.name)).toEqual(['mb'])
+  })
+
   it('refuses raw edits of server files', async () => {
     await run('openplc server create mb --protocol modbus-tcp')
     const result = await shell.run("sed -i 's/502/503/' devices/servers/mb.json")
@@ -123,6 +142,51 @@ describe('task, instance and global variable commands', () => {
     )
     await run('openplc instance add i --task fast --program main')
     expect((await shell.run('openplc task delete fast')).stderr).toContain('still runs instances')
+  })
+
+  it('refuses a task or instance name that is taken or is not an identifier', async () => {
+    await run('openplc task add fast --interval T#10ms')
+    await run('openplc task add slow --interval T#100ms')
+    await run('openplc instance add i1 --task fast --program main')
+    await run('openplc instance add i2 --task slow --program main')
+    const refused = async (command: string, reason: string) => {
+      const result = await shell.run(command)
+      expect(result.exitCode).toBe(1)
+      expect(result.stderr).toContain(reason)
+    }
+    await refused('openplc task set fast name=slow', 'task slow already exists')
+    await refused('openplc task set fast name=SLOW', 'task SLOW already exists')
+    await refused('openplc task set fast name=1st', "task name '1st' contains illegal characters")
+    await refused('openplc task add "my task" --interval T#10ms', "task name 'my task' contains illegal characters")
+    await refused('openplc task add Fast --interval T#10ms', 'task Fast already exists')
+    await refused('openplc instance set i1 name=i2', 'instance i2 already exists')
+    await refused('openplc instance set i1 name=a-b', "instance name 'a-b' contains illegal characters")
+    await refused('openplc instance add IF --task fast --program main', "instance name 'IF' is a reserved word")
+    await refused('openplc instance add I1 --task fast --program main', 'instance I1 already exists')
+    expect(summaries()).toHaveLength(4)
+    await acceptAll()
+    const resource = store.getState().project.data.configurations.resource
+    expect(resource.tasks.map((task) => task.name)).toEqual(['fast', 'slow'])
+    expect(resource.instances.map((instance) => instance.name)).toEqual(['i1', 'i2'])
+  })
+
+  it('renames a task together with the instances that run on it', async () => {
+    await run('openplc task add fast --interval T#10ms')
+    await run('openplc task add slow --interval T#100ms')
+    await run('openplc instance add i1 --task fast --program main')
+    await run('openplc instance add i2 --task slow --program main')
+    await run('openplc task set fast name=quick priority=2')
+    await run('openplc instance set i2 name=second')
+    await acceptAll()
+    const resource = store.getState().project.data.configurations.resource
+    expect(resource.tasks.map((task) => [task.name, task.priority])).toEqual([
+      ['quick', 2],
+      ['slow', 0],
+    ])
+    expect(resource.instances).toEqual([
+      { name: 'i1', task: 'quick', program: 'main' },
+      { name: 'second', task: 'slow', program: 'main' },
+    ])
   })
 
   it('edits resource globals as text', async () => {

@@ -74,15 +74,8 @@ function stOf(rung: FBDRungState): string {
   }
 }
 
-const textCache = new WeakMap<object, string>()
-
-function bodyText(rung: FBDRungState, key: object, context: FbdTextContext): string {
-  const cached = textCache.get(key)
-  if (cached !== undefined) return cached
-  const text = printFbd(fbdToText(rung, context, () => stOf(rung)))
-  textCache.set(key, text)
-  return text
-}
+const bodyText = (rung: FBDRungState, context: FbdTextContext): string =>
+  printFbd(fbdToText(rung, context, () => stOf(rung)))
 
 /** The FBD POU file as the agent sees it: declarations as written, then one line per element. */
 export function fbdFileText(store: OpenPLCStore, pouType: string, json: string): string {
@@ -92,11 +85,9 @@ export function fbdFileText(store: OpenPLCStore, pouType: string, json: string):
   } catch {
     return json
   }
-  const body: unknown = pou.body.value
-  const key = typeof body === 'object' && body !== null ? body : pou
   return serializeGraphicalPouWithBody(
     pou,
-    bodyText(fbdRungOf(body), key, contextFor(store, pou.interface?.variables ?? [])),
+    bodyText(fbdRungOf(pou.body.value), contextFor(store, pou.interface?.variables ?? [])),
   )
 }
 
@@ -132,11 +123,7 @@ export function fbdFileFromText(
 
   const liveBody: unknown = live.body.value
   const liveRung = fbdRungOf(liveBody)
-  const liveText = bodyText(
-    liveRung,
-    typeof liveBody === 'object' && liveBody !== null ? liveBody : live,
-    contextFor(store, live.interface?.variables ?? []),
-  )
+  const liveText = bodyText(liveRung, contextFor(store, live.interface?.variables ?? []))
   let rung = liveRung
   if (sections.body.trim() !== liveText.trim()) {
     let parsed

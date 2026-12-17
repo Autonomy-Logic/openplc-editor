@@ -706,7 +706,6 @@ function buildNativeRails(rungId: string): { left: RailNode; right: RailNode } {
   return { left, right }
 }
 
-/** A signature for an extensible block with `inputCount` extensible inputs; other signatures are returned as is. */
 /** The inputs an extensible block needs for the pins written: the highest `INn`, so a skipped input still exists. */
 export function extensibleInputCount(pins: readonly string[]): number {
   return pins.reduce((most, pin) => {
@@ -715,6 +714,7 @@ export function extensibleInputCount(pins: readonly string[]): number {
   }, 0)
 }
 
+/** A signature for an extensible block with `inputCount` extensible inputs; other signatures are returned as is. */
 export function withExtensibleInputCount(signature: BlockSignature, inputCount: number): BlockSignature {
   if (!signature.extensible) return signature
   const { fixedInputs, extensibleInputs } = classifyBlockVariables(signature.variables)
@@ -736,10 +736,6 @@ export interface LadderPinNetwork {
 }
 
 /**
- * Wires a series-parallel tree of contacts, coils and blocks between new rails, plus the networks on block pins, and
- * lays the rung out as the editor would. Networks are emitted in order, after the main path.
- */
-/**
  * The rung with fresh numeric ids of one width, ascending along the node array: the ST generator orders operands by
  * id, so equal text always emits equal ST. A random block keeps them apart from other rungs' ids; 10 digits stay
  * inside a 32-bit PLCopen localId.
@@ -756,6 +752,10 @@ function inDrawingOrder(rung: RungLadderState): RungLadderState {
   }
 }
 
+/**
+ * Wires a series-parallel tree of contacts, coils and blocks between new rails, plus the networks on block pins, and
+ * lays the rung out as the editor would. Networks are emitted in order, after the main path.
+ */
 export function buildLadderRung(
   rungId: string,
   comment: string,

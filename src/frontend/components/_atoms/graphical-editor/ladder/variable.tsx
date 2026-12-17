@@ -6,6 +6,7 @@ import { PLCVariable } from '../../../../../middleware/shared/ports'
 import { useDebugger } from '../../../../../middleware/shared/providers'
 import { useDebugCompositeKey } from '../../../../hooks/use-debug-composite-key'
 import { useDebugValue, useIsDebuggerVisible } from '../../../../hooks/use-debug-value'
+import { useIsEditingLocked } from '../../../../hooks/use-editing-lock'
 import { forceDebugVariable, releaseDebugVariable } from '../../../../services/debug-force-variable'
 import { isDeclaredExpression, resolveScopeExpressionType } from '../../../../services/graphical-scope'
 import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../store'
@@ -35,6 +36,7 @@ const VariableElement = (block: VariableProps) => {
   const updateNode = useOpenPLCStore((state) => state.ladderFlowActions.updateNode)
   const debugger_ = useDebugger()
   const isDebuggerVisible = useIsDebuggerVisible()
+  const isEditingLocked = useIsEditingLocked()
   const getCompositeKey = useDebugCompositeKey()
   const compositeKey = getCompositeKey(data.variable.name)
   const { isForced, forcedValue: forcedBoolValue, debugIndex } = useDebugValue(compositeKey)
@@ -381,7 +383,7 @@ const VariableElement = (block: VariableProps) => {
               hint={placeholder}
               placeholderOnHover
               fontWeight={isForced ? LADDER_TYPOGRAPHY.semiboldWeight : undefined}
-              editable={!isDebuggerVisible}
+              editable={!isEditingLocked}
               editing={editing}
               onEditingChange={setEditing}
               value={variableValue}

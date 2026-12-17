@@ -1,8 +1,8 @@
-import { createContext, type ReactNode, useContext, useMemo } from 'react'
+import { createContext, type ReactNode, useContext, useLayoutEffect, useMemo } from 'react'
 
 import type { AgentShellSession } from '../../../../../services/ai-shell/session'
 import type { PouDiff } from '../../../../../services/pou-diff/pou-diff'
-import { type OpenPLCStore, OpenPLCStoreProvider } from '../../../../../store'
+import { type OpenPLCStore, OpenPLCStoreProvider, useOpenPLCStoreApi } from '../../../../../store'
 
 export type ReviewRunner = (task: (session: AgentShellSession) => Promise<boolean>) => void
 
@@ -11,6 +11,8 @@ export interface PouDiffReview {
   liveStore: OpenPLCStore
   busy: boolean
   run: ReviewRunner
+  /** Summary of the pending command this change is the effect of; such a change is settled with its command. */
+  preview?: string
 }
 
 interface PouDiffValue {
@@ -37,6 +39,20 @@ export function PouDiffProvider({
   children: ReactNode
 }) {
   const value = useMemo(() => ({ diff, review }), [diff, review])
+  const ambient = useOpenPLCStoreApi()
+  const live = review?.liveStore ?? ambient
+  // The store of a diff is a copy: its theme follows the store the app is drawn from.
+  useLayoutEffect(() => {
+    const follow = () => {
+      const dark = live.getState().workspace.systemConfigs.shouldUseDarkMode
+      const shown = diff.store.getState()
+      if (shown.workspace.systemConfigs.shouldUseDarkMode !== dark) {
+        shown.workspaceActions.setSystemConfigs({ shouldUseDarkMode: dark })
+      }
+    }
+    follow()
+    return live.subscribe(follow)
+  }, [live, diff])
   return (
     <PouDiffContext.Provider value={value}>
       <OpenPLCStoreProvider store={diff.store}>{children}</OpenPLCStoreProvider>

@@ -2,9 +2,12 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { ladderRungsOf } from '@root/frontend/services/ai-shell/ladder-file'
 import { agentShellSession, endAgentShellSession } from '@root/frontend/services/ai-shell/session'
+import { listProjectFiles } from '@root/frontend/services/save-actions'
 import type { OpenPLCStore } from '@root/frontend/store'
 import { createTestStore } from '@root/frontend/store/testing'
+import { readGraphicalPouSections } from '@root/frontend/utils/PLC/pou-text-parser'
 
 import { runPouText } from '../commands/pou-text'
 import { Reporter, type WriterStreams } from '../output'
@@ -106,8 +109,15 @@ describe('openplc-cli export-text and import-text', () => {
     )
     expect(result.exitCode).toBe(0)
     const written = readFileSync(join(project, 'pous', 'programs', 'Main.ld'), 'utf-8')
-    expect(written).toContain('"id": "motor"')
     expect(written).toContain('"handleId": "R"')
+    const rungsOf = (file: string) => ladderRungsOf(JSON.parse(readGraphicalPouSections(file, 'program').body))
+    const before = rungsOf(listProjectFiles(store).find((spec) => spec.path === 'pous/programs/Main.ld')?.content ?? '')
+    const after = rungsOf(written)
+    expect(after.map((rung) => rung.id)).toEqual(['motor', 'counter'])
+    expect(before.map((rung) => rung.id)).toEqual(['motor', 'counter'])
+    expect(after[0]).toEqual(before[0])
+    expect(after[1]).not.toEqual(before[1])
+    expect(after[1].nodes.filter((node) => node.type === 'contact')).toHaveLength(4)
   })
 
   it('refuses invalid text with its line and column and writes nothing', async () => {

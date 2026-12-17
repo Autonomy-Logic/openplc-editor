@@ -11,6 +11,7 @@ const isActionGroup = (key: string, value: unknown): boolean => key.endsWith('Ac
 /**
  * Replaces the data of `to` with the data of `from`, keeping `to`'s own actions. State is immutable
  * (Immer), so sharing references is safe: the next write on either store copies what it changes.
+ * Dialog state is not copied: a pending confirmation holds a callback of the store that opened it.
  */
 export function copyProjectState(from: OpenPLCStore, to: OpenPLCStore): void {
   const next = { ...from.getState() }
@@ -18,7 +19,11 @@ export function copyProjectState(from: OpenPLCStore, to: OpenPLCStore): void {
   for (const key of Object.keys(own)) {
     if (isKeyOf(own, key) && isActionGroup(key, own[key])) copyKey(next, own, key)
   }
+  next.pendingDatatypeRename = null
+  next.pendingDatatypeDelete = null
+  next.pendingHmiRename = null
   to.setState(next, true)
+  to.getState().modalActions.closeModal()
 }
 
 /** A detached store holding a copy of `live`'s project; nothing renders it. */

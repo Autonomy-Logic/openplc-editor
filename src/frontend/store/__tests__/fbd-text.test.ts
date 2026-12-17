@@ -1,8 +1,8 @@
 import { emitFbdBody } from '@root/backend/shared/transpilers/st-transpiler/walker/fbd'
-import type { FBDRungState } from '@root/middleware/shared/ports/types'
+import type { FBDRungState, PLCVariable } from '@root/middleware/shared/ports/types'
 import { buildFbdFromText, type FbdTextContext, fbdToText } from '@root/frontend/store/slices/fbd/utils/fbd-text'
 import { createTestStore } from '@root/frontend/store/testing'
-import { parseFbd, printFbd } from '@root/frontend/utils/fbd-text/syntax'
+import { isFbdId, parseFbd, printFbd } from '@root/frontend/utils/fbd-text/syntax'
 import { createBlockSignatureResolver } from '@root/frontend/utils/PLC/xml-parser/block-signatures'
 
 const context: FbdTextContext = {
@@ -46,6 +46,48 @@ function st(rung: FBDRungState): string {
 }
 
 const textOf = (rung: FBDRungState): string => printFbd(fbdToText(rung, context, () => st(rung)))
+
+/** A deterministic stand-in for the editor's UUIDs, so a failing case can be replayed. */
+function uuid(seed: number, index: number): string {
+  const hex = (value: number): string => (Math.imul(value + 1, 0x9e3779b1) >>> 0).toString(16).padStart(8, '0')
+  const digits = `${hex(seed * 7919 + index)}${hex(index * 104729 + seed)}${hex(seed ^ (index << 8))}${hex(index + seed * 31)}`
+  return `${digits.slice(0, 8)}-${digits.slice(8, 12)}-${digits.slice(12, 16)}-${digits.slice(16, 20)}-${digits.slice(20, 32)}`
+}
+
+/** The diagram with the ids the editor gives nodes it draws: `BLOCK_<uuid>`, `OUTPUT-VARIABLE_<uuid>`. */
+function withEditorIds(rung: FBDRungState, seed = 1): FBDRungState {
+  const renamed = new Map(
+    rung.nodes.map((node, index) => [node.id, `${(node.type ?? 'node').toUpperCase()}_${uuid(seed, index)}`]),
+  )
+  const idOf = (id: string): string => renamed.get(id) ?? id
+  return {
+    ...rung,
+    nodes: rung.nodes.map((node) => ({ ...node, id: idOf(node.id) })),
+    edges: rung.edges.map((edge) => ({
+      ...edge,
+      id: `xy-edge__${idOf(edge.source)}${edge.sourceHandle ?? ''}-${idOf(edge.target)}${edge.targetHandle ?? ''}`,
+      source: idOf(edge.source),
+      target: idOf(edge.target),
+    })),
+  }
+}
+
+const withoutNode = (rung: FBDRungState, nodeId: string): FBDRungState => ({
+  ...rung,
+  nodes: rung.nodes.filter((node) => node.id !== nodeId),
+  edges: rung.edges.filter((edge) => edge.source !== nodeId && edge.target !== nodeId),
+})
+
+const idsOf = (text: string): string[] => [...text.matchAll(/^@(\w+) = /gm)].map((match) => match[1])
+
+const variable = (name: string, type: string): PLCVariable => ({
+  name,
+  class: 'local',
+  type: { definition: 'derived', value: type },
+  location: '',
+  documentation: '',
+  debug: false,
+})
 
 const MIXED = [
   '@t0 = T0:TON(IN := Start, PT := T#5s)',
@@ -152,6 +194,23 @@ describe('FBD text form', () => {
     ['@a = T0:TON(IN := 1', "line 1, column 20: expected ',', found end of line"],
     ['@o = OUT Motor Fast', 'line 1, column 10: a variable cannot contain spaces: Motor Fast'],
     ['o = OUT Y', "line 1, column 1: expected '@', found 'o'"],
+    [
+      '@a = AND(IN1 := X, IN2 := !Stop)',
+      "line 1, column 27: an FBD pin takes a variable, a literal or @element.PIN, not '!Stop'",
+    ],
+    ['@a = AND(IN1 := X | Y, IN2 := Z)', 'line 1, column 17: an FBD pin takes a variable, a literal or @element.PIN'],
+    ['@a = AND(IN1 := (X), IN2 := Z)', 'line 1, column 17: an FBD pin takes a variable, a literal or @element.PIN'],
+    ['@a = ADD(IN1 := LEN(X), IN2 := 1)', 'line 1, column 17: an FBD pin takes a variable, a literal or @element.PIN'],
+    ['@o = OUT Y := NOT X', "line 1, column 15: an FBD pin takes a variable, a literal or @element.PIN, not 'NOT X'"],
+    ['@k = CONNECTOR done := A & B', 'line 1, column 24: an FBD pin takes a variable, a literal or @element.PIN'],
+    ['@i = IN A + B', "line 1, column 9: expected a variable or literal, found 'A + B'"],
+    ['@o = OUT 5 := Start', 'line 1, column 10: OUT needs a variable to write to, not the literal 5'],
+    ["@o = OUT 'text' := Start", "line 1, column 10: OUT needs a variable to write to, not the literal 'text'"],
+    ['@o = INOUT T#1s := Start', 'line 1, column 12: INOUT needs a variable to write to, not the literal T#1s'],
+    ['@o = OUT !Y := Start', "line 1, column 10: OUT needs a variable to write to, not '!Y'"],
+    ['@c = COMMENT "50\\% duty"', 'line 1, column 14: invalid string escape'],
+    ['@c = COMMENT "tab\there"', 'line 1, column 14: invalid string escape'],
+    ['@c = COMMENT "open', 'line 1, column 14: expected a "quoted" comment'],
   ])('refuses %j with its location', (text, message) => {
     const result = (() => {
       try {
@@ -163,6 +222,128 @@ describe('FBD text form', () => {
     expect(result.ok).toBe(false)
     if (!result.ok)
       expect(String(result.error instanceof Error ? result.error.message : result.error)).toContain(message)
+  })
+
+  it.each([
+    ["@e = EQ(IN1 := 'a, b) $' c', IN2 := \"wide\")"],
+    ['@e = EQ(IN1 := STRING#\'x y\', IN2 := WSTRING#"z")'],
+    ['@t = T0:TON(IN := %IX0.0, PT := T#2s)'],
+    ['@t = T0:TON(IN := TRUE, PT := TIME#1h30m_5.5s)'],
+    ['@a = ADD(IN1 := INT#5, IN2 := -12, IN3 := 16#FF, IN4 := INT#16#1F)'],
+    ['@a = ADD(IN1 := 1.5, IN2 := -2.5e3, IN3 := REAL#1.0E-3, IN4 := +7)'],
+    ['@a = ADD(IN1 := table[3], IN2 := grid[i, j + 1].cell)'],
+    ['@a = ADD(IN1 := machine.axis[2].speed, IN2 := %MW10)'],
+    ['@e = EQ(IN1 := D#2024-01-31, IN2 := DT#2024-01-31-12:30:00)'],
+  ])('takes the pin values of %j and reads them back as written', (line) => {
+    const text = `${line}\n@o = OUT Result := @${line.slice(1, 2)}.${line.includes('TON') ? 'Q' : 'OUT'}`
+    expect(textOf(build(text))).toBe(text)
+  })
+
+  it('takes a literal or a variable in an IN box, and a field or an address as an OUT target', () => {
+    const text = ['@i = IN T#5s', '@j = IN limits[2].high', '@o = OUT machine.lamp := Start', '@p = OUT %QX0.1 := Stop']
+    expect(
+      textOf(build(text.join('\n')))
+        .split('\n')
+        .sort(),
+    ).toEqual([...text].sort())
+  })
+
+  it('refuses an instance declared with another type than the block, at the element', () => {
+    const declared: FbdTextContext = { ...context, variables: [variable('T0', 'TON'), variable('C0', 'CTU')] }
+    const parsed = parseFbd('@t = T0:TON(IN := Start, PT := T#2s)\n@c = T0:CTU(CU := @t.Q, PV := 3)')
+    const result = buildFbdFromText(parsed, declared, undefined)
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.error.message).toBe('line 2, column 1: T0 is declared as TON, not CTU: use an instance of CTU')
+    const lenient = buildFbdFromText(parsed, declared, undefined, { typeChecks: false })
+    if (!lenient.ok) throw lenient.error
+    expect(printFbd(fbdToText(lenient.rung, declared, () => 'unexpected'))).toContain(
+      '@c = T0:CTU(CU := @t.Q, PV := 3)',
+    )
+  })
+
+  it('shows a diagram with an expression in a variable box as read-only, since its text would not parse', () => {
+    const rung = build('@a = AND(IN1 := X, IN2 := Stop)\n@o = OUT Q1 := @a.OUT')
+    const negated: FBDRungState = {
+      ...rung,
+      nodes: rung.nodes.map((node) =>
+        node.type === 'input-variable' && JSON.stringify(node.data.variable).includes('"Stop"')
+          ? { ...node, data: { ...node.data, variable: { name: '!Stop' } } }
+          : node,
+      ),
+    }
+    const text = fbdToText(negated, context, () => 'Q1 := AND(X, NOT Stop);')
+    expect(text.kind).toBe('readonly')
+    expect(printFbd(text)).toContain("an FBD pin takes a variable, a literal or @element.PIN, not '!Stop'")
+  })
+
+  describe('text ids of elements drawn in the editor', () => {
+    const drawn = (): FBDRungState => withEditorIds(build(MIXED))
+
+    it('gives every element a short identifier of its own, the same on every read', () => {
+      const rung = drawn()
+      const ids = idsOf(textOf(rung))
+      expect(ids).toHaveLength(10)
+      expect(new Set(ids.map((id) => id.toLowerCase())).size).toBe(ids.length)
+      expect(ids.every(isFbdId)).toBe(true)
+      expect(ids.filter((id) => id.length > 8)).toEqual([])
+      expect(idsOf(textOf(rung))).toEqual(ids)
+      const reversed = { ...rung, nodes: [...rung.nodes].reverse() }
+      expect(textOf(reversed)).toBe(textOf(rung))
+    })
+
+    it('starts an id with the letter of its kind', () => {
+      const text = textOf(drawn())
+      expect(text).toMatch(/^@b\w+ = T0:TON\(/m)
+      expect(text).toMatch(/^@o\w+ = OUT Count := @b\w+\.OUT$/m)
+      expect(text).toMatch(/^@k\w+ = CONNECTOR timer_done := @b\w+\.Q$/m)
+      expect(text).toMatch(/^@n\w+ = CONTINUATION timer_done$/m)
+      expect(text).toMatch(/^@c\w+ = COMMENT /m)
+    })
+
+    it('leaves the id of every other line unchanged when an element is deleted', () => {
+      const rung = drawn()
+      const before = textOf(rung).split('\n')
+      for (const node of rung.nodes.filter((candidate) => candidate.type === 'output-variable')) {
+        const after = textOf(withoutNode(rung, node.id)).split('\n')
+        expect(after).toHaveLength(before.length - 1)
+        expect(before.filter((line) => !after.includes(line))).toHaveLength(1)
+        expect(after.filter((line) => !before.includes(line))).toEqual([])
+      }
+    })
+
+    it('leaves the id of every line unchanged when an element is added', () => {
+      const rung = drawn()
+      const before = textOf(rung).split('\n')
+      const edited = build(`${before.join('\n')}\n@alarm = OUT Alarm := Run`, rung)
+      const after = textOf(edited).split('\n')
+      expect(after.filter((line) => !before.includes(line))).toEqual(['@alarm = OUT Alarm := Run'])
+      expect(before.filter((line) => !after.includes(line))).toEqual([])
+    })
+
+    it('keeps the own short id of a node, and takes more of the hash for an id that would repeat it', () => {
+      const rung = drawn()
+      const comment = rung.nodes.find((node) => node.type === 'comment')
+      const block = rung.nodes.find((node) => node.type === 'block')
+      if (!comment || !block) throw new Error('the diagram has no comment or no block')
+      const [hashed] = idsOf(textOf({ ...rung, nodes: [block], edges: [] }))
+      const clash = { ...rung, nodes: rung.nodes.map((node) => (node === comment ? { ...node, id: hashed } : node)) }
+      const text = textOf(clash)
+      expect(text).toContain(`@${hashed} = COMMENT `)
+      const blockId = idsOf(text).find((id) => id !== hashed && id.startsWith(hashed))
+      expect(blockId).toHaveLength(hashed.length + 1)
+    })
+
+    it('finds the drawn element again by its text id: an edit keeps every node, and its place', () => {
+      const rung = drawn()
+      const text = textOf(rung)
+      const edited = build(text.replace('R := Reset', 'R := Clear').replace('IN3 := Offset', 'IN3 := 7'), rung)
+      const before = new Map(rung.nodes.map((node) => [node.id, node.position]))
+      const kept = edited.nodes.filter((node) => before.has(node.id))
+      expect(kept).toHaveLength(rung.nodes.length - 2)
+      for (const node of kept) expect(node.position).toEqual(before.get(node.id))
+      expect(idsOf(textOf(edited))).toEqual(idsOf(text))
+    })
   })
 
   it('shows a diagram the text cannot express as read-only Structured Text', () => {
@@ -244,6 +425,47 @@ describe('FBD text form', () => {
         const sorted = (rung: FBDRungState) => JSON.stringify([...rung.nodes].sort((a, b) => a.id.localeCompare(b.id)))
         if (sorted(kept) !== sorted(original)) {
           throw new Error(`seed ${seed}: unchanged text moved or changed nodes`)
+        }
+      })
+    }
+
+    for (let seed = 1; seed <= 300; seed++) {
+      it(`seed ${seed} drawn with editor ids: a deleted line leaves every other element its id and place`, () => {
+        const next = random(seed + 5000)
+        const original = withEditorIds(build(diagram(seed)), seed)
+        const text = textOf(original)
+        if (text.startsWith('(* READONLY')) throw new Error(`seed ${seed} is read-only:\n${text}`)
+        const sorted = (rung: FBDRungState) => JSON.stringify([...rung.nodes].sort((a, b) => a.id.localeCompare(b.id)))
+        if (sorted(build(text, original)) !== sorted(original)) {
+          throw new Error(`seed ${seed}: unchanged text moved or changed nodes:\n${text}`)
+        }
+
+        const lines = text.split('\n')
+        const unread = lines.filter((line) => {
+          const id = idsOf(line)[0]
+          return lines.every((other) => other === line || !new RegExp(`@${id}\\b`).test(other))
+        })
+        const deleted = unread[Math.floor(next() * unread.length)]
+        const remaining = lines.filter((line) => line !== deleted)
+        if (remaining.length === 0) return
+        const edited = build(remaining.join('\n'), original)
+        const before = new Map(original.nodes.map((node) => [node.id, node]))
+        for (const node of edited.nodes) {
+          const old = before.get(node.id)
+          if (!old) throw new Error(`seed ${seed}: deleting ${deleted} made a new node ${node.id}`)
+          if (JSON.stringify(node) !== JSON.stringify(old)) {
+            throw new Error(`seed ${seed}: deleting ${deleted} moved or changed ${node.id}`)
+          }
+        }
+        if (edited.nodes.length >= original.nodes.length) throw new Error(`seed ${seed}: nothing was deleted`)
+        const reread = textOf(edited)
+        if (reread !== remaining.join('\n')) {
+          throw new Error(
+            `seed ${seed}: after deleting ${deleted} the text reads\n${reread}\ninstead of\n${remaining.join('\n')}`,
+          )
+        }
+        if (sorted(build(reread, edited)) !== sorted(edited)) {
+          throw new Error(`seed ${seed}: re-applying the re-read text moved or changed nodes`)
         }
       })
     }

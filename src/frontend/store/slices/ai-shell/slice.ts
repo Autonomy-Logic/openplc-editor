@@ -13,7 +13,15 @@ const initialState = (): AIShellSlice['aiShell'] => ({
   selectedPath: null,
 })
 
-const createAIShellSlice: StateCreator<AIShellSlice, [], [], AIShellSlice> = (setState) => ({
+const sessionEnders = new WeakMap<object, () => void>()
+
+/** Sets what `aiShellActions.endSession` of `store` runs; undefined clears it. */
+export function setAgentSessionEnder(store: object, end: (() => void) | undefined): void {
+  if (end) sessionEnders.set(store, end)
+  else sessionEnders.delete(store)
+}
+
+const createAIShellSlice: StateCreator<AIShellSlice, [], [], AIShellSlice> = (setState, _getState, store) => ({
   aiShell: initialState(),
   aiShellActions: {
     setRunning: (running) =>
@@ -44,6 +52,7 @@ const createAIShellSlice: StateCreator<AIShellSlice, [], [], AIShellSlice> = (se
         }),
       ),
     reset: () => setState({ aiShell: initialState() }),
+    endSession: () => sessionEnders.get(store)?.(),
   },
 })
 

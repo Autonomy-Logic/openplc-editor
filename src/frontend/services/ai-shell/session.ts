@@ -1,5 +1,5 @@
 import type { OpenPLCStore } from '../../store'
-import { hasPendingAgentChanges } from '../../store/slices/ai-shell'
+import { hasPendingAgentChanges, setAgentSessionEnder } from '../../store/slices/ai-shell'
 import type { TabsProps } from '../../store/slices/tabs'
 import { CreateEditorObjectFromTab } from '../../store/slices/tabs/utils'
 import { applyAcceptedHunks, computeHunks, type DiffHunk } from '../../utils/ai-diff-review'
@@ -12,6 +12,13 @@ import { createShadowStore } from './shadow-store'
 
 const REPUBLISH_DELAY_MS = 250
 
+const CLOSED: ShellResult = { stdout: '', stderr: 'openplc: the project was closed\n', exitCode: 1 }
+
+const settlesWithCommand = (command: { summary: string }): ApplyResult => ({
+  ok: false,
+  reason: `accept or reject '${command.summary}'`,
+})
+
 /**
  * The agent's shell for one open project, and the review of what it changed. Every change is
  * published to the `aiShell` slice as soon as a command ends, so the review shows it live.
@@ -23,7 +30,7 @@ export class AgentShellSession {
   private shadow: OpenPLCStore | undefined
   private readonly reviews = new Map<string, PouDiff | undefined>()
   private readonly unsubscribe: () => void
-  private readonly unsubscribePath: () => void
+  private disposed = false
 
   constructor(private readonly store: OpenPLCStore) {
     this.overlay = new AgentOverlay(store)
@@ -32,14 +39,10 @@ export class AgentShellSession {
       (state) => state.project,
       () => this.schedulePublish(),
     )
-    this.unsubscribePath = store.subscribe(
-      (state) => state.project.meta.path,
-      () => endAgentShellSession(store),
-    )
   }
 
   private schedulePublish(): void {
-    if (!this.overlay.hasPending()) return
+    if (this.disposed || !this.overlay.hasPending()) return
     if (this.timer !== undefined) clearTimeout(this.timer)
     this.timer = setTimeout(() => {
       this.timer = undefined
@@ -47,88 +50,71 @@ export class AgentShellSession {
     }, REPUBLISH_DELAY_MS)
   }
 
-  /** Runs one agent command; its changes are published when it ends. */
+  /** Runs one agent command; its changes are published when it ends. A finished session runs nothing. */
   async run(command: string): Promise<ShellResult> {
+    if (this.disposed) return CLOSED
     const actions = this.store.getState().aiShellActions
     actions.setRunning(true)
     try {
       return await this.shell.run(command)
     } finally {
-      actions.setRunning(false)
-      const hadChanges = hasPendingAgentChanges(this.store.getState())
-      await this.publish()
-      if (!hadChanges && hasPendingAgentChanges(this.store.getState()))
-        this.store.getState().aiActions.setChatOpen(true)
+      if (!this.disposed) {
+        actions.setRunning(false)
+        const hadChanges = hasPendingAgentChanges(this.store.getState())
+        await this.publish()
+        if (!hadChanges && hasPendingAgentChanges(this.store.getState()))
+          this.store.getState().aiActions.setChatOpen(true)
+      }
     }
   }
 
-  /** Writes the pending changes to the `aiShell` slice. */
+  /** Writes the pending changes to the `aiShell` slice. A finished session publishes nothing. */
   async publish(): Promise<void> {
+    if (this.disposed) return
     const [changes, failures, shadow] = await Promise.all([
       this.overlay.textChanges(),
       this.overlay.failures(),
       this.overlay.shadowStore(),
     ])
+    if (this.disposed) return
     this.shadow = shadow
     this.reviews.clear()
     this.store.getState().aiShellActions.setReview({
-      textChanges: changes.map(({ path, live, shadow, conflict, saved }) => ({
+      textChanges: changes.map(({ path, live, shadow, conflict, saved, command }) => ({
         path,
         live,
         agent: shadow,
         ...(conflict ? { conflict } : {}),
         ...(saved ? { diagram: { live: saved.live, agent: saved.shadow } } : {}),
+        ...(command ? { command } : {}),
       })),
       changeItems: this.overlay.pendingCommands().map(({ id, summary }) => ({ id, summary })),
       failures,
     })
   }
 
-  private async review(task: () => Promise<ApplyResult | void>): Promise<boolean> {
-    const actions = this.store.getState().aiShellActions
-    actions.setError(null)
-    const result = await task()
-    if (!this.overlay.hasPending()) await this.shell.fs.clearTests()
-    await this.publish()
-    if (result && !result.ok) {
-      actions.setError(result.reason)
-      return false
-    }
-    return true
+  /** Runs a review action after the shell commands already queued, then publishes what is left to review. */
+  private review(task: () => Promise<ApplyResult | void>): Promise<boolean> {
+    return this.shell.enqueue(async () => {
+      if (this.disposed) return false
+      const actions = this.store.getState().aiShellActions
+      actions.setError(null)
+      try {
+        const result = await task()
+        if (result && !result.ok) {
+          actions.setError(result.reason)
+          return false
+        }
+        return true
+      } finally {
+        if (!this.overlay.hasPending()) await this.shell.fs.clearTests()
+        await this.publish()
+      }
+    })
   }
 
   private async change(path: string) {
     return (await this.overlay.textChanges()).find((change) => change.path === path)
-  }
-
-  /** The hunks between the live and the agent version of a file, as the review shows them. */
-  static hunks(live: string | undefined, agent: string): DiffHunk[] {
-    return computeHunks(live ?? '', agent)
-  }
-
-  /** Accepts the hunk at `index` of `hunks(live, agent)`; hunk ids are regenerated on every diff. */
-  acceptHunk(path: string, index: number): Promise<boolean> {
-    return this.review(async () => {
-      const change = await this.change(path)
-      if (!change) return { ok: false, reason: `${path} has no pending change` }
-      const hunks = computeHunks(change.live ?? '', change.shadow)
-      const hunk = index >= 0 ? hunks[index] : undefined
-      if (!hunk) return { ok: false, reason: `${path} changed; review it again` }
-      const content = applyAcceptedHunks(change.live ?? '', change.shadow, hunks, new Set([hunk.id]))
-      return this.overlay.acceptText(path, content)
-    })
-  }
-
-  /** Drops the hunk at `index` from the agent's version; the other hunks stay pending. */
-  rejectHunk(path: string, index: number): Promise<boolean> {
-    return this.review(async () => {
-      const change = await this.change(path)
-      if (!change) return { ok: false, reason: `${path} has no pending change` }
-      const hunks = computeHunks(change.live ?? '', change.shadow)
-      if (index < 0 || index >= hunks.length) return { ok: false, reason: `${path} changed; review it again` }
-      const kept = new Set(hunks.filter((_, position) => position !== index).map((hunk) => hunk.id))
-      await this.overlay.setPendingText(path, applyAcceptedHunks(change.live ?? '', change.shadow, hunks, kept))
-    })
   }
 
   /**
@@ -148,6 +134,7 @@ export class AgentShellSession {
     return this.review(async () => {
       const change = await this.change(path)
       if (!change) return { ok: false, reason: `${path} has no pending change` }
+      if (change.command) return settlesWithCommand(change.command)
       return this.overlay.acceptText(path, withRungFrom(change.live ?? '', change.shadow, rungId, true))
     })
   }
@@ -157,6 +144,7 @@ export class AgentShellSession {
     return this.review(async () => {
       const change = await this.change(path)
       if (!change) return { ok: false, reason: `${path} has no pending change` }
+      if (change.command) return settlesWithCommand(change.command)
       await this.overlay.setPendingText(path, withRungFrom(change.shadow, change.live ?? '', rungId, false))
     })
   }
@@ -185,6 +173,8 @@ export class AgentShellSession {
       const hunks = this.bodyHunks(pouName)
       const hunk = index >= 0 ? hunks[index] : undefined
       if (!review?.body || !hunk) return { ok: false, reason: `${pouName} changed; review it again` }
+      const command = (await this.change(review.path))?.command
+      if (command) return settlesWithCommand(command)
       const body = applyAcceptedHunks(review.body.live, review.body.agent, hunks, new Set([hunk.id]))
       const content = this.fileWithBody(this.store, review.path, pouName, body)
       if (content === undefined) return { ok: false, reason: `${pouName} has no text body` }
@@ -200,6 +190,8 @@ export class AgentShellSession {
       if (!review?.body || !this.shadow || index < 0 || index >= hunks.length) {
         return { ok: false, reason: `${pouName} changed; review it again` }
       }
+      const command = (await this.change(review.path))?.command
+      if (command) return settlesWithCommand(command)
       const kept = new Set(hunks.filter((_, position) => position !== index).map((hunk) => hunk.id))
       const body = applyAcceptedHunks(review.body.live, review.body.agent, hunks, kept)
       const content = this.fileWithBody(this.shadow, review.path, pouName, body)
@@ -208,17 +200,21 @@ export class AgentShellSession {
     })
   }
 
+  /** Accepts the agent's version of a file; a change that is the effect of a command is refused. */
   acceptFile(path: string): Promise<boolean> {
     return this.review(async () => {
       const change = await this.change(path)
       if (!change) return { ok: false, reason: `${path} has no pending change` }
+      if (change.command) return settlesWithCommand(change.command)
       return this.overlay.acceptText(path, change.shadow)
     })
   }
 
+  /** Drops the agent's writes to a file; a change that is the effect of a command is refused. */
   rejectFile(path: string): Promise<boolean> {
     return this.review(async () => {
       const change = await this.change(path)
+      if (change?.command) return settlesWithCommand(change.command)
       if (change) await this.overlay.setPendingText(path, change.live ?? '')
     })
   }
@@ -231,19 +227,9 @@ export class AgentShellSession {
     return this.review(() => this.overlay.rejectCommand(id))
   }
 
-  /** Accepts commands in order, then every code change; stops at the first refusal. */
+  /** Accepts every change in the order the agent made them; stops at the first that does not apply. */
   acceptAll(): Promise<boolean> {
-    return this.review(async () => {
-      for (const command of this.overlay.pendingCommands()) {
-        const result = await this.overlay.acceptCommand(command.id)
-        if (!result.ok) return result
-      }
-      for (const change of await this.overlay.textChanges()) {
-        const result = await this.overlay.acceptText(change.path, change.shadow)
-        if (!result.ok) return { ok: false, reason: `${change.path}: ${result.reason}` }
-      }
-      return { ok: true }
-    })
+    return this.review(() => this.overlay.acceptAll())
   }
 
   /** Rejects every pending change; accepted changes stay. */
@@ -251,10 +237,17 @@ export class AgentShellSession {
     return this.review(() => this.overlay.rejectAll())
   }
 
+  /** Drops the pending changes that no longer apply to the project. */
+  dismissFailures(): Promise<boolean> {
+    return this.review(() => this.overlay.discardFailed())
+  }
+
+  /** Ends the session: its pending changes are dropped and it runs and publishes nothing from here on. */
   dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
     if (this.timer !== undefined) clearTimeout(this.timer)
     this.unsubscribe()
-    this.unsubscribePath()
     this.store.getState().aiShellActions.reset()
   }
 }
@@ -267,14 +260,19 @@ export function agentShellSession(store: OpenPLCStore): AgentShellSession {
   if (!session) {
     session = new AgentShellSession(store)
     sessions.set(store, session)
+    setAgentSessionEnder(store, () => endAgentShellSession(store))
   }
   return session
 }
 
-/** Ends the session and drops its pending changes; called when the project closes or reloads. */
+/**
+ * Ends the session and drops its pending changes. The project open and close flow calls it through
+ * `aiShellActions.endSession`.
+ */
 export function endAgentShellSession(store: OpenPLCStore): void {
   sessions.get(store)?.dispose()
   sessions.delete(store)
+  setAgentSessionEnder(store, undefined)
 }
 
 export const AGENT_REVIEW_TAB = 'Agent changes'

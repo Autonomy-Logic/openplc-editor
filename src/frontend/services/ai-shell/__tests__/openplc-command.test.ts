@@ -78,6 +78,43 @@ describe('openplc command', () => {
     expect(livePous()).toEqual(['main'])
   })
 
+  it('refuses deleting an element that does not exist or is of another kind', async () => {
+    await shell.run('openplc datatype create Point --kind structure')
+    await shell.run('openplc hmi create screen Overview')
+    const pending = overlay.pendingCommands().length
+    const refused = async (command: string, reason: string) => {
+      const result = await shell.run(command)
+      expect(result.exitCode).toBe(1)
+      expect(result.stderr).toContain(reason)
+    }
+    await refused('openplc pou delete nope', 'POU nope does not exist')
+    await refused('openplc pou delete Point', 'POU Point does not exist')
+    await refused('openplc datatype delete nope', 'data type nope does not exist')
+    await refused('openplc datatype delete main', 'data type main does not exist')
+    await refused('openplc hmi delete screen nope', 'HMI screen nope does not exist')
+    await refused('openplc hmi delete widget Overview', 'HMI widget Overview does not exist')
+    await refused('openplc hmi delete screen main', 'HMI screen main does not exist')
+    expect(overlay.pendingCommands()).toHaveLength(pending)
+    const listing = (await shell.run('ls pous/programs datatypes hmi')).stdout
+    expect(listing).toContain('main.st')
+    expect(listing).toContain('Point.dt')
+    expect(listing).toContain('Overview.st')
+    const shadow = await overlay.shadowStore()
+    expect(shadow.getState().project.data.pous.map((pou) => pou.name)).toEqual(['main'])
+  })
+
+  it('deletes an element of the named kind', async () => {
+    await shell.run('openplc datatype create Point --kind structure')
+    await shell.run('openplc hmi create screen Overview')
+    expect((await shell.run('openplc datatype delete Point')).exitCode).toBe(0)
+    expect((await shell.run('openplc hmi delete screen Overview')).exitCode).toBe(0)
+    expect((await shell.run('openplc pou delete main')).exitCode).toBe(0)
+    const shadow = (await overlay.shadowStore()).getState().project.data
+    expect(shadow.pous).toEqual([])
+    expect(shadow.dataTypes).toEqual([])
+    expect(shadow.hmi?.screens ?? []).toEqual([])
+  })
+
   it('reports a refused command and records nothing', async () => {
     const result = await shell.run('openplc pou create main --type program --language st')
     expect(result.exitCode).toBe(1)

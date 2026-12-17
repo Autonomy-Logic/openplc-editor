@@ -1023,6 +1023,7 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
       getState().libraryActions.clearUserLibraries()
       getState().fbdFlowActions.clearFBDFlows()
       getState().ladderFlowActions.clearLadderFlows()
+      getState().aiShellActions.endSession()
       getState().projectActions.clearProjects()
       getState().deviceActions.clearDeviceDefinitions()
       getState().workspaceActions.clearWorkspace()

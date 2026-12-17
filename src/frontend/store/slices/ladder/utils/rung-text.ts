@@ -21,6 +21,7 @@ import {
   type ContactVariant,
   type LadderExpr,
   LadderTextError,
+  parseRungs,
   type PinBinding,
   type Position,
   printRung,
@@ -170,18 +171,30 @@ function rungExpression(rung: RungLadderState): SeriesExpr | undefined {
   }
 }
 
+/** Whether the printed rung is text the parser reads, and reads as the same rung. */
+function parsesBack(printed: string): boolean {
+  try {
+    const rungs = parseRungs(printed)
+    return rungs.length === 1 && printRung(rungs[0]) === printed
+  } catch (error) {
+    if (error instanceof LadderTextError) return false
+    throw error
+  }
+}
+
 /**
- * The text of a rung. A rung the text form cannot express, or whose rebuilt diagram would read back differently,
- * comes back read-only with `stEquivalent(rung)` as its body.
+ * The text of a rung. A rung the text form cannot express, whose text the parser would not read back, or whose
+ * rebuilt diagram would read back differently, comes back read-only with `stEquivalent(rung)` as its body.
  */
 export function rungToText(rung: RungLadderState, context: RungTextContext, stEquivalent: () => string): RungText {
   const body = rungExpression(rung)
   if (body !== undefined) {
     const text: RungText = { kind: 'rung', id: rung.id, comment: rung.comment, body, at: NOWHERE }
-    const rebuilt = buildRungFromText(text, context)
-    if (rebuilt.ok) {
+    const printed = printRung(text)
+    const rebuilt = parsesBack(printed) ? buildRungFromText(text, context, { typeChecks: false }) : undefined
+    if (rebuilt?.ok) {
       const again = rungExpression(rebuilt.rung)
-      if (again !== undefined && printRung({ ...text, body: again }) === printRung(text)) return text
+      if (again !== undefined && printRung({ ...text, body: again }) === printed) return text
     }
   }
   return { kind: 'readonly', id: rung.id, comment: rung.comment, st: stEquivalent(), at: NOWHERE }
@@ -189,10 +202,27 @@ export function rungToText(rung: RungLadderState, context: RungTextContext, stEq
 
 /* ───────────────────────────── text → diagram ───────────────────────────── */
 
+/** `typeChecks: false` skips the checks against declared types, for reading a diagram that already exists. */
+export interface RungBuildOptions {
+  typeChecks?: boolean
+}
+
+type PinType = BlockVariant['variables'][number]['type']
+
+/** Whether a pin of this type can take a network: the rule the editor applies when an element is dropped on a pin. */
+function takesNetwork(type: PinType): boolean {
+  const value = type.value.toUpperCase()
+  if (type.definition === 'base-type') return value === 'BOOL'
+  return type.definition === 'generic-type' && (value === 'ANY' || value === 'ANY_BIT')
+}
+
 class Builder {
   readonly networks: LadderPinNetwork[] = []
 
-  constructor(private readonly context: RungTextContext) {}
+  constructor(
+    private readonly context: RungTextContext,
+    private readonly typeChecks: boolean,
+  ) {}
 
   series(series: SeriesExpr): SeriesParallel<Element> {
     return { kind: 'series', items: series.items.map((item) => this.expr(item)) }
@@ -243,6 +273,17 @@ class Builder {
         )
       }
       instance = findVariable(this.context.variables, expr.instance)
+      const declared = instance?.type
+      if (
+        this.typeChecks &&
+        declared !== undefined &&
+        (declared.definition === 'array' || declared.value.toUpperCase() !== signature.name.toUpperCase())
+      ) {
+        throw new LadderTextError(
+          expr.at,
+          `${expr.instance} is declared as ${declared.value}, not ${signature.name}: use an instance of ${signature.name}`,
+        )
+      }
     } else if (expr.instance !== undefined) {
       throw new LadderTextError(expr.at, `${signature.name} is a function and takes no instance`)
     }
@@ -268,6 +309,18 @@ class Builder {
       if (seen.has(`${pin.direction}:${handleId}`)) throw new LadderTextError(pin.at, `pin ${handleId} is bound twice`)
       seen.add(`${pin.direction}:${handleId}`)
       if (pin.network !== undefined) {
+        const pinClass = pin.direction === 'input' ? 'input' : 'output'
+        const pinType = signature.variables.find(
+          (variable) =>
+            variable.name.toUpperCase() === handleId.toUpperCase() &&
+            (variable.class === pinClass || variable.class === 'inOut'),
+        )?.type
+        if (this.typeChecks && pinType !== undefined && !takesNetwork(pinType)) {
+          throw new LadderTextError(
+            pin.at,
+            `pin ${handleId} of ${signature.name} is ${pinType.value}, not BOOL: only a BOOL pin takes a network in { }; bind it to a variable${pin.direction === 'input' ? ' or a literal' : ''}`,
+          )
+        }
         const network: LadderPinNetwork = {
           blockId: built.id,
           handleId,
@@ -300,17 +353,62 @@ class Builder {
   }
 }
 
+export type RungBuildResult = { ok: true; rung: RungLadderState } | { ok: false; error: LadderTextError }
+
 /** Builds the diagram a rung's text describes, laid out as the editor would draw it. */
 export function buildRungFromText(
   text: Extract<RungText, { kind: 'rung' }>,
   context: RungTextContext,
-): { ok: true; rung: RungLadderState } | { ok: false; error: LadderTextError } {
+  options: RungBuildOptions = {},
+): RungBuildResult {
   try {
-    const builder = new Builder(context)
+    const builder = new Builder(context, options.typeChecks ?? true)
     const expr = builder.series(text.body)
     return { ok: true, rung: buildLadderRung(text.id, text.comment, expr, context.labelSource, builder.networks) }
   } catch (error) {
     if (error instanceof LadderTextError) return { ok: false, error }
     throw error
+  }
+}
+
+/** The expression with every block's pins in name order, so two spellings of one rung compare equal. */
+function withSortedPins(expr: LadderExpr): LadderExpr {
+  switch (expr.kind) {
+    case 'series':
+      return sortedSeries(expr)
+    case 'parallel':
+      return { ...expr, branches: expr.branches.map(sortedSeries) }
+    case 'block': {
+      const pins = expr.pins.map((pin) => (pin.network ? { ...pin, network: sortedSeries(pin.network) } : pin))
+      const key = (pin: PinBinding): string => `${pin.direction}:${pin.pin.toUpperCase()}`
+      return { ...expr, pins: pins.sort((x, y) => key(x).localeCompare(key(y))) }
+    }
+    default:
+      return expr
+  }
+}
+
+const sortedSeries = (series: SeriesExpr): SeriesExpr => ({ ...series, items: series.items.map(withSortedPins) })
+
+/** A rung body without what the diagram does not keep: the order pins were written in and the case of names. */
+const canonicalBody = (body: SeriesExpr): string =>
+  printRung({ kind: 'rung', id: 'r', comment: '', body: sortedSeries(body), at: NOWHERE }).toUpperCase()
+
+/**
+ * Builds the diagram of a written rung and reads it back: a rung that would come back read-only, or as other text
+ * than the one written, is refused at the position of the rung.
+ */
+export function buildWrittenRung(text: Extract<RungText, { kind: 'rung' }>, context: RungTextContext): RungBuildResult {
+  const built = buildRungFromText(text, context)
+  if (!built.ok) return built
+  const back = rungToText(built.rung, context, () => '')
+  if (back.kind === 'rung' && canonicalBody(back.body) === canonicalBody(text.body)) return built
+  const outcome =
+    back.kind === 'rung'
+      ? `it reads back as: ${printRung(back).split('\n').slice(1).join(' ').trim()}`
+      : 'its diagram reads back as a read-only rung'
+  return {
+    ok: false,
+    error: new LadderTextError(text.at, `rung ${text.id} cannot be drawn as written: ${outcome}`),
   }
 }

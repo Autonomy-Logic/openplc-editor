@@ -1,4 +1,5 @@
 import type { OpenPLCStore } from '../../../store'
+import { isLegalIdentifier } from '../../../utils/keywords'
 import type { ApplyResult } from '../apply-code-text'
 import type { ChangeCommand } from '../overlay'
 import { ArgumentError, describeChange } from './values'
@@ -73,3 +74,11 @@ export const fromResponse = (
     : { ok: false, reason: response.message ?? response.title ?? fallback }
 
 export const refuse = (reason: string): ApplyResult => ({ ok: false, reason })
+
+/** Why `name` cannot name an element, or undefined when it can. */
+export function identifierProblem(name: string): string | undefined {
+  const [legal, reason] = isLegalIdentifier(name)
+  return legal ? undefined : `'${name}' ${reason}`
+}
+
+export const sameName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()

@@ -6,6 +6,7 @@ import type { PLCVariable } from '../../../../../middleware/shared/ports'
 import { PLCPou } from '../../../../../middleware/shared/ports'
 import { RefreshIcon } from '../../../../assets/icons/interface/Refresh'
 import { useIsDebuggerVisible } from '../../../../hooks/use-debug-value'
+import { useIsEditingLocked } from '../../../../hooks/use-editing-lock'
 import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../store'
 import { LibraryState } from '../../../../store/slices/library'
 import { checkVariableName } from '../../../../store/slices/project/validation/variables'
@@ -73,7 +74,7 @@ export const BlockNodeElement = <T extends object>({
   const { setNodes, setEdges, setHandleBranches } = useOpenPLCStore((state) => state.ladderFlowActions)
   const { updateVariable, deleteVariable } = useOpenPLCStore((state) => state.projectActions)
   const pushToHistory = useOpenPLCStore((state) => state.snapshotActions.pushToHistory)
-  const isDebuggerVisible = useIsDebuggerVisible()
+  const isEditingLocked = useIsEditingLocked()
   const view = useLadderNodeView(nodeId ?? '')
   const themePalette = useLadderThemePalette()
 
@@ -102,7 +103,9 @@ export const BlockNodeElement = <T extends object>({
   const palette = standalone === undefined ? view.palette : themePalette
 
   const [typeValue, setTypeValue] = useState<string>('')
-  const [editingType, setEditingType] = useState<boolean>(() => blockType === 'generic' && !disabled)
+  const [editingType, setEditingType] = useState<boolean>(
+    () => blockType === 'generic' && !disabled && !isEditingLocked,
+  )
   const [wrongName, setWrongName] = useState<boolean>(false)
 
   const resolveLibraryBlock = (blockNameValue: string, libraries: LibraryState['libraries'], pous: PLCPou[]) => {
@@ -359,7 +362,7 @@ export const BlockNodeElement = <T extends object>({
             testId={`ld-block-type-${nodeId ?? 'preview'}`}
             palette={palette}
             fill={palette.text}
-            editable={!disabled && !isDebuggerVisible}
+            editable={!disabled && !isEditingLocked}
             editing={editingType}
             onEditingChange={setEditingType}
             value={typeValue}
@@ -389,6 +392,7 @@ const Block = <T extends object>(block: BlockProps<T>) => {
   const { type: blockType } = (data.variant as BlockVariant) ?? DEFAULT_BLOCK_TYPE
   const documentation = getBlockDocumentation(data.variant as newBlockVariant)
   const isDebuggerVisible = useIsDebuggerVisible()
+  const isEditingLocked = useIsEditingLocked()
   const powered = useLadderBlockPowered(id)
   const { palette } = useLadderNodeView(id)
 
@@ -912,7 +916,7 @@ const Block = <T extends object>(block: BlockProps<T>) => {
                             testId={`ld-block-instance-${id}`}
                             palette={palette}
                             fill={wrongVariable ? LADDER_ERROR_COLOUR : palette.text}
-                            editable={!isDebuggerVisible}
+                            editable={!isEditingLocked}
                             editing={editingInstance}
                             onEditingChange={setEditingInstance}
                             value={blockVariableValue}

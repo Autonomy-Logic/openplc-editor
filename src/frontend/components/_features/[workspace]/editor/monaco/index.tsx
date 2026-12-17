@@ -90,6 +90,7 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
     workspace: {
       systemConfigs: { shouldUseDarkMode },
       isDebuggerVisible,
+      isReviewOnly,
       fbSelectedInstance,
       fbDebugInstances,
       aiAssistantEnabled,
@@ -139,6 +140,7 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
 
   // Under an agent review the editor shows the agent's body read-only, with each change against the project marked.
   const pouDiff = usePouDiff()
+  const isDiffShown = pouDiff !== null || isReviewOnly
   const agentReview = pouDiff?.review ?? null
   const agentBody = pouDiff?.diff.body
   useEffect(() => {
@@ -299,6 +301,8 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
 
   useEffect(() => {
     if (!capabilities.hasFileWatcher) return
+    // A diff draws a store of its own, whose body is not the file's.
+    if (isDiffShown) return
 
     const currentProjectPath = store.getState().project.meta.path
     if (!currentProjectPath || !pou) return
@@ -357,7 +361,7 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
         watchedFilePathRef.current = null
       }
     }
-  }, [pou?.pouType, name, language, capabilities.hasFileWatcher, store])
+  }, [pou?.pouType, name, language, capabilities.hasFileWatcher, store, isDiffShown])
 
   // onMount only fires once, so onDidChangeModel detects later model switches (tab changes
   // with keepCurrentModel) and bumps modelVersion to trigger debugVarPositions recomputation.
@@ -373,7 +377,7 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
   // Update readOnly when debugger visibility changes (editor-only)
   useEffect(() => {
     editorRef.current?.updateOptions({ readOnly: isDebuggerVisible || pouDiff !== null })
-  }, [isDebuggerVisible])
+  }, [isDebuggerVisible, pouDiff])
 
   // Applies a programmatic cursor jump (e.g. a compile-error click) to a mounted editor;
   // onMount only covers the initial position. The editor's own cursor moves are never
@@ -819,7 +823,7 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
       applyThemeNow(monacoInstance, isDark)
     }
 
-    if (capabilities.hasFileWatcher) {
+    if (capabilities.hasFileWatcher && !isDiffShown) {
       void (async () => {
         const isSaved = store.getState().fileActions.getSavedState({ name })
         if (!isSaved) return

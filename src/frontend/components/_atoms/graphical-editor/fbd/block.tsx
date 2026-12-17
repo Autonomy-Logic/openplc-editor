@@ -2,6 +2,7 @@ import { FocusEvent, memo, useEffect, useMemo, useRef, useState } from 'react'
 
 import type { PLCVariable } from '../../../../../middleware/shared/ports/types'
 import { RefreshIcon } from '../../../../assets/icons/interface/Refresh'
+import { useIsEditingLocked } from '../../../../hooks/use-editing-lock'
 import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../store'
 import { checkVariableName } from '../../../../store/slices/project/validation/variables'
 import { cn } from '../../../../utils/cn'
@@ -76,6 +77,7 @@ export const BlockNodeElement = <T extends object>({
   scale?: number
 }) => {
   const store = useOpenPLCStoreApi()
+  const isEditingLocked = useIsEditingLocked()
   const pouName = useBoundPou()
   const editor = useBoundEditorModel()
   const { updateModelVariables, updateModelFBD } = useOpenPLCStore((state) => state.editorActions)
@@ -324,7 +326,7 @@ export const BlockNodeElement = <T extends object>({
         placeholder='???'
         className='absolute bg-transparent outline-none'
         style={FBD_BLOCK_TYPE_STYLE}
-        disabled={disabled}
+        disabled={disabled || isEditingLocked}
         onFocus={handleFocusInput}
         onBlur={() => inputNameFocus && handleNameInputOnBlur()}
         onKeyDown={(e) => e.key === 'Enter' && inputNameRef.current?.blur()}
@@ -399,6 +401,7 @@ const Block = <T extends object>(block: BlockProps<T>) => {
   const { type: blockType, name: blockVariantName } = (data.variant as BlockVariant) ?? DEFAULT_BLOCK_TYPE
   const documentation = getBlockDocumentation(data.variant as BlockVariant)
 
+  const isEditingLocked = useIsEditingLocked()
   const [blockVariableValue, setBlockVariableValue] = useState<string>('')
   const [wrongVariable, setWrongVariable] = useState<boolean>(false)
   const [hoveringBlock, setHoveringBlock] = useState(false)
@@ -923,6 +926,8 @@ const Block = <T extends object>(block: BlockProps<T>) => {
               scrollLimiter: 14,
             }}
             ref={inputVariableRef}
+            disabled={isEditingLocked}
+            readOnly={isEditingLocked}
             textAreaClassName="text-center text-xs leading-3 [font-family:'JetBrains_Mono',ui-monospace,monospace]"
             highlightClassName="text-center text-xs leading-3 [font-family:'JetBrains_Mono',ui-monospace,monospace]"
           />

@@ -42,6 +42,39 @@ parentPort.postMessage({ stdout: 'bytes ' + workerData.length, stderr: '', exitC
     expect(run.stderr).toContain('stopped after 0.3 s')
   })
 
+  it('returns what a run printed before it was stopped at the limit', async () => {
+    const script = worker(
+      'print-then-hang',
+      `const { parentPort } = require('node:worker_threads')
+parentPort.postMessage({ fd: 1, bytes: new TextEncoder().encode('[PASS] first\\n') })
+parentPort.postMessage({ fd: 2, bytes: new TextEncoder().encode('note\\n') })
+for (;;) {}`,
+    )
+
+    const run = await runUnitTestModule(new Uint8Array(), 1500, script)
+
+    expect(run).toEqual({
+      stdout: '[PASS] first\n',
+      stderr: 'note\nthe tests were stopped after 1.5 s\n',
+      exitCode: 124,
+    })
+  })
+
+  it('returns the worker result unchanged when output was streamed before it', async () => {
+    const script = worker(
+      'stream-then-result',
+      `const { parentPort } = require('node:worker_threads')
+parentPort.postMessage({ fd: 1, bytes: new TextEncoder().encode('partial') })
+parentPort.postMessage({ stdout: 'whole\\n', stderr: '', exitCode: 0 })`,
+    )
+
+    await expect(runUnitTestModule(new Uint8Array(), 5000, script)).resolves.toEqual({
+      stdout: 'whole\n',
+      stderr: '',
+      exitCode: 0,
+    })
+  })
+
   it('reports a worker that ends without a result or sends something else', async () => {
     const silent = await runUnitTestModule(new Uint8Array(), 5000, worker('silent', 'process.exit(7)'))
     const garbled = await runUnitTestModule(

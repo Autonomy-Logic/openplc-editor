@@ -5,9 +5,12 @@ import { join } from 'node:path'
 import type { WasmCompileRequest, WasmCompileResult } from '../../wasm-toolchain/compile-to-wasm'
 import {
   buildUnitTests,
+  createUnitTestRunCollector,
+  isWasiOutputChunk,
   prepareUnitTests,
   runWasiCommand,
   UNIT_TEST_DIR,
+  UNIT_TEST_FAULT_UNIT,
   unitTestPous,
   unitTestUnsupportedReason,
   unitTestWasmRequest,
@@ -35,10 +38,9 @@ const POUS = unitTestPous([
 ])
 const TESTS = [{ fileName: 'gain.st', source: `TEST 'gain doubles'\n  ASSERT_EQ(Gain(21), 42);\nEND_TEST\n` }]
 
-const TEST_HEADER = readFileSync(
-  join(__dirname, '../../../../../node_modules/strucpp/src/runtime/test/iec_test.hpp'),
-  'utf8',
-)
+const RUNTIME_DIR = join(__dirname, '../../../../../node_modules/strucpp/src/runtime')
+const TEST_HEADER = readFileSync(join(RUNTIME_DIR, 'test/iec_test.hpp'), 'utf8')
+const FAULT_HEADER = readFileSync(join(RUNTIME_DIR, 'include/iec_fault.hpp'), 'utf8')
 
 describe('prepareUnitTests', () => {
   it('compiles the program as a test build and generates the runner', () => {
@@ -79,6 +81,35 @@ describe('prepareUnitTests', () => {
     expect(unknown).toMatchObject({ ok: false, stage: 'tests' })
     expect(empty).toEqual({ ok: false, stage: 'tests', output: 'no TEST cases found in the test files' })
   })
+
+  it('reports an error in one of two test files of the same basename with its own path and source line', () => {
+    const good = { fileName: 'a/limits.st', source: "TEST 'low'\n  ASSERT_EQ(Gain(1), 2);\nEND_TEST\n" }
+    const bad = { fileName: 'b/limits.st', source: "TEST 'high'\n\n  ASSERT_EQ(Missing9, 2);\nEND_TEST\n" }
+
+    const prepared = prepareUnitTests(PROGRAM, POUS, [good, bad], [])
+
+    expect(prepared).toMatchObject({ ok: false, stage: 'tests' })
+    if (prepared.ok) return
+    expect(prepared.output).toContain('b/limits.st:3:')
+    expect(prepared.output).toContain('ASSERT_EQ(Missing9, 2);')
+    expect(prepared.output).not.toContain('a/limits.st')
+  })
+
+  it('keeps test files of the same basename apart in the runner', () => {
+    const prepared = prepareUnitTests(
+      PROGRAM,
+      POUS,
+      [
+        { fileName: 'a/limits.st', source: "TEST 'low'\n  ASSERT_EQ(Gain(1), 2);\nEND_TEST\n" },
+        { fileName: 'b/limits.st', source: "TEST 'high'\n  ASSERT_EQ(Gain(2), 4);\nEND_TEST\n" },
+      ],
+      [],
+    )
+
+    if (!prepared.ok) throw new Error(prepared.output)
+    expect(prepared.files['test_main.cpp']).toContain('runner("a/limits.st")')
+    expect(prepared.files['test_main.cpp']).toContain('runner("b/limits.st")')
+  })
 })
 
 describe('withoutExceptions', () => {
@@ -109,6 +140,7 @@ describe('unitTestWasmRequest', () => {
       'strucpp/generated.cpp',
       'strucpp/generated.hpp',
       'strucpp_runtime/include/iec_types.hpp',
+      `${UNIT_TEST_DIR}/iec_fault.cpp`,
       `${UNIT_TEST_DIR}/iec_test.hpp`,
       `${UNIT_TEST_DIR}/test_main.cpp`,
     ])
@@ -116,9 +148,36 @@ describe('unitTestWasmRequest', () => {
     expect(request.units.map((unit) => unit.source)).toEqual([
       'strucpp/generated.cpp',
       `${UNIT_TEST_DIR}/test_main.cpp`,
+      `${UNIT_TEST_DIR}/iec_fault.cpp`,
     ])
+    expect(request.files[`${UNIT_TEST_DIR}/iec_fault.cpp`]).toBe(UNIT_TEST_FAULT_UNIT)
     expect(request.cxxFlags).toEqual(expect.arrayContaining(['-fno-exceptions', `-I${UNIT_TEST_DIR}`]))
     expect(request.linkFlags).not.toContain('-mexec-model=reactor')
+  })
+})
+
+describe('UNIT_TEST_FAULT_UNIT', () => {
+  const squash = (text: string) => text.replace(/\s+/g, ' ')
+
+  it('defines the fault handler the runtime declares, with the same signature', () => {
+    const declaration = /\[\[noreturn\]\] void iec_runtime_fault\(([^)]*)\) noexcept;/.exec(FAULT_HEADER)
+
+    expect(declaration?.[1]).toBe('IecFault reason, const char* context = nullptr')
+    expect(squash(UNIT_TEST_FAULT_UNIT)).toContain(
+      'namespace strucpp { [[noreturn]] void iec_runtime_fault(IecFault reason, const char* context) noexcept {',
+    )
+    expect(UNIT_TEST_FAULT_UNIT).toContain('#include "iec_fault.hpp"')
+  })
+
+  it('names every fault the runtime can raise, prints to stderr and traps', () => {
+    const body = /enum class IecFault[^{]*\{([^}]*)\}/.exec(FAULT_HEADER)?.[1] ?? ''
+    const faults = [...body.matchAll(/^\s*(\w+)\s*=/gm)].map((match) => match[1])
+
+    expect(faults).toEqual(['NullReference', 'ArrayBounds', 'BadLocation'])
+    for (const fault of faults) expect(UNIT_TEST_FAULT_UNIT).toContain(`case IecFault::${fault}:`)
+    expect(UNIT_TEST_FAULT_UNIT).toContain('std::fprintf(stderr, "runtime fault: %s (%s)\\n", text, context);')
+    expect(UNIT_TEST_FAULT_UNIT).toContain('std::fprintf(stderr, "runtime fault: %s\\n", text);')
+    expect(UNIT_TEST_FAULT_UNIT.indexOf('__builtin_trap();')).toBeGreaterThan(UNIT_TEST_FAULT_UNIT.indexOf('fprintf'))
   })
 })
 
@@ -272,5 +331,85 @@ describe('runWasiCommand', () => {
     expect(run.stdout).toBe('hi\n')
     expect(run.exitCode).toBe(134)
     expect(run.stderr).toContain('the test runner stopped')
+  })
+})
+
+describe('runWasiCommand output callback', () => {
+  it('hands each write to the callback as a copy and returns the same result as without it', () => {
+    const chunks: { fd: number; text: string }[] = []
+    const module = wasiModule([...WRITE_HI, ...WRITE_HI, 0x41, 3, 0x10, 1])
+
+    const run = runWasiCommand(module, (fd, bytes) => chunks.push({ fd, text: new TextDecoder().decode(bytes) }))
+
+    expect(chunks).toEqual([
+      { fd: 1, text: 'hi\n' },
+      { fd: 1, text: 'hi\n' },
+    ])
+    expect(run).toEqual(runWasiCommand(module))
+    expect(run).toEqual({ stdout: 'hi\nhi\n', stderr: '', exitCode: 3 })
+  })
+
+  it('gives bytes that do not share the module memory', () => {
+    const sizes: number[] = []
+
+    runWasiCommand(wasiModule(WRITE_HI), (_fd, bytes) => sizes.push(bytes.buffer.byteLength))
+
+    expect(sizes).toEqual([3])
+  })
+})
+
+describe('createUnitTestRunCollector', () => {
+  const bytes = (text: string) => new TextEncoder().encode(text)
+
+  it('returns the result the worker sent unchanged, whatever output came before it', () => {
+    const collector = createUnitTestRunCollector()
+    const result = { stdout: 'all\n', stderr: 'warn\n', exitCode: 1 }
+
+    expect(collector.receive({ fd: 1, bytes: bytes('al') })).toBeNull()
+    expect(collector.receive({ fd: 2, bytes: bytes('warn\n') })).toBeNull()
+    expect(collector.receive(result)).toBe(result)
+  })
+
+  it('returns the output received so far when the run is stopped at the time limit', () => {
+    const collector = createUnitTestRunCollector()
+    const euro = bytes('€')
+    collector.receive({ fd: 1, bytes: bytes('[PASS] first\n') })
+    collector.receive({ fd: 1, bytes: euro.subarray(0, 1) })
+    collector.receive({ fd: 1, bytes: euro.subarray(1) })
+    collector.receive({ fd: 2, bytes: bytes('half a line') })
+
+    expect(collector.timedOut(30_000)).toEqual({
+      stdout: '[PASS] first\n€',
+      stderr: 'half a line\nthe tests were stopped after 30 s\n',
+      exitCode: 124,
+    })
+  })
+
+  it('reports a stopped run with no output as before', () => {
+    expect(createUnitTestRunCollector().timedOut(300)).toEqual({
+      stdout: '',
+      stderr: 'the tests were stopped after 0.3 s\n',
+      exitCode: 124,
+    })
+  })
+
+  it('reports a failed worker and a message that is no result, with the output received so far', () => {
+    const failed = createUnitTestRunCollector()
+    failed.receive({ fd: 1, bytes: bytes('one\n') })
+    const garbled = createUnitTestRunCollector()
+
+    expect(failed.failed('the test runner failed: boom')).toEqual({
+      stdout: 'one\n',
+      stderr: 'the test runner failed: boom\n',
+      exitCode: 1,
+    })
+    expect(garbled.receive('nope')).toEqual({ stdout: '', stderr: 'the test runner sent no result\n', exitCode: 1 })
+  })
+
+  it('accepts only stdout and stderr chunks that carry bytes', () => {
+    expect(isWasiOutputChunk({ fd: 1, bytes: bytes('x') })).toBe(true)
+    expect(isWasiOutputChunk({ fd: 3, bytes: bytes('x') })).toBe(false)
+    expect(isWasiOutputChunk({ fd: 1, bytes: 'x' })).toBe(false)
+    expect(isWasiOutputChunk(null)).toBe(false)
   })
 })

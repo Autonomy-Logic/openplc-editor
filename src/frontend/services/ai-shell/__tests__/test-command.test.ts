@@ -120,7 +120,33 @@ describe('openplc test', () => {
     await run('openplc test')
     await run('cd /tests/units && openplc test b.st')
 
-    expect(calls.map((call) => call.tests.map((test) => test.fileName))).toEqual([['a.st', 'b.st'], ['b.st']])
+    expect(calls.map((call) => call.tests.map((test) => test.fileName))).toEqual([
+      ['a.st', 'units/b.st'],
+      ['units/b.st'],
+    ])
+  })
+
+  it('names each test file by its path under /tests, so files with one basename stay apart', async () => {
+    const other = TEST.replace('test_scale', 'test_other')
+    await run(`mkdir -p /tests/a /tests/b && cat > /tests/a/limits.st <<'EOF'\n${TEST}EOF`)
+    await run(`cat > /tests/b/limits.st <<'EOF'\n${other}EOF`)
+
+    await run('openplc test')
+    await run('cd /tests && openplc test b/limits.st a/limits.st')
+
+    expect(calls[0].tests).toEqual([
+      { fileName: 'a/limits.st', source: TEST },
+      { fileName: 'b/limits.st', source: other },
+    ])
+    expect(calls[1].tests.map((test) => test.fileName)).toEqual(['b/limits.st', 'a/limits.st'])
+  })
+
+  it('names a test file outside /tests by its whole path', async () => {
+    await run(`mkdir -p /scratch && cat > /scratch/limits.st <<'EOF'\n${TEST}EOF`)
+
+    await run('openplc test /scratch/limits.st')
+
+    expect(calls[0].tests.map((test) => test.fileName)).toEqual(['/scratch/limits.st'])
   })
 })
 

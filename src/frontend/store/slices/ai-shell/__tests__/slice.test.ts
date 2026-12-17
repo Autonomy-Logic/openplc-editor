@@ -1,6 +1,6 @@
 import { createTestStore } from '@root/frontend/store/testing'
 
-import { hasPendingAgentChanges } from '..'
+import { hasPendingAgentChanges, setAgentSessionEnder } from '..'
 
 describe('aiShell slice', () => {
   it('tracks running state, the review and errors, and resets', () => {
@@ -35,5 +35,20 @@ describe('aiShell slice', () => {
       revision: 0,
       selectedPath: null,
     })
+  })
+
+  it('ends the agent session registered for its own store, and none once it is cleared', () => {
+    const store = createTestStore()
+    const other = createTestStore()
+    const end = vi.fn()
+    store.getState().aiShellActions.endSession()
+    setAgentSessionEnder(store, end)
+    other.getState().aiShellActions.endSession()
+    expect(end).not.toHaveBeenCalled()
+    store.getState().aiShellActions.endSession()
+    expect(end).toHaveBeenCalledTimes(1)
+    setAgentSessionEnder(store, undefined)
+    store.getState().aiShellActions.endSession()
+    expect(end).toHaveBeenCalledTimes(1)
   })
 })

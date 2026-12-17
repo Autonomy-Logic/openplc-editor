@@ -142,7 +142,9 @@ describe('agent review tab', () => {
     render(<AgentReviewEditor />, wrapper())
     await waitFor(() => expect(screen.getByTestId('code-editor').textContent).toBe('Dosing'))
     expect(screen.queryByRole('button', { name: 'View as text' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Accept file' })).toBeTruthy()
+    // A POU that exists only through a pending command is a preview: it is settled with that command.
+    expect(screen.queryByRole('button', { name: 'Accept file' })).toBeNull()
+    expect(screen.getByText(/accept or reject it in the changes list/)).toBeTruthy()
   })
 })
 

@@ -14,7 +14,17 @@ import type { OpenPLCStore } from '../../../store'
 import type { ProjectActions } from '../../../store/slices/project/types'
 import { newUuid } from '../../../utils/new-uuid'
 import type { ParsedArgs } from './args'
-import { buildWith, built, type BuiltCommand, describedCommand, fromResponse, refuse, usage } from './command-kit'
+import {
+  buildWith,
+  built,
+  type BuiltCommand,
+  describedCommand,
+  fromResponse,
+  identifierProblem,
+  refuse,
+  sameName,
+  usage,
+} from './command-kit'
 import {
   ArgumentError,
   parseAssignments,
@@ -302,9 +312,10 @@ function serverCommand(verb: string, args: ParsedArgs): BuiltCommand {
     )
   }
   if (verb === 'delete') {
-    return built(`Delete server ${name}`, (store) =>
-      fromResponse(store.getState().serverActions.delete(name), `server ${name} not deleted`),
-    )
+    return built(`Delete server ${name}`, (store) => {
+      if (!findServer(store, name)) return refuse(`server ${name} does not exist`)
+      return fromResponse(store.getState().serverActions.delete(name), `server ${name} not deleted`)
+    })
   }
   if (verb === 'rename' && second) {
     return built(`Rename server ${name} to ${second}`, (store) =>
@@ -420,9 +431,10 @@ function remoteDeviceCommand(verb: string, args: ParsedArgs): BuiltCommand {
     )
   }
   if (verb === 'delete') {
-    return built(`Delete remote device ${name}`, (store) =>
-      fromResponse(store.getState().remoteDeviceActions.delete(name), `${name} not deleted`),
-    )
+    return built(`Delete remote device ${name}`, (store) => {
+      if (!findRemote(store, name)) return refuse(`remote device ${name} does not exist`)
+      return fromResponse(store.getState().remoteDeviceActions.delete(name), `${name} not deleted`)
+    })
   }
   if (verb === 'rename' && second) {
     return built(`Rename remote device ${name} to ${second}`, (store) =>
@@ -495,9 +507,11 @@ function taskCommand(verb: string, args: ParsedArgs): BuiltCommand {
     if (args.flags.triggering) assignments.set('triggering', args.flags.triggering)
     if (args.flags.priority) assignments.set('priority', args.flags.priority)
     const data = taskFields(assignments, { name, triggering: 'Cyclic', interval: '', priority: 0 })
-    return describedCommand(`Add task ${name}`, tasksOf, (store) =>
-      fromResponse(actions(store).createTask({ data }), `task ${name} not added`),
-    )
+    return describedCommand(`Add task ${name}`, tasksOf, (store) => {
+      const problem = nameProblem('task', name, tasksOf(store), -1)
+      if (problem) return refuse(problem)
+      return fromResponse(actions(store).createTask({ data }), `task ${name} not added`)
+    })
   }
   const rowOf = (store: OpenPLCStore) => tasksOf(store).findIndex((task) => task.name === name)
   if (verb === 'delete') {
@@ -517,10 +531,34 @@ function taskCommand(verb: string, args: ParsedArgs): BuiltCommand {
       const rowId = rowOf(store)
       if (rowId < 0) return refuse(`task ${name} does not exist`)
       const data = taskFields(assignments, tasksOf(store)[rowId])
-      return fromResponse(actions(store).updateTask({ rowId, data }), `task ${name} not changed`)
+      const problem = data.name === name ? undefined : nameProblem('task', data.name, tasksOf(store), rowId)
+      if (problem) return refuse(problem)
+      const result = fromResponse(actions(store).updateTask({ rowId, data }), `task ${name} not changed`)
+      if (result.ok && data.name !== name) moveInstances(store, name, data.name)
+      return result
     })
   }
   return usage(TASK_HELP.join('\n  '))
+}
+
+/** Why the row `own` of `taken` cannot be called `name`: not an identifier, or the name of another row. */
+function nameProblem(
+  kind: 'task' | 'instance',
+  name: string,
+  taken: ReadonlyArray<{ name: string }>,
+  own: number,
+): string | undefined {
+  const problem = identifierProblem(name)
+  if (problem) return `${kind} name ${problem}`
+  const duplicate = taken.some((row, index) => index !== own && sameName(row.name, name))
+  return duplicate ? `${kind} ${name} already exists` : undefined
+}
+
+/** Points the instances of task `from` at `to`. */
+function moveInstances(store: OpenPLCStore, from: string, to: string): void {
+  instancesOf(store).forEach((instance, rowId) => {
+    if (instance.task === from) actions(store).updateInstance({ rowId, data: { ...instance, task: to } })
+  })
 }
 
 function instanceFields(store: OpenPLCStore, instance: PLCInstance): PLCInstance | string {
@@ -540,6 +578,8 @@ function instanceCommand(verb: string, args: ParsedArgs): BuiltCommand {
       program: requireFlag(args.flags, 'program'),
     }
     return describedCommand(`Add instance ${name}`, instancesOf, (store) => {
+      const problem = nameProblem('instance', name, instancesOf(store), -1)
+      if (problem) return refuse(problem)
       const data = instanceFields(store, instance)
       if (typeof data === 'string') return refuse(data)
       return fromResponse(actions(store).createInstance({ data }), `instance ${name} not added`)
@@ -565,6 +605,8 @@ function instanceCommand(verb: string, args: ParsedArgs): BuiltCommand {
         else if (key === 'task') next.task = value
         else if (key === 'program') next.program = value
       }
+      const problem = next.name === name ? undefined : nameProblem('instance', next.name, instancesOf(store), rowId)
+      if (problem) return refuse(problem)
       const data = instanceFields(store, next)
       if (typeof data === 'string') return refuse(data)
       return fromResponse(actions(store).updateInstance({ rowId, data }), `instance ${name} not changed`)

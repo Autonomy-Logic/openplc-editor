@@ -80,9 +80,19 @@ function applyPou(store: OpenPLCStore, name: string, content: string): ApplyResu
 function applyDataType(store: OpenPLCStore, name: string, content: string): ApplyResult {
   const parsed = parseDataTypeFromText(content, name)
   if (!parsed.dataType) return refuse(parsed.error ?? `data type ${name} does not parse`)
-  return applyDataTypeText(store, name, content).success
-    ? { ok: true }
-    : refuse(`data type ${name} could not be applied`)
+  const state = store.getState()
+  if (state.project.data.dataTypes.some((dataType) => dataType.name === name)) {
+    return applyDataTypeText(store, name, content).success
+      ? { ok: true }
+      : refuse(`data type ${name} could not be applied`)
+  }
+  const unparsed = state.unparsedDataTypeFiles.find((file) => file.relativePath === `datatypes/${name}.dt`)
+  if (!unparsed) return refuse(`data type ${name} does not exist`)
+  const created = state.projectActions.createDatatype({ data: parsed.dataType })
+  if (!created.ok) return refuse(created.message ?? `data type ${name} could not be created`)
+  state.projectActions.removeUnparsedDataTypeFile(unparsed.relativePath)
+  state.projectActions.regenerateDatatypeText(name)
+  return { ok: true }
 }
 
 function applyHmi(store: OpenPLCStore, element: 'screen' | 'widget', name: string, content: string): ApplyResult {
@@ -119,6 +129,7 @@ function applyGlobalVariableList(store: OpenPLCStore, name: string, content: str
   const actions = store.getState().projectActions
   actions.updateGlobalVariableList(name, parsed.globalVariableList.variables)
   actions.updateGlobalVariableListQualifier(name, parsed.globalVariableList.qualifier)
+  actions.regenerateGlobalVariableListText(name)
   return { ok: true }
 }
 

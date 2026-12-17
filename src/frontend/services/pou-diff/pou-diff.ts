@@ -20,6 +20,8 @@ export interface RungDiff {
   /** The id of the rung in the project, which a `before` copy shares with its changed rung. */
   rungId: string
   mark: RungMark
+  /** True on the two marks of a rung that changed place: `removed` where it was and `added` where it is now. */
+  moved?: boolean
 }
 
 /** One POU with its changes marked, in a store of its own that the POU's editors draw read-only. */
@@ -32,8 +34,6 @@ export interface PouDiff {
   store: OpenPLCStore
   /** Ladder: the mark of each changed rung of the merged diagram, by the id it is drawn under. */
   rungs: ReadonlyMap<string, RungDiff>
-  /** Ladder and FBD: true when the diagram differs. */
-  diagramChanged: boolean
   /** Textual POUs: the body on each side. */
   body?: { live: string; agent: string }
   /** The variable declarations on each side, as text. */
@@ -42,6 +42,9 @@ export interface PouDiff {
 
 const POU_PATH = /^pous\/[^/]+\/([^/]+)\.[A-Za-z0-9]+$/
 const BEFORE_SUFFIX = '::before'
+const OLD_PLACE_SUFFIX = '::old'
+const DROP_SUFFIX = '::drop'
+const PLACE_SUFFIX = '::place'
 
 /** The POU a project file path holds, or undefined for any other file. */
 export function pouOfPath(path: string): string | undefined {
@@ -144,25 +147,71 @@ export function ladderSections(content: string): LadderSections {
 const joinSections = ({ head, rungs, tail }: LadderSections): string =>
   [...head, ...rungs.flatMap((rung) => rung.lines), ...tail].join('\n')
 
+/** The ids both orders hold that keep their relative order in both: a longest common subsequence of the two. */
+function stableIds(first: readonly string[], second: readonly string[]): Set<string> {
+  const place = new Map(second.map((id, index) => [id, index]))
+  const common = first.flatMap((id) => {
+    const at = place.get(id)
+    return at === undefined ? [] : [{ id, at }]
+  })
+  // Longest increasing run of the second order's positions, read in the first order.
+  const length = common.map(() => 1)
+  const previous = common.map(() => -1)
+  let last = -1
+  common.forEach((entry, index) => {
+    for (let earlier = 0; earlier < index; earlier += 1) {
+      if (common[earlier].at < entry.at && length[earlier] + 1 > length[index]) {
+        length[index] = length[earlier] + 1
+        previous[index] = earlier
+      }
+    }
+    if (last < 0 || length[index] > length[last]) last = index
+  })
+  const stable = new Set<string>()
+  for (let index = last; index >= 0; index = previous[index]) stable.add(common[index].id)
+  return stable
+}
+
+/**
+ * The rung `withRungFrom` takes to accept or reject the mark `rung`. A rung that changed place is taken out where the
+ * mark's own side lacks it, and put where the other side has it.
+ */
+export function rungReviewRef(rung: RungDiff, action: 'accept' | 'reject'): string {
+  if (!rung.moved) return rung.rungId
+  const drops = (rung.mark === 'removed') === (action === 'accept')
+  return `${rung.rungId}${drops ? DROP_SUFFIX : PLACE_SUFFIX}`
+}
+
 /**
  * `base` with rung `rungId` as `source` has it: replaced, removed when `source` has no such rung, or inserted after
- * the nearest earlier rung both files have. With `declarations`, `base` also takes the declarations of `source`.
+ * the nearest earlier rung that keeps its place in both files. A `rungReviewRef` of a rung that changed place either
+ * takes the rung out of `base` or puts it where `source` has it. With `declarations`, `base` also takes the
+ * declarations of `source`.
  */
 export function withRungFrom(base: string, source: string, rungId: string, declarations: boolean): string {
   const target = ladderSections(base)
   const origin = ladderSections(source)
-  const wanted = origin.rungs.find((rung) => rung.id === rungId)
-  const at = target.rungs.findIndex((rung) => rung.id === rungId)
+  const drop = rungId.endsWith(DROP_SUFFIX)
+  const place = rungId.endsWith(PLACE_SUFFIX)
+  const id = drop || place ? rungId.slice(0, rungId.lastIndexOf('::')) : rungId
+  const wanted = drop ? undefined : origin.rungs.find((rung) => rung.id === id)
+  const at = target.rungs.findIndex((rung) => rung.id === id)
   let rungs = target.rungs
   if (!wanted) {
-    rungs = rungs.filter((rung) => rung.id !== rungId)
-  } else if (at >= 0) {
+    rungs = rungs.filter((rung) => rung.id !== id)
+  } else if (at >= 0 && !place) {
     rungs = rungs.map((rung, index) => (index === at ? wanted : rung))
   } else {
+    rungs = rungs.filter((rung) => rung.id !== id)
+    const stable = stableIds(
+      rungs.map((rung) => rung.id),
+      origin.rungs.map((rung) => rung.id),
+    )
     const before = origin.rungs.slice(0, origin.rungs.indexOf(wanted)).map((rung) => rung.id)
     let after = -1
-    for (const id of before) {
-      const found = rungs.findIndex((rung) => rung.id === id)
+    for (const earlier of before) {
+      if (!stable.has(earlier)) continue
+      const found = rungs.findIndex((rung) => rung.id === earlier)
       if (found >= 0) after = found
     }
     rungs = [...rungs.slice(0, after + 1), wanted, ...rungs.slice(after + 1)]
@@ -189,13 +238,18 @@ function mergeRungs<R extends RungLike>(
   const agentBlocks = textOf(agentText)
   const liveById = new Map(live.map((rung) => [rung.id, rung]))
   const agentIds = new Set(agent.map((rung) => rung.id))
+  // A rung on both sides that is not in place changed place: it is drawn removed where it was and added where it is.
+  const inPlace = stableIds(
+    live.map((rung) => rung.id),
+    agent.map((rung) => rung.id),
+  )
   const marks = new Map<string, RungDiff>()
 
-  // A removed rung is drawn before the next live rung the agent kept.
+  // A rung that left its place is drawn before the next live rung that kept its place.
   const removedBefore = new Map<string | null, R[]>()
   let waiting: R[] = []
   for (const rung of live) {
-    if (!agentIds.has(rung.id)) {
+    if (!inPlace.has(rung.id)) {
       waiting.push(rung)
       continue
     }
@@ -207,8 +261,14 @@ function mergeRungs<R extends RungLike>(
   const rungs: R[] = []
   const pushRemoved = (anchor: string | null) => {
     for (const rung of removedBefore.get(anchor) ?? []) {
-      marks.set(rung.id, { rungId: rung.id, mark: 'removed' })
-      rungs.push(rung)
+      if (agentIds.has(rung.id)) {
+        const oldId = `${rung.id}${OLD_PLACE_SUFFIX}`
+        marks.set(oldId, { rungId: rung.id, mark: 'removed', moved: true })
+        rungs.push({ ...rung, id: oldId })
+      } else {
+        marks.set(rung.id, { rungId: rung.id, mark: 'removed' })
+        rungs.push(rung)
+      }
     }
   }
   for (const rung of agent) {
@@ -216,6 +276,9 @@ function mergeRungs<R extends RungLike>(
     const before = liveById.get(rung.id)
     if (!before) {
       marks.set(rung.id, { rungId: rung.id, mark: 'added' })
+      rungs.push(rung)
+    } else if (!inPlace.has(rung.id)) {
+      marks.set(rung.id, { rungId: rung.id, mark: 'added', moved: true })
       rungs.push(rung)
     } else if (liveBlocks.get(rung.id) !== agentBlocks.get(rung.id)) {
       const beforeId = `${rung.id}${BEFORE_SUFFIX}`
@@ -244,75 +307,129 @@ const strokeEdge = (edge: Edge, mark: DiffMark): Edge => ({
   style: { ...edge.style, stroke: DIFF_EDGE_STROKE[mark], strokeWidth: 2 },
 })
 
+/** One line per wire of element `id`: its direction, its two handles and what `peer` says is at the other end. */
+function wiresOf(id: string, edges: readonly Edge[], peer: (id: string) => string): string[] {
+  return edges.flatMap((edge) => {
+    const handles = `${edge.sourceHandle ?? ''}|${edge.targetHandle ?? ''}`
+    if (edge.source === id) return [`out|${handles}|${peer(edge.target)}`]
+    if (edge.target === id) return [`in|${handles}|${peer(edge.source)}`]
+    return []
+  })
+}
+
+/** How many entries two lists share, each entry counted once. */
+function sharedCount(first: readonly string[], second: readonly string[]): number {
+  const left = new Map<string, number>()
+  for (const entry of first) left.set(entry, (left.get(entry) ?? 0) + 1)
+  let shared = 0
+  for (const entry of second) {
+    const count = left.get(entry) ?? 0
+    if (count === 0) continue
+    left.set(entry, count - 1)
+    shared += 1
+  }
+  return shared
+}
+
+/**
+ * Pairs each new element of `agent` with a removed element of `live` that reads the same, by the new element's id.
+ * Among several with one signature, the pairs whose wires lead to the same neighbours are made first.
+ */
+function pairTwins(live: DiagramLike, agent: DiagramLike): Map<string, Node> {
+  const liveById = new Map(live.nodes.map((node) => [node.id, node]))
+  const agentById = new Map(agent.nodes.map((node) => [node.id, node]))
+  const peerOf = (own: Map<string, Node>, other: Map<string, Node>) => (id: string) => {
+    const node = own.get(id)
+    return other.has(id) || !node ? `#${id}` : `~${signature(node)}`
+  }
+  const livePeer = peerOf(liveById, agentById)
+  const agentPeer = peerOf(agentById, liveById)
+
+  const removed = new Map<string, Node[]>()
+  for (const node of live.nodes) {
+    if (!agentById.has(node.id)) removed.set(signature(node), [...(removed.get(signature(node)) ?? []), node])
+  }
+  const added = new Map<string, Node[]>()
+  for (const node of agent.nodes) {
+    if (!liveById.has(node.id)) added.set(signature(node), [...(added.get(signature(node)) ?? []), node])
+  }
+
+  const twins = new Map<string, Node>()
+  for (const [key, fresh] of added) {
+    const old = removed.get(key) ?? []
+    if (old.length === 0) continue
+    const oldWires = old.map((node) => wiresOf(node.id, live.edges, livePeer))
+    const pairs = fresh.flatMap((node, freshAt) => {
+      const wires = wiresOf(node.id, agent.edges, agentPeer)
+      return old.map((_, oldAt) => ({ freshAt, oldAt, shared: sharedCount(wires, oldWires[oldAt]) }))
+    })
+    pairs.sort((one, other) => other.shared - one.shared || one.freshAt - other.freshAt || one.oldAt - other.oldAt)
+    const taken = new Set<number>()
+    for (const pair of pairs) {
+      const node = fresh[pair.freshAt]
+      if (twins.has(node.id) || taken.has(pair.oldAt)) continue
+      taken.add(pair.oldAt)
+      twins.set(node.id, old[pair.oldAt])
+    }
+  }
+  return twins
+}
+
 /** The agent's diagram with its new and changed elements marked, and the elements it removed drawn where they were. */
-function mergeDiagram<D extends DiagramLike>(live: D | undefined, agent: D): { diagram: D; changed: boolean } {
+function mergeDiagram<D extends DiagramLike>(live: D | undefined, agent: D): D {
   const liveNodes = live?.nodes ?? []
   const liveById = new Map(liveNodes.map((node) => [node.id, node]))
   const agentIds = new Set(agent.nodes.map((node) => node.id))
-  const pool = new Map<string, Node[]>()
-  for (const node of liveNodes) {
-    if (agentIds.has(node.id)) continue
-    pool.set(signature(node), [...(pool.get(signature(node)) ?? []), node])
-  }
-  let changed = false
+  const twins = pairTwins({ nodes: liveNodes, edges: live?.edges ?? [] }, agent)
   const renamed = new Map<string, string>()
   const replaced = new Set<string>()
+  for (const [id, twin] of twins) {
+    replaced.add(twin.id)
+    renamed.set(twin.id, id)
+  }
+  const gone = liveNodes.filter((node) => !agentIds.has(node.id))
   // An element of the same kind in the same place as one the agent removed took its place: it reads as changed.
   const samePlace = (node: Node): Node | undefined =>
-    [...pool.values()]
-      .flat()
-      .find(
-        (old) =>
-          !replaced.has(old.id) &&
-          old.type === node.type &&
-          Math.abs(old.position.x - node.position.x) < 1 &&
-          Math.abs(old.position.y - node.position.y) < 1,
-      )
+    gone.find(
+      (old) =>
+        !replaced.has(old.id) &&
+        old.type === node.type &&
+        Math.abs(old.position.x - node.position.x) < 1 &&
+        Math.abs(old.position.y - node.position.y) < 1,
+    )
   const nodes = agent.nodes.map((node) => {
     const before = liveById.get(node.id)
-    if (before) {
-      if (signature(before) === signature(node)) return node
-      changed = true
-      return marked(node, 'modified')
-    }
-    const twin = pool.get(signature(node))?.find((old) => !replaced.has(old.id))
-    if (twin) {
-      replaced.add(twin.id)
-      renamed.set(twin.id, node.id)
-      return node
-    }
-    changed = true
+    if (before) return signature(before) === signature(node) ? node : marked(node, 'modified')
+    if (twins.has(node.id)) return node
     const old = samePlace(node)
     if (!old) return marked(node, 'added')
     replaced.add(old.id)
     renamed.set(old.id, node.id)
     return marked(node, 'modified')
   })
-  const removed = [...pool.values()]
-    .flat()
+  const removed = gone
     .filter((node) => !replaced.has(node.id))
     .map((node) => marked({ ...node, selected: false }, 'removed'))
-  if (removed.length > 0) changed = true
 
+  // A live wire as the merged diagram has it: on the element that took the place of each of its ends.
   const liveEdges = new Map<string, Edge>()
   for (const edge of live?.edges ?? []) {
     const source = renamed.get(edge.source) ?? edge.source
     const target = renamed.get(edge.target) ?? edge.target
-    liveEdges.set(edgeKey({ ...edge, source, target }), edge)
+    const moved = { ...edge, source, target }
+    liveEdges.set(edgeKey(moved), moved)
   }
   const agentKeys = new Set(agent.edges.map(edgeKey))
-  const edges = agent.edges.map((edge) => {
-    if (liveEdges.has(edgeKey(edge))) return edge
-    changed = true
-    return strokeEdge(edge, 'added')
-  })
+  const edgeIds = new Set(agent.edges.map((edge) => edge.id))
+  const edges = agent.edges.map((edge) => (liveEdges.has(edgeKey(edge)) ? edge : strokeEdge(edge, 'added')))
   const present = new Set([...agentIds, ...removed.map((node) => node.id)])
   for (const [key, edge] of liveEdges) {
-    if (agentKeys.has(key)) continue
-    changed = true
-    if (present.has(edge.source) && present.has(edge.target)) edges.push(strokeEdge(edge, 'removed'))
+    if (agentKeys.has(key) || !present.has(edge.source) || !present.has(edge.target)) continue
+    const id = edgeIds.has(edge.id) ? `${edge.id}${OLD_PLACE_SUFFIX}` : edge.id
+    edgeIds.add(id)
+    edges.push(strokeEdge({ ...edge, id, selected: false }, 'removed'))
   }
-  return { diagram: { ...agent, nodes: [...nodes, ...removed], edges }, changed }
+  return { ...agent, nodes: [...nodes, ...removed], edges }
 }
 
 const declarationsOf = (pou: PLCPou | undefined): string =>
@@ -342,13 +459,11 @@ export function buildPouDiff(
   const store = createShadowStore(shadow)
   store.setState({ workspace: { ...store.getState().workspace, isReviewOnly: true, isDebuggerVisible: false } })
   let rungs = new Map<string, RungDiff>()
-  let diagramChanged = false
   if (language === 'ld') {
     const liveRungs = liveState.ladderFlows.find((flow) => flow.name === pouName)?.rungs ?? []
     const agentRungs = shadowState.ladderFlows.find((flow) => flow.name === pouName)?.rungs ?? []
     const merged = mergeRungs(liveRungs, agentRungs, change.live ?? '', change.agent)
     rungs = merged.marks
-    diagramChanged = rungs.size > 0
     store.setState({
       ladderFlows: shadowState.ladderFlows.map((flow) =>
         flow.name === pouName ? { ...flow, rungs: merged.rungs } : flow,
@@ -359,11 +474,8 @@ export function buildPouDiff(
     const agentFlow = shadowState.fbdFlows.find((flow) => flow.name === pouName)
     if (agentFlow) {
       const merged = mergeDiagram(liveRung, agentFlow.rung)
-      diagramChanged = merged.changed
       store.setState({
-        fbdFlows: shadowState.fbdFlows.map((flow) =>
-          flow.name === pouName ? { ...flow, rung: merged.diagram } : flow,
-        ),
+        fbdFlows: shadowState.fbdFlows.map((flow) => (flow.name === pouName ? { ...flow, rung: merged } : flow)),
       })
     }
   }
@@ -390,7 +502,6 @@ export function buildPouDiff(
     isNew: livePou === undefined,
     store,
     rungs,
-    diagramChanged,
     ...(typeof agentBody === 'string'
       ? { body: { live: typeof liveBody === 'string' ? liveBody : '', agent: agentBody } }
       : {}),
@@ -431,15 +542,21 @@ function diagramText(store: OpenPLCStore, file: GraphicalFile, content: string):
     : fbdFileText(store, file.pouType, content)
 }
 
+/** A diagram text that stands for its diagram without describing it: a read-only rung or body, or no text at all. */
+const OPAQUE_TEXT = /^\s*RUNG\s+[A-Za-z0-9_-]+\s+READONLY\b|^\s*\(\* READONLY: |\(no Structured Text: /m
+
 /**
  * True when two versions of a Ladder or FBD POU file read differently: bytes that differ only in what the editor keeps
- * for itself, such as selection or viewport, are not a change. Any other file is compared as it is.
+ * for itself, such as selection or viewport, are not a change. Where the text of either version does not describe its
+ * diagram, differing bytes are a change. Any other file is compared as it is.
  */
 export function pouFileChanged(store: OpenPLCStore, path: string, original: string, current: string): boolean {
   if (original === current) return false
   const file = graphicalFile(path, current, original)
   if (!file) return true
-  return diagramText(store, file, original) !== diagramText(store, file, current)
+  const before = diagramText(store, file, original)
+  const after = diagramText(store, file, current)
+  return before !== after || OPAQUE_TEXT.test(before) || OPAQUE_TEXT.test(after)
 }
 
 /**

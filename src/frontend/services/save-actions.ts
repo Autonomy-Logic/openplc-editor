@@ -1160,6 +1160,7 @@ export async function reloadDataTypeFromDisk(
 export function applyDataTypeText(store: OpenPLCStore, name: string, content: string): { success: boolean } {
   const parsed = parseDataTypeFromText(content, name)
   if (!parsed.dataType) return { success: false }
+  if (!store.getState().project.data.dataTypes.some((dataType) => dataType.name === name)) return { success: false }
   store.getState().projectActions.applyDatatypeSnapshot(name, parsed.dataType)
   return { success: true }
 }

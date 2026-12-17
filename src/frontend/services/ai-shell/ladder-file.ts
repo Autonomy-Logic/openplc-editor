@@ -2,8 +2,8 @@ import { emitLdBody } from '../../../backend/shared/transpilers/st-transpiler/wa
 import type { PLCPou, PLCVariable, RungLadderState } from '../../../middleware/shared/ports/types'
 import { pouLabelSource } from '../../../middleware/shared/utils/ladder-layout/labels'
 import type { OpenPLCStore } from '../../store'
-import { buildRungFromText, type RungTextContext, rungToText } from '../../store/slices/ladder/utils/rung-text'
-import { LadderTextError, parseRungs, printRung, printRungs, type RungText } from '../../utils/ladder-text/syntax'
+import { buildWrittenRung, type RungTextContext, rungToText } from '../../store/slices/ladder/utils/rung-text'
+import { LadderTextError, parseRungs, printRung, type RungText } from '../../utils/ladder-text/syntax'
 import { parseGraphicalPouFromString, readGraphicalPouSections } from '../../utils/PLC/pou-text-parser'
 import { serializeGraphicalPouWithBody } from '../../utils/PLC/pou-text-serializer'
 import { createBlockSignatureResolver } from '../../utils/PLC/xml-parser/block-signatures'
@@ -13,8 +13,6 @@ export const MAX_LADDER_TEXT_BYTES = 1_000_000
 export const MAX_LADDER_RUNGS = 5_000
 
 export type LadderFileResult = { ok: true; content: string; variablesText: string } | { ok: false; reason: string }
-
-const textCache = new WeakMap<RungLadderState, string>()
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
@@ -66,13 +64,8 @@ function stOf(rung: RungLadderState): string {
   }
 }
 
-function textOf(rung: RungLadderState, context: () => RungTextContext): string {
-  const cached = textCache.get(rung)
-  if (cached !== undefined) return cached
-  const text = printRung(rungToText(rung, context(), () => stOf(rung)))
-  textCache.set(rung, text)
-  return text
-}
+const textOf = (rung: RungLadderState, context: RungTextContext): string =>
+  printRung(rungToText(rung, context, () => stOf(rung)))
 
 function lazy<T>(make: () => T): () => T {
   let value: { made: T } | undefined
@@ -89,7 +82,7 @@ export function ladderFileText(store: OpenPLCStore, pouName: string, pouType: st
   }
   const context = lazy(() => contextFor(store, pouName, pou.interface?.variables ?? []))
   const body = ladderRungsOf(pou.body.value)
-    .map((rung) => textOf(rung, context))
+    .map((rung) => textOf(rung, context()))
     .join('\n')
   return serializeGraphicalPouWithBody(pou, body)
 }
@@ -145,7 +138,7 @@ export function ladderFileFromText(
     if (seen.has(rung.id)) return { ok: false, reason: `line ${line}: rung ${rung.id} appears twice` }
     seen.add(rung.id)
     const existing = liveRungs.get(rung.id)
-    const unchanged = existing !== undefined && textOf(existing, liveContext) === printRung(rung)
+    const unchanged = existing !== undefined && textOf(existing, liveContext()) === printRung(rung)
     if (existing !== undefined && unchanged) {
       rungs.push(existing)
       continue
@@ -158,7 +151,7 @@ export function ladderFileFromText(
           : `line ${line}: a new rung cannot be READONLY`,
       }
     }
-    const built = buildRungFromText(rung, context())
+    const built = buildWrittenRung(rung, context())
     if (!built.ok) return { ok: false, reason: at(built.error, sections.bodyLine) }
     rungs.push(built.rung)
   }
@@ -176,10 +169,4 @@ export function ladderFileFromText(
     content: serializeGraphicalPouWithBody(pou, JSON.stringify(body, null, 2)),
     variablesText: sections.variablesText,
   }
-}
-
-/** Every rung of a Ladder POU as text, for the CLI's export. */
-export function ladderRungsText(store: OpenPLCStore, pou: PLCPou): string {
-  const context = lazy(() => contextFor(store, pou.name, pou.interface?.variables ?? []))
-  return printRungs(ladderRungsOf(pou.body.value).map((rung) => rungToText(rung, context(), () => stOf(rung))))
 }

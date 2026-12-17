@@ -57,11 +57,24 @@ export function AgentChangesList() {
         </button>
       </header>
       {error && <p className='shrink-0 bg-red-500/10 px-3.5 py-1 text-[11px] text-red-600'>{error}</p>}
-      {failures.map((failure) => (
-        <p key={failure} className='shrink-0 bg-yellow-500/10 px-3.5 py-1 text-[11px] text-yellow-700'>
-          No longer applies: {failure}
-        </p>
-      ))}
+      {failures.length > 0 && (
+        <div className='flex shrink-0 items-start gap-2 bg-yellow-500/10 px-3.5 py-1 text-[11px] text-yellow-700'>
+          <div className='min-w-0 flex-1'>
+            {failures.map((failure) => (
+              <p key={failure}>No longer applies: {failure}</p>
+            ))}
+          </div>
+          <button
+            type='button'
+            aria-label='Dismiss the changes that no longer apply'
+            className={REJECT_BUTTON}
+            disabled={busy}
+            onClick={() => run((session) => session.dismissFailures())}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
       <ul className='min-h-0 flex-1 overflow-y-auto pb-1.5'>
         {changeItems.map((item, index) => (
           <li
@@ -83,7 +96,7 @@ export function AgentChangesList() {
               type='button'
               className={ACCEPT_BUTTON}
               disabled={busy || index > 0}
-              title={index > 0 ? 'Changes are accepted in the order the agent made them' : undefined}
+              title='Changes are accepted in the order the agent made them'
               onClick={() => run((session) => session.acceptItem(item.id))}
             >
               Accept
@@ -117,24 +130,35 @@ export function AgentChangesList() {
                   <span className='text-green-600'>+{added}</span> <span className='text-red-500'>−{removed}</span>
                 </span>
               </button>
-              <button
-                type='button'
-                aria-label={`Reject ${change.path}`}
-                className={REJECT_BUTTON}
-                disabled={busy}
-                onClick={() => run((session) => session.rejectFile(change.path))}
-              >
-                Reject
-              </button>
-              <button
-                type='button'
-                aria-label={`Accept ${change.path}`}
-                className={ACCEPT_BUTTON}
-                disabled={busy || Boolean(change.conflict)}
-                onClick={() => run((session) => session.acceptFile(change.path))}
-              >
-                Accept
-              </button>
+              {change.command ? (
+                <span
+                  className='max-w-[45%] shrink-0 truncate text-[11px] text-neutral-500 dark:text-neutral-400'
+                  title={`Preview: accept or reject '${change.command.summary}'`}
+                >
+                  from: {change.command.summary}
+                </span>
+              ) : (
+                <>
+                  <button
+                    type='button'
+                    aria-label={`Reject ${change.path}`}
+                    className={REJECT_BUTTON}
+                    disabled={busy}
+                    onClick={() => run((session) => session.rejectFile(change.path))}
+                  >
+                    Reject
+                  </button>
+                  <button
+                    type='button'
+                    aria-label={`Accept ${change.path}`}
+                    className={ACCEPT_BUTTON}
+                    disabled={busy || Boolean(change.conflict)}
+                    onClick={() => run((session) => session.acceptFile(change.path))}
+                  >
+                    Accept
+                  </button>
+                </>
+              )}
             </li>
           )
         })}

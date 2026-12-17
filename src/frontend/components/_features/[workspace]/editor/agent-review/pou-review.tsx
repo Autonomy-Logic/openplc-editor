@@ -41,6 +41,10 @@ export function AgentPouReviewBoundary({
   const changed = useStore(liveStore, (state) =>
     state.aiShell.textChanges.some((change) => pouOfPath(change.path) === name),
   )
+  const preview = useStore(
+    liveStore,
+    (state) => state.aiShell.textChanges.find((change) => pouOfPath(change.path) === name)?.command?.summary,
+  )
   const review = useMemo(
     () => (changed ? (agentShellSession(liveStore).reviewOf(name) ?? null) : null),
     // The session rebuilds its reviews on every published revision.
@@ -50,7 +54,7 @@ export function AgentPouReviewBoundary({
   const { busy, run } = useReviewRunner(liveStore)
   // `run` is a new function on every render that closes over nothing that changes.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const actions = useMemo(() => ({ liveStore, busy, run }), [liveStore, busy])
+  const actions = useMemo(() => ({ liveStore, busy, run, preview }), [liveStore, busy, preview])
   if (!review) return <>{children(null)}</>
   return (
     <PouDiffProvider diff={review} review={actions}>
@@ -69,9 +73,10 @@ export function AgentPouReviewBar() {
   const error = useStore(liveStore, (state) => state.aiShell.error)
   if (!context?.review) return null
   const review = context.diff
-  const { busy, run } = context.review
+  const { busy, run, preview } = context.review
   return (
     <div
+      role='group'
       aria-label='Agent changes in this file'
       className='bg-brand/5 flex shrink-0 flex-col gap-1 border-b border-neutral-200 px-3 py-1.5 dark:border-neutral-800'
     >
@@ -85,31 +90,39 @@ export function AgentPouReviewBar() {
             You changed this file after the agent wrote it
           </span>
         )}
-        {!review.isNew && (
-          <button
-            type='button'
-            className={REJECT_BUTTON}
-            onClick={() => openAgentChange(liveStore, review.path, 'text')}
-          >
-            View as text
-          </button>
+        {preview ? (
+          <span className='text-xs text-neutral-500 dark:text-neutral-400'>
+            Preview of “{preview}”: accept or reject it in the changes list
+          </span>
+        ) : (
+          <>
+            {!review.isNew && (
+              <button
+                type='button'
+                className={REJECT_BUTTON}
+                onClick={() => openAgentChange(liveStore, review.path, 'text')}
+              >
+                View as text
+              </button>
+            )}
+            <button
+              type='button'
+              className={ACCEPT_BUTTON}
+              disabled={busy || Boolean(conflict)}
+              onClick={() => run((session) => session.acceptFile(review.path))}
+            >
+              Accept file
+            </button>
+            <button
+              type='button'
+              className={REJECT_BUTTON}
+              disabled={busy}
+              onClick={() => run((session) => session.rejectFile(review.path))}
+            >
+              Reject file
+            </button>
+          </>
         )}
-        <button
-          type='button'
-          className={ACCEPT_BUTTON}
-          disabled={busy || Boolean(conflict)}
-          onClick={() => run((session) => session.acceptFile(review.path))}
-        >
-          Accept file
-        </button>
-        <button
-          type='button'
-          className={REJECT_BUTTON}
-          disabled={busy}
-          onClick={() => run((session) => session.rejectFile(review.path))}
-        >
-          Reject file
-        </button>
       </div>
       {error && <p className='text-xs text-red-600'>{error}</p>}
     </div>

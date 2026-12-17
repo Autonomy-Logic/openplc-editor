@@ -52,7 +52,12 @@ export class AgentShell {
   }
 
   run(command: string): Promise<ShellResult> {
-    const next = this.queue.then(() => this.execute(command))
+    return this.enqueue(() => this.execute(command))
+  }
+
+  /** Runs `task` after every command and task queued before it, and before any queued after. */
+  enqueue<T>(task: () => Promise<T>): Promise<T> {
+    const next = this.queue.then(task)
     this.queue = next.catch(() => undefined)
     return next
   }

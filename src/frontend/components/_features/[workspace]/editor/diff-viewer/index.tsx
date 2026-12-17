@@ -51,6 +51,7 @@ function deriveStatus(original: string, current: string): FileStatus {
 export function DiffViewerEditor() {
   const store = useOpenPLCStoreApi()
   const editor = useOpenPLCStore((s) => s.editor)
+  const isDark = useOpenPLCStore((s) => s.workspace.systemConfigs.shouldUseDarkMode)
   const projectId = useOpenPLCStore((s) => s.project.meta.path)
   const versionControl = useVersionControl()
 
@@ -130,8 +131,6 @@ export function DiffViewerEditor() {
   )
 
   if (editor.type !== 'diff-viewer') return null
-
-  const isDark = document.documentElement.classList.contains('dark')
 
   // Card chrome + header identical to the commit-details (history) page panel.
   return (

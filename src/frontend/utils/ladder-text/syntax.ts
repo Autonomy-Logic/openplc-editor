@@ -10,7 +10,10 @@
  * Coils: `-> X`, `-> !X` negated, `-> /X` rising, `-> \X` falling, `-> +X` set, `-> -X` reset.
  * Blocks: `Instance:Type(PIN := value, PIN => variable)` for function blocks, `Type(...)` for functions;
  * a bare `EN` in the pin list turns on execution control. `&` is series, `|` parallel, parentheses group.
+ * A pin value is a variable reference or a literal; a network of contacts or coils on a pin goes in `{ }`.
  */
+
+import { getLiteralType } from '../keywords'
 
 export interface Position {
   line: number
@@ -137,9 +140,55 @@ export function printRung(rung: RungText): string {
   return `RUNG ${rung.id}${printComment(rung.comment)}\n  ${printSeries(rung.body)};`
 }
 
-export function printRungs(rungs: readonly RungText[]): string {
-  return rungs.map(printRung).join('\n')
+/* ───────────────────────────── pin values ───────────────────────────── */
+
+const REFERENCE_HEAD = /^(?:%[IQM][XBWDL]?\d+(?:\.\d+)*|[A-Za-z_][A-Za-z0-9_]*)/
+const REFERENCE_FIELD = /^\.[A-Za-z_][A-Za-z0-9_]*/
+const INDEX_BODY = /^[A-Za-z0-9_.,+\-*%#\s[\]]+$/
+const NUMBER_LITERAL = /^[+-]?\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?$/
+const BASED_LITERAL = /^[+-]?\d+#[0-9A-Fa-f_]+$/
+const TYPED_LITERAL = /^[A-Za-z_][A-Za-z0-9_]*#[+-]?[A-Za-z0-9_.:#+-]+$/
+const STRING_LITERAL = /^(?:[A-Za-z_][A-Za-z0-9_]*#)?(?:'(?:[^'$]|\$.)*'|"(?:[^"$]|\$.)*")$/
+
+/** The length of the `[...]` that opens `text`, brackets balanced, or 0 when it is not an index. */
+function indexLength(text: string): number {
+  let depth = 0
+  for (let length = 0; length < text.length; length++) {
+    if (text[length] === '[') depth++
+    else if (text[length] === ']' && --depth === 0) {
+      return INDEX_BODY.test(text.slice(1, length)) ? length + 1 : 0
+    }
+  }
+  return 0
 }
+
+/** A variable reference: an identifier or `%` address followed by any `.field` and `[index]` parts. */
+export function isVariableReference(text: string): boolean {
+  const head = REFERENCE_HEAD.exec(text)
+  if (!head) return false
+  let rest = text.slice(head[0].length)
+  while (rest !== '') {
+    const field = REFERENCE_FIELD.exec(rest)
+    const length = field ? field[0].length : rest.startsWith('[') ? indexLength(rest) : 0
+    if (length === 0) return false
+    rest = rest.slice(length)
+  }
+  return true
+}
+
+/** A literal: a number, a based or typed literal such as `16#FF`, `T#2s` or `INT#5`, or a quoted string. */
+export function isLiteral(text: string): boolean {
+  if (/['"]/.test(text)) return STRING_LITERAL.test(text)
+  return (
+    getLiteralType(text) !== undefined ||
+    NUMBER_LITERAL.test(text) ||
+    BASED_LITERAL.test(text) ||
+    TYPED_LITERAL.test(text)
+  )
+}
+
+/** What a block pin can be bound to without a network: a literal or a variable reference. */
+export const isPinValue = (text: string): boolean => isLiteral(text) || isVariableReference(text)
 
 /* ───────────────────────────── parser ───────────────────────────── */
 
@@ -153,7 +202,14 @@ interface Token {
 
 const WORD = /^[A-Za-z0-9_]+/
 const ADDRESS = /^%[IQM][XBWDL]?\d+(?:\.\d+)*/
-const RUNG_ID = /^[A-Za-z0-9_-]+$/
+const RUNG_ID_PART = /^[A-Za-z0-9_]+$/
+const OPERATOR_KEYWORDS: readonly string[] = ['AND', 'OR', 'NOT']
+const COMMENT_IN_RUNG = 'comments are not allowed inside a rung: write the text in its header, RUNG id "comment"'
+const KEYWORD_OPERATOR = 'use & | ! instead of AND OR NOT'
+const SEVERAL_COILS =
+  '-> takes one variable: write several coils as `& (-> X | -> Y)` in parallel or `-> X -> Y` in a row'
+
+const isOperatorKeyword = (text: string): boolean => OPERATOR_KEYWORDS.includes(text.toUpperCase())
 
 class Scanner {
   private index = 0
@@ -206,6 +262,7 @@ class Scanner {
     const at = this.position()
     const rest = this.rest()
     if (rest === '') return { kind: 'end', text: '', at }
+    if (rest.startsWith('//')) throw new LadderTextError(at, COMMENT_IN_RUNG)
     if (rest.startsWith('(*')) {
       const end = rest.indexOf('*)')
       if (end < 0) throw new LadderTextError(at, 'comment is not closed with *)')
@@ -266,7 +323,8 @@ class Scanner {
     for (; length < rest.length; length++) {
       const char = rest[length]
       if (quote) {
-        if (char === quote) quote = undefined
+        if (char === '$') length++
+        else if (char === quote) quote = undefined
         continue
       }
       if (char === "'" || char === '"') quote = char
@@ -275,8 +333,15 @@ class Scanner {
       else if ((char === ',' || char === ')') && depth === 0) break
       else if (char === '\n' || char === ';') break
     }
-    const text = rest.slice(0, length).trimEnd()
+    let text = rest.slice(0, length).trimEnd()
     if (text === '') throw new LadderTextError(at, 'a pin needs a value')
+    // A value followed by something else than an operator is a missing `,` or `)`: only the value is taken.
+    const [first] = text.split(/\s/)
+    if (!isPinValue(text) && isPinValue(first) && !/^[|&]/.test(text.slice(first.length).trimStart())) text = first
+    const comment = /\/\/|\(\*/.exec(
+      text.replace(/'(?:[^'$]|\$.)*'|"(?:[^"$]|\$.)*"/g, (quoted) => ' '.repeat(quoted.length)),
+    )
+    if (comment) throw new LadderTextError({ line: at.line, column: at.column + comment.index }, COMMENT_IN_RUNG)
     this.advance(text.length)
     return { kind: 'value', text, at }
   }
@@ -299,7 +364,9 @@ class Parser {
 
   private expect(text: string): Token {
     const token = this.take()
-    if (token.text !== text) throw new LadderTextError(token.at, `expected '${text}', found ${describe(token)}`)
+    if (token.text !== text || token.kind !== 'symbol') {
+      throw unexpected(token, `expected '${text}', found ${describe(token)}`)
+    }
     return token
   }
 
@@ -312,22 +379,32 @@ class Parser {
   private rung(): RungText {
     const keyword = this.take()
     if (keyword.kind !== 'word' || keyword.text.toUpperCase() !== 'RUNG') {
-      throw new LadderTextError(keyword.at, `expected RUNG, found ${describe(keyword)}`)
+      throw unexpected(keyword, `expected RUNG, found ${describe(keyword)}`)
     }
     const idToken = this.take()
-    if (
-      idToken.at.line !== keyword.at.line ||
-      (idToken.kind !== 'word' && idToken.kind !== 'symbol') ||
-      !RUNG_ID.test(idToken.text)
-    ) {
-      throw new LadderTextError(idToken.at, 'a rung needs an identifier of letters, digits, _ or -')
+    if (idToken.at.line !== keyword.at.line || idToken.kind !== 'word' || !RUNG_ID_PART.test(idToken.text)) {
+      throw new LadderTextError(
+        idToken.at,
+        'a rung needs an identifier of letters, digits and _, with - only between them',
+      )
     }
     let id = idToken.text
-    while (this.lookahead.kind === 'symbol' && this.lookahead.text === '-') {
+    // A `-` belongs to the identifier only when it touches it: `a-b`, never `a - b` or a `-` on the next line.
+    const { line } = keyword.at
+    let end = idToken.at.column + idToken.text.length
+    while (this.lookahead.text === '-' && this.lookahead.at.line === line && this.lookahead.at.column === end) {
       this.take()
       const part = this.take()
-      if (!RUNG_ID.test(part.text)) throw new LadderTextError(part.at, 'invalid rung identifier')
+      if (
+        part.kind !== 'word' ||
+        part.at.line !== line ||
+        part.at.column !== end + 1 ||
+        !RUNG_ID_PART.test(part.text)
+      ) {
+        throw new LadderTextError(part.at, 'invalid rung identifier: - goes between letters, digits or _')
+      }
       id += `-${part.text}`
+      end = part.at.column + part.text.length
     }
     let readonly = false
     if (this.lookahead.kind === 'word' && this.lookahead.text.toUpperCase() === 'READONLY') {
@@ -365,7 +442,7 @@ class Parser {
 
   private factor(depth: number): LadderExpr {
     const token = this.lookahead
-    if (token.text === '(') {
+    if (token.kind === 'symbol' && token.text === '(') {
       this.take()
       const branches = [this.series(depth + 1)]
       while (this.lookahead.text === '|') {
@@ -384,14 +461,20 @@ class Parser {
     if (token.text === '->') {
       this.take()
       const variant = this.prefix(COIL_PREFIX)
+      if (this.lookahead.text === '(') throw new LadderTextError(this.lookahead.at, SEVERAL_COILS)
       const name = this.reference('a coil needs a variable')
       return { kind: 'coil', name, variant, at: token.at }
     }
     const variant = this.prefix(CONTACT_PREFIX)
     if (variant !== 'default') {
+      if (this.lookahead.text === '(') {
+        const symbol = CONTACT_PREFIX[variant]
+        const rewrite = variant === 'negated' ? ': write !(B | C) as !B & !C, and !(B & C) as (!B | !C)' : ''
+        throw new LadderTextError(token.at, `${symbol} applies to one contact, not to a group${rewrite}`)
+      }
       return { kind: 'contact', name: this.reference('a contact needs a variable'), variant, at: token.at }
     }
-    if (token.kind !== 'word') throw new LadderTextError(token.at, `expected an element, found ${describe(token)}`)
+    if (token.kind !== 'word') throw unexpected(token, `expected an element, found ${describe(token)}`)
     this.take()
     if (this.lookahead.text === ':' && this.scanner.peekChar() !== '=') {
       this.take()
@@ -400,13 +483,15 @@ class Parser {
       return this.block(type.text, token.text, token.at, depth)
     }
     if (this.lookahead.text === '(') return this.block(token.text, undefined, token.at, depth)
+    if (isOperatorKeyword(token.text)) throw new LadderTextError(token.at, KEYWORD_OPERATOR)
     return { kind: 'contact', name: token.text, variant: 'default', at: token.at }
   }
 
   /** A variable reference: an identifier or address with its `.field` / `[index]` parts. */
   private reference(missing: string): string {
     const token = this.take()
-    if (token.kind !== 'word') throw new LadderTextError(token.at, missing)
+    if (token.kind !== 'word') throw unexpected(token, missing)
+    if (isOperatorKeyword(token.text)) throw new LadderTextError(token.at, KEYWORD_OPERATOR)
     return token.text
   }
 
@@ -425,11 +510,16 @@ class Parser {
     if (open.text !== '(') throw new LadderTextError(open.at, `expected '(' after block ${type}`)
     const pins: PinBinding[] = []
     let executionControl = false
-    // The pin list is scanned by hand: values are free text up to `,` or `)`.
+    // `AND(B, C)` or `NOT(B)` is the operator written as a keyword, not a block with named pins.
+    const malformed = (token: Token, reason: string): LadderTextError =>
+      instance === undefined && isOperatorKeyword(type)
+        ? new LadderTextError(at, KEYWORD_OPERATOR)
+        : unexpected(token, reason)
+    // The pin list is scanned by hand: a value runs up to `,` or `)`.
     for (;;) {
       const token = this.scanner.next()
       if (token.text === ')' && pins.length === 0 && !executionControl) break
-      if (token.kind !== 'word') throw new LadderTextError(token.at, `expected a pin name, found ${describe(token)}`)
+      if (token.kind !== 'word') throw malformed(token, `expected a pin name, found ${describe(token)}`)
       const arrow = this.scanner.next()
       if (token.text.toUpperCase() === 'EN' && (arrow.text === ',' || arrow.text === ')')) {
         executionControl = true
@@ -437,7 +527,7 @@ class Parser {
         continue
       }
       if (arrow.text !== ':=' && arrow.text !== '=>') {
-        throw new LadderTextError(arrow.at, `expected := or => after pin ${token.text}`)
+        throw malformed(arrow, `expected := or => after pin ${token.text}`)
       }
       const direction = arrow.text === ':=' ? 'input' : 'output'
       let separator: Token
@@ -457,10 +547,25 @@ class Parser {
             ? first
             : { kind: 'series', items: [{ kind: 'parallel', branches, at: first.at }], at: first.at }
         this.expect('}')
+        const inner = direction === 'input' ? firstBlock(network) : undefined
+        if (inner) {
+          throw new LadderTextError(
+            inner.at,
+            `blocks are not allowed inside an input-pin network: ${inner.type} is in the network of pin ${token.text}, which takes contacts only`,
+          )
+        }
         pins.push({ pin: token.text, direction, value: '', network, at: token.at })
         separator = this.lookahead
       } else {
-        pins.push({ pin: token.text, direction, value: this.scanner.value().text, at: token.at })
+        const value = this.scanner.value()
+        if (!isPinValue(value.text)) {
+          const example = direction === 'input' ? `${token.text} := {${value.text}}` : `${token.text} => {-> X}`
+          throw new LadderTextError(
+            value.at,
+            `pin ${token.text} takes a variable or a literal, not '${value.text}': wrap a contact network in { }, as in ${example}`,
+          )
+        }
+        pins.push({ pin: token.text, direction, value: value.text, at: token.at })
         separator = this.scanner.next()
       }
       if (separator.text === ')') break
@@ -478,6 +583,38 @@ function stEquivalentBody(comment: string): string {
   if (/^\s*Structured Text equivalent:\s*$/.test(lines[0] ?? '')) lines.shift()
   while (lines.length > 0 && (lines[lines.length - 1] ?? '').trim() === '') lines.pop()
   return lines.map((line) => line.replace(/^ {1,4}/, '')).join('\n')
+}
+
+/** The first block of a network, at any depth of its branches. */
+function firstBlock(expr: LadderExpr): BlockExpr | undefined {
+  switch (expr.kind) {
+    case 'block':
+      return expr
+    case 'series':
+      return firstOf(expr.items)
+    case 'parallel':
+      return firstOf(expr.branches)
+    default:
+      return undefined
+  }
+}
+
+function firstOf(items: readonly LadderExpr[]): BlockExpr | undefined {
+  for (const item of items) {
+    const found = firstBlock(item)
+    if (found) return found
+  }
+  return undefined
+}
+
+/** The error for a token that cannot stand where it is, naming the usual mistake behind it when there is one. */
+function unexpected(token: Token, fallback: string): LadderTextError {
+  if (token.kind === 'stComment') return new LadderTextError(token.at, COMMENT_IN_RUNG)
+  if (token.kind === 'word' && isOperatorKeyword(token.text)) return new LadderTextError(token.at, KEYWORD_OPERATOR)
+  if (token.kind === 'symbol' && token.text === '|') {
+    return new LadderTextError(token.at, 'parallel branches go in parentheses: (A | B)')
+  }
+  return new LadderTextError(token.at, fallback)
 }
 
 function isKey<T extends string>(record: Record<T, string>, key: string): key is T {

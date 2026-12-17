@@ -1,12 +1,13 @@
+import { useOpenPLCStore } from '../../../../../store'
 import { TextDiffView } from '../diff-viewer/text-diff-view'
 import { usePouDiff } from './context'
 
 /** The variable declarations of the POU under a diff, as text, with what changed in them marked. */
 export function VariablesDiff() {
   const context = usePouDiff()
+  const isDark = useOpenPLCStore((state) => state.workspace.systemConfigs.shouldUseDarkMode)
   if (!context) return null
   const { before, after } = context.diff.variablesText
-  const isDark = document.documentElement.classList.contains('dark')
   return (
     <section
       aria-label='Changed variables'

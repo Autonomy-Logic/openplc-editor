@@ -5,6 +5,7 @@ import { PLCVariable } from '../../../../../middleware/shared/ports/types'
 import { useDebugger } from '../../../../../middleware/shared/providers'
 import { useDebugCompositeKey } from '../../../../hooks/use-debug-composite-key'
 import { useDebugValue, useIsDebuggerVisible } from '../../../../hooks/use-debug-value'
+import { useIsEditingLocked } from '../../../../hooks/use-editing-lock'
 import { forceDebugVariable, releaseDebugVariable } from '../../../../services/debug-force-variable'
 import { isDeclaredExpression, resolveScopeExpressionType } from '../../../../services/graphical-scope'
 import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../store'
@@ -52,6 +53,7 @@ const VariableElement = (block: VariableProps) => {
 
   const debugger_ = useDebugger()
   const isDebuggerVisible = useIsDebuggerVisible()
+  const isEditingLocked = useIsEditingLocked()
   const getCompositeKey = useDebugCompositeKey()
   const compositeKey = getCompositeKey(data.variable.name)
   const { value: debugValue, isForced, forcedValue: forcedBoolValue, debugIndex } = useDebugValue(compositeKey)
@@ -523,8 +525,8 @@ const VariableElement = (block: VariableProps) => {
                     scrollLimiter: DEFAULT_VARIABLE_HEIGHT,
                   }}
                   ref={inputVariableRef}
-                  disabled={isDebuggerVisible}
-                  readOnly={isDebuggerVisible}
+                  disabled={isEditingLocked}
+                  readOnly={isEditingLocked}
                   onChange={onChangeHandler}
                   onFocus={onChangeHandler}
                   onKeyDown={(e) => {

@@ -42,6 +42,7 @@ export type UnitTestModule =
 export const UNIT_TEST_DIR = 'strucpp_test'
 const HEADER = 'generated.hpp'
 const RUNNER = 'test_main.cpp'
+const FAULT_UNIT = 'iec_fault.cpp'
 
 /** How long a test run may take before it is stopped. */
 export const UNIT_TEST_TIMEOUT_MS = 30_000
@@ -152,6 +153,33 @@ export const UNIT_TEST_LINK_FLAGS = [
 ]
 
 /**
+ * Defines `strucpp::iec_runtime_fault`, which the runtime headers call in a build without C++ exceptions: prints the
+ * fault to stderr and traps, which ends the run.
+ */
+export const UNIT_TEST_FAULT_UNIT = `#include <cstdio>
+
+#include "iec_fault.hpp"
+
+namespace strucpp {
+
+[[noreturn]] void iec_runtime_fault(IecFault reason, const char* context) noexcept {
+    const char* text = "unknown fault";
+    switch (reason) {
+        case IecFault::NullReference: text = "NULL pointer or reference dereferenced"; break;
+        case IecFault::ArrayBounds: text = "array index out of bounds"; break;
+        case IecFault::BadLocation: text = "invalid located variable"; break;
+    }
+    std::fflush(stdout);
+    if (context != nullptr) std::fprintf(stderr, "runtime fault: %s (%s)\\n", text, context);
+    else std::fprintf(stderr, "runtime fault: %s\\n", text);
+    std::fflush(stderr);
+    __builtin_trap();
+}
+
+}  // namespace strucpp
+`
+
+/**
  * The compile request for prepared test build `files`. `runtimeHeaders` are the STruC++ runtime headers, by path or
  * file name; `testHeader` is the runtime's `iec_test.hpp`.
  */
@@ -170,8 +198,12 @@ export function unitTestWasmRequest(
     extraFiles: {
       [`${UNIT_TEST_DIR}/iec_test.hpp`]: withoutExceptions(testHeader),
       [`${UNIT_TEST_DIR}/${RUNNER}`]: files[RUNNER] ?? '',
+      [`${UNIT_TEST_DIR}/${FAULT_UNIT}`]: UNIT_TEST_FAULT_UNIT,
     },
-    extraUnits: [{ source: `${UNIT_TEST_DIR}/${RUNNER}`, language: 'c++' }],
+    extraUnits: [
+      { source: `${UNIT_TEST_DIR}/${RUNNER}`, language: 'c++' },
+      { source: `${UNIT_TEST_DIR}/${FAULT_UNIT}`, language: 'c++' },
+    ],
     cxxFlags: UNIT_TEST_CXX_FLAGS,
     linkFlags: UNIT_TEST_LINK_FLAGS,
     output: 'unit_tests.wasm',
@@ -207,6 +239,70 @@ export interface WasiRun {
   exitCode: number
 }
 
+/** Bytes a running module wrote to stdout (`fd` 1) or stderr (`fd` 2), as a worker posts them while it runs. */
+export interface WasiOutputChunk {
+  fd: 1 | 2
+  bytes: ArrayBufferView
+}
+
+export const isWasiRun = (value: unknown): value is WasiRun =>
+  typeof value === 'object' &&
+  value !== null &&
+  'stdout' in value &&
+  typeof value.stdout === 'string' &&
+  'stderr' in value &&
+  typeof value.stderr === 'string' &&
+  'exitCode' in value &&
+  typeof value.exitCode === 'number'
+
+export const isWasiOutputChunk = (value: unknown): value is WasiOutputChunk =>
+  typeof value === 'object' &&
+  value !== null &&
+  'fd' in value &&
+  (value.fd === 1 || value.fd === 2) &&
+  'bytes' in value &&
+  ArrayBuffer.isView(value.bytes)
+
+/** The exit code of a run stopped at its time limit. */
+export const UNIT_TEST_TIMEOUT_EXIT_CODE = 124
+
+export interface UnitTestRunCollector {
+  /** Takes one worker message: an output chunk is kept and gives null; anything else ends the run with the result. */
+  receive(message: unknown): WasiRun | null
+  /** The run stopped at the time limit, with the output received so far. */
+  timedOut(timeoutMs: number): WasiRun
+  /** The run ended by a worker that failed for `reason`, with the output received so far. */
+  failed(reason: string): WasiRun
+}
+
+/**
+ * Follows one unit test run from the messages of the worker that runs it. A complete result is returned as the
+ * worker sent it; the output chunks received before it are used only when the run ends without one.
+ */
+export function createUnitTestRunCollector(): UnitTestRunCollector {
+  const chunks: Record<1 | 2, ArrayBufferView[]> = { 1: [], 2: [] }
+  const text = (fd: 1 | 2): string => {
+    const decoder = new TextDecoder()
+    return chunks[fd].map((chunk) => decoder.decode(chunk, { stream: true })).join('') + decoder.decode()
+  }
+  const stopped = (line: string, exitCode: number): WasiRun => {
+    const stderr = text(2)
+    const separator = stderr === '' || stderr.endsWith('\n') ? '' : '\n'
+    return { stdout: text(1), stderr: `${stderr}${separator}${line}\n`, exitCode }
+  }
+  return {
+    receive(message) {
+      if (isWasiOutputChunk(message)) {
+        chunks[message.fd].push(message.bytes)
+        return null
+      }
+      return isWasiRun(message) ? message : stopped('the test runner sent no result', 1)
+    },
+    timedOut: (timeoutMs) => stopped(`the tests were stopped after ${timeoutMs / 1000} s`, UNIT_TEST_TIMEOUT_EXIT_CODE),
+    failed: (reason) => stopped(reason, 1),
+  }
+}
+
 class WasiExit extends Error {
   constructor(readonly code: number) {
     super(`exit ${code}`)
@@ -219,8 +315,9 @@ const EBADF = 8
 /**
  * Runs a WASI command module to its end and returns what it wrote to stdout and stderr and its exit code. The module
  * gets no files, arguments or environment; output goes to memory. Every call the runner does not need answers ENOSYS.
+ * `onOutput` gets a copy of the bytes of each write as it happens.
  */
-export function runWasiCommand(wasm: Uint8Array): WasiRun {
+export function runWasiCommand(wasm: Uint8Array, onOutput?: (fd: 1 | 2, bytes: Uint8Array) => void): WasiRun {
   const state: { memory?: WebAssembly.Memory } = {}
   const out: number[][] = [[], [], []]
   const buffer = (): ArrayBuffer => {
@@ -236,12 +333,15 @@ export function runWasiCommand(wasm: Uint8Array): WasiRun {
   }
   const host: Record<string, (...args: number[]) => number> = {
     fd_write: (fd, iovs, count, written) => {
-      if (fd !== 1 && fd !== 2) return EBADF
+      const stream = fd === 1 ? 1 : fd === 2 ? 2 : null
+      if (stream === null) return EBADF
       let total = 0
       for (let i = 0; i < count; i++) {
         const base = view().getUint32(iovs + i * 8, true)
         const length = view().getUint32(iovs + i * 8 + 4, true)
-        for (const byte of bytes().subarray(base, base + length)) out[fd].push(byte)
+        const chunk = bytes().slice(base, base + length)
+        for (const byte of chunk) out[stream].push(byte)
+        if (chunk.length > 0) onOutput?.(stream, chunk)
         total += length
       }
       view().setUint32(written, total, true)

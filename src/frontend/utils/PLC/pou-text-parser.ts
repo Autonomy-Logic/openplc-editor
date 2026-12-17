@@ -473,6 +473,19 @@ export interface GraphicalPouSections {
   bodyLine: number
 }
 
+const TEXT_BODY_LINE = /^[ \t]*(?:RUNG[ \t]+[A-Za-z0-9_]|@[A-Za-z_])/m
+
+/**
+ * Index of the first line that opens a text-form body, `RUNG <id>` or `@<id>`, at or after `fromIndex`, or -1.
+ * Comments and strings are skipped, and the scan stops at a JSON body.
+ */
+const findTextBodyStartIndex = (content: string, fromIndex: number): number => {
+  const jsonBodyStart = findGraphicalBodyStartIndex(content, fromIndex)
+  const region = content.slice(fromIndex, jsonBodyStart === -1 ? undefined : jsonBodyStart)
+  const offset = blankTrivia(region).search(TEXT_BODY_LINE)
+  return offset === -1 ? -1 : fromIndex + offset
+}
+
 /**
  * Splits a graphical POU file into its sections without reading the body.
  * @throws Error with the line of the problem when the header or the declarations do not parse
@@ -500,9 +513,13 @@ export const readGraphicalPouSections = (content: string, type: string): Graphic
     throw new Error(formatParseError(`Function ${pouName} must have a return type`))
   }
 
-  const section = extractVariablesSection(remainingContent, declarationMatch[0].length, {
-    boundAtGraphicalBody: true,
-  })
+  // A text-form body can quote END_VAR in a rung comment: the declarations end before its first line.
+  const textBodyStart = findTextBodyStartIndex(remainingContent, declarationMatch[0].length)
+  const section = extractVariablesSection(
+    textBodyStart === -1 ? remainingContent : remainingContent.slice(0, textBodyStart),
+    declarationMatch[0].length,
+    { boundAtGraphicalBody: true },
+  )
   assertSectionTerminated(section, documentationLineCount(content, remainingContent))
   const variablesString = section.text
   const bodyStartIndex = section.bodyStartIndex
@@ -511,15 +528,15 @@ export const readGraphicalPouSections = (content: string, type: string): Graphic
     ? parseIecStringToVariables(variablesString).map((v) => ({ ...v, debug: false }))
     : []
 
+  // The last one: a rung comment or an embedded source in the body can hold the keyword too.
   const endKeyword = POU_END_KEYWORDS[type]
-  const endKeywordRegex = new RegExp(`\\b${endKeyword}\\b`, 'i')
-  const endMatch = remainingContent.slice(bodyStartIndex).search(endKeywordRegex)
+  const endIndex = lastKeywordIndex(remainingContent, endKeyword, bodyStartIndex)
 
-  if (endMatch === -1) {
+  if (endIndex === -1) {
     throw new Error(formatParseError(`Could not find ${endKeyword}`))
   }
 
-  const rawBody = remainingContent.slice(bodyStartIndex, bodyStartIndex + endMatch)
+  const rawBody = remainingContent.slice(bodyStartIndex, endIndex)
   const leading = rawBody.length - rawBody.trimStart().length
   const bodyOffset = content.length - remainingContent.length + bodyStartIndex + leading
   return {

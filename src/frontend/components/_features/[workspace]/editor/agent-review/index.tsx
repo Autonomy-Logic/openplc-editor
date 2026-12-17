@@ -32,7 +32,7 @@ export function AgentReviewEditor() {
   const pous = useOpenPLCStore((state) => state.project.data.pous)
   const { busy, run } = useReviewRunner(store)
   const change = textChanges.find((candidate) => candidate.path === selectedPath) ?? textChanges[0]
-  const isDark = document.documentElement.classList.contains('dark')
+  const isDark = useOpenPLCStore((state) => state.workspace.systemConfigs.shouldUseDarkMode)
 
   if (!change) {
     return <p className='p-4 text-xs text-neutral-500 dark:text-neutral-400'>No changes waiting for review.</p>
@@ -54,22 +54,30 @@ export function AgentReviewEditor() {
                   You changed this file after the agent wrote it
                 </span>
               )}
-              <button
-                type='button'
-                className={ACCEPT_BUTTON}
-                disabled={busy || Boolean(change.conflict)}
-                onClick={() => run((session) => session.acceptFile(change.path))}
-              >
-                Accept file
-              </button>
-              <button
-                type='button'
-                className={REJECT_BUTTON}
-                disabled={busy}
-                onClick={() => run((session) => session.rejectFile(change.path))}
-              >
-                Reject file
-              </button>
+              {change.command ? (
+                <span className='text-xs text-neutral-500 dark:text-neutral-400'>
+                  Preview of “{change.command.summary}”: accept or reject it in the changes list
+                </span>
+              ) : (
+                <>
+                  <button
+                    type='button'
+                    className={ACCEPT_BUTTON}
+                    disabled={busy || Boolean(change.conflict)}
+                    onClick={() => run((session) => session.acceptFile(change.path))}
+                  >
+                    Accept file
+                  </button>
+                  <button
+                    type='button'
+                    className={REJECT_BUTTON}
+                    disabled={busy}
+                    onClick={() => run((session) => session.rejectFile(change.path))}
+                  >
+                    Reject file
+                  </button>
+                </>
+              )}
             </div>
             {error && <p className='shrink-0 bg-red-500/10 px-3 py-1 text-xs text-red-600'>{error}</p>}
             <div className='min-h-0 flex-1'>

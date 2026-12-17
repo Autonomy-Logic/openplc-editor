@@ -14,6 +14,8 @@
  * compiler runs them; new elements run after the existing ones unless given an order.
  */
 
+import { isLiteral, isPinValue, isVariableReference } from '../ladder-text/syntax'
+
 export interface Position {
   line: number
   column: number
@@ -165,7 +167,7 @@ class Line {
     return true
   }
 
-  /** A variable or literal, up to one of `stops` outside quotes and brackets. */
+  /** The text up to one of `stops` outside quotes and brackets; the caller checks what it may be. */
   expr(stops: readonly string[], what: string): { text: string; at: Position } {
     this.skipSpace()
     const start = this.index
@@ -174,7 +176,8 @@ class Line {
     for (; this.index < this.text.length; this.index++) {
       const char = this.text[this.index]
       if (quote) {
-        if (char === quote) quote = ''
+        if (char === '$') this.index++
+        else if (char === quote) quote = ''
         continue
       }
       if (char === "'" || char === '"') quote = char
@@ -185,8 +188,28 @@ class Line {
     if (quote) this.fail('a quoted literal is not closed', start)
     const text = this.text.slice(start, this.index).trim()
     if (text === '') this.fail(`expected ${what}, found ${this.found()}`, start)
-    if (/\s/.test(text) && !/^(['"]).*\1$/.test(text)) this.fail(`${what} cannot contain spaces: ${text}`, start)
     return { text, at: this.at(start) }
+  }
+
+  /** A variable box's content: a variable reference or a literal, nothing that has to be evaluated. */
+  value(stops: readonly string[], what: string): { text: string; at: Position } {
+    const value = this.expr(stops, what)
+    if (!isPinValue(value.text)) {
+      this.fail(
+        `expected ${what}, found '${value.text}': an expression cannot go in a variable box`,
+        value.at.column - 1,
+      )
+    }
+    return value
+  }
+
+  /** The variable an OUT or INOUT box writes to. */
+  target(kind: string): string {
+    const { text, at } = this.expr([':='], 'a variable')
+    if (isLiteral(text)) this.fail(`${kind} needs a variable to write to, not the literal ${text}`, at.column - 1)
+    if (/\s/.test(text)) this.fail(`a variable cannot contain spaces: ${text}`, at.column - 1)
+    if (!isVariableReference(text)) this.fail(`${kind} needs a variable to write to, not '${text}'`, at.column - 1)
+    return text
   }
 
   source(stops: readonly string[]): FbdSource {
@@ -199,7 +222,11 @@ class Line {
       this.index++
       return { kind: 'element', id, pin: this.word('a pin name after .'), at }
     }
-    return { kind: 'expr', ...this.expr(stops, 'a source') }
+    const value = this.expr(stops, 'a source')
+    if (!isPinValue(value.text)) {
+      this.fail(`an FBD pin takes a variable, a literal or @element.PIN, not '${value.text}'`, value.at.column - 1)
+    }
+    return { kind: 'expr', ...value }
   }
 }
 
@@ -257,11 +284,11 @@ function parseElement(line: Line): FbdElement {
   const outKind = body.keyword('INOUT') ? 'inout' : body.keyword('OUT') ? 'out' : undefined
   if (outKind !== undefined) {
     const kind = outKind
-    const { text } = body.expr([':='], 'a variable')
+    const text = body.target(kind.toUpperCase())
     const source = body.peek(':=') ? (body.expect(':='), body.source([])) : undefined
     element = { kind, id, expr: text, source, order, at }
   } else if (body.keyword('IN')) {
-    element = { kind: 'in', id, expr: body.expr([], 'a variable or literal').text, order, at }
+    element = { kind: 'in', id, expr: body.value([], 'a variable or literal').text, order, at }
   } else if (body.keyword('CONNECTOR')) {
     const name = body.word('a connector name')
     const source = body.peek(':=') ? (body.expect(':='), body.source([])) : undefined
@@ -274,8 +301,7 @@ function parseElement(line: Line): FbdElement {
     const match = /^"(?:[^"\\]|\\.)*"/.exec(body.text.slice(start))
     if (!match) throw new FbdTextError(body.at(start), 'expected a "quoted" comment')
     body.index += match[0].length
-    const parsed: unknown = JSON.parse(match[0])
-    element = { kind: 'comment', id, text: typeof parsed === 'string' ? parsed : '', at }
+    element = { kind: 'comment', id, text: commentText(match[0], body.at(start)), at }
   } else {
     body.skipSpace()
     const first = body.word('OUT, INOUT, IN, CONNECTOR, CONTINUATION, COMMENT or a block')
@@ -286,6 +312,17 @@ function parseElement(line: Line): FbdElement {
     line.fail(`${element.kind} takes no ORDER`, orderMatch?.index ?? 0)
   }
   return element
+}
+
+/** The text of a quoted comment, with JSON string escapes. */
+function commentText(quoted: string, at: Position): string {
+  try {
+    const parsed: unknown = JSON.parse(quoted)
+    if (typeof parsed === 'string') return parsed
+  } catch {
+    // reported below
+  }
+  throw new FbdTextError(at, 'invalid string escape')
 }
 
 /** Reads the FBD text form. Blank lines are ignored; a read-only export parses back to its reason and ST. */

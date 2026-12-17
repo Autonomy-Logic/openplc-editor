@@ -8,6 +8,8 @@ export type AgentTextChange = {
   conflict?: string
   /** A Ladder POU's diagrams as saved, live and agent, for the graphical diff. */
   diagram?: { live: string; agent: string }
+  /** Set when the change is the effect of this pending command: a preview, accepted or rejected with the command. */
+  command?: AgentChangeItem
 }
 
 /** A structure or configuration change made with an openplc command, described by the editor. */
@@ -40,6 +42,8 @@ export type AIShellActions = {
   setError: (error: string | null) => void
   selectPath: (path: string | null) => void
   reset: () => void
+  /** Ends the agent session of this store's project, dropping its pending changes. */
+  endSession: () => void
 }
 
 export const hasPendingAgentChanges = (state: AIShellSlice): boolean =>

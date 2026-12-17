@@ -32,6 +32,10 @@ async function collect(fs: IFileSystem, dir: string, into: string[]): Promise<vo
   }
 }
 
+/** The name a test file goes by: its path under the tests root, or its whole path when it is elsewhere. */
+const testFileName = (path: string): string =>
+  path.startsWith(`${TESTS_ROOT}/`) ? path.slice(TESTS_ROOT.length + 1) : path
+
 /** The test files to run, or why they cannot be read. */
 async function testFiles(fs: IFileSystem, cwd: string, args: string[]): Promise<UnitTestFile[] | string> {
   const paths: string[] = []
@@ -52,7 +56,7 @@ async function testFiles(fs: IFileSystem, cwd: string, args: string[]): Promise<
     const source = await fs.readFile(path)
     bytes += source.length
     if (bytes > MAX_TEST_BYTES) return `the test files are too large (at most ${MAX_TEST_BYTES / 1024} KiB)`
-    files.push({ fileName: path.slice(path.lastIndexOf('/') + 1), source })
+    files.push({ fileName: testFileName(path), source })
   }
   return files
 }

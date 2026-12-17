@@ -15,6 +15,7 @@ import {
   type FbdText,
   FbdTextError,
   isFbdId,
+  parseFbd,
   printFbd,
 } from '../../../../utils/fbd-text/syntax'
 import { newGraphicalEditorNodeID } from '../../../../utils/new-graphical-editor-node-id'
@@ -23,6 +24,11 @@ import { extensibleInputCount, withExtensibleInputCount } from '../../../../util
 export interface FbdTextContext {
   variables: readonly PLCVariable[]
   resolveBlock: (type: string) => BlockVariant | undefined
+}
+
+/** `typeChecks: false` skips the checks against declared types, for reading a diagram that already exists. */
+export interface FbdBuildOptions {
+  typeChecks?: boolean
 }
 
 export type FbdBuildResult = { ok: true; rung: FBDRungState } | { ok: false; error: FbdTextError }
@@ -89,31 +95,58 @@ function inEmissionOrder(nodes: readonly Node[]): Node[] {
   return [...leading, ...sinks, ...comments]
 }
 
+const HASH_LENGTH = 5
+
+/** A 64-bit FNV-1a style hash of `text` in base 36: the same text always gives the same letters and digits. */
+function hashOf(text: string): string {
+  let low = 0x811c9dc5
+  let high = 0x01000193
+  for (let index = 0; index < text.length; index++) {
+    const code = text.charCodeAt(index)
+    low = Math.imul(low ^ code, 0x01000193) >>> 0
+    high = Math.imul(high ^ code ^ (low >>> 15), 0x85ebca6b) >>> 0
+  }
+  // Lowest digit first: the top base-36 digit of a 32-bit number is only ever 0 or 1.
+  const digits = (value: number): string => [...value.toString(36).padStart(7, '0')].reverse().join('')
+  return `${digits(low)}${digits(high)}`
+}
+
 /**
- * The text id of each node: its own id when it is a short identifier, otherwise a kind prefix and a number in emission
- * order. Computed from the diagram alone, so the same diagram always gives the same ids.
+ * The text id of each node: its own id when it is a short identifier, otherwise a kind prefix and a hash of its own
+ * id. An id depends only on its node, so it stays the same when other elements are added or removed; two that would
+ * be equal, or equal to a node's own short id, take more of the hash.
  */
 function textIds(nodes: readonly Node[]): Map<string, string> {
-  const ordered = inEmissionOrder(nodes)
   const own = new Map<string, number>()
   for (const node of nodes)
     if (isFbdId(node.id)) own.set(node.id.toLowerCase(), (own.get(node.id.toLowerCase()) ?? 0) + 1)
-  const taken = new Set(nodes.map((node) => node.id.toLowerCase()))
   const ids = new Map<string, string>()
-  const next: Partial<Record<Kind, number>> = {}
-  for (const node of ordered) {
-    if (isFbdId(node.id) && own.get(node.id.toLowerCase()) === 1) {
-      ids.set(node.id, node.id)
-      continue
+  const hashed = new Map<string, { prefix: string; hash: string }>()
+  for (const node of nodes) {
+    if (isFbdId(node.id) && own.get(node.id.toLowerCase()) === 1) ids.set(node.id, node.id)
+    else hashed.set(node.id, { prefix: PREFIX[kindOf(node) ?? 'block'], hash: hashOf(node.id) })
+  }
+  const given = new Set<string>()
+  let open = [...hashed.keys()]
+  for (let length = HASH_LENGTH; open.length > 0; length++) {
+    const candidates = new Map<string, string[]>()
+    for (const nodeId of open) {
+      const entry = hashed.get(nodeId)
+      if (!entry) continue
+      // Past the end of the hash the node id itself tells two apart: only ids that differ reach here.
+      const tail = length > entry.hash.length ? `_${length - entry.hash.length}_${open.indexOf(nodeId)}` : ''
+      const candidate = `${entry.prefix}${entry.hash.slice(0, length)}${tail}`
+      candidates.set(candidate, [...(candidates.get(candidate) ?? []), nodeId])
     }
-    const kind = kindOf(node) ?? 'block'
-    let id: string
-    do {
-      next[kind] = (next[kind] ?? 0) + 1
-      id = `${PREFIX[kind]}${next[kind]}`
-    } while (taken.has(id.toLowerCase()))
-    taken.add(id.toLowerCase())
-    ids.set(node.id, id)
+    open = []
+    for (const [candidate, nodeIds] of candidates) {
+      if (nodeIds.length === 1 && !own.has(candidate) && !given.has(candidate)) {
+        ids.set(nodeIds[0], candidate)
+        given.add(candidate)
+      } else {
+        open.push(...nodeIds)
+      }
+    }
   }
   return ids
 }
@@ -161,10 +194,7 @@ function readDiagram(rung: FBDRungState, context: FbdTextContext): FbdText {
     if (!source) return undefined
     const at = { line: 0, column: 0 }
     if (kindOf(source) === 'in' && outgoing.has(source.id) && variableName(source) !== '') {
-      const expr = variableName(source)
-      if (/\s/.test(expr) && !/^(['"]).*\1$/.test(expr))
-        throw new Inexpressible(`input variable "${expr}" contains spaces`)
-      return { kind: 'expr', text: expr, at }
+      return { kind: 'expr', text: variableName(source), at }
     }
     const id = ids.get(source.id) ?? source.id
     return kindOf(source) === 'block'
@@ -175,7 +205,6 @@ function readDiagram(rung: FBDRungState, context: FbdTextContext): FbdText {
   const named = (node: Node, what: string): string => {
     const name = variableName(node)
     if (name === '') throw new Inexpressible(`${what} ${ids.get(node.id) ?? node.id} has no name`)
-    if (/\s/.test(name) && !/^(['"]).*\1$/.test(name)) throw new Inexpressible(`${what} "${name}" contains spaces`)
     return name
   }
 
@@ -240,16 +269,29 @@ function readDiagram(rung: FBDRungState, context: FbdTextContext): FbdText {
   return { kind: 'diagram', elements }
 }
 
+/** Why the parser would not read the printed diagram back as the same text, or undefined when it does. */
+function parseProblem(printed: string): string | undefined {
+  try {
+    return printFbd(parseFbd(printed)) === printed ? undefined : 'the text does not parse back the same'
+  } catch (error) {
+    if (error instanceof FbdTextError) return `the text would not parse back: ${error.message}`
+    throw error
+  }
+}
+
 /**
- * The FBD body as text. A diagram the text cannot express, or one that does not read back to the same text, comes back
- * read-only with `stEquivalent()` as its body.
+ * The FBD body as text. A diagram the text cannot express, whose text the parser would not read back, or one that does
+ * not read back to the same text, comes back read-only with `stEquivalent()` as its body.
  */
 export function fbdToText(rung: FBDRungState, context: FbdTextContext, stEquivalent: () => string): FbdText {
   try {
     const diagram = readDiagram(rung, context)
-    const rebuilt = buildFbdFromText(diagram, context, rung)
+    const printed = printFbd(diagram)
+    const problem = parseProblem(printed)
+    if (problem !== undefined) throw new Inexpressible(problem)
+    const rebuilt = buildFbdFromText(diagram, context, rung, { typeChecks: false })
     if (!rebuilt.ok) throw new Inexpressible(rebuilt.error.reason)
-    if (printFbd(readDiagram(rebuilt.rung, context)) !== printFbd(diagram)) {
+    if (printFbd(readDiagram(rebuilt.rung, context)) !== printed) {
       throw new Inexpressible('the diagram does not read back the same')
     }
     return diagram
@@ -302,6 +344,7 @@ class FbdBuilder {
   constructor(
     private readonly context: FbdTextContext,
     live: FBDRungState | undefined,
+    private readonly typeChecks: boolean,
   ) {
     this.liveEdges = live?.edges ?? []
     if (live) {
@@ -390,6 +433,18 @@ class FbdBuilder {
         }
         if (signature.type !== 'function-block' && element.instance !== undefined) {
           throw new FbdTextError(element.at, `${signature.name} is a function and takes no instance`)
+        }
+        const declared =
+          element.instance === undefined ? undefined : findVariable(this.context.variables, element.instance)?.type
+        if (
+          this.typeChecks &&
+          declared !== undefined &&
+          (declared.definition === 'array' || declared.value.toUpperCase() !== signature.name.toUpperCase())
+        ) {
+          throw new FbdTextError(
+            element.at,
+            `${element.instance ?? ''} is declared as ${declared.value}, not ${signature.name}: use an instance of ${signature.name}`,
+          )
         }
         const inputs = this.inputsOf(element)
         for (const pin of element.pins) {
@@ -785,12 +840,16 @@ export function buildFbdFromText(
   text: FbdText,
   context: FbdTextContext,
   live: FBDRungState | undefined,
+  options: FbdBuildOptions = {},
 ): FbdBuildResult {
   if (text.kind === 'readonly') {
     return { ok: false, error: new FbdTextError({ line: 1, column: 1 }, 'a read-only FBD body cannot be rebuilt') }
   }
   try {
-    return { ok: true, rung: new FbdBuilder(context, live).build(text, live?.comment ?? '') }
+    return {
+      ok: true,
+      rung: new FbdBuilder(context, live, options.typeChecks ?? true).build(text, live?.comment ?? ''),
+    }
   } catch (error) {
     if (error instanceof FbdTextError) return { ok: false, error }
     throw error
