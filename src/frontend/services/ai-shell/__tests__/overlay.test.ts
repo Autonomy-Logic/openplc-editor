@@ -42,6 +42,45 @@ beforeEach(() => {
   shell = new AgentShell(overlay)
 })
 
+describe('the saved state after an accepted text change', () => {
+  const markAllSaved = () => {
+    for (const name of Object.keys(store.getState().files))
+      store.getState().fileActions.updateFile({ name, saved: true })
+    store.getState().workspaceActions.setEditingState('saved')
+  }
+
+  it('leaves the project saved while the change is pending', async () => {
+    markAllSaved()
+    await editMain()
+    expect(store.getState().workspace.editingState).toBe('saved')
+    expect(store.getState().files['main']?.saved).toBe(true)
+  })
+
+  it('marks the file and the workspace unsaved on accept', async () => {
+    markAllSaved()
+    await editMain()
+    expect(await overlay.acceptAll()).toEqual({ ok: true })
+    expect(store.getState().workspace.editingState).toBe('unsaved')
+    expect(store.getState().files['main']?.saved).toBe(false)
+  })
+
+  it('marks the workspace unsaved when the accepted file has no tab entry', async () => {
+    markAllSaved()
+    await editMain()
+    store.getState().fileActions.removeFile({ name: 'main' })
+    expect(await overlay.acceptAll()).toEqual({ ok: true })
+    expect(store.getState().workspace.editingState).toBe('unsaved')
+  })
+
+  it('keeps the project saved when the change is rejected', async () => {
+    markAllSaved()
+    await editMain()
+    await overlay.rejectAll()
+    expect(store.getState().workspace.editingState).toBe('saved')
+    expect(store.getState().files['main']?.saved).toBe(true)
+  })
+})
+
 describe('accepting in the order the agent worked', () => {
   it('accepts a write made before a rename of the same element, then the rename', async () => {
     await editMain()

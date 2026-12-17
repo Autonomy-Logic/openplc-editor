@@ -1,5 +1,4 @@
-import { Bash, type CustomCommand } from 'just-bash/browser'
-
+import { Bash, type CustomCommand } from '../../vendor/just-bash/browser'
 import { createOpenplcCommand } from './commands/openplc-command'
 import type { AgentOverlay } from './overlay'
 import { PROJECT_ROOT, ProjectFs } from './project-fs'

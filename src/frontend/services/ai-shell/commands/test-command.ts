@@ -1,7 +1,6 @@
-import type { IFileSystem } from 'just-bash/browser'
-
 import type { UnitTestFile, UnitTestRun } from '../../../../middleware/shared/ports/compiler-port'
 import { getUnitTestRunner } from '../../../../middleware/shared/ports/unit-test-runner'
+import type { IFileSystem } from '../../../vendor/just-bash/browser'
 import type { AgentOverlay } from '../overlay'
 import { normalizePath, PROJECT_ROOT, TESTS_ROOT } from '../project-fs'
 

@@ -1,7 +1,7 @@
 import type { OpenPLCStore } from '../../store'
 import { applyPouText } from '../save-actions'
 import { applyCodeText, type ApplyResult } from './apply-code-text'
-import { isTextEditable, type ProjectFile, snapshotProject } from './project-files'
+import { isTextEditable, type ProjectFile, type ProjectFileKind, snapshotProject } from './project-files'
 import { referenceFiles } from './reference-files'
 import { copyProjectState, createShadowStore } from './shadow-store'
 
@@ -236,6 +236,17 @@ export class AgentOverlay {
     return op.baseLive !== undefined && op.baseLive !== live
   }
 
+  /** Flags the accepted file's tab and the workspace as unsaved, as an edit made by the user does. */
+  private markUnsaved(kind: ProjectFileKind): void {
+    const state = this.live.getState()
+    const name = kind.kind === 'resource-globals' ? 'Resource' : kind.kind === 'config' ? 'Configuration' : kind.name
+    if (state.fileActions.getFile({ name }).file) {
+      state.sharedWorkspaceActions.handleFileAndWorkspaceSavedState(name)
+    } else if (state.workspace.editingState !== 'unsaved') {
+      state.workspaceActions.setEditingState('unsaved')
+    }
+  }
+
   /** Puts the shadow's version of a file into the live project: a diagram as stored, anything else as text. */
   private applyShadowFile(shadowFile: ProjectFile, liveFile: ProjectFile): ApplyResult {
     const { kind, saved } = shadowFile
@@ -290,6 +301,7 @@ export class AgentOverlay {
     const whole = content === shadowFile.content
     const result = whole ? this.applyShadowFile(shadowFile, liveFile) : applyCodeText(this.live, liveFile.kind, content)
     if (!result.ok) return result
+    this.markUnsaved(liveFile.kind)
     const accepted = this.liveContent(path)
     this.readBase.set(path, accepted)
     if (whole) {

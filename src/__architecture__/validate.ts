@@ -251,6 +251,8 @@ function getLayer(filePath: string): LayerName | null {
   if (rel.startsWith('frontend/components/')) return 'components'
   if (rel.startsWith('frontend/data/')) return 'data'
   if (rel.startsWith('frontend/utils/')) return 'utils'
+  // Third-party code kept in the repository as published; it imports nothing of ours.
+  if (rel.startsWith('frontend/vendor/')) return 'utils'
 
   // Shared type definitions (Zod schemas, PLC type contracts)
   if (rel.startsWith('types/')) return 'types'

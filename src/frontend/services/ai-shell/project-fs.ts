@@ -5,8 +5,7 @@ import {
   InMemoryFs,
   type MkdirOptions,
   type RmOptions,
-} from 'just-bash/browser'
-
+} from '../../vendor/just-bash/browser'
 import type { AgentOverlay } from './overlay'
 import { isTextEditable, type ProjectFileKind } from './project-files'
 import { READ_ONLY_ROOTS } from './reference-files'

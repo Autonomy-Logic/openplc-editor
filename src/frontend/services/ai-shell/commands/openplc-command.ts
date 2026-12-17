@@ -1,5 +1,4 @@
-import { type CustomCommand, defineCommand } from 'just-bash/browser'
-
+import { type CustomCommand, defineCommand } from '../../../vendor/just-bash/browser'
 import type { AgentOverlay } from '../overlay'
 import type { ParsedArgs } from './args'
 import { parseArgs } from './args'

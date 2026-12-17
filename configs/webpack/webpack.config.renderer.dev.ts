@@ -149,8 +149,6 @@ const configuration: webpack.Configuration = {
     extensions: ['.ts', '.js'],
     alias: {
       '@src': srcPath,
-      // The package's `./browser` export has an `import` condition only, which this CommonJS build does not match.
-      'just-bash/browser$': join(webpackPaths.rootPath, 'node_modules/just-bash/dist/bundle/browser.js'),
     },
   },
 

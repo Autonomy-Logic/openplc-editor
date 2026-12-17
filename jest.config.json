@@ -23,8 +23,7 @@
     "\\.(jpg|jpeg|png|gif|eot|otf|webp|svg|ttf|woff|woff2|mp4|webm|wav|mp3|m4a|aac|oga)$": "<rootDir>/configs/mocks/fileMock.js",
     "\\.(css|less|sass|scss)$": "identity-obj-proxy",
     "^monaco-editor$": "<rootDir>/configs/mocks/monaco-editor-mock.js",
-    "^strucpp$": "<rootDir>/node_modules/strucpp/dist/parser-bundle.cjs",
-    "^just-bash/browser$": "<rootDir>/node_modules/just-bash/dist/bundle/browser.js"
+    "^strucpp$": "<rootDir>/node_modules/strucpp/dist/parser-bundle.cjs"
   },
   "testEnvironment": "jsdom",
   "workerIdleMemoryLimit": "1GB",
@@ -59,7 +58,7 @@
     "src/__tests__/release/helpers/"
   ],
   "transformIgnorePatterns": [
-    "node_modules/(?!strucpp|just-bash)"
+    "node_modules/(?!strucpp)"
   ],
   "transform": {
     "\\.(ts|tsx|js|jsx)$": [

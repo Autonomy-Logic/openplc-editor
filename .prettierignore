@@ -1,3 +1,5 @@
 # Ignore artifacts:
 build
 coverage
+# Vendored third-party code, kept as published.
+src/frontend/vendor

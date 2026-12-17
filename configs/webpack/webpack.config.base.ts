@@ -18,7 +18,8 @@ const configuration: webpack.Configuration = {
 		rules: [
 			{
 				test: /\.[jt]sx?$/,
-				exclude: /node_modules/,
+				// Vendored bundles are shipped as published, like a package.
+				exclude: /node_modules|src[\\/]frontend[\\/]vendor/,
 				use: {
 					loader: 'ts-loader',
 					options: {
