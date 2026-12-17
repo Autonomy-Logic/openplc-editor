@@ -169,16 +169,4 @@ export type {
   UsersInfoResult,
 } from './runtime-port'
 export type { ThemeVariant } from './theme-port'
-export type {
-  Branch,
-  Commit,
-  CommitFile,
-  CommitInfo,
-  DiffStatus,
-  FlowData,
-  GraphicalDiffResult,
-  ListCommitsOptions,
-  ParsedVariable,
-  PendingChange,
-  VarDiffEntry,
-} from './version-control-port'
+export type { Branch, Commit, CommitFile, CommitInfo, ListCommitsOptions, PendingChange } from './version-control-port'

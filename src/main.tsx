@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 
 import App from './App'
 import { appStore, editorPorts } from './composition-root'
+import { CreateEditorObjectFromTab } from './frontend/store/slices/tabs/utils'
 import { installMonacoCancellationGuard } from './frontend/utils/monaco-cancellation'
 import { setUnitTestRunner } from './middleware/shared/ports/unit-test-runner'
 
@@ -25,6 +26,16 @@ if (process.env.OPENPLC_E2E_DEBUG_SEAM === '1') {
           actions.setAIEnabled(true)
           actions.setAIConsented(true)
           actions.setChatOpen(true)
+        },
+        // Opens the source-control diff tab on `filePath`, with `head` standing in for its committed content.
+        showDiff: (filePath: string, head: string) => {
+          const state = appStore.getState()
+          state.versionControlActions.mergeHeadContent({ [filePath]: head })
+          const tab = { name: `Diff: ${filePath}`, elementType: { type: 'diff-viewer' as const, filePath } }
+          state.tabsActions.updateTabs(tab)
+          const model = state.editorActions.getEditorFromEditors(tab.name) ?? CreateEditorObjectFromTab(tab)
+          state.editorActions.addModel(model)
+          state.editorActions.setEditor(model)
         },
       },
     })

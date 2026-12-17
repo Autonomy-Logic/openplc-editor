@@ -68,7 +68,8 @@ describe('agent shell session', () => {
     expect(pending?.isNew).toBe(false)
     expect(pending?.store.getState().workspace.isReviewOnly).toBe(true)
     expect(store.getState().workspace.isReviewOnly).toBe(false)
-    expect(pending?.variables.map((variable) => `${variable.mark} ${variable.name}`)).toEqual(['added c'])
+    expect(pending?.variablesText.before).not.toContain('c : INT;')
+    expect(pending?.variablesText.after).toContain('c : INT;')
     expect(session.bodyHunks('Main')).toHaveLength(2)
 
     expect(await session.rejectBodyHunk('Main', 0)).toBe(true)

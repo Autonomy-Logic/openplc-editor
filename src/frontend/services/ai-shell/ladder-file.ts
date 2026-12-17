@@ -27,7 +27,8 @@ const isRung = (value: unknown): value is RungLadderState =>
   'edges' in value &&
   Array.isArray(value.edges)
 
-function rungsOf(value: unknown): RungLadderState[] {
+/** The rungs of a stored Ladder body, without what is not a rung. */
+export function ladderRungsOf(value: unknown): RungLadderState[] {
   if (typeof value !== 'object' || value === null || !('rungs' in value)) return []
   const rungs: unknown = value.rungs
   return Array.isArray(rungs) ? rungs.filter(isRung) : []
@@ -87,7 +88,7 @@ export function ladderFileText(store: OpenPLCStore, pouName: string, pouType: st
     return json
   }
   const context = lazy(() => contextFor(store, pouName, pou.interface?.variables ?? []))
-  const body = rungsOf(pou.body.value)
+  const body = ladderRungsOf(pou.body.value)
     .map((rung) => textOf(rung, context))
     .join('\n')
   return serializeGraphicalPouWithBody(pou, body)
@@ -136,7 +137,7 @@ export function ladderFileFromText(
 
   const liveContext = lazy(() => contextFor(store, pouName, live.interface?.variables ?? []))
   const context = lazy(() => contextFor(store, pouName, sections.variables))
-  const liveRungs = new Map(rungsOf(live.body.value).map((rung) => [rung.id, rung]))
+  const liveRungs = new Map(ladderRungsOf(live.body.value).map((rung) => [rung.id, rung]))
   const seen = new Set<string>()
   const rungs: RungLadderState[] = []
   for (const rung of parsed) {
@@ -180,5 +181,5 @@ export function ladderFileFromText(
 /** Every rung of a Ladder POU as text, for the CLI's export. */
 export function ladderRungsText(store: OpenPLCStore, pou: PLCPou): string {
   const context = lazy(() => contextFor(store, pou.name, pou.interface?.variables ?? []))
-  return printRungs(rungsOf(pou.body.value).map((rung) => rungToText(rung, context(), () => stOf(rung))))
+  return printRungs(ladderRungsOf(pou.body.value).map((rung) => rungToText(rung, context(), () => stOf(rung))))
 }

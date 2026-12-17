@@ -17,12 +17,9 @@ import { useIsEditingLocked } from '../../../../../hooks/use-editing-lock'
 import { useOpenPLCStore } from '../../../../../store'
 import type { RungLadderState } from '../../../../../store/slices/ladder'
 import { cn } from '../../../../../utils/cn'
-import {
-  ACCEPT_BUTTON,
-  REJECT_BUTTON,
-  useAgentPouReview,
-} from '../../../../_features/[workspace]/editor/agent-review/pou-review'
+import { ACCEPT_BUTTON, REJECT_BUTTON } from '../../../../_features/[workspace]/editor/agent-review/pou-review'
 import { useBoundPou } from '../../../../_features/[workspace]/editor/graphical/active-context'
+import { usePouDiff } from '../../../../_features/[workspace]/editor/pou-diff/context'
 import { RungBody } from '../../../../_molecules/graphical-editor/ladder/rung/body'
 import { RungCommentLine } from '../../../../_molecules/graphical-editor/ladder/rung/comment-line'
 import { RungGutter } from '../../../../_molecules/graphical-editor/ladder/rung/gutter'
@@ -32,7 +29,7 @@ import { RungMenu, type RungMenuItem } from '../../../../_molecules/graphical-ed
 
 /** Height of a collapsed rung's single line, in px. */
 const COLLAPSED_HEIGHT = 28
-/** How a rung under agent review is tinted and named, by its mark. */
+/** How a rung under a diff is tinted and named, by its mark. */
 const REVIEW_MARK = {
   added: { tint: 'bg-green-500/10 ring-1 ring-inset ring-green-500/40', label: 'New rung' },
   modified: { tint: 'bg-green-500/10 ring-1 ring-inset ring-green-500/40', label: 'Changed rung' },
@@ -88,8 +85,9 @@ const Rung = ({
   const openModal = useOpenPLCStore((state) => state.modalActions.openModal)
   const updateModelLadder = useOpenPLCStore((state) => state.editorActions.updateModelLadder)
   const isOpen = useIsRungOpen(rung.id)
-  const agentReview = useAgentPouReview()
-  const reviewed = agentReview?.review.rungs.get(rung.id)
+  const pouDiff = usePouDiff()
+  const agentReview = pouDiff?.review
+  const reviewed = pouDiff?.diff.rungs.get(rung.id)
   const reviewMark = reviewed ? REVIEW_MARK[reviewed.mark] : undefined
   const canvas = useLadderPouCanvas()
   const mainWireY = canvas?.layouts.get(rung)?.mainWireY ?? LADDER_STYLE.padT
@@ -203,7 +201,7 @@ const Rung = ({
         onSelect={(event) => onSelect?.(rung.id, { extend: event.shiftKey })}
         onContextMenu={handleContextMenu}
       />
-      {agentReview && reviewed && reviewMark && (
+      {pouDiff && reviewed && reviewMark && (
         <div
           aria-label={`${reviewMark.label} ${reviewed.rungId}`}
           className='absolute right-3 top-1 z-20 flex items-center gap-1.5'
@@ -211,15 +209,13 @@ const Rung = ({
           <span className='rounded bg-white/80 px-1.5 py-0.5 text-[11px] font-medium text-neutral-700 dark:bg-neutral-900/80 dark:text-neutral-300'>
             {reviewMark.label}
           </span>
-          {reviewed.mark !== 'before' && (
+          {agentReview && reviewed.mark !== 'before' && (
             <>
               <button
                 type='button'
                 className={ACCEPT_BUTTON}
                 disabled={agentReview.busy}
-                onClick={() =>
-                  agentReview.run((session) => session.acceptRung(agentReview.review.path, reviewed.rungId))
-                }
+                onClick={() => agentReview.run((session) => session.acceptRung(pouDiff.diff.path, reviewed.rungId))}
               >
                 Accept
               </button>
@@ -227,9 +223,7 @@ const Rung = ({
                 type='button'
                 className={REJECT_BUTTON}
                 disabled={agentReview.busy}
-                onClick={() =>
-                  agentReview.run((session) => session.rejectRung(agentReview.review.path, reviewed.rungId))
-                }
+                onClick={() => agentReview.run((session) => session.rejectRung(pouDiff.diff.path, reviewed.rungId))}
               >
                 Reject
               </button>
@@ -237,7 +231,7 @@ const Rung = ({
           )}
         </div>
       )}
-      {index >= 0 && !editingComment && !agentReview && (
+      {index >= 0 && !editingComment && !pouDiff && (
         <RungActions
           actions={actions}
           pinned={menuAt !== null}

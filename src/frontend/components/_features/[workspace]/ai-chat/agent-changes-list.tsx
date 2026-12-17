@@ -1,5 +1,5 @@
-import { pouOfPath } from '../../../../services/ai-shell/pou-review'
 import { openAgentChange } from '../../../../services/ai-shell/session'
+import { pouOfPath } from '../../../../services/pou-diff/pou-diff'
 import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../store'
 import type { AgentTextChange } from '../../../../store/slices/ai-shell'
 import { ACCEPT_BUTTON, REJECT_BUTTON, useReviewRunner } from '../editor/agent-review/pou-review'

@@ -1,33 +1,16 @@
-import { createContext, type ReactNode, useContext, useMemo, useState } from 'react'
+import { type ReactNode, useMemo, useState } from 'react'
 import { useStore } from 'zustand'
 
-import type { PouReview } from '../../../../../services/ai-shell/pou-review'
-import { pouOfPath } from '../../../../../services/ai-shell/pou-review'
-import { type AgentShellSession, agentShellSession, openAgentChange } from '../../../../../services/ai-shell/session'
-import { type OpenPLCStore, OpenPLCStoreProvider, useOpenPLCStoreApi } from '../../../../../store'
-import { cn } from '../../../../../utils/cn'
+import { agentShellSession, openAgentChange } from '../../../../../services/ai-shell/session'
+import type { PouDiff } from '../../../../../services/pou-diff/pou-diff'
+import { pouOfPath } from '../../../../../services/pou-diff/pou-diff'
+import { type OpenPLCStore, useOpenPLCStoreApi } from '../../../../../store'
+import { PouDiffProvider, type ReviewRunner, usePouDiff } from '../pou-diff/context'
 
 const BUTTON =
   'cursor-pointer rounded-md px-2 py-1 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50 transition-colors'
 export const ACCEPT_BUTTON = `${BUTTON} bg-brand text-white hover:bg-brand-medium-dark`
 export const REJECT_BUTTON = `${BUTTON} border border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800`
-
-export type ReviewRunner = (task: (session: AgentShellSession) => Promise<boolean>) => void
-
-interface AgentPouReviewValue {
-  review: PouReview
-  /** The project's own store: the editors under the review read the review's store. */
-  liveStore: OpenPLCStore
-  busy: boolean
-  run: ReviewRunner
-}
-
-const AgentPouReviewContext = createContext<AgentPouReviewValue | null>(null)
-
-/** The agent review the editor is drawn under, or null for an editor that shows the project itself. */
-export function useAgentPouReview(): AgentPouReviewValue | null {
-  return useContext(AgentPouReviewContext)
-}
 
 /** Runs review actions against the project's session, and reports whether one is running. */
 export function useReviewRunner(liveStore: OpenPLCStore): { busy: boolean; run: ReviewRunner } {
@@ -51,7 +34,7 @@ export function AgentPouReviewBoundary({
   children,
 }: {
   name: string
-  children: (review: PouReview | null) => ReactNode
+  children: (review: PouDiff | null) => ReactNode
 }) {
   const liveStore = useOpenPLCStoreApi()
   const revision = useStore(liveStore, (state) => state.aiShell.revision)
@@ -65,32 +48,28 @@ export function AgentPouReviewBoundary({
     [liveStore, name, changed, revision],
   )
   const { busy, run } = useReviewRunner(liveStore)
-  const value = useMemo(() => (review ? { review, liveStore, busy, run } : null), [review, liveStore, busy, run])
-  if (!review || !value) return <>{children(null)}</>
+  // `run` is a new function on every render that closes over nothing that changes.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const actions = useMemo(() => ({ liveStore, busy, run }), [liveStore, busy])
+  if (!review) return <>{children(null)}</>
   return (
-    <AgentPouReviewContext.Provider value={value}>
-      <OpenPLCStoreProvider store={review.store}>{children(review)}</OpenPLCStoreProvider>
-    </AgentPouReviewContext.Provider>
+    <PouDiffProvider diff={review} review={actions}>
+      {children(review)}
+    </PouDiffProvider>
   )
 }
 
-const MARK_TEXT = {
-  added: 'text-green-700 dark:text-green-400',
-  removed: 'text-red-700 line-through dark:text-red-400',
-  modified: 'text-yellow-700 dark:text-yellow-400',
-} as const
-const MARK_SIGN = { added: '+', removed: '−', modified: '~' } as const
-
 /** The strip above a POU under review: what the agent changed in it, and accepting or rejecting the whole file. */
 export function AgentPouReviewBar() {
-  const context = useAgentPouReview()
+  const context = usePouDiff()
   const ambient = useOpenPLCStoreApi()
-  const liveStore = context?.liveStore ?? ambient
-  const path = context?.review.path
+  const liveStore = context?.review?.liveStore ?? ambient
+  const path = context?.diff.path
   const conflict = useStore(liveStore, (state) => state.aiShell.textChanges.find((c) => c.path === path)?.conflict)
   const error = useStore(liveStore, (state) => state.aiShell.error)
-  if (!context) return null
-  const { review, busy, run } = context
+  if (!context?.review) return null
+  const review = context.diff
+  const { busy, run } = context.review
   return (
     <div
       aria-label='Agent changes in this file'
@@ -110,7 +89,7 @@ export function AgentPouReviewBar() {
           <button
             type='button'
             className={REJECT_BUTTON}
-            onClick={() => openAgentChange(context.liveStore, review.path, 'text')}
+            onClick={() => openAgentChange(liveStore, review.path, 'text')}
           >
             View as text
           </button>
@@ -132,16 +111,6 @@ export function AgentPouReviewBar() {
           Reject file
         </button>
       </div>
-      {review.variables.length > 0 && (
-        <p aria-label='Changed variables' className='flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-[11px]'>
-          <span className='font-sans text-neutral-500 dark:text-neutral-400'>Variables</span>
-          {review.variables.map((variable) => (
-            <span key={`${variable.mark}-${variable.name}`} className={cn(MARK_TEXT[variable.mark])}>
-              {MARK_SIGN[variable.mark]} {variable.detail}
-            </span>
-          ))}
-        </p>
-      )}
       {error && <p className='text-xs text-red-600'>{error}</p>}
     </div>
   )

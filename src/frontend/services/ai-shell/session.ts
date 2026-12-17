@@ -3,11 +3,11 @@ import { hasPendingAgentChanges } from '../../store/slices/ai-shell'
 import type { TabsProps } from '../../store/slices/tabs'
 import { CreateEditorObjectFromTab } from '../../store/slices/tabs/utils'
 import { applyAcceptedHunks, computeHunks, type DiffHunk } from '../../utils/ai-diff-review'
+import { buildPouDiff, type PouDiff, pouOfPath, withRungFrom } from '../pou-diff/pou-diff'
 import { listProjectFiles } from '../save-actions'
 import { AgentShell, type ShellResult } from './agent-shell'
 import type { ApplyResult } from './apply-code-text'
 import { AgentOverlay } from './overlay'
-import { buildPouReview, pouOfPath, type PouReview, withRungFrom } from './pou-review'
 import { createShadowStore } from './shadow-store'
 
 const REPUBLISH_DELAY_MS = 250
@@ -21,7 +21,7 @@ export class AgentShellSession {
   readonly shell: AgentShell
   private timer: ReturnType<typeof setTimeout> | undefined
   private shadow: OpenPLCStore | undefined
-  private readonly reviews = new Map<string, PouReview | undefined>()
+  private readonly reviews = new Map<string, PouDiff | undefined>()
   private readonly unsubscribe: () => void
   private readonly unsubscribePath: () => void
 
@@ -135,10 +135,10 @@ export class AgentShellSession {
    * The review of the POU `pouName` as last published: the agent's version in a store of its own, with what changed
    * marked. Undefined when the POU has no pending change.
    */
-  reviewOf(pouName: string): PouReview | undefined {
+  reviewOf(pouName: string): PouDiff | undefined {
     if (this.reviews.has(pouName)) return this.reviews.get(pouName)
     const change = this.store.getState().aiShell.textChanges.find((candidate) => pouOfPath(candidate.path) === pouName)
-    const review = change && this.shadow ? buildPouReview(this.store, this.shadow, change) : undefined
+    const review = change && this.shadow ? buildPouDiff(this.store, this.shadow, change) : undefined
     this.reviews.set(pouName, review)
     return review
   }

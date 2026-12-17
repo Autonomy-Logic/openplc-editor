@@ -25,7 +25,7 @@ const isEdgeList = (value: unknown): value is Edge[] =>
   value.every((edge) => typeof edge === 'object' && edge !== null && 'source' in edge && 'target' in edge)
 
 /** The diagram of a stored FBD body, or an empty one. */
-function rungOf(value: unknown): FBDRungState {
+export function fbdRungOf(value: unknown): FBDRungState {
   const rung: unknown = typeof value === 'object' && value !== null && 'rung' in value ? value.rung : undefined
   if (typeof rung !== 'object' || rung === null) return { comment: '', nodes: [], edges: [], selectedNodes: [] }
   const nodes: unknown = 'nodes' in rung ? rung.nodes : []
@@ -96,7 +96,7 @@ export function fbdFileText(store: OpenPLCStore, pouType: string, json: string):
   const key = typeof body === 'object' && body !== null ? body : pou
   return serializeGraphicalPouWithBody(
     pou,
-    bodyText(rungOf(body), key, contextFor(store, pou.interface?.variables ?? [])),
+    bodyText(fbdRungOf(body), key, contextFor(store, pou.interface?.variables ?? [])),
   )
 }
 
@@ -131,7 +131,7 @@ export function fbdFileFromText(
     `line ${error.at.line + sections.bodyLine - 1}, column ${error.at.column}: ${error.reason}`
 
   const liveBody: unknown = live.body.value
-  const liveRung = rungOf(liveBody)
+  const liveRung = fbdRungOf(liveBody)
   const liveText = bodyText(
     liveRung,
     typeof liveBody === 'object' && liveBody !== null ? liveBody : live,

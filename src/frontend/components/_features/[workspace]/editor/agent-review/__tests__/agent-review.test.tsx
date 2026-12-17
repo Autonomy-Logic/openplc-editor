@@ -5,10 +5,18 @@ import { createStoreWrapper, createTestStore } from '@root/frontend/store/testin
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import type { AgentReviewEditor as ReviewEditor } from '..'
+import type { AgentPouReviewBoundary as Boundary } from '../pou-review'
+import type { VariablesDiff as Variables } from '../../pou-diff/variables-diff'
 
 vi.mock('@root/frontend/components/_features/[workspace]/editor/diff-viewer/file-diff-view', () => ({
   FileDiffView: ({ filePath, current }: { filePath: string; current: string }) => (
     <pre data-testid='diff'>{`${filePath}\n${current}`}</pre>
+  ),
+}))
+
+vi.mock('@root/frontend/components/_features/[workspace]/editor/diff-viewer/text-diff-view', () => ({
+  TextDiffView: ({ original, modified }: { original: string; modified: string }) => (
+    <pre data-testid='text-diff'>{`${original}\n=====\n${modified}`}</pre>
   ),
 }))
 
@@ -25,10 +33,14 @@ const GLOBALS = 'globals/Resource.var'
 
 let store: OpenPLCStore
 let AgentReviewEditor: typeof ReviewEditor
+let AgentPouReviewBoundary: typeof Boundary
+let VariablesDiff: typeof Variables
 
 // Loaded after the mocks above are registered, which a static import does not wait for in every runner.
 beforeAll(async () => {
   AgentReviewEditor = (await import('..')).AgentReviewEditor
+  AgentPouReviewBoundary = (await import('../pou-review')).AgentPouReviewBoundary
+  VariablesDiff = (await import('../../pou-diff/variables-diff')).VariablesDiff
 })
 
 async function agent(command: string) {
@@ -131,5 +143,19 @@ describe('agent review tab', () => {
     await waitFor(() => expect(screen.getByTestId('code-editor').textContent).toBe('Dosing'))
     expect(screen.queryByRole('button', { name: 'View as text' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Accept file' })).toBeTruthy()
+  })
+})
+
+describe('variables of a POU under review', () => {
+  it('shows the declarations as text, the project on one side and the agent on the other', async () => {
+    await agent(`sed -i 's/END_VAR/  speed : INT;\\nEND_VAR/' ${MAIN}`)
+    render(
+      <AgentPouReviewBoundary name='Main'>{(review) => review && <VariablesDiff />}</AgentPouReviewBoundary>,
+      wrapper(),
+    )
+    const [before, after] = (screen.getByTestId('text-diff').textContent ?? '').split('=====')
+    expect(screen.getByLabelText('Changed variables')).toBeTruthy()
+    expect(before).not.toContain('speed : INT;')
+    expect(after).toContain('speed : INT;')
   })
 })

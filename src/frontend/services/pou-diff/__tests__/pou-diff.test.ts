@@ -2,8 +2,9 @@
 import type { OpenPLCStore } from '@root/frontend/store'
 import { createTestStore } from '@root/frontend/store/testing'
 
-import { ladderSections, pouOfPath, withRungFrom } from '../pou-review'
-import { agentShellSession, AgentShellSession, endAgentShellSession } from '../session'
+import { buildAllProjectFileContentsPure } from '../../save-actions'
+import { buildPouFileDiff, ladderSections, pouFileChanged, pouOfPath, withRungFrom } from '../pou-diff'
+import { agentShellSession, AgentShellSession, endAgentShellSession } from '../../ai-shell/session'
 
 const LADDER = 'pous/programs/Belt.ld'
 const DIAGRAM = 'pous/programs/Mixer.fbd'
@@ -205,5 +206,79 @@ describe('review of an FBD POU', () => {
   it('has no review for a POU without a pending change', () => {
     expect(session.reviewOf('Mixer')).toBeUndefined()
     expect(session.reviewOf('Belt')).toBeUndefined()
+  })
+})
+
+describe('diff of two versions of a diagram file', () => {
+  const stored = (path: string) => buildAllProjectFileContentsPure(store)[path] ?? ''
+
+  it('marks the rungs that differ between two stored Ladder files, and the declarations as text', async () => {
+    const before = stored(LADDER)
+    await write(
+      LADDER,
+      ladderFile(
+        [RUNGS[0], '  (Start | Motor | Jog) & !Stop -> Motor;', RUNGS[2], RUNGS[3], 'RUNG extra', '  Jog -> Alarm;'],
+        LADDER_VARS.replace('    C0 : CTU;', '    C0 : CTU;\n    Extra : BOOL;'),
+      ),
+    )
+    await session.acceptAll()
+    const after = stored(LADDER)
+
+    expect(pouFileChanged(store, LADDER, before, after)).toBe(true)
+    const diff = buildPouFileDiff(store, LADDER, before, after)
+    expect(diff?.language).toBe('ld')
+    expect(diff?.isNew).toBe(false)
+    expect(diff?.store.getState().workspace.isReviewOnly).toBe(true)
+    expect([...(diff?.rungs ?? [])].map(([id, rung]) => `${id} ${rung.mark}`)).toEqual([
+      'seal::before before',
+      'seal modified',
+      'extra added',
+      'alarm removed',
+    ])
+    expect(diff?.variablesText.before).not.toContain('Extra : BOOL;')
+    expect(diff?.variablesText.after).toContain('Extra : BOOL;')
+    const drawn = diff?.store.getState().ladderFlows.find((flow) => flow.name === 'Belt')?.rungs ?? []
+    expect(drawn.map((rung) => rung.id)).toEqual(['seal::before', 'seal', 'count', 'extra', 'alarm'])
+    // The project itself is not touched by drawing a diff of it.
+    expect(liveRungs().map((rung) => rung.id)).toEqual(['seal', 'count', 'extra'])
+  })
+
+  it('does not call a file changed when only what the editor keeps for itself differs', () => {
+    const before = stored(LADDER)
+    expect(before).toContain('"reactFlowViewport"')
+    const moved = before.replace(/"reactFlowViewport": \[[^\]]*\]/, '"reactFlowViewport": [9999, 9999]')
+    expect(moved).not.toBe(before)
+    expect(pouFileChanged(store, LADDER, before, moved)).toBe(false)
+    expect(pouFileChanged(store, LADDER, before, before)).toBe(false)
+    expect(pouFileChanged(store, 'pous/programs/Main.st', 'a', 'b')).toBe(true)
+  })
+
+  it('draws an added file as all new and a deleted file as all removed', () => {
+    const content = stored(LADDER)
+    const added = buildPouFileDiff(store, LADDER, '', content)
+    expect(added?.isNew).toBe(true)
+    expect([...(added?.rungs.values() ?? [])].map((rung) => rung.mark)).toEqual(['added', 'added', 'added'])
+    const deleted = buildPouFileDiff(store, LADDER, content, '')
+    expect([...(deleted?.rungs.values() ?? [])].map((rung) => rung.mark)).toEqual(['removed', 'removed', 'removed'])
+    expect(deleted?.variablesText.after).toBe('')
+    expect(buildPouFileDiff(store, LADDER, 'not a POU', 'neither')).toBeUndefined()
+    expect(buildPouFileDiff(store, 'pous/programs/Main.st', 'a', 'b')).toBeUndefined()
+  })
+
+  it('marks the elements that differ between two stored FBD files', async () => {
+    const before = stored(DIAGRAM)
+    await write(
+      DIAGRAM,
+      `PROGRAM Mixer\n${FBD_VARS}\n\n${[ELEMENTS[0], ELEMENTS[1].replace('PV := 5', 'PV := 9'), ELEMENTS[2]].join('\n')}\nEND_PROGRAM\n`,
+    )
+    await session.acceptAll()
+    const after = stored(DIAGRAM)
+    expect(pouFileChanged(store, DIAGRAM, before, after)).toBe(true)
+    const diff = buildPouFileDiff(store, DIAGRAM, before, after)
+    expect(diff?.diagramChanged).toBe(true)
+    const nodes = diff?.store.getState().fbdFlows.find((flow) => flow.name === 'Mixer')?.rung.nodes ?? []
+    const marks = (color: string) => nodes.filter((node) => node.className?.includes(`ring-${color}-500`)).length
+    expect(marks('red')).toBeGreaterThan(0)
+    expect(marks('yellow') + marks('green')).toBeGreaterThan(0)
   })
 })

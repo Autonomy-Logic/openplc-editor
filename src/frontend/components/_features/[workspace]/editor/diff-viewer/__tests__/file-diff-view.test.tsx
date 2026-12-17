@@ -1,18 +1,26 @@
 /** `@monaco-editor/react` 4.7 disposes the two text models before the widget that still holds them, which throws uncaught; these tests assert teardown order, not rendering. */
 
-import { beforeEach, describe, expect, it } from '@jest/globals'
+import { beforeAll, beforeEach, describe, expect, it } from '@jest/globals'
 import { render, renderHook, screen, waitFor } from '@testing-library/react'
-import type { ReactNode } from 'react'
 
 import { EDITOR_CAPABILITIES } from '../../../../../../../middleware/shared/ports/platform-capabilities'
-import type {
-  GraphicalDiffResult,
-  VersionControlPort,
-} from '../../../../../../../middleware/shared/ports/version-control-port'
-import { PlatformProvider } from '../../../../../../../middleware/shared/providers'
 import type { PlatformPorts } from '../../../../../../../middleware/shared/providers/types'
-import { FileDiffView, getLanguageFromPath } from '../file-diff-view'
+import { createStoreWrapper, createTestStore } from '../../../../../../store/testing'
 import { useDiffEditorTeardown, useDiffModelPaths } from '../use-diff-editor-teardown'
+
+// The POU's editors are not under test here, and they bring the whole code editor with them.
+vi.mock('@root/frontend/components/_features/[workspace]/editor/pou-diff/surface', () => ({
+  PouDiffSurface: () => <div data-testid='pou-diff-surface' />,
+}))
+
+type FileDiffModule = typeof import('../file-diff-view')
+let FileDiffView: FileDiffModule['FileDiffView']
+let getLanguageFromPath: FileDiffModule['getLanguageFromPath']
+
+// Loaded here so the mock above is in place first under both runners.
+beforeAll(async () => {
+  ;({ FileDiffView, getLanguageFromPath } = await import('../file-diff-view'))
+})
 
 const events: string[] = []
 /** Every theme the diff editor applies, in order. */
@@ -147,16 +155,6 @@ function stubPort<T extends object>(overrides: Partial<T> = {}): T {
   })
 }
 
-/** A graphical diff with nothing in it, so the viewer renders its "no changes" line and no canvas. */
-const EMPTY_GRAPHICAL_DIFF: GraphicalDiffResult = {
-  flows: [],
-  changedIndexes: [],
-  variableDiff: [],
-  nodeDiffMaps: { original: new Map(), current: new Map() },
-  edgeDiffMaps: [],
-  isLadder: true,
-}
-
 const ports: PlatformPorts = {
   compiler: stubPort(),
   runtime: stubPort(),
@@ -169,13 +167,13 @@ const ports: PlatformPorts = {
   window: stubPort(),
   accelerator: stubPort(),
   theme: stubPort(),
-  versionControl: stubPort<VersionControlPort>({ computeGraphicalDiff: () => EMPTY_GRAPHICAL_DIFF }),
+  versionControl: stubPort(),
   navigation: stubPort(),
   library: stubPort(),
   capabilities: EDITOR_CAPABILITIES,
 }
 
-const wrapper = ({ children }: { children: ReactNode }) => <PlatformProvider ports={ports}>{children}</PlatformProvider>
+const wrapper = createStoreWrapper(createTestStore(), ports)
 
 function renderDiff(filePath = 'pous/programs/main.st') {
   return render(<FileDiffView filePath={filePath} original='before' current='after' isDark={false} />, { wrapper })
@@ -254,8 +252,8 @@ describe('tearing the diff down', () => {
 
   it('disposes nothing when there was never an editor', async () => {
     // A graphical file never mounts Monaco at all.
-    const { unmount } = renderDiff('pous/main.ld')
-    await screen.findByText('No graphical changes detected')
+    const { unmount } = renderDiff('pous/programs/main.ld')
+    await screen.findByText('Could not parse graphical data for diff view')
 
     unmount()
 
@@ -345,11 +343,38 @@ describe('keeping instances apart', () => {
 })
 
 describe('what it renders', () => {
-  it('sends a graphical POU to the graphical viewer', async () => {
-    renderDiff('pous/main.fbd')
+  it("sends a graphical POU to the POU's own editor, not to a text diff", async () => {
+    renderDiff('pous/programs/main.fbd')
+
+    expect(await screen.findByText('Could not parse graphical data for diff view')).not.toBeNull()
+    expect(monaco.diffEditors).toEqual([])
+  })
+
+  it('draws two versions of a diagram with the editor of the POU', async () => {
+    const file = (comment: string) =>
+      `PROGRAM main\n  VAR\n    a : BOOL;\n  END_VAR\n\n${JSON.stringify({ name: 'main', rung: { comment, nodes: [], edges: [] } }, null, 2)}\nEND_PROGRAM\n`
+    render(
+      <FileDiffView
+        filePath='pous/programs/main.fbd'
+        original={file('')}
+        current={file('').replace('a : BOOL;', 'a : BOOL;\n    b : INT;')}
+        isDark={false}
+      />,
+      { wrapper },
+    )
+
+    expect(await screen.findByTestId('pou-diff-surface')).not.toBeNull()
+    expect(monaco.diffEditors).toEqual([])
+  })
+
+  it('says so when two versions of a diagram read the same', async () => {
+    const file = (selected: string) =>
+      `PROGRAM main\n  VAR\n    a : BOOL;\n  END_VAR\n\n${JSON.stringify({ name: 'main', rung: { comment: '', nodes: [], edges: [], selectedNodes: [selected] } }, null, 2)}\nEND_PROGRAM\n`
+    render(<FileDiffView filePath='pous/programs/main.fbd' original={file('x')} current={file('y')} isDark={false} />, {
+      wrapper,
+    })
 
     expect(await screen.findByText('No graphical changes detected')).not.toBeNull()
-    expect(monaco.diffEditors).toEqual([])
   })
 
   it('sends everything else to Monaco, read-only', async () => {

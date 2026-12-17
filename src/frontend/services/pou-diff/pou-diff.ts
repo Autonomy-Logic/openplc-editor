@@ -1,42 +1,43 @@
 import type { Edge, Node } from '@xyflow/react'
 
+import type { PLCPou } from '../../../middleware/shared/ports/types'
 import type { OpenPLCStore } from '../../store'
 import type { TabsProps } from '../../store/slices/tabs'
 import { CreateEditorObjectFromTab } from '../../store/slices/tabs/utils'
-import { createShadowStore } from './shadow-store'
+import { generateIecVariablesToString } from '../../utils/generate-iec-variables-to-string'
+import { parseGraphicalPouFromString } from '../../utils/PLC/pou-text-parser'
+import { fbdFileText, fbdRungOf } from '../ai-shell/fbd-file'
+import { ladderFileText, ladderRungsOf } from '../ai-shell/ladder-file'
+import { createShadowStore } from '../ai-shell/shadow-store'
+import { applyPouText } from '../save-actions'
 
 export type DiffMark = 'added' | 'removed' | 'modified'
 
 /** How a rung of the review diagram differs: `before` is the live version of a rung the agent changed. */
 export type RungMark = DiffMark | 'before'
 
-export interface RungReview {
+export interface RungDiff {
   /** The id of the rung in the project, which a `before` copy shares with its changed rung. */
   rungId: string
   mark: RungMark
 }
 
-export interface VariableMark {
-  name: string
-  mark: DiffMark
-  detail: string
-}
-
-/** One POU as the agent left it, in a store of its own that the editors draw read-only. */
-export interface PouReview {
+/** One POU with its changes marked, in a store of its own that the POU's editors draw read-only. */
+export interface PouDiff {
   pouName: string
   path: string
   language: string
-  /** True while the POU exists only in the pending changes. */
+  /** True when the POU exists only on the changed side. */
   isNew: boolean
   store: OpenPLCStore
-  /** Ladder: the mark of each changed rung of the review diagram, by the id it is drawn under. */
-  rungs: ReadonlyMap<string, RungReview>
+  /** Ladder: the mark of each changed rung of the merged diagram, by the id it is drawn under. */
+  rungs: ReadonlyMap<string, RungDiff>
   /** Ladder and FBD: true when the diagram differs. */
   diagramChanged: boolean
   /** Textual POUs: the body on each side. */
   body?: { live: string; agent: string }
-  variables: VariableMark[]
+  /** The variable declarations on each side, as text. */
+  variablesText: { before: string; after: string }
 }
 
 const POU_PATH = /^pous\/[^/]+\/([^/]+)\.[A-Za-z0-9]+$/
@@ -181,14 +182,14 @@ function mergeRungs<R extends RungLike>(
   agent: readonly R[],
   liveText: string,
   agentText: string,
-): { rungs: R[]; marks: Map<string, RungReview> } {
+): { rungs: R[]; marks: Map<string, RungDiff> } {
   const textOf = (content: string) =>
     new Map(ladderSections(content).rungs.map((rung) => [rung.id, rung.lines.join('\n')]))
   const liveBlocks = textOf(liveText)
   const agentBlocks = textOf(agentText)
   const liveById = new Map(live.map((rung) => [rung.id, rung]))
   const agentIds = new Set(agent.map((rung) => rung.id))
-  const marks = new Map<string, RungReview>()
+  const marks = new Map<string, RungDiff>()
 
   // A removed rung is drawn before the next live rung the agent kept.
   const removedBefore = new Map<string | null, R[]>()
@@ -314,56 +315,21 @@ function mergeDiagram<D extends DiagramLike>(live: D | undefined, agent: D): { d
   return { diagram: { ...agent, nodes: [...nodes, ...removed], edges }, changed }
 }
 
-interface VariableLike {
-  name: string
-  class?: string
-  type: unknown
-  location?: string
-  initialValue?: string | null
-}
-
-const typeText = (type: unknown): string => {
-  const data = record(type)
-  const value = data?.value
-  return typeof value === 'string' ? value : JSON.stringify(type)
-}
-const variableText = (variable: VariableLike): string =>
-  `${variable.name} : ${typeText(variable.type)}${variable.initialValue ? ` := ${variable.initialValue}` : ''}${
-    variable.location ? ` AT ${variable.location}` : ''
-  }`
-const variableKey = (variable: VariableLike): string =>
-  JSON.stringify([variable.class ?? '', variable.type, variable.location ?? '', variable.initialValue ?? ''])
-
-function variableMarks(live: readonly VariableLike[], agent: readonly VariableLike[]): VariableMark[] {
-  const before = new Map(live.map((variable) => [variable.name.toLowerCase(), variable]))
-  const after = new Set(agent.map((variable) => variable.name.toLowerCase()))
-  const marks: VariableMark[] = []
-  for (const variable of agent) {
-    const old = before.get(variable.name.toLowerCase())
-    if (!old) marks.push({ name: variable.name, mark: 'added', detail: variableText(variable) })
-    else if (variableKey(old) !== variableKey(variable)) {
-      marks.push({ name: variable.name, mark: 'modified', detail: variableText(variable) })
-    }
-  }
-  for (const variable of live) {
-    if (!after.has(variable.name.toLowerCase())) {
-      marks.push({ name: variable.name, mark: 'removed', detail: variableText(variable) })
-    }
-  }
-  return marks
-}
+const declarationsOf = (pou: PLCPou | undefined): string =>
+  pou ? (pou.variablesText ?? generateIecVariablesToString(pou.interface?.variables ?? [])) : ''
 
 const TAB_LANGUAGES = ['il', 'st', 'ld', 'sfc', 'fbd', 'python', 'cpp'] as const
 
 /**
- * The review of one changed POU: a store that holds the agent's version of the project, with the POU's diagram merged
- * with what the agent removed and every changed element marked, for the editors to draw as they draw any POU.
+ * The diff of one POU between store `live` (before) and store `shadow` (after): a store that holds the changed side,
+ * with the POU's diagram merged with what was removed and every changed element marked, for the editors to draw as
+ * they draw any POU. `change` carries the file on each side in its text form, which decides the changed rungs.
  */
-export function buildPouReview(
+export function buildPouDiff(
   live: OpenPLCStore,
   shadow: OpenPLCStore,
   change: { path: string; live: string | undefined; agent: string },
-): PouReview | undefined {
+): PouDiff | undefined {
   const pouName = pouOfPath(change.path)
   if (pouName === undefined) return undefined
   const shadowState = shadow.getState()
@@ -375,7 +341,7 @@ export function buildPouReview(
 
   const store = createShadowStore(shadow)
   store.setState({ workspace: { ...store.getState().workspace, isReviewOnly: true, isDebuggerVisible: false } })
-  let rungs = new Map<string, RungReview>()
+  let rungs = new Map<string, RungDiff>()
   let diagramChanged = false
   if (language === 'ld') {
     const liveRungs = liveState.ladderFlows.find((flow) => flow.name === pouName)?.rungs ?? []
@@ -428,6 +394,115 @@ export function buildPouReview(
     ...(typeof agentBody === 'string'
       ? { body: { live: typeof liveBody === 'string' ? liveBody : '', agent: agentBody } }
       : {}),
-    variables: variableMarks(livePou?.interface?.variables ?? [], pou.interface?.variables ?? []),
+    variablesText: { before: declarationsOf(livePou), after: declarationsOf(pou) },
   }
+}
+
+/* ───────────────────────────── two versions of a file ───────────────────────────── */
+
+const POU_TYPE = /^\s*(?:\(\*.*?\*\)\s*)?(PROGRAM|FUNCTION_BLOCK|FUNCTION)\b/is
+const POU_TYPES = { PROGRAM: 'program', FUNCTION_BLOCK: 'function-block', FUNCTION: 'function' } as const
+const isPouKeyword = (value: string): value is keyof typeof POU_TYPES => value in POU_TYPES
+
+interface GraphicalFile {
+  pouName: string
+  language: 'ld' | 'fbd'
+  pouType: string
+}
+
+/** What a diagram file path and its content say the file is, or undefined when it is no Ladder or FBD POU file. */
+function graphicalFile(path: string, ...contents: string[]): GraphicalFile | undefined {
+  const pouName = pouOfPath(path)
+  const extension = path.split('.').pop()?.toLowerCase()
+  const language = extension === 'ld' || extension === 'fbd' ? extension : undefined
+  if (pouName === undefined || language === undefined) return undefined
+  for (const content of contents) {
+    const keyword = POU_TYPE.exec(content)?.[1]?.toUpperCase() ?? ''
+    if (isPouKeyword(keyword)) return { pouName, language, pouType: POU_TYPES[keyword] }
+  }
+  return undefined
+}
+
+/** The text form of a diagram file: its declarations as written, then its rungs or elements as text. */
+function diagramText(store: OpenPLCStore, file: GraphicalFile, content: string): string {
+  if (content.trim() === '') return ''
+  return file.language === 'ld'
+    ? ladderFileText(store, file.pouName, file.pouType, content)
+    : fbdFileText(store, file.pouType, content)
+}
+
+/**
+ * True when two versions of a Ladder or FBD POU file read differently: bytes that differ only in what the editor keeps
+ * for itself, such as selection or viewport, are not a change. Any other file is compared as it is.
+ */
+export function pouFileChanged(store: OpenPLCStore, path: string, original: string, current: string): boolean {
+  if (original === current) return false
+  const file = graphicalFile(path, current, original)
+  if (!file) return true
+  return diagramText(store, file, original) !== diagramText(store, file, current)
+}
+
+/**
+ * A copy of `base` in which POU `name` is `pou`, or is absent. With `content`, the file `pou` was read from, the POU is
+ * loaded as the project loads a file, which also resolves the types of its variables against the project.
+ */
+function storeWithPou(base: OpenPLCStore, name: string, pou: PLCPou | undefined, content?: string): OpenPLCStore {
+  const store = createShadowStore(base)
+  const state = store.getState()
+  const others = state.project.data.pous.filter((candidate) => candidate.name !== name)
+  store.setState({
+    project: { ...state.project, data: { ...state.project.data, pous: pou ? [...others, pou] : others } },
+    ladderFlows: state.ladderFlows.filter((flow) => flow.name !== name),
+    fbdFlows: state.fbdFlows.filter((flow) => flow.name !== name),
+  })
+  if (pou && content !== undefined && applyPouText(store, name, content).success) return store
+  if (pou?.body.language === 'ld') {
+    state.ladderFlowActions.addLadderFlow({ name, updated: false, rungs: ladderRungsOf(pou.body.value) })
+  } else if (pou?.body.language === 'fbd') {
+    state.fbdFlowActions.addFBDFlow({ name, updated: false, rung: fbdRungOf(pou.body.value) })
+  }
+  return store
+}
+
+/** `pou` with nothing in its diagram and no declarations: what is left of a deleted file. */
+function emptied(pou: PLCPou): PLCPou {
+  const cleared = { ...pou, variablesText: '', interface: { ...pou.interface, variables: [] } }
+  if (pou.body.language === 'ld') return { ...cleared, body: { ...pou.body, value: { name: pou.name, rungs: [] } } }
+  if (pou.body.language === 'fbd') {
+    return { ...cleared, body: { ...pou.body, value: { name: pou.name, rung: fbdRungOf(undefined) } } }
+  }
+  return cleared
+}
+
+/**
+ * The diff between two versions of a Ladder or FBD POU file as the project stores it, drawn against the project in
+ * `base`. An empty `original` is an added file and an empty `current` a deleted one. Undefined when neither parses.
+ */
+export function buildPouFileDiff(
+  base: OpenPLCStore,
+  path: string,
+  original: string,
+  current: string,
+): PouDiff | undefined {
+  const file = graphicalFile(path, current, original)
+  if (!file) return undefined
+  const parse = (content: string): PLCPou | undefined => {
+    if (content.trim() === '') return undefined
+    try {
+      return { ...parseGraphicalPouFromString(content, file.language, file.pouType), name: file.pouName }
+    } catch {
+      return undefined
+    }
+  }
+  const before = parse(original)
+  const parsed = parse(current)
+  const after = parsed ?? (before ? emptied(before) : undefined)
+  if (!after) return undefined
+  const beforeStore = storeWithPou(base, file.pouName, before, original)
+  const afterStore = storeWithPou(base, file.pouName, after, parsed ? current : undefined)
+  return buildPouDiff(beforeStore, afterStore, {
+    path,
+    live: before ? diagramText(base, file, original) : undefined,
+    agent: diagramText(base, file, current),
+  })
 }

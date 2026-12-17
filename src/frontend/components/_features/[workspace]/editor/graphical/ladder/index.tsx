@@ -50,7 +50,7 @@ import {
   useLadderPouCanvasValue,
 } from '../../../../../_molecules/graphical-editor/ladder/rung/pou-canvas'
 import { Rung } from '../../../../../_organisms/graphical-editor/ladder/rung'
-import { useAgentPouReview } from '../../agent-review/pou-review'
+import { usePouDiff } from '../../pou-diff/context'
 import { useBoundPou, useIsGraphicalEditorActive } from '../active-context'
 import BlockElement from '../elements/ladder/block'
 import CoilElement from '../elements/ladder/coil'
@@ -177,14 +177,14 @@ export default function LadderEditor() {
 
   const rungs = useMemo(() => flow?.rungs ?? [], [flow?.rungs])
   // Under an agent review the diagram also holds rungs the agent removed or changed: they take no number of their own.
-  const agentReview = useAgentPouReview()
+  const pouDiff = usePouDiff()
   const rungNumbers = useMemo(() => {
     let next = 0
     return rungs.map((rung) => {
-      const mark = agentReview?.review.rungs.get(rung.id)?.mark
+      const mark = pouDiff?.diff.rungs.get(rung.id)?.mark
       return mark === 'before' || mark === 'removed' ? next : next++
     })
-  }, [rungs, agentReview])
+  }, [rungs, pouDiff])
   const flowUpdated = flow?.updated || false
 
   const [activeId, setActiveId] = useState<UniqueIdentifier | null>(null)

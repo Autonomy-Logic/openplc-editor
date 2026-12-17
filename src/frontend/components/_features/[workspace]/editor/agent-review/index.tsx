@@ -1,34 +1,23 @@
-import { pouOfPath } from '../../../../../services/ai-shell/pou-review'
+import { pouOfPath } from '../../../../../services/pou-diff/pou-diff'
 import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../../store'
 import { FileDiffView } from '../diff-viewer/file-diff-view'
-import { GraphicalEditor } from '../graphical'
-import { MonacoEditor } from '../monaco'
+import { PouDiffSurface } from '../pou-diff/surface'
 import { ACCEPT_BUTTON, AgentPouReviewBar, AgentPouReviewBoundary, REJECT_BUTTON, useReviewRunner } from './pou-review'
-
-const GRAPHICAL = ['ld', 'fbd', 'sfc'] as const
-const TEXTUAL = ['il', 'st', 'python', 'cpp'] as const
 
 /** A POU the agent created, drawn by the editor of its language against the agent's version of the project. */
 function NewPouReview({ name }: { name: string }) {
   return (
     <AgentPouReviewBoundary name={name}>
-      {(review) => {
-        if (!review) return null
-        const graphical = GRAPHICAL.find((language) => language === review.language)
-        const textual = TEXTUAL.find((language) => language === review.language)
-        return (
+      {(review) =>
+        review && (
           <div className='flex h-full min-h-0 flex-col'>
             <AgentPouReviewBar />
-            <div className='min-h-0 flex-1'>
-              {graphical ? (
-                <GraphicalEditor name={name} language={graphical} />
-              ) : textual ? (
-                <MonacoEditor name={name} language={textual} path={`/data/pous/agent-review/${name}`} />
-              ) : null}
+            <div className='min-h-0 flex-1 p-2'>
+              <PouDiffSurface diff={review} />
             </div>
           </div>
         )
-      }}
+      }
     </AgentPouReviewBoundary>
   )
 }
