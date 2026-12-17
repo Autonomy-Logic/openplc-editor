@@ -6,6 +6,7 @@ import type { EtherCATMasterConfig } from '@root/backend/shared/types/PLC/open-p
 import { toast } from '@root/frontend/components/_features/[app]/toast/use-toast'
 import { Modal, ModalContent, ModalTitle } from '@root/frontend/components/_molecules/modal'
 import { useIsEditingLocked } from '@root/frontend/hooks/use-editing-lock'
+import { useEsiRefRelink } from '@root/frontend/hooks/use-esi-ref-relink'
 import type { OpenPLCStore } from '@root/frontend/store'
 import { useOpenPLCStore, useOpenPLCStoreApi } from '@root/frontend/store'
 import { elementNameCollision } from '@root/frontend/store/slices/shared/name-collision'
@@ -121,6 +122,7 @@ const EtherCATEditor = () => {
   const runtime = useRuntime()
   const esi = useEsi()
   const isEditingLocked = useIsEditingLocked()
+  useEsiRefRelink()
 
   const deviceName = editor.type === 'plc-remote-device' ? editor.meta.name : ''
   const projectPath = project.meta.path

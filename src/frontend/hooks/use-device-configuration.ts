@@ -24,6 +24,7 @@ import type {
   PersistedChannelInfo,
 } from '@root/middleware/shared/ports/esi-types'
 import { useEsi } from '@root/middleware/shared/providers/platform-context'
+import { loadConfiguredDeviceEsi } from '@root/middleware/shared/utils/ethercat'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useEthercatAliasEdit } from './use-ethercat-alias-edit'
@@ -114,10 +115,8 @@ export function useDeviceConfiguration({
       setChannelLoadError(null)
 
       try {
-        const result = await esiPort!.loadDeviceFull(
-          device.esiDeviceRef.repositoryItemId,
-          device.esiDeviceRef.deviceIndex,
-        )
+        if (esiPort === undefined) throw new Error('The ESI repository is not available.')
+        const result = await loadConfiguredDeviceEsi(esiPort, device)
 
         if (result.success && result.device) {
           const deviceChannels = pdoToChannels(result.device)

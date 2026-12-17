@@ -8,7 +8,8 @@
  * (`ports/esi-repository-mechanisms.ts`).
  *
  * Row ids never change for given content, so only delete, clear and a scope
- * change (account, project) invalidate the caches.
+ * change (account, project) invalidate the caches. Those three and an added
+ * file are reported to the `onRepositoryChanged` listeners.
  */
 
 import { newUuid } from '@root/frontend/utils/new-uuid'
@@ -67,11 +68,24 @@ export function createEsiRepositoryPort({ parser, store }: EsiRepositoryMechanis
   const deviceCache = createPromiseLruCache<ESIDevice>({ maxWeight: DEVICE_CACHE_MAX_ENTRIES, weigh: () => 1 })
   // Rows as last listed, kept in step with every write; the duplicate check reads them.
   let rows: CurrentRow[] | null = null
+  const changeListeners = new Set<() => void>()
+
+  /** A listener that throws must not turn a finished write into a failed one. */
+  function notifyChanged(): void {
+    for (const listener of [...changeListeners]) {
+      try {
+        listener()
+      } catch (err) {
+        console.error('An ESI repository listener failed:', err)
+      }
+    }
+  }
 
   store.onScopeChanged?.(() => {
     xmlCache.clear()
     deviceCache.clear()
     rows = null
+    notifyChanged()
   })
 
   function invalidateItem(itemId: string): void {
@@ -179,6 +193,7 @@ export function createEsiRepositoryPort({ parser, store }: EsiRepositoryMechanis
         const kept = await store.insert(row, content)
         const stored: CurrentRow = { ...row, ...kept, contentHash, summaryVersion: ESI_SUMMARY_VERSION, summary }
         rows = [...known.filter((r) => r.id !== stored.id), stored]
+        notifyChanged()
         return { success: true, item: toRepositoryItem(stored) }
       } catch (err) {
         return { success: false, error: errorMessage(err, 'Failed to upload ESI file') }
@@ -190,6 +205,7 @@ export function createEsiRepositoryPort({ parser, store }: EsiRepositoryMechanis
       try {
         await store.remove(itemId)
         if (rows) rows = rows.filter((r) => r.id !== itemId)
+        notifyChanged()
         return { success: true }
       } catch (err) {
         return { success: false, error: errorMessage(err, 'Failed to delete ESI item') }
@@ -202,6 +218,7 @@ export function createEsiRepositoryPort({ parser, store }: EsiRepositoryMechanis
       try {
         await store.clear()
         rows = []
+        notifyChanged()
         return { success: true }
       } catch (err) {
         rows = null
@@ -229,6 +246,13 @@ export function createEsiRepositoryPort({ parser, store }: EsiRepositoryMechanis
         return { success: true, module: structuredClone(module) }
       } catch (err) {
         return { success: false, error: errorMessage(err, 'Failed to load ESI module') }
+      }
+    },
+
+    onRepositoryChanged(listener) {
+      changeListeners.add(listener)
+      return () => {
+        changeListeners.delete(listener)
       }
     },
   }

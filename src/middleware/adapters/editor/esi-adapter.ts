@@ -16,25 +16,32 @@ function unwrap<T>(outcome: Outcome<T>): T {
   return outcome.value
 }
 
-export function createEditorEsiAdapter(
-  getProjectPath: () => string,
-  onProjectPathChanged?: (listener: () => void) => () => void,
-): EsiPort {
+/** The `devices/esi` folder of the project at `getProjectPath()`, over the Electron bridge. */
+export function editorEsiFiles(getProjectPath: () => string): EsiFileStore {
   function projectPath(): string {
     const path = getProjectPath()
     if (!path) throw new Error('No project path available')
     return path
   }
 
+  return {
+    read: async (name) => unwrap(await window.bridge.esiFileRead(projectPath(), name)),
+    write: async (name, text) => unwrap(await window.bridge.esiFileWrite(projectPath(), name, text)),
+    remove: async (name) => unwrap(await window.bridge.esiFileRemove(projectPath(), name)),
+    list: async () => unwrap(await window.bridge.esiFileList(projectPath())),
+  }
+}
+
+export function createEditorEsiAdapter(
+  getProjectPath: () => string,
+  onProjectPathChanged?: (listener: () => void) => () => void,
+): EsiPort {
   const parser: EsiParserMechanism = {
     run: (request) => window.bridge.esiParse(request),
   }
 
   const files: EsiFileStore = {
-    read: async (name) => unwrap(await window.bridge.esiFileRead(projectPath(), name)),
-    write: async (name, text) => unwrap(await window.bridge.esiFileWrite(projectPath(), name, text)),
-    remove: async (name) => unwrap(await window.bridge.esiFileRemove(projectPath(), name)),
-    list: async () => unwrap(await window.bridge.esiFileList(projectPath())),
+    ...editorEsiFiles(getProjectPath),
     ...(onProjectPathChanged && { onScopeChanged: onProjectPathChanged }),
   }
 
