@@ -711,7 +711,11 @@ describe('FBD text form', () => {
       }
       if (edited.nodes.length >= original.nodes.length) throw new Error(`seed ${seed}: nothing was deleted`)
       const reread = textOf(edited)
-      if (reread !== remaining.join('\n')) {
+      // A comment prints before the line it is nearest to, so its line may move when another line goes.
+      const logic = (all: readonly string[]): string => all.filter((line) => !/ = COMMENT /.test(line)).join('\n')
+      const anyPlace = (all: readonly string[]): string => [...all].sort().join('\n')
+      const rereadLines = reread.split('\n')
+      if (logic(rereadLines) !== logic(remaining) || anyPlace(rereadLines) !== anyPlace(remaining)) {
         throw new Error(
           `seed ${seed}: after deleting ${deleted} the text reads\n${reread}\ninstead of\n${remaining.join('\n')}`,
         )
@@ -1075,5 +1079,200 @@ describe('positions in the text form', () => {
     expect(failure(text.replace('IN2 := X)', 'IN2 := X AT 0,30)'), shared)).toContain(
       'X is the input box already named on line 1: give its position there',
     )
+  })
+})
+
+describe('comments in the text form', () => {
+  const SECTIONS = [
+    '@c1 = COMMENT "1. Field inputs"',
+    '@t = T0:TON(IN := Start, PT := T#5s)',
+    '@o1 = OUT Lamp := @t.Q',
+    '@c2 = COMMENT "2. Line sequencing: the conveyor runs while the line is ready and no fault is latched"',
+    '@a = AND(IN1 := Ready, IN2 := Run)',
+    '@o2 = OUT Conveyor := @a.OUT',
+    '@c3 = COMMENT "3. Alarms"',
+    '@r = R0:SR(S1 := Fault, R := Reset)',
+    '@o3 = OUT Alarm := @r.Q1',
+  ]
+  const node = (rung: FBDRungState, id: string) => {
+    const found = rung.nodes.find((candidate) => candidate.id === id)
+    if (!found) throw new Error(`no node ${id}`)
+    return found
+  }
+  const rect = (each: FBDRungState['nodes'][number]) => ({
+    left: each.position.x,
+    top: each.position.y,
+    right: each.position.x + (each.width ?? 0),
+    bottom: each.position.y + (each.height ?? 0),
+  })
+  const overlaps = (rung: FBDRungState): string[] =>
+    rung.nodes.flatMap((first, index) =>
+      rung.nodes.slice(index + 1).flatMap((second) => {
+        const [a, b] = [rect(first), rect(second)]
+        return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+          ? [`${first.id} overlaps ${second.id}`]
+          : []
+      }),
+    )
+  /** The nodes drawn for one line: its element and the input boxes wired into it. */
+  const rowOf = (rung: FBDRungState, id: string) => [
+    node(rung, id),
+    ...rung.edges.filter((edge) => edge.target === id).map((edge) => node(rung, edge.source)),
+  ]
+  const notesOf = (text: string, live?: FBDRungState): string[] => {
+    const result = buildFbdFromText(parseFbd(text), context, live)
+    if (!result.ok) throw result.error
+    return result.notes
+  }
+
+  it('puts the comment of each section right above the top-left of its section, with nothing overlapping', () => {
+    const rung = build(SECTIONS.join('\n'))
+    expect(overlaps(rung)).toEqual([])
+    const heads = [
+      ['c1', 't'],
+      ['c2', 'a'],
+      ['c3', 'r'],
+    ]
+    for (const [comment, head] of heads) {
+      const row = rowOf(rung, head).map(rect)
+      const box = rect(node(rung, comment))
+      expect(box.left).toBe(Math.min(...row.map((each) => each.left)))
+      expect(box.bottom).toBe(Math.min(...row.map((each) => each.top)) - 16)
+      expect(box.left % 16).toBe(0)
+      expect(box.top % 16).toBe(0)
+    }
+    expect(rect(node(rung, 'c1')).top).toBe(0)
+    expect(rect(node(rung, 'c2')).top).toBeGreaterThan(rect(node(rung, 'o1')).bottom)
+    expect(rect(node(rung, 'c3')).top).toBeGreaterThan(rect(node(rung, 'o2')).bottom)
+    expect(notesOf(SECTIONS.join('\n'))).toEqual([])
+  })
+
+  it('runs the logic in the same order with and without the comments', () => {
+    const logic = SECTIONS.filter((line) => !line.includes('COMMENT'))
+    expect(st(build(SECTIONS.join('\n')))).toBe(st(build(logic.join('\n'))))
+  })
+
+  it('prints each comment before the line it heads, and builds the printed text into the same diagram', () => {
+    const rung = build(SECTIONS.join('\n'))
+    const text = textOf(rung)
+    expect(bare(text).split('\n')).toEqual(SECTIONS)
+    const again = build(text)
+    const places = (state: FBDRungState) =>
+      state.nodes.map((each) => `${each.type ?? ''} ${each.position.x},${each.position.y}`).sort()
+    expect(places(again)).toEqual(places(rung))
+    expect(textOf(again)).toBe(text)
+    const sorted = (state: FBDRungState) => JSON.stringify([...state.nodes].sort((a, b) => a.id.localeCompare(b.id)))
+    expect(sorted(build(text, rung))).toBe(sorted(rung))
+  })
+
+  it('prints a comment by where it is: before the nearest line at or below its top, or last', () => {
+    const rung = build(SECTIONS.join('\n'))
+    const lowest = Math.max(...rung.nodes.map((each) => rect(each).bottom))
+    const moved: FBDRungState = {
+      ...rung,
+      nodes: rung.nodes.map((each) =>
+        each.id === 'c1'
+          ? { ...each, position: { x: 0, y: lowest + 160 } }
+          : each.id === 'c3'
+            ? { ...each, position: { x: node(rung, 'o2').position.x, y: node(rung, 'o2').position.y - 64 } }
+            : each,
+      ),
+    }
+    expect(idsOf(textOf(moved))).toEqual(['t', 'o1', 'c2', 'a', 'c3', 'o2', 'r', 'o3', 'c1'])
+  })
+
+  it('stacks two comments in a row above the same line, and keeps a comment with no line after it last', () => {
+    const text = ['@c1 = COMMENT "one"', '@c2 = COMMENT "two"', '@o = OUT Lamp := Start', '@c3 = COMMENT "end"']
+    const rung = build(text.join('\n'))
+    expect(overlaps(rung)).toEqual([])
+    const [one, two, end, out] = ['c1', 'c2', 'c3', 'o'].map((id) => rect(node(rung, id)))
+    expect(one.left).toBe(two.left)
+    expect(two.top).toBe(one.bottom + 16)
+    expect(Math.min(...rowOf(rung, 'o').map((each) => rect(each).top))).toBe(two.bottom + 16)
+    expect(end.top).toBeGreaterThan(out.bottom)
+    expect(end.left).toBe(0)
+    expect(bareTextOf(rung).split('\n')).toEqual(text)
+  })
+
+  it('sizes a new comment by its text: one line up to 24 units wide, then wrapped, on the grid', () => {
+    const rung = build(SECTIONS.join('\n'))
+    expect([node(rung, 'c1').width, node(rung, 'c1').height]).toEqual([160, 48])
+    expect([node(rung, 'c2').width, node(rung, 'c2').height]).toEqual([384, 48])
+    expect(node(rung, 'c2').measured).toEqual({ width: 384, height: 48 })
+    const short = node(build('@c = COMMENT "ok"'), 'c')
+    expect([short.width, short.height]).toEqual([144, 48])
+    const long = node(build(`@c = COMMENT "${'several words here '.repeat(12).trim()}"`), 'c')
+    expect([long.width, long.height]).toEqual([384, 96])
+    const lines = node(build('@c = COMMENT "one\\ntwo\\nthree\\nfour"'), 'c')
+    expect([lines.width, lines.height]).toEqual([144, 80])
+  })
+
+  it('keeps the size and the place of a live comment whose text changes', () => {
+    const rung = build(SECTIONS.join('\n'))
+    const resized: FBDRungState = {
+      ...rung,
+      nodes: rung.nodes.map((each) => (each.id === 'c1' ? { ...each, width: 320, height: 96 } : each)),
+    }
+    const edited = build(textOf(resized).replace('1. Field inputs', 'Inputs from the field, debounced'), resized)
+    expect(node(edited, 'c1')).toMatchObject({ width: 320, height: 96, position: node(rung, 'c1').position })
+  })
+
+  it('puts a comment added to a positioned diagram above the element of its next line', () => {
+    const logic = SECTIONS.filter((line) => !line.includes('COMMENT'))
+    const rung = build(logic.join('\n'))
+    const lines = textOf(rung).split('\n')
+    const at = lines.findIndex((line) => line.startsWith('@a = '))
+    const text = [...lines.slice(0, at), '@note = COMMENT "Sequencing"', ...lines.slice(at)].join('\n')
+    const edited = build(text, rung)
+    expect(notesOf(text, rung)).toEqual([])
+    expect(overlaps(edited)).toEqual([])
+    const [comment, head] = [rect(node(edited, 'note')), rect(node(edited, 'a'))]
+    expect(comment.left).toBe(head.left)
+    expect(comment.bottom).toBe(head.top - 16)
+    for (const each of rung.nodes) expect(node(edited, each.id).position).toEqual(each.position)
+    expect(textOf(edited).split('\n')[at]).toMatch(/^@note = COMMENT "Sequencing" AT /)
+  })
+
+  it('looks up and to the left for a free place when the one above the element is taken', () => {
+    const rung = build('@a = AND(IN1 := Ready, IN2 := Run)\n@o = OUT Lamp := @a.OUT')
+    const head = rect(node(rung, 'a'))
+    const blocked = build(`${textOf(rung)}\n@wall = COMMENT "wall" AT ${head.left / 16},${head.top / 16 - 4}`, rung)
+    const text = `@note = COMMENT "Sequencing"\n${textOf(blocked)}`
+    const edited = build(text, blocked)
+    expect(notesOf(text, blocked)).toEqual([])
+    expect(overlaps(edited)).toEqual([])
+    const comment = rect(node(edited, 'note'))
+    expect(comment.bottom).toBeLessThanOrEqual(head.top - 16)
+    expect(comment.left).toBeLessThanOrEqual(head.left)
+    expect(head.top - comment.bottom + head.left - comment.left).toBeLessThanOrEqual(36 * 16)
+  })
+
+  it('falls back to the bottom, with a note, when no place near the element is free', () => {
+    const rung = build('@a = AND(IN1 := Ready, IN2 := Run)\n@o = OUT Lamp := @a.OUT')
+    const head = rect(node(rung, 'a'))
+    const wall: FBDRungState = {
+      ...rung,
+      nodes: [
+        ...rung.nodes,
+        {
+          id: 'wall',
+          type: 'comment',
+          position: { x: head.left - 60 * 16, y: head.top - 40 * 16 },
+          width: 100 * 16,
+          height: 40 * 16 - 16,
+          data: { content: 'wall' },
+        },
+      ],
+    }
+    const text = textOf(wall).replace('@a = ', '@note = COMMENT "Sequencing"\n@a = ')
+    const edited = build(text, wall)
+    expect(overlaps(edited)).toEqual([])
+    const lowest = Math.max(...wall.nodes.map((each) => rect(each).bottom))
+    expect(rect(node(edited, 'note')).top).toBeGreaterThan(lowest)
+    expect(notesOf(text, wall)).toEqual([
+      expect.stringMatching(
+        /^@note: no free place above @a, so the comment is at 0,\d+, below the diagram; place it with openplc pou move <pou> @note --above @id$/,
+      ),
+    ])
   })
 })

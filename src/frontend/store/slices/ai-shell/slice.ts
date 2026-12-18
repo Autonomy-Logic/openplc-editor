@@ -5,6 +5,7 @@ import type { AIShellSlice } from './types'
 
 const initialState = (): AIShellSlice['aiShell'] => ({
   running: false,
+  reviewing: false,
   textChanges: [],
   changeItems: [],
   failures: [],
@@ -28,6 +29,12 @@ const createAIShellSlice: StateCreator<AIShellSlice, [], [], AIShellSlice> = (se
       setState(
         produce((draft: AIShellSlice) => {
           draft.aiShell.running = running
+        }),
+      ),
+    setReviewing: (reviewing) =>
+      setState(
+        produce((draft: AIShellSlice) => {
+          draft.aiShell.reviewing = reviewing
         }),
       ),
     setReview: ({ textChanges, changeItems, failures }) =>

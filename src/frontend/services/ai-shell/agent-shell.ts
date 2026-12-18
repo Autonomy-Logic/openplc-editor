@@ -105,6 +105,10 @@ export class AgentShell {
       stderr += notes.map((note) => `openplc: ${note}\n`).join('')
       if (exitCode === 0) exitCode = 1
     }
+    stderr += this.fs
+      .takeRemarks()
+      .map((remark) => `openplc: ${remark}\n`)
+      .join('')
     return { stdout: cut(stdout, this.maxOutput), stderr: cut(stderr, this.maxOutput), exitCode }
   }
 }

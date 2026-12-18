@@ -10,6 +10,17 @@ export const ROW_GAP = 48
 /** A box this close to the line of its pin, and not on it, is reported as misaligned. */
 export const NEAR_MISS = 48
 
+/** The clearance between a comment and the element it sits above. */
+export const COMMENT_GAP = FBD_GRID
+/** A comment whose nearest element is further than this is reported as far from the logic. */
+export const COMMENT_FAR = ROW_GAP * 2
+const COMMENT_MAX_WIDTH = 384
+const COMMENT_MIN_HEIGHT = 48
+/** The advance of one character and the height of one line of a comment, and the room around its text. */
+const COMMENT_CHARACTER = 7.5
+const COMMENT_LINE = 12
+const COMMENT_INSET = { x: 32, y: 24 }
+
 export interface Point {
   x: number
   y: number
@@ -84,6 +95,48 @@ export function rectOf(node: Node): Rect {
 /** Whether two rectangles share area; touching edges do not count. */
 export const rectsOverlap = (a: Rect, b: Rect): boolean =>
   a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+
+/** The gap between two rectangles, in pixels: 0 when they touch or share area. */
+export function rectDistance(a: Rect, b: Rect): number {
+  const across = Math.max(0, a.left - b.right, b.left - a.right)
+  const down = Math.max(0, a.top - b.bottom, b.top - a.bottom)
+  return Math.hypot(across, down)
+}
+
+/** How many rows `line` takes when it wraps at words in a box `perRow` characters wide. */
+function wrappedRows(line: string, perRow: number): number {
+  let rows = 1
+  let used = 0
+  for (const word of line.split(' ')) {
+    if (used > 0 && used + 1 + word.length > perRow) {
+      rows += 1
+      used = 0
+    }
+    if (word.length > perRow) {
+      rows += Math.ceil(word.length / perRow) - 1
+      used = word.length % perRow || perRow
+    } else {
+      used += (used > 0 ? 1 : 0) + word.length
+    }
+  }
+  return rows
+}
+
+/**
+ * The size of a new comment box on the grid: as wide as its longest line, from `minWidth` up to 24 units, and as
+ * tall as its lines need once they wrap.
+ */
+export function commentSize(text: string, minWidth: number): { width: number; height: number } {
+  const lines = text.split('\n')
+  const longest = lines.reduce((max, line) => Math.max(max, line.length), 0)
+  const width = Math.min(
+    Math.max(COMMENT_MAX_WIDTH, snapUp(minWidth)),
+    Math.max(snapUp(minWidth), snapUp(longest * COMMENT_CHARACTER + COMMENT_INSET.x)),
+  )
+  const perRow = Math.max(1, Math.floor((width - COMMENT_INSET.x) / COMMENT_CHARACTER))
+  const rows = lines.reduce((sum, line) => sum + wrappedRows(line, perRow), 0)
+  return { width, height: Math.max(COMMENT_MIN_HEIGHT, snapUp(rows * COMMENT_LINE + COMMENT_INSET.y)) }
+}
 
 function pinList(node: Node, key: 'inputHandles' | 'outputHandles'): Pin[] {
   const handles: unknown = node.data[key]

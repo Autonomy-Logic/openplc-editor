@@ -427,6 +427,39 @@ describe('the layout commands and a diagram drawn by the user', () => {
   })
 })
 
+describe('comments in the layout commands', () => {
+  const size = (id: string) => {
+    const node = diagram().nodes.find((each) => each.id === id)
+    if (!node) throw new Error(`no element ${id}`)
+    return { width: (node.width ?? 0) / 16, height: (node.height ?? 0) / 16 }
+  }
+
+  it('moves a comment right above an element, their left edges level', async () => {
+    await writeBody([...(await body()), '@c = COMMENT "Start delay" AT 0,60'])
+    await session.acceptAll()
+    const moved = await run('openplc pou move Main @c --above @t')
+    expect(moved.stdout).toContain('Move 1 element in FBD Main (pending review)')
+    await session.acceptAll()
+    expect(place('c')).toEqual({ x: place('t').x, y: place('t').y - 1 - size('c').height })
+    expect((await run(`cat ${MAIN}`)).stdout).toMatch(/@c = COMMENT "Start delay" AT \d+,-?\d+\n@t = /)
+  })
+
+  it('lists a comment far from every element in check, as information only, with the command that places it', async () => {
+    await writeBody([...(await body()), '@c = COMMENT "Start delay" AT 0,60'])
+    await session.acceptAll()
+    const { stdout, exitCode } = await session.run('openplc pou check Main')
+    expect(exitCode).toBe(0)
+    expect(stdout).toContain('comments far from the logic (1, information only):')
+    expect(stdout).toMatch(
+      /^ {2}@c COMMENT at 0,60 is \d+(\.\d+)? from its nearest element, @a AND at \d+,\d+ \(size 5\.25 x 7\.5\)$/m,
+    )
+    expect(stdout).toContain('  fix: openplc pou move Main @comment --above @id (the element it describes)')
+    expect(stdout).toContain('result: no layout problem')
+    await run('openplc pou move Main @c --above @a')
+    expect((await run('openplc pou check Main')).stdout).not.toContain('comments far from the logic')
+  })
+})
+
 describe('openplc help', () => {
   it('lists the layout commands', async () => {
     const { stdout } = await run('openplc help pou')

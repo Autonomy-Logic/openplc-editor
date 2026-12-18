@@ -22,6 +22,8 @@ export type AIShellSlice = {
   aiShell: {
     /** True while the agent's shell runs a command. */
     running: boolean
+    /** True while a review action (accept, reject) is being applied to the project. */
+    reviewing: boolean
     textChanges: AgentTextChange[]
     changeItems: AgentChangeItem[]
     /** Pending changes that no longer apply to the live project, with the reason. */
@@ -38,6 +40,7 @@ export type AIShellSlice = {
 
 export type AIShellActions = {
   setRunning: (running: boolean) => void
+  setReviewing: (reviewing: boolean) => void
   setReview: (review: { textChanges: AgentTextChange[]; changeItems: AgentChangeItem[]; failures: string[] }) => void
   setError: (error: string | null) => void
   selectPath: (path: string | null) => void

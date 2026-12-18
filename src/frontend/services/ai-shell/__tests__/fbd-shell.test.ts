@@ -222,4 +222,47 @@ describe('FBD POUs in the agent shell', () => {
     const after = (await run(`cat ${MAIN}`)).stdout.split('\n').filter((line) => line.startsWith('@'))
     expect(after).toEqual(before.filter((line) => line !== count))
   })
+
+  it('puts each comment above the lines it heads and reads it back before them', async () => {
+    const lines = BODY.split('\n')
+    const body = ['@c1 = COMMENT "1. Start delay"', ...lines.slice(0, 1), '@c2 = COMMENT "2. Count"', ...lines.slice(1)]
+    const write = await writeBody(body.join('\n'))
+    expect(write).toMatchObject({ stderr: '', exitCode: 0 })
+    expect(await session.acceptAll()).toBe(true)
+    const read = (await run(`cat ${MAIN}`)).stdout.split('\n').filter((line) => line.startsWith('@'))
+    expect(read.map(bare)).toEqual(body)
+    expect(read[0]).toBe('@c1 = COMMENT "1. Start delay" AT 0,0')
+    expect((await run('openplc pou check Main')).stdout).not.toContain('comments far from the logic')
+  })
+
+  it('says on stderr, without failing, that a comment with no free place near its element went to the bottom', async () => {
+    await writeBody(BODY)
+    await session.acceptAll()
+    const placed = (await run(`cat ${MAIN}`)).stdout.split('\n').filter((line) => line.startsWith('@'))
+    const [x, y] = (/ AT (-?\d+),(-?\d+)$/.exec(placed[0]) ?? []).slice(1).map(Number)
+    const drawn = diagram()
+    if (!drawn) throw new Error('no diagram')
+    const wall = {
+      id: 'wall',
+      type: 'comment',
+      position: { x: (x - 60) * 16, y: (y - 40) * 16 },
+      width: 100 * 16,
+      height: 39 * 16,
+      data: { content: 'wall' },
+    }
+    const live = listProjectFiles(store).find((spec) => spec.path === MAIN)
+    if (!live) throw new Error('Main has no file')
+    const walled = fbdFileWithRung('Main', 'program', live.content, { ...drawn, nodes: [...drawn.nodes, wall] })
+    expect(applyPouText(store, 'Main', walled).success).toBe(true)
+    const now = (await run(`cat ${MAIN}`)).stdout.split('\n').filter((line) => line.startsWith('@'))
+    const head = now.findIndex((line) => line.startsWith('@t0 = '))
+    const write = await writeBody(
+      [...now.slice(0, head), '@note = COMMENT "Start delay"', ...now.slice(head)].join('\n'),
+    )
+    expect(write.exitCode).toBe(0)
+    expect(write.stderr).toMatch(
+      /^openplc: \/project\/pous\/programs\/Main\.fbd: note: @note: no free place above @t0, so the comment is at 0,\d+, below the diagram; place it with openplc pou move Main @note --above @id\n$/,
+    )
+    expect((await run(`cat ${MAIN}`)).stdout).toMatch(/@note = COMMENT "Start delay" AT 0,\d+\n/)
+  })
 })

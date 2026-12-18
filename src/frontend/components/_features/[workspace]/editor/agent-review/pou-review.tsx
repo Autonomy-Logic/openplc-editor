@@ -1,4 +1,4 @@
-import { type ReactNode, useMemo, useState } from 'react'
+import { type ReactNode, useMemo } from 'react'
 import { useStore } from 'zustand'
 
 import { agentShellSession, openAgentChange } from '../../../../../services/ai-shell/session'
@@ -12,17 +12,46 @@ const BUTTON =
 export const ACCEPT_BUTTON = `${BUTTON} bg-brand text-white hover:bg-brand-medium-dark`
 export const REJECT_BUTTON = `${BUTTON} border border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800`
 
-/** Runs review actions against the project's session, and reports whether one is running. */
-export function useReviewRunner(liveStore: OpenPLCStore): { busy: boolean; run: ReviewRunner } {
-  const [working, setWorking] = useState(false)
+/** Resolves once the browser has drawn a frame, so what was just set on screen shows before long work starts. */
+const afterPaint = (): Promise<void> =>
+  new Promise((resolve) => {
+    if (typeof requestAnimationFrame !== 'function') resolve()
+    else requestAnimationFrame(() => setTimeout(resolve, 0))
+  })
+
+/**
+ * Runs review actions against the project's session, and reports whether one is running anywhere in the editor.
+ * The action starts after the next frame, so the working indicator is on screen before the project is rebuilt.
+ */
+export function useReviewRunner(liveStore: OpenPLCStore): { busy: boolean; reviewing: boolean; run: ReviewRunner } {
   const running = useStore(liveStore, (state) => state.aiShell.running)
+  const reviewing = useStore(liveStore, (state) => state.aiShell.reviewing)
   const run: ReviewRunner = (task) => {
-    setWorking(true)
-    task(agentShellSession(liveStore))
-      .catch((reason: unknown) => liveStore.getState().aiShellActions.setError(String(reason)))
-      .finally(() => setWorking(false))
+    const actions = liveStore.getState().aiShellActions
+    if (liveStore.getState().aiShell.reviewing) return
+    actions.setReviewing(true)
+    afterPaint()
+      .then(() => task(agentShellSession(liveStore)))
+      .catch((reason: unknown) => actions.setError(String(reason)))
+      .finally(() => liveStore.getState().aiShellActions.setReviewing(false))
   }
-  return { busy: working || running, run }
+  return { busy: reviewing || running, reviewing, run }
+}
+
+/**
+ * A turning ring with a label, shown while a review action is applied. The ring turns by a CSS transform on its own
+ * layer, which the browser animates off the main thread, so it keeps turning while the project is rebuilt.
+ */
+export function ReviewWorking({ label = 'Applying changes…' }: { label?: string }) {
+  return (
+    <span role='status' className='flex items-center gap-1.5 text-xs text-neutral-600 dark:text-neutral-300'>
+      <span
+        aria-hidden='true'
+        className='border-brand/30 h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-t-brand will-change-transform'
+      />
+      {label}
+    </span>
+  )
 }
 
 /**
@@ -71,6 +100,7 @@ export function AgentPouReviewBar() {
   const path = context?.diff.path
   const conflict = useStore(liveStore, (state) => state.aiShell.textChanges.find((c) => c.path === path)?.conflict)
   const error = useStore(liveStore, (state) => state.aiShell.error)
+  const reviewing = useStore(liveStore, (state) => state.aiShell.reviewing)
   if (!context?.review) return null
   const review = context.diff
   const { busy, run, preview } = context.review
@@ -90,6 +120,7 @@ export function AgentPouReviewBar() {
             You changed this file after the agent wrote it
           </span>
         )}
+        {reviewing && <ReviewWorking />}
         {!review.isNew && (
           <button
             type='button'

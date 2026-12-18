@@ -466,6 +466,8 @@ export class AgentOverlay {
       while (this.ops.length > 0) {
         const result = await this.acceptFirst()
         if (!result.ok) return result
+        // Lets the page draw between changes: a long list would otherwise freeze it until the last one.
+        await new Promise<void>((resolve) => setTimeout(resolve, 0))
       }
       return { ok: true }
     })

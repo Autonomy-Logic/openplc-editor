@@ -14,7 +14,10 @@ import { createBlockSignatureResolver } from '../../utils/PLC/xml-parser/block-s
 export const MAX_FBD_TEXT_BYTES = 1_000_000
 export const MAX_FBD_ELEMENTS = 5_000
 
-export type FbdFileResult = { ok: true; content: string; variablesText: string } | { ok: false; reason: string }
+/** `notes` tells what the layout could not do as the text asked. */
+export type FbdFileResult =
+  | { ok: true; content: string; variablesText: string; notes: string[] }
+  | { ok: false; reason: string }
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
@@ -142,6 +145,7 @@ export function fbdFileFromText(
   const liveForm = fbdToText(liveRung, contextFor(store, live.interface?.variables ?? []), () => fbdBodySt(liveRung))
   const liveText = printFbd(liveForm)
   let rung = liveForm.kind === 'diagram' ? onGrid(liveRung) : liveRung
+  let notes: string[] = []
   if (sections.body.trim() !== liveText.trim()) {
     let parsed
     try {
@@ -158,6 +162,7 @@ export function fbdFileFromText(
     const built = buildFbdFromText(parsed, contextFor(store, sections.variables), liveRung)
     if (!built.ok) return { ok: false, reason: at(built.error) }
     rung = built.rung
+    notes = built.notes.map((note) => note.replace('<pou>', pouName))
   }
 
   const body = typeof liveBody === 'object' && liveBody !== null ? { ...liveBody, rung } : { name: pouName, rung }
@@ -171,5 +176,6 @@ export function fbdFileFromText(
     ok: true,
     content: serializeGraphicalPouWithBody(pou, JSON.stringify(body, null, 2)),
     variablesText: sections.variablesText,
+    notes,
   }
 }

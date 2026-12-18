@@ -27,6 +27,8 @@ import {
   withExtensibleInputCount,
 } from '../../../../utils/PLC/xml-parser/language/ladder-xml'
 import {
+  COMMENT_GAP,
+  commentSize,
   FBD_GRID,
   fromGrid,
   INPUT_GAP,
@@ -34,6 +36,8 @@ import {
   newOverlap,
   pinY,
   type Point,
+  type Rect,
+  rectDistance,
   rectOf,
   rectsOverlap,
   ROW_GAP,
@@ -60,7 +64,8 @@ export interface FbdBuildOptions {
   asDrawn?: boolean
 }
 
-export type FbdBuildResult = { ok: true; rung: FBDRungState } | { ok: false; error: FbdTextError }
+/** `notes` tells what the layout could not do as asked, one sentence each. */
+export type FbdBuildResult = { ok: true; rung: FBDRungState; notes: string[] } | { ok: false; error: FbdTextError }
 
 type Data = Record<string, unknown>
 
@@ -112,16 +117,39 @@ class Inexpressible extends Error {}
 
 /* ───────────────────────────── ids ───────────────────────────── */
 
-/** Sinks in the order the compiler runs them, then the other elements by position. */
+const byPosition = (a: Node, b: Node): number => a.position.y - b.position.y || a.position.x - b.position.x
+
+/** The elements other than comments: the ones that are no sink by position, then the sinks in the order they run. */
 function inEmissionOrder(nodes: readonly Node[]): Node[] {
   const { ordered, others } = ldSinkBuckets([{ nodes }])
   const sinks = [...ordered, ...others]
   const placed = new Set(sinks.map((node) => node.id))
-  const byPosition = (a: Node, b: Node) => a.position.y - b.position.y || a.position.x - b.position.x
-  const rest = nodes.filter((node) => !placed.has(node.id))
-  const leading = rest.filter((node) => node.type !== 'comment').sort(byPosition)
-  const comments = rest.filter((node) => node.type === 'comment').sort(byPosition)
-  return [...leading, ...sinks, ...comments]
+  const leading = nodes.filter((node) => !placed.has(node.id) && node.type !== 'comment').sort(byPosition)
+  return [...leading, ...sinks]
+}
+
+/**
+ * The line each comment prints before: of the lines whose element has its top at or below the top of the comment,
+ * the one with the nearest element, the earlier line when two are as near. A comment with no such line prints last.
+ */
+function headedLines(comments: readonly Node[], lines: readonly Node[]): Map<Node | undefined, Node[]> {
+  const headed = new Map<Node | undefined, Node[]>()
+  const rects = lines.map(rectOf)
+  for (const comment of [...comments].sort(byPosition)) {
+    const rect = rectOf(comment)
+    let nearest: Node | undefined
+    let least = Infinity
+    lines.forEach((line, index) => {
+      if (rects[index].top < rect.top) return
+      const distance = rectDistance(rect, rects[index])
+      if (distance < least) {
+        least = distance
+        nearest = line
+      }
+    })
+    headed.set(nearest, [...(headed.get(nearest) ?? []), comment])
+  }
+  return headed
 }
 
 const HASH_LENGTH = 5
@@ -234,7 +262,22 @@ function readDiagram(rung: FBDRungState): FbdText {
 
   const elements: FbdElement[] = []
   const at = { line: 0, column: 0 }
-  for (const node of inEmissionOrder(rung.nodes)) {
+  const printsLine = (node: Node): boolean =>
+    kindOf(node) !== 'in' || !outgoing.has(node.id) || variableName(node) === ''
+  const lines = inEmissionOrder(rung.nodes).filter(printsLine)
+  const headed = headedLines(
+    rung.nodes.filter((node) => node.type === 'comment'),
+    lines,
+  )
+  const comment = (node: Node): FbdElement => ({
+    kind: 'comment',
+    id: ids.get(node.id) ?? node.id,
+    text: text(node.data, 'content'),
+    at,
+    place: toGrid(node.position),
+  })
+  for (const node of lines) {
+    elements.push(...(headed.get(node) ?? []).map(comment))
     const id = ids.get(node.id) ?? node.id
     const order = count(node.data, 'executionOrder')
     const place = toGrid(node.position)
@@ -262,9 +305,7 @@ function readDiagram(rung: FBDRungState): FbdText {
         break
       }
       case 'in':
-        if (!outgoing.has(node.id) || variableName(node) === '') {
-          elements.push({ kind: 'in', id, expr: variableName(node), order, at, place })
-        }
+        elements.push({ kind: 'in', id, expr: variableName(node), order, at, place })
         break
       case 'out':
       case 'inout': {
@@ -293,11 +334,11 @@ function readDiagram(rung: FBDRungState): FbdText {
       case 'continuation':
         elements.push({ kind: 'continuation', id, name: variableName(node), at, place })
         break
-      case 'comment':
-        elements.push({ kind: 'comment', id, text: text(node.data, 'content'), at, place })
+      default:
         break
     }
   }
+  elements.push(...(headed.get(undefined) ?? []).map(comment))
   return { kind: 'diagram', elements }
 }
 
@@ -342,6 +383,10 @@ const POSITION_BAND = 10
 const INPUT_WIDTH = 128
 /** How many columns to the left an input box looks for a free place beside a pin. */
 const INPUT_TRIES = 100
+/** How many units up and to the left of its place a comment looks for a free one above a positioned element. */
+const COMMENT_REACH = { up: 12, left: 24 }
+/** How many times an element moves down to make room for the comments above it. */
+const HEADING_TRIES = 50
 
 interface Built {
   element: FbdElement
@@ -380,6 +425,8 @@ class FbdBuilder {
   private readonly columnWidths = new Map<string, number>()
 
   private readonly resolveBlock: FbdTextContext['resolveBlock']
+  /** What the layout could not do as asked. */
+  readonly notes: string[] = []
 
   constructor(
     private readonly context: FbdTextContext,
@@ -579,8 +626,10 @@ class FbdBuilder {
         return finish({ ...base, data: { ...base.data, variable } })
       }
       case 'comment': {
-        const base = same ?? buildCommentNode({ id, position })
-        return finish({ ...base, data: { ...base.data, content: element.text } })
+        if (same) return finish({ ...same, data: { ...same.data, content: element.text } })
+        const base = buildCommentNode({ id, position })
+        const size = commentSize(element.text, base.width ?? 0)
+        return finish({ ...base, ...size, measured: size, data: { ...base.data, content: element.text } })
       }
     }
   }
@@ -615,7 +664,10 @@ class FbdBuilder {
    * Lays out the elements with no position below the ones that have one, as a ladder reads: a statement element goes
    * to the right of what feeds it, on the line of the pin it reads, and a chain with no source starts a new row
    * below. Unordered statement elements keep the position order of the text, since that is the order they run in.
-   * Every position is on the grid. Depends only on the text order, on ORDER values and on the wiring.
+   * A comment heads the lines after it, up to the next comment: it goes above the top-left of the row of its next
+   * line, which moves down to make room, or above that element when it has a position. A comment with no line after
+   * it goes below everything. Every position is on the grid. Depends only on the text order, on ORDER values and on
+   * the wiring.
    */
   private layout(built: Built[], boxes: readonly InputBox[]): Built[] {
     const fresh = built.filter((entry) => !entry.fixed)
@@ -704,6 +756,50 @@ class FbdBuilder {
       return Math.abs(gap) >= POSITION_BAND ? gap > 0 : Math.trunc(x) > Math.trunc(earlier.x)
     }
 
+    const order = fresh.map(keyOf)
+    const ordered = order.filter((key) => isStatement(key) && isOrdered(key))
+    const orderOf = (key: string): number => {
+      const element = entries.get(key)?.element
+      return element !== undefined && 'order' in element ? (element.order ?? 0) : 0
+    }
+    const placing = [
+      ...order.filter((key) => isStatement(key) && !isOrdered(key)),
+      ...ordered.sort((a, b) => orderOf(a) - orderOf(b)),
+    ]
+
+    /** The element of the line after each comment with no position, by the key of the comment. */
+    const headOf = new Map<string, Built>()
+    /** The comments that go above the row of an element with no position, by the key of that element. */
+    const headings = new Map<string, string[]>()
+    let waiting: string[] = []
+    for (const entry of built) {
+      if (entry.element.kind === 'comment') {
+        if (!entry.fixed) waiting.push(keyOf(entry))
+        continue
+      }
+      for (const comment of waiting) headOf.set(comment, entry)
+      const key = keyOf(entry)
+      // A box or a continuation is drawn in the row of the first element placed that reads it.
+      const reader = isStatement(key)
+        ? key
+        : placing.find((each) => linksTo.get(each)?.some((link) => link.from === key))
+      if (!entry.fixed && waiting.length > 0) {
+        headings.set(reader ?? key, [...(headings.get(reader ?? key) ?? []), ...waiting])
+      }
+      waiting = []
+    }
+    const roomFor = (comments: readonly string[]): number =>
+      comments.reduce((sum, comment) => sum + height(comment) + COMMENT_GAP, 0)
+    /** Stacks `comments` down from `top` with their left edge at `left`, the last one a gap above what they head. */
+    const stack = (comments: readonly string[], left: number, top: number): void => {
+      let y = top
+      for (const comment of comments) {
+        position.set(comment, { x: left, y })
+        taken.push({ left, right: left + width(comment), top: y, bottom: y + height(comment), slim: false })
+        y += height(comment) + COMMENT_GAP
+      }
+    }
+
     const placeStatement = (key: string, seen: ReadonlySet<string> = new Set()): void => {
       if (position.has(key) || seen.has(key)) return
       const links = linksTo.get(key) ?? []
@@ -733,39 +829,57 @@ class FbdBuilder {
           ? leadAt.y + pinY(probe(lead.from), lead.fromHandle) - pinY(probe(key), lead.toHandle)
           : floor() + ROW_GAP * 2
       const span = { left: x - lane, right: x + width(key), slim: isSlim(key) && lane === 0 }
-      let y = clear({ ...span, top: Math.max(wanted, origin) }, height(key))
-      // An unordered element runs after the earlier ones: it moves down just far enough to keep that order.
-      for (let late = !isOrdered(key); late; ) {
-        late = false
-        for (const earlier of unordered) {
-          if (runsAfter(earlier, x, y)) continue
-          const level = Math.trunc(x) > Math.trunc(earlier.x) ? earlier.y : earlier.y + POSITION_BAND
-          y = clear({ ...span, top: Math.max(y + 1, level) }, height(key))
-          late = true
+      const settle = (top: number): number => {
+        let y = clear({ ...span, top: Math.max(top, origin) }, height(key))
+        // An unordered element runs after the earlier ones: it moves down just far enough to keep that order.
+        for (let late = !isOrdered(key); late; ) {
+          late = false
+          for (const earlier of unordered) {
+            if (runsAfter(earlier, x, y)) continue
+            const level = Math.trunc(x) > Math.trunc(earlier.x) ? earlier.y : earlier.y + POSITION_BAND
+            y = clear({ ...span, top: Math.max(y + 1, level) }, height(key))
+            late = true
+          }
         }
+        return y
+      }
+      let y = settle(wanted)
+      /** Where the boxes drawn with the element go, as an offset from it. */
+      const drawn = lazy
+        .filter((link, index) => lazy.findIndex((other) => other.from === link.from) === index)
+        .map((link) => ({
+          from: link.from,
+          x: snapDown(x - INPUT_GAP - link.column * columnWidth - width(link.from)),
+          down: snap(pinY(probe(key), link.toHandle) - pinY(probe(link.from), link.fromHandle)),
+        }))
+      const above = Math.min(0, ...drawn.map((box) => box.down))
+      const comments = headings.get(key) ?? []
+      if (comments.length > 0) {
+        const boxes = textColumns.get(key) ?? 0
+        const left = Math.min(
+          x,
+          boxes > 0 ? snapDown(x - INPUT_GAP - (boxes - 1) * columnWidth - INPUT_WIDTH) : x,
+          ...drawn.map((box) => box.x),
+        )
+        const room = roomFor(comments)
+        const right = left + Math.max(...comments.map(width))
+        const least = lead ? origin : Math.max(origin, floor() + ROW_GAP * 2)
+        for (let attempt = 0; attempt < HEADING_TRIES; attempt++) {
+          const top = y + above - room
+          const free = clear({ left, right, top: Math.max(top, least), slim: false }, room - COMMENT_GAP)
+          if (free <= top) break
+          y = settle(y + free - top)
+        }
+        stack(comments, left, y + above - room)
       }
       position.set(key, { x, y })
       if (!isOrdered(key)) unordered.push({ x, y })
-      for (const link of lazy) {
-        if (position.has(link.from)) continue
-        position.set(link.from, {
-          x: snapDown(x - INPUT_GAP - link.column * columnWidth - width(link.from)),
-          y: snap(y + pinY(probe(key), link.toHandle) - pinY(probe(link.from), link.fromHandle)),
-        })
-      }
-      const tops = lazy.map((link) => position.get(link.from)?.y ?? y)
-      const bottoms = lazy.map((link) => (position.get(link.from)?.y ?? y) + height(link.from))
-      taken.push({ ...span, top: Math.min(y, ...tops), bottom: Math.max(y + height(key), ...bottoms) })
+      for (const box of drawn) position.set(box.from, { x: box.x, y: y + box.down })
+      const bottoms = drawn.map((box) => y + box.down + height(box.from))
+      taken.push({ ...span, top: y + above, bottom: Math.max(y + height(key), ...bottoms) })
     }
 
-    const order = fresh.map(keyOf)
-    for (const key of order) if (isStatement(key) && !isOrdered(key)) placeStatement(key)
-    const ordered = order.filter((key) => isStatement(key) && isOrdered(key))
-    const orderOf = (key: string): number => {
-      const element = entries.get(key)?.element
-      return element !== undefined && 'order' in element ? (element.order ?? 0) : 0
-    }
-    for (const key of ordered.sort((a, b) => orderOf(a) - orderOf(b))) placeStatement(key)
+    for (const key of placing) placeStatement(key)
     const settled = (): Node[] => [
       ...fixed,
       ...fresh.flatMap((entry) => {
@@ -773,16 +887,44 @@ class FbdBuilder {
         return at ? [movedTo(entry.node, at)] : []
       }),
     ]
+    const isComment = (key: string): boolean => entries.get(key)?.element.kind === 'comment'
+    const atBottom = (key: string, top = snapUp(floor() + ROW_GAP * 2)): void => {
+      position.set(key, { x: 0, y: top })
+      taken.push({ left: 0, right: width(key), top, bottom: top + height(key), slim: false })
+    }
     for (const key of order) {
-      if (position.has(key)) continue
+      if (position.has(key) || isComment(key)) continue
       const beside = this.besideFixedPin(key, built, settled())
       if (beside) {
         position.set(key, beside)
         continue
       }
-      const y = snapUp(floor() + ROW_GAP * 2)
-      position.set(key, { x: 0, y })
-      taken.push({ left: 0, right: width(key), top: y, bottom: y + height(key), slim: false })
+      const comments = (headings.get(key) ?? []).filter((comment) => !position.has(comment))
+      const top = snapUp(floor() + ROW_GAP * 2)
+      stack(comments, 0, top)
+      atBottom(key, top + roomFor(comments))
+    }
+    for (const key of order) {
+      if (position.has(key)) continue
+      const head = headOf.get(key)
+      const headAt = head ? (head.fixed ? head.node.position : position.get(keyOf(head))) : undefined
+      if (!head || !headAt) {
+        atBottom(key)
+        continue
+      }
+      const obstacles = [...settled().map(rectOf), ...taken]
+      const free = this.freeAbove(probe(key), rectOf(movedTo(head.node, headAt)), obstacles)
+      if (free) {
+        position.set(key, free)
+        taken.push({ ...rectOf(movedTo(probe(key), free)), slim: false })
+        continue
+      }
+      atBottom(key)
+      const id = entries.get(key)?.element.id ?? key
+      const at = unitPoint(position.get(key) ?? { x: 0, y: 0 })
+      this.notes.push(
+        `@${id}: no free place above @${head.element.id}, so the comment is at ${at}, below the diagram; place it with openplc pou move <pou> @${id} --above @id`,
+      )
     }
     return built.map((entry) => {
       const at = position.get(keyOf(entry))
@@ -803,6 +945,30 @@ class FbdBuilder {
       if (feed) return this.freeBeside(entry.node, target.node, feed.handle, feed.column, obstacles)
     }
     return undefined
+  }
+
+  /**
+   * The free place for `comment` nearest to the one a gap above `head` with the same left edge, looking up and to
+   * the left of it; a place is free when the comment stays a gap clear of every obstacle.
+   */
+  private freeAbove(comment: Node, head: Rect, obstacles: readonly Rect[]): Point | undefined {
+    const { width, height } = sizeOf(comment)
+    const first = { x: snapDown(head.left), y: snapDown(head.top - COMMENT_GAP - height) }
+    let best: { at: Point; steps: number } | undefined
+    for (let up = 0; up <= COMMENT_REACH.up; up++) {
+      for (let left = 0; left <= COMMENT_REACH.left; left++) {
+        if (best && up + left >= best.steps) break
+        const at = { x: first.x - left * FBD_GRID, y: first.y - up * FBD_GRID }
+        const rect = {
+          left: at.x - COMMENT_GAP,
+          top: at.y - COMMENT_GAP,
+          right: at.x + width + COMMENT_GAP,
+          bottom: at.y + height + COMMENT_GAP,
+        }
+        if (!obstacles.some((other) => rectsOverlap(rect, other))) best = { at, steps: up + left }
+      }
+    }
+    return best?.at
   }
 
   /** The first free place for the box `node` level with `handle` of `target`, going left from its column. */
@@ -1010,13 +1176,9 @@ export function buildFbdFromText(
     return { ok: false, error: new FbdTextError({ line: 1, column: 1 }, 'a read-only FBD body cannot be rebuilt') }
   }
   try {
-    return {
-      ok: true,
-      rung: new FbdBuilder(context, live, options.typeChecks ?? true, options.asDrawn ?? false).build(
-        text,
-        live?.comment ?? '',
-      ),
-    }
+    const builder = new FbdBuilder(context, live, options.typeChecks ?? true, options.asDrawn ?? false)
+    const rung = builder.build(text, live?.comment ?? '')
+    return { ok: true, rung, notes: [...builder.notes] }
   } catch (error) {
     if (error instanceof FbdTextError) return { ok: false, error }
     throw error

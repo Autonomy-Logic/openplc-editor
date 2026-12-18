@@ -106,7 +106,7 @@ describe('reference examples', () => {
     const table = (await run('openplc pou geometry Filler')).stdout
     expect(table).toMatch(/@k +CONNECTOR x +at -?\d+,-?\d+ +size 7 x 2/)
     expect(table).toMatch(/@n +CONTINUATION x +at -?\d+,-?\d+ +size 7 x 2/)
-    expect(table).toMatch(/@c +COMMENT +at -?\d+,-?\d+ +size 9 x 5/)
+    expect(table).toMatch(/@c +COMMENT +at -?\d+,-?\d+ +size 9 x 3/)
     expect(table).toMatch(/IN Start +at 0,2 +size 8 x 2 +-> @t0\.IN/)
   })
 

@@ -58,6 +58,24 @@ describe('agent changes list', () => {
     expect(body).toContain('x := 1;')
   })
 
+  it('shows that changes are being applied from the click until the last one is accepted', async () => {
+    await agent(`sed -i 's/END_PROGRAM/x := 1;\\nEND_PROGRAM/' ${MAIN}`)
+    await agent('openplc datatype rename Point Coord')
+    render(<AgentChangesList />, wrapper())
+    expect(screen.queryByRole('status')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Accept all' }))
+    expect(screen.getByRole('status').textContent).toBe('Applying changes…')
+    expect(store.getState().aiShell.reviewing).toBe(true)
+    expect(screen.getByRole('button', { name: 'Accept all' })).toHaveProperty('disabled', true)
+    expect(screen.getByRole('button', { name: 'Reject all' })).toHaveProperty('disabled', true)
+
+    await waitFor(() => expect(store.getState().aiShell.reviewing).toBe(false))
+    expect(store.getState().aiShell.changeItems).toEqual([])
+    expect(store.getState().aiShell.textChanges).toEqual([])
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
   it('dismisses the changes that no longer apply', async () => {
     await agent(`sed -i 's/END_PROGRAM/x := 1;\\nEND_PROGRAM/' ${MAIN}`)
     store.getState().pouActions.delete('Main')

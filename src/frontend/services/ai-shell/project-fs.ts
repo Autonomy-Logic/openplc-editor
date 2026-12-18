@@ -6,6 +6,7 @@ import {
   type MkdirOptions,
   type RmOptions,
 } from '../../vendor/just-bash/browser'
+import { takeApplyNotes } from './apply-code-text'
 import type { AgentOverlay } from './overlay'
 import { isTextEditable, type ProjectFileKind } from './project-files'
 import { READ_ONLY_ROOTS } from './reference-files'
@@ -50,6 +51,7 @@ export class ProjectFs extends InMemoryFs {
   private tracking = true
   private references = new Set<string>()
   private notes: string[] = []
+  private remarks: string[] = []
 
   /** `fixed` holds read-only files that do not depend on the project, by absolute path. */
   constructor(
@@ -100,6 +102,13 @@ export class ProjectFs extends InMemoryFs {
     const notes = this.notes
     this.notes = []
     return notes
+  }
+
+  /** What accepted writes did differently from what was asked since the last call, one line each. */
+  takeRemarks(): string[] {
+    const remarks = this.remarks
+    this.remarks = []
+    return remarks
   }
 
   /** Replaces the project tree with the files the agent currently sees. */
@@ -184,6 +193,10 @@ export class ProjectFs extends InMemoryFs {
       } else {
         const result = await this.overlay.writeText(rel, now)
         if (!result.ok) this.notes.push(`${path}: write refused: ${result.reason}`)
+        else if (kind.kind === 'pou' && kind.language === 'fbd') {
+          const remarks = takeApplyNotes(await this.overlay.shadowStore())
+          this.remarks.push(...remarks.map((remark) => `${path}: note: ${remark}`))
+        }
       }
     }
     for (const path of this.getAllPaths()) {

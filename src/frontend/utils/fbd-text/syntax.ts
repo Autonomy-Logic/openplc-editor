@@ -20,6 +20,9 @@
  * literal source may carry the position of its input box right after it. An element or box without `AT` is placed by
  * the layout. An input box wired to several pins carries its position where it is first named. A position after an
  * `@id` source is read and dropped: a wire has no box.
+ *
+ * A comment line heads the lines after it, up to the next comment: without `AT` it is placed above the element of
+ * its next line, and a diagram prints each comment before the line of the nearest element at or below its top.
  */
 
 import { isLiteral, isPinValue, isVariableReference, printRaw, readRaw } from '../ladder-text/syntax'

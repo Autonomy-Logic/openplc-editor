@@ -2,7 +2,7 @@ import { openAgentChange } from '../../../../services/ai-shell/session'
 import { pouOfPath } from '../../../../services/pou-diff/pou-diff'
 import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../store'
 import type { AgentTextChange } from '../../../../store/slices/ai-shell'
-import { ACCEPT_BUTTON, REJECT_BUTTON, useReviewRunner } from '../editor/agent-review/pou-review'
+import { ACCEPT_BUTTON, REJECT_BUTTON, ReviewWorking, useReviewRunner } from '../editor/agent-review/pou-review'
 
 /** Lines the agent added and removed in a file, counted line by line. */
 function lineCounts(change: AgentTextChange): { added: number; removed: number } {
@@ -26,7 +26,7 @@ function lineCounts(change: AgentTextChange): { added: number; removed: number }
 export function AgentChangesList() {
   const store = useOpenPLCStoreApi()
   const { textChanges, changeItems, failures, error, running } = useOpenPLCStore((state) => state.aiShell)
-  const { busy, run } = useReviewRunner(store)
+  const { busy, reviewing, run } = useReviewRunner(store)
   if (textChanges.length === 0 && changeItems.length === 0 && failures.length === 0) return null
   const total = textChanges.length + changeItems.length
 
@@ -39,6 +39,7 @@ export function AgentChangesList() {
         <p className='flex-1 text-[12px] font-medium text-neutral-800 dark:text-neutral-200'>
           {total} {total === 1 ? 'change' : 'changes'} to review{running ? ' (the agent is working…)' : ''}
         </p>
+        {reviewing && <ReviewWorking />}
         <button
           type='button'
           className={REJECT_BUTTON}

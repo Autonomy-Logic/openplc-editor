@@ -6,6 +6,8 @@ import type { OpenPLCStore } from '../../../store'
 import {
   alignBoxes,
   boxAnchor,
+  COMMENT_FAR,
+  COMMENT_GAP,
   FBD_GRID,
   INPUT_GAP,
   isBox,
@@ -19,6 +21,7 @@ import {
   type Pin,
   pinsOf,
   type Point,
+  rectDistance,
   rectOf,
   ROW_GAP,
   sizeOf,
@@ -43,9 +46,9 @@ import type { CommandOutput } from './test-command'
 
 export const POU_LAYOUT_HELP = [
   'openplc pou geometry <pou> [@id ...] (FBD: position and size of every element, in grid units; with ids, also its right edge, its bottom and where the wire of each pin attaches)',
-  'openplc pou check <pou> (FBD layout report: overlapping elements, boxes just off the line of their pin, elements off the grid, and every wire with its length, longest first; exit 1 on an overlap or a box off its line)',
+  'openplc pou check <pou> (FBD layout report: overlapping elements, boxes just off the line of their pin, elements off the grid, comments far from the logic, and every wire with its length, longest first; exit 1 on an overlap or a box off its line)',
   'openplc pou align <pou> [@id ...] (FBD: puts variable boxes and connectors level with the pin they are wired to, at the standard gap; every one of them when no id is given)',
-  'openplc pou move <pou> @id ... --to x,y | --by dx,dy | --right-of @id[.PIN] | --left-of @id[.PIN] | --below @id | --above @id (FBD, grid units: several ids move together, the first one to the place named)',
+  'openplc pou move <pou> @id ... --to x,y | --by dx,dy | --right-of @id[.PIN] | --left-of @id[.PIN] | --below @id | --above @id (FBD, grid units: several ids move together, the first one to the place named; --above puts a comment right above the element, left edges level)',
   'openplc pou move <pou> --shift-right-of <column> --by <n> | --shift-below <row> --by <n> (FBD: makes room by moving every element at or beyond the column or row)',
 ]
 
@@ -244,6 +247,27 @@ function check(diagram: Diagram): CommandOutput {
   for (const node of offGrid) lines.push(`  ${named(diagram, node)} at ${unitPoint(node.position)}`)
   if (offGrid.length > 0) lines.push('  any change to the diagram puts every element on the grid')
 
+  const logic = nodes.filter((node) => node.type !== 'comment')
+  const far = nodes.flatMap((node): string[] => {
+    if (node.type !== 'comment' || logic.length === 0) return []
+    const rect = rectOf(node)
+    const nearest = logic.reduce((best, other) =>
+      rectDistance(rect, rectOf(other)) < rectDistance(rect, rectOf(best)) ? other : best,
+    )
+    const distance = rectDistance(rect, rectOf(nearest))
+    if (distance <= COMMENT_FAR) return []
+    return [
+      `  ${named(diagram, node)} at ${unitPoint(node.position)} is ${units(distance)} from its nearest element, ${placed(diagram, nearest)}`,
+    ]
+  })
+  if (far.length > 0) {
+    lines.push(
+      `comments far from the logic (${far.length}, information only):`,
+      ...far,
+      `  fix: openplc pou move ${diagram.pou} @comment --above @id (the element it describes)`,
+    )
+  }
+
   const measured = wires
     .map((wire) => {
       const across = wire.targetPin.x - wire.sourcePin.x
@@ -384,8 +408,8 @@ function planMove(diagram: Diagram, argv: readonly string[]): Plan {
         } else {
           if (pinName !== undefined) throw wrongUse('move', `--${flag} takes an element, not a pin`)
           const rect = rectOf(anchor)
-          const y =
-            flag === 'below' ? snapUp(rect.bottom + ROW_GAP) : snapDown(rect.top - ROW_GAP - sizeOf(first).height)
+          const gap = first.type === 'comment' ? COMMENT_GAP : ROW_GAP
+          const y = flag === 'below' ? snapUp(rect.bottom + gap) : snapDown(rect.top - gap - sizeOf(first).height)
           target = { x: anchor.position.x, y }
         }
       }
