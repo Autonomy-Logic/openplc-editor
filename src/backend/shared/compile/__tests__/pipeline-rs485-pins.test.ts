@@ -21,6 +21,7 @@ jest.mock('../../firmware/runtime-version-gate', () => ({
 }))
 
 import { BoardInfoResolver } from '../../hardware/board-info-resolver'
+import { bundledMqttLibrary } from '../../library/__tests__/fixtures/bundled-libraries'
 import { runProgramBuildPipeline } from '../../library/program-build-pipeline'
 import { runCompilePipeline, type RunCompilePipelineArgs } from '../pipeline'
 import { resolveBoardSelection } from '../steps/resolve-board-selection'
@@ -143,7 +144,7 @@ async function buildDefines(
       isRuntimeV4: false,
       isRuntimeV3: false,
       compileOnly: true,
-      libraryArchives: [],
+      libraryArchives: [bundledMqttLibrary()],
       missingLibraries: [],
       firmwareSkeleton: { 'examples/Baremetal/Baremetal.ino': '// sketch', 'src/arduino.cpp': '// hal' },
       strucppRuntimeHeaders: {},
@@ -173,6 +174,7 @@ beforeEach(() => {
     splitterFallbackMessage: null,
     debugMapSummary: null,
     retainBlobSize: null,
+    mqttClientInstances: 0,
   })
 })
 

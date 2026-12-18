@@ -1,0 +1,34 @@
+{
+  "deviceBoard": "ESP32-S3",
+  "communicationPort": "",
+  "runtimeIpAddress": "",
+  "selectedPlatformOptions": {},
+  "vendorScreenData": {
+    "network": {
+      "enabled": true,
+      "interface": "Wi-Fi",
+      "wifi_ssid": "OPENPLC-BENCH",
+      "wifi_password": "set-on-the-bench",
+      "enable_dhcp": false,
+      "ip_address": "10.0.0.20",
+      "gateway": "10.0.0.1",
+      "subnet": "255.255.255.0",
+      "dns": "10.0.0.1"
+    }
+  },
+  "vendorScreenDataByBoard": {
+    "ESP32-S3": {
+      "network": {
+        "enabled": true,
+        "interface": "Wi-Fi",
+        "wifi_ssid": "OPENPLC-BENCH",
+        "wifi_password": "set-on-the-bench",
+        "enable_dhcp": false,
+        "ip_address": "10.0.0.20",
+        "gateway": "10.0.0.1",
+        "subnet": "255.255.255.0",
+        "dns": "10.0.0.1"
+      }
+    }
+  }
+}

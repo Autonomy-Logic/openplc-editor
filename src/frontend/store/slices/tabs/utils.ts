@@ -152,6 +152,14 @@ const CreatePersistentStorageEditor = (name = 'Persistent Storage'): EditorModel
   meta: { name },
 })
 
+/** Tab and editor name of the project certificate list. */
+const CERTIFICATES_TAB_NAME = 'Certificates'
+
+const CreateCertificatesEditor = (name = CERTIFICATES_TAB_NAME): EditorModel => ({
+  type: 'plc-certificates',
+  meta: { name },
+})
+
 const CreateMonitoringEditor = (name = 'Monitoring'): EditorModel => ({
   type: 'plc-monitoring',
   meta: { name },
@@ -249,6 +257,8 @@ const CreateEditorObjectFromTab = (tab: TabsProps): EditorModel => {
       return CreateUserManagementEditor(name)
     case 'persistent-storage':
       return CreatePersistentStorageEditor(name)
+    case 'certificates':
+      return CreateCertificatesEditor(name)
     case 'monitoring':
       return CreateMonitoringEditor(name)
     case 'diff-viewer':
@@ -263,6 +273,8 @@ const CreateEditorObjectFromTab = (tab: TabsProps): EditorModel => {
 }
 
 export {
+  CERTIFICATES_TAB_NAME,
+  CreateCertificatesEditor,
   CreateDeviceEditor,
   CreateDiagnosticsEditor,
   CreateDiffViewerEditor,

@@ -217,29 +217,14 @@ function masterUartPinIssues(
   return issues
 }
 
-function socketBudgetIssues(devices: readonly ModbusRemoteDevice[], profile: ModbusMasterProfile): MasterIssue[] {
-  if (profile.socketBudget === null) return []
-  const tcpDevices = devices.filter((device) => transportOf(device.modbusTcpConfig) === 'tcp')
-  const endpoints = groupBy(tcpDevices, (device) => endpointKey(device.modbusTcpConfig, profile))
-  if (endpoints.size <= profile.socketBudget) return []
-  return [
-    {
-      severity: 'warning',
-      devices: names(tcpDevices),
-      item: 'network sockets',
-      message: `${endpoints.size} TCP endpoints exceed the ${profile.socketBudget} network sockets this board declares.`,
-    },
-  ]
-}
-
 /**
  * The pre-build checks of the project's Modbus remote devices for one target.
  *
  * Runtime v3 only warns that remote devices are ignored. The Simulator refuses mismatched Reconnect or
  * line settings and warns that it ignores the devices. Runtime v4 also refuses a transport it does not
  * offer. Baremetal also refuses reserved UARTs, hosts that are not IPv4, ports the board lacks, values out
- * of range and bad RS-485 pins, warns when the TCP endpoints exceed the declared sockets, and warns that
- * it ignores remote devices that are not Modbus devices.
+ * of range and bad RS-485 pins, and warns that it ignores remote devices that are not Modbus devices. The
+ * socket budget is `checkNetworkBudget`'s, run once the program is compiled.
  */
 export function checkModbusMaster(input: CheckModbusMasterInput): MasterIssue[] {
   const { profile, board, target } = input
@@ -265,7 +250,6 @@ export function checkModbusMaster(input: CheckModbusMasterInput): MasterIssue[] 
       ...reservedUartIssues(offered, debuggerUart(board), input.rtuServerUart),
       ...devices.flatMap((device) => deviceFieldIssues(device, board.serialPorts ?? [])),
       ...masterUartPinIssues(devices, board.rs485Pins),
-      ...socketBudgetIssues(devices, profile),
       ...unsupportedDeviceIssues(input),
     )
   }

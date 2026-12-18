@@ -29,6 +29,7 @@ import { createEditorVersionControlAdapter } from './adapters/editor/version-con
 import { createEditorWindowAdapter } from './adapters/editor/window-adapter'
 import { EDITOR_CAPABILITIES } from './shared/ports/platform-capabilities'
 import type { PlatformPorts } from './shared/providers/types'
+import { AI_CONSENT_STORAGE_KEY } from './shared/utils/ai-consent'
 
 let _runtimeIpAddress = ''
 let _projectPath = ''
@@ -102,7 +103,7 @@ export function createEditorPorts(store: OpenPLCStore): PlatformPorts {
 // Same localStorage key the shared consent modal writes; unreadable reads as "not accepted".
 function hasAiConsent(): boolean {
   try {
-    return localStorage.getItem('ai-consent-v1') === 'accepted'
+    return localStorage.getItem(AI_CONSENT_STORAGE_KEY) === 'accepted'
   } catch {
     return false
   }

@@ -1,5 +1,6 @@
 import { useCallback, useEffect } from 'react'
 
+import { isRefusedOpen, PROJECT_OPEN_REFUSED_TITLE } from '../../../middleware/shared/ports/project-port'
 import { useAccelerator, useCapabilities, useProject, useTheme, useWindow } from '../../../middleware/shared/providers'
 import { executeExportPlcopen } from '../../services/export-actions'
 import { openDiagnosticsTab } from '../../services/io-diagnostics/open-tab'
@@ -109,11 +110,11 @@ const AcceleratorHandler = () => {
               handleOpenProjectResponse(result.data)
               return
             }
-            if (result) return
+            if (result && !isRefusedOpen(result)) return
             restoreOpenProjectRoot(projectPort, openPath)
             toast({
-              title: 'Cannot open the project.',
-              description: 'The selected project could not be loaded.',
+              title: PROJECT_OPEN_REFUSED_TITLE,
+              description: result?.error?.description ?? 'The selected project could not be loaded.',
               variant: 'fail',
             })
           })()
@@ -158,9 +159,9 @@ const AcceleratorHandler = () => {
         handleOpenProjectResponse(data)
         return
       }
-      if (!result) restoreOpenProjectRoot(projectPort, openPath)
+      if (!result || isRefusedOpen(result)) restoreOpenProjectRoot(projectPort, openPath)
       toast({
-        title: 'Cannot open the project.',
+        title: PROJECT_OPEN_REFUSED_TITLE,
         description: result?.error?.description ?? `The path ${projectPath} does not exist on this computer.`,
         variant: 'fail',
       })

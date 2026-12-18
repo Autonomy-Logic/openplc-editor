@@ -5,11 +5,13 @@ import {
   describeVppRuntimeMismatch,
   isDynamicEtherdogRuntime,
   isEtherdogCapableRuntime,
+  isMqttCapableRuntime,
   isStrucppCompatibleRuntime,
   isRetainConfigCapableRuntime,
   isUserManagementCapableRuntime,
   MIN_DYNAMIC_ETHERDOG_RUNTIME_VERSION,
   MIN_ETHERDOG_RUNTIME_VERSION,
+  MIN_MQTT_RUNTIME_VERSION,
   MIN_RUNTIME_VERSION,
   MIN_STRUCPP_RUNTIME_VERSION,
   MIN_RETAIN_CONFIG_RUNTIME_VERSION,
@@ -71,6 +73,25 @@ describe('isEtherdogCapableRuntime', () => {
     expect(isEtherdogCapableRuntime(undefined)).toBe(false)
     expect(isEtherdogCapableRuntime('')).toBe(false)
     expect(isEtherdogCapableRuntime('dev')).toBe(false)
+  })
+})
+
+describe('isMqttCapableRuntime', () => {
+  it('clears a runtime at MIN_MQTT_RUNTIME_VERSION or newer, and refuses one release below it', () => {
+    const min = parseRuntimeVersion(MIN_MQTT_RUNTIME_VERSION)
+    if (min === null) throw new Error(`MIN_MQTT_RUNTIME_VERSION does not parse: ${MIN_MQTT_RUNTIME_VERSION}`)
+    const below =
+      min.patch > 0
+        ? `${min.major}.${min.minor}.${min.patch - 1}`
+        : min.minor > 0
+          ? `${min.major}.${min.minor - 1}.99`
+          : `${min.major - 1}.99.99`
+
+    expect(MIN_MQTT_RUNTIME_VERSION).toBe('4.4.2')
+    expect(isMqttCapableRuntime(MIN_MQTT_RUNTIME_VERSION)).toBe(true)
+    expect(isMqttCapableRuntime(`v${min.major}.${min.minor}.${min.patch + 1}`)).toBe(true)
+    expect(isMqttCapableRuntime(below)).toBe(false)
+    expect(isMqttCapableRuntime(null)).toBe(false)
   })
 })
 

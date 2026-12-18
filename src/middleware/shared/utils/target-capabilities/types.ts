@@ -173,6 +173,26 @@ export interface HmiPanelCapability {
   bandBytes?: number
 }
 
+/** MQTT client dimensions of a target. Every key lands in the firmware as the define `MQTT_PROFILE_DEFINES` names. */
+export interface MqttTargetProfile {
+  /** Concurrent broker connections. */
+  maxConnections: number
+  /** Subscriptions each connection holds at once. */
+  maxSubscriptionsPerConnection: number
+  /** Messages each subscription queues before it counts a loss. */
+  queueDepth: number
+  /** Largest payload the client sends or receives, in bytes. */
+  maxPayloadBytes: number
+  /** Length of topics, filters, broker, client ID, username, password and certificate names, in bytes. */
+  stringLength: number
+  /** Length of the client private key, in bytes. */
+  privateKeyLength: number
+  /** The target can open TLS connections. */
+  tls: boolean
+  /** Connections that may use TLS at once: 0 without TLS, else 1 to `maxConnections`. */
+  maxTlsConnections: number
+}
+
 export interface TargetCapabilities {
   /* ---------------------------------------------------------------
    * Address producers — sources that allocate IEC addresses and
@@ -243,6 +263,13 @@ export interface TargetCapabilities {
    *  declares only what it overrides; `resolveTargetCapabilities` fills the rest
    *  from `DEFAULT_S7_PROFILE`. */
   s7?: S7TargetProfile
+
+  /** The target runs the MQTT client function blocks. Absent reads as false. */
+  mqttClient?: boolean
+
+  /** MQTT client dimensions, present only where `mqttClient` is true; `resolveTargetCapabilities` takes them from the
+   *  target's preset, or on an `arduino-cli` board from `mqttBoardProfile`, never from a board package. */
+  mqtt?: MqttTargetProfile
 
   /** The board's local display, or null when it has none. Absent reads as none. */
   hmi?: HmiPanelCapability | null

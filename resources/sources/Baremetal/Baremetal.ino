@@ -47,6 +47,11 @@
 #include "opcua_log.h"
 #include "s7comm_server.h"   // brings in s7comm_config.h -> S7COMM_ENABLED
 #include "modbus_master.h"
+#include "mqtt_client.h"
+#include "baremetal_net.h"
+#ifdef LOOP_TEST_READOUT
+#include "loop_readout.h"
+#endif
 #if MB_MASTER_RTU_ENABLED
 #include "modbus_rs485.h"
 #endif
@@ -481,6 +486,10 @@ static inline uint32_t cycle_slack_us()
 
 void scheduler()
 {
+    #ifdef LOOP_TEST_READOUT
+        loop_readout_scan_start((uint32_t)micros(), (uint32_t)(last_run + scan_cycle), (uint32_t)scan_cycle);
+    #endif
+
     #if MB_MASTER_ENABLED
         mb_master_commit_inputs();
     #endif
@@ -504,6 +513,10 @@ void scheduler()
 
     #if MB_MASTER_ENABLED
         mb_master_task();
+    #endif
+
+    #if MQTT_ENABLED
+        mqtt_task(cycle_slack_us());
     #endif
 
     // OPC-UA and S7Comm get the tail of the cycle, after the PLC logic and
@@ -543,6 +556,10 @@ void scheduler()
 // =============================================================================
 void loop()
 {
+#if BM_NET_ENABLED && BM_NET_OUTBOUND_SLOTS > 0
+    bm_net::pass_begin();
+#endif
+
 #if defined(SUPPORTS_UDP_SCAN)
     // Answer editor discovery probes every iteration, independent of the scan
     // cycle, so Search stays responsive even with a long task interval.
@@ -586,6 +603,9 @@ void loop()
 
     #if MB_MASTER_ENABLED
         mb_master_task();
+    #endif
+    #if MQTT_ENABLED
+        mqtt_task(cycle_slack_us());
     #endif
 
     // Same repair as in scheduler(): the inter-cycle service writes raw too.

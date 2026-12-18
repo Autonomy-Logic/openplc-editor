@@ -20,7 +20,16 @@
  * `emit` callback (progress events).  No disk I/O, no globals.
  */
 
+import {
+  generateProjectCertTable,
+  PROJECT_CERT_TABLE_FILE,
+} from '../../../frontend/utils/certificates/generate-project-cert-table'
+import {
+  generateProjectCertsHeader,
+  PROJECT_CERTS_HEADER_FILE,
+} from '../../../frontend/utils/certificates/generate-project-certs-header'
 import { generateModbusMasterHeader } from '../../../frontend/utils/modbus-master/generate-modbus-master-header'
+import { generateMqttConfigHeader } from '../../../frontend/utils/mqtt/generate-mqtt-config-header'
 import { buildOpcUaRuntimeConfig, generateOpcUaHeaderContent } from '../../../frontend/utils/opcua'
 import type { S7CommSlaveConfigLike } from '../../../frontend/utils/s7comm'
 import { generateS7CommHeaderContent } from '../../../frontend/utils/s7comm'
@@ -46,8 +55,10 @@ import {
   storedRs485Pins,
 } from '../../../middleware/shared/utils/modbus-master-profile'
 import { resolveModbusServerProfile } from '../../../middleware/shared/utils/modbus-server-profile'
+import { checkNetworkBudget } from '../../../middleware/shared/utils/network-budget'
 import {
   DEFAULT_S7_PROFILE,
+  mqttBoardProfile,
   resolveAddressProducerCapabilities,
   resolveTargetCapabilities,
 } from '../../../middleware/shared/utils/target-capabilities'
@@ -58,13 +69,23 @@ import { isRetainConfigCapableRuntime, MIN_RETAIN_CONFIG_RUNTIME_VERSION } from 
 import {
   describeEditorTooOldForRuntime,
   describeIncompatibleRuntime,
+  describeMqttIncapableRuntime,
   describeVppRuntimeMismatch,
+  isMqttCapableRuntime,
   isStrucppCompatibleRuntime,
 } from '../firmware/runtime-version-gate'
 import { composeHmiFirmware } from '../hmi/firmware/compose-hmi-firmware'
 import { hmiRamOverflowMessage } from '../hmi/firmware/ram-overflow'
 import { buildKnownPous, emitCompileErrorEvents } from '../library/program-build-helpers'
 import { runProgramBuildPipeline } from '../library/program-build-pipeline'
+import { mqttNetworkIssue } from '../mqtt/firmware/network-check'
+import { mqttRamMarginMessage, mqttRamOverflowMessage } from '../mqtt/firmware/ram-fit'
+import {
+  describeUnavailableMqttBlocks,
+  type PlcBuildLibraries,
+  plcBuildLibraries,
+  usesMqttClient,
+} from '../mqtt/library'
 import {
   type DependencyHintSurface,
   detectsMissingArduinoCore,
@@ -101,6 +122,7 @@ import {
   narrowModbusTransports,
   resolveServedRtuUart,
   selectModbusServer,
+  servesModbusTcp,
 } from './steps/modbus-defines'
 import { simulatorLibraryUnits } from './steps/simulator-library-units'
 import { findEmptyFbdVariables } from './steps/validate-empty-variables'
@@ -335,6 +357,9 @@ export interface RunCompilePipelineArgs {
   /** Compiles the HMI's test-only display-list readout (function codes 0x4F, 0x50) into a board firmware with a
    *  panel. Only `openplc-cli compile --hmi-test-readout` sets it. */
   hmiTestReadout?: boolean
+  /** Compiles the loop test readout (function code 0x51: scan timing and TLS handshake counts) into a bare-metal
+   *  firmware. Only `openplc-cli compile --loop-test-readout` sets it. */
+  loopTestReadout?: boolean
 }
 
 export interface RunCompilePipelineResult {
@@ -456,7 +481,7 @@ async function runCompilePipelineInner(
     isRuntimeV4,
     isRuntimeV3,
     compileOnly,
-    libraryArchives,
+    libraryArchives: givenLibraryArchives,
     missingLibraries,
     firmwareSkeleton,
     strucppRuntimeHeaders,
@@ -474,6 +499,7 @@ async function runCompilePipelineInner(
     dependencyHintSurface,
     hmi,
     hmiTestReadout,
+    loopTestReadout,
   } = args
 
   // Resolve the board's effective capabilities from `boardEntry`.
@@ -483,6 +509,14 @@ async function runCompilePipelineInner(
   // optional vpp flag) is compatible — the resolver only reads
   // those fields and treats unknowns as missing.
   const targetCapabilities = resolveTargetCapabilities(boardEntry)
+
+  let plcLibraries: PlcBuildLibraries
+  try {
+    plcLibraries = plcBuildLibraries(givenLibraryArchives, targetCapabilities)
+  } catch (error) {
+    return bailError(emit, 'strucpp', error instanceof Error ? error.message : String(error))
+  }
+  const libraryArchives = plcLibraries.archives
 
   if (hmi && !isRuntimeV4 && !isSimulator && !targetCapabilities.hmi) {
     return bailError(emit, 'validate', hmiNoPanelMessage(boardTarget))
@@ -722,6 +756,7 @@ async function runCompilePipelineInner(
     masterTarget === 'baremetal' ? resolveServedRtuUart(modbusServer, boardEntry.defaultSerial) : null
   const rs485Pins =
     masterTarget === 'baremetal' ? resolveRs485Pins(vppModbusState ?? {}, rs485Board, rtuServerUart) : {}
+  const buildNetworkEnabled = vppModbusState !== undefined && isBuildNetworkEnabled(vppModbusState, modbusServer)
   const masterIssues = checkModbusMaster({
     devices: remoteDevices,
     profile: masterProfile,
@@ -731,9 +766,7 @@ async function runCompilePipelineInner(
       rs485Pins: masterTarget === 'baremetal' ? storedRs485Pins(vppModbusState ?? {}, rs485Board, rtuServerUart) : {},
     },
     rtuServerUart,
-    networkEnabled:
-      masterTarget !== 'baremetal' ||
-      (vppModbusState !== undefined && isBuildNetworkEnabled(vppModbusState, modbusServer)),
+    networkEnabled: masterTarget !== 'baremetal' || buildNetworkEnabled,
     target: masterTarget,
     hasRemoteDevices: remoteDevices.length > 0,
     boardTarget,
@@ -817,13 +850,15 @@ async function runCompilePipelineInner(
     missingLibraries,
     hasCBlocks,
     separateLibraryFiles: isSimulator,
+    providedHeaders: plcLibraries.providedHeaders,
+    globalConstants: plcLibraries.globalConstants,
   })
   if (strucppResult.splitterFallbackMessage) {
     emit({ stage: 'st', message: strucppResult.splitterFallbackMessage, level: 'info' })
   }
   if (!strucppResult.success) {
     emitCompileErrorEvents(
-      strucppResult.errors,
+      describeUnavailableMqttBlocks(strucppResult.errors, plcLibraries, boardTarget),
       (msg, level, compileError) => emit({ stage: 'st', message: msg, level, compileError }),
       'STruC++ compilation failed:',
     )
@@ -835,12 +870,30 @@ async function runCompilePipelineInner(
   if (strucppResult.debugMapSummary) {
     emit({ stage: 'st', message: strucppResult.debugMapSummary, level: 'info' })
   }
+  if (masterTarget === 'baremetal') {
+    const budgetIssues = checkNetworkBudget({
+      networkSockets: targetCapabilities.networkSockets,
+      masterProfile,
+      devices: remoteDevices,
+      modbusTcpServer: servesModbusTcp(modbusServer),
+      mqttConnections: strucppResult.mqttClientInstances,
+    })
+    for (const issue of budgetIssues) emit({ stage: 'validate', message: issue.message, level: issue.severity })
+  }
 
   // Cache the debug-map.json bytes so the debugger can map variable
   // addresses without re-reading them from disk later.
   const strucppFilesMap: Record<string, string> = {}
   for (const file of strucppResult.files) {
     strucppFilesMap[file.name] = file.content
+  }
+  if (masterTarget === 'baremetal' && usesMqttClient(strucppFilesMap)) {
+    const networkIssue = mqttNetworkIssue({
+      boardName: boardTarget,
+      carriesTcp: modbusProfile.transports.includes('tcp'),
+      networkEnabled: buildNetworkEnabled,
+    })
+    if (networkIssue !== null) return bailError(emit, 'validate', networkIssue)
   }
   const debugMapJson = strucppFilesMap['debug-map.json'] ?? ''
   if (cacheDebugData) {
@@ -861,6 +914,18 @@ async function runCompilePipelineInner(
         { context: deviceContext },
         makePlatformLog(emit, 'runtime-version'),
       )
+    }
+
+    const usesMqtt = usesMqttClient(strucppFilesMap)
+    if (usesMqtt && compileOnly && deviceContext) {
+      emit({ stage: 'runtime-version', message: 'Checking runtime version...', level: 'info' })
+      const probed = await port.checkRuntimeVersion(
+        { context: deviceContext },
+        makePlatformLog(emit, 'runtime-version'),
+      )
+      if (probed.version && !isMqttCapableRuntime(probed.version)) {
+        return bailError(emit, 'runtime-version', describeMqttIncapableRuntime(probed.version))
+      }
     }
 
     let confs
@@ -931,6 +996,27 @@ async function runCompilePipelineInner(
       message: `Runtime v4 bundle composed: ${Object.keys(bundle).length} files`,
       level: 'info',
     })
+
+    let certificateTable: string | null = null
+    if (usesMqtt) {
+      try {
+        certificateTable = generateProjectCertTable(projectData.certificates ?? [])
+      } catch (error) {
+        return bailError(
+          emit,
+          'runtime-v4-bundle',
+          `Error generating certificate table: ${error instanceof Error ? error.message : String(error)}`,
+        )
+      }
+    }
+    if (certificateTable !== null) {
+      bundle[PROJECT_CERT_TABLE_FILE] = certificateTable
+      emit({
+        stage: 'runtime-v4-bundle',
+        message: `Generated ${PROJECT_CERT_TABLE_FILE} (${projectData.certificates?.length ?? 0} certificate(s))`,
+        level: 'info',
+      })
+    }
 
     // VPP boards (those from an installed `.vpp` package) ship a
     // vendor I/O driver alongside the program.  The platform port's
@@ -1054,6 +1140,9 @@ async function runCompilePipelineInner(
     // "upgrade your runtime" instead of a cryptic 500.
     if (!isStrucppCompatibleRuntime(versionCheck.version)) {
       return bailError(emit, 'runtime-version', describeIncompatibleRuntime(versionCheck.version))
+    }
+    if (usesMqtt && !isMqttCapableRuntime(versionCheck.version)) {
+      return bailError(emit, 'runtime-version', describeMqttIncapableRuntime(versionCheck.version))
     }
 
     // The other direction (DOPE-448): the runtime published a
@@ -1254,6 +1343,8 @@ async function runCompilePipelineInner(
   // server died at the preprocessor.
   const targetHostsServers = !targetCapabilities.isInProcessSimulator
 
+  const buildEpochSeconds = Math.floor(Date.now() / 1000)
+
   let opcuaConfigH: string | undefined
   if (targetCapabilities.opcuaServer && targetCapabilities.opcua && targetHostsServers) {
     try {
@@ -1277,7 +1368,7 @@ async function runCompilePipelineInner(
       opcuaConfigH = generateOpcUaHeaderContent({
         resolved: resolvedOpcUa,
         profile: targetCapabilities.opcua,
-        buildEpochSeconds: Math.floor(Date.now() / 1000),
+        buildEpochSeconds,
         warn: (message) => emit({ stage: 'firmware-bundle', message, level: 'warning' }),
       })
     } catch (error) {
@@ -1315,6 +1406,29 @@ async function runCompilePipelineInner(
         `Error generating S7Comm config header: ${error instanceof Error ? error.message : String(error)}`,
       )
     }
+  }
+
+  const mqttConfigH =
+    targetCapabilities.mqttClient && targetCapabilities.mqtt && targetHostsServers && usesMqttClient(strucppFilesMap)
+      ? generateMqttConfigHeader(targetCapabilities.mqtt)
+      : undefined
+
+  let projectCertsH: string | undefined
+  if (mqttConfigH !== undefined && targetCapabilities.mqtt?.tls === true) {
+    try {
+      projectCertsH = generateProjectCertsHeader(projectData.certificates ?? [], buildEpochSeconds)
+    } catch (error) {
+      return bailError(
+        emit,
+        'firmware-bundle',
+        `Error generating certificate header: ${error instanceof Error ? error.message : String(error)}`,
+      )
+    }
+    emit({
+      stage: 'firmware-bundle',
+      message: `Generated ${PROJECT_CERTS_HEADER_FILE} (${projectData.certificates?.length ?? 0} certificate(s))`,
+      level: 'info',
+    })
   }
 
   const hmiPanel = isSimulator ? null : resolveHmiPanel(targetCapabilities.hmi)
@@ -1357,12 +1471,14 @@ async function runCompilePipelineInner(
   const firmwareFiles = composeFirmwareBundle({
     strucppFiles: strucppFilesMap,
     cBlocks,
-    definesH: definesH + hmiDefines,
+    definesH: definesH + hmiDefines + (loopTestReadout === true ? '\n#define LOOP_TEST_READOUT 1\n' : ''),
     programMd5H: generateProgramMd5Header(md5),
     vppConfigH,
     opcuaConfigH,
     s7commConfigH,
     modbusMasterConfigH,
+    mqttConfigH,
+    projectCertsH,
     firmwareSkeleton,
     hmiFiles,
   })
@@ -1403,6 +1519,8 @@ async function runCompilePipelineInner(
       )
     }
     const output = [...compileOutput, ...(compileResult.errors ?? []).map((e) => e.message)].join('\n')
+    const mqttRam = mqttConfigH !== undefined ? mqttRamOverflowMessage(output, boardTarget, Boolean(hmiFiles)) : null
+    if (mqttRam) return bailError(emit, 'arduino-compile', mqttRam, compileResult.errors)
     const hmiRam = hmiFiles ? hmiRamOverflowMessage(output) : null
     if (hmiRam) return bailError(emit, 'arduino-compile', hmiRam, compileResult.errors)
     const failed = bailError(emit, 'arduino-compile', 'Arduino compilation failed', compileResult.errors)
@@ -1413,6 +1531,15 @@ async function runCompilePipelineInner(
       }
     }
     return failed
+  }
+
+  if (mqttConfigH !== undefined) {
+    const mqttMargin = mqttRamMarginMessage(
+      compileOutput.join('\n'),
+      boardTarget,
+      mqttBoardProfile(boardEntry).staticLimit,
+    )
+    if (mqttMargin !== null) return bailError(emit, 'arduino-compile', mqttMargin)
   }
 
   // Compile-only: skip the physical upload step.

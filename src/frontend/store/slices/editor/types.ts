@@ -238,6 +238,13 @@ export type EditorModel = EditorModelBase &
         }
       }
     | {
+        /** The project certificate list, shown under Device on targets whose MQTT client has TLS. */
+        type: 'plc-certificates'
+        meta: {
+          name: string
+        }
+      }
+    | {
         /** Monitoring screen: the project's monitor tables, laid out on a canvas,
          *  reading the values the debug session polls. */
         type: 'plc-monitoring'

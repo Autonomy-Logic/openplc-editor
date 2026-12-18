@@ -38,6 +38,7 @@ import {
 } from 'vscode-languageserver-protocol'
 
 import type { OpenPLCStore } from '../../store'
+import { targetCapabilitiesOf } from '../../store/slices/device/selectors'
 import { dataTypeLineSpans, serializeDataTypeToText } from '../../utils/PLC/data-type-serializer'
 import { serializePouScopeForQuery } from '../../utils/PLC/pou-signature-serializer'
 import {
@@ -188,8 +189,16 @@ export function startStLsp(opts: StLspStartOptions): StLspService {
     signatureHelpTriggerCharacters: ['(', ','],
     resolveLspContext: (modelUri) => resolveStLspContext(store, modelUri),
     getLspDocumentText: getSyncedDocumentText,
-    filterCompletionItems: (lspUri, items) =>
-      plcCompletionItems(lspUri, items, projectPlcUnusablePous(store.getState())),
+    filterCompletionItems: (lspUri, items) => {
+      const state = store.getState()
+      const unusable = projectPlcUnusablePous({
+        pouRequirements: state.pouRequirements,
+        bundledLibraryNames: state.bundledLibraryNames,
+        enabledLibraries: state.enabledLibraries,
+        capabilities: targetCapabilitiesOf(state),
+      })
+      return plcCompletionItems(lspUri, items, unusable)
+    },
     mapDefinitionLocation: mapStDefinitionLocation,
     navigateOutline: navigateToStore,
 

@@ -1,4 +1,5 @@
 import type { VppPackagePin } from '../../../backend/shared/types/PLC/devices/configuration'
+import type { PLCProjectCertificate } from '../../../backend/shared/types/PLC/open-plc'
 import type { ProjectHmi } from '../utils/hmi/project-files'
 import type { ConfiguredEtherCATDevice } from './esi-types'
 import type { SystemLibraryEnumMember } from './library-types'
@@ -512,7 +513,11 @@ export interface PLCProjectData {
   vppExtensions?: Record<string, Record<string, unknown>>
   /** Absent when the project has no `hmi/` folder. */
   hmi?: ProjectHmi
+  /** The project certificate list, in list order; absent reads as an empty list. */
+  certificates?: PLCProjectCertificate[]
 }
+
+export type { PLCProjectCertificate }
 
 /** Alias used by Monaco completion providers */
 export type PLCProject = PLCProjectData

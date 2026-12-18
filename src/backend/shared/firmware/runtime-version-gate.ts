@@ -154,6 +154,23 @@ export function isDynamicEtherdogRuntime(raw: string | null | undefined): boolea
   return isVersionAtLeast(raw, MIN_DYNAMIC_ETHERDOG_RUNTIME_VERSION)
 }
 
+/** Minimum Runtime v4 version that runs the MQTT client function blocks (`openplc_mqtt.h`). */
+export const MIN_MQTT_RUNTIME_VERSION = '4.4.2'
+
+/** Whether the runtime runs the MQTT client blocks (>= `MIN_MQTT_RUNTIME_VERSION`); an unknown version answers false. */
+export function isMqttCapableRuntime(raw: string | null | undefined): boolean {
+  return isVersionAtLeast(raw, MIN_MQTT_RUNTIME_VERSION)
+}
+
+/** The refusal of a build or upload of a program using MQTT blocks to a runtime below `MIN_MQTT_RUNTIME_VERSION`. */
+export function describeMqttIncapableRuntime(raw: string | null | undefined): string {
+  return (
+    `MQTT blocks need Runtime v4 version ${MIN_MQTT_RUNTIME_VERSION} or later. ` +
+    `The runtime on this device reports ${formatVersionForDisplay(raw)}. ` +
+    'Update the runtime on the device, or remove the MQTT blocks from the program.'
+  )
+}
+
 /**
  * Human-readable explanation suitable for surfacing as an error
  * when the gate rejects a runtime.  The reported version (or

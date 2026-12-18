@@ -16,6 +16,7 @@ import type {
   PLCInstance,
   PLCMonitorLayout,
   PLCProgram,
+  PLCProjectCertificate,
   PLCProjectData,
   PLCRemoteDevice,
   PLCServer,
@@ -129,6 +130,13 @@ export type ProjectActions = {
    *  pipeline serialises it to `library.json` via the standard
    *  iterator (no separate save path). */
   updateLibraryManifest: (content: string) => void
+
+  /** Appends `entry` to the certificate list; refused, the list unchanged, when the list would break a certificate rule. */
+  addCertificate: (entry: PLCProjectCertificate) => ProjectResponse
+  /** Replaces the PEM of the entry named `name`; refused, the list unchanged, when it would break a certificate rule. */
+  replaceCertificate: (name: string, pem: string) => ProjectResponse
+  /** Removes the entry named `name` from the certificate list. */
+  removeCertificate: (name: string) => ProjectResponse
 
   // POU
   createPou: (dto: PouDTO) => ProjectResponse

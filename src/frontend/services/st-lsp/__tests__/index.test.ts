@@ -4,7 +4,9 @@
 import type * as monaco from 'monaco-editor'
 import type { Diagnostic } from 'vscode-languageserver-protocol'
 
-import type { PLCPou } from '../../../../middleware/shared/ports/types'
+import type { BoardInfo, PLCPou } from '../../../../middleware/shared/ports/types'
+import { libraryPouRequirements } from '../../../../middleware/shared/utils/library/pou-requirements'
+import { MQTT_API_VERSION, MQTT_HEADER } from '../../../../middleware/shared/utils/mqtt/api-version'
 import type { OpenPLCStore } from '../../../store'
 import { createTestStore } from '../../../store/testing'
 import { __clearBodyLineOffsetsForTests, getBodyLineOffset, setBodyLineOffset } from '../../lsp-shared/body-offsets'
@@ -347,5 +349,53 @@ describe('definition navigation', () => {
     expect(mockCapturedNavigate).toBeUndefined()
     service.openDocument(pouUri('main'), 'PROGRAM main')
     expect(mockMirror.set).not.toHaveBeenCalled()
+  })
+})
+
+/** The MQTT library as STruC++ bundles it: its four blocks need `openplc_mqtt.h` at the client API version. */
+const MQTT_LIBRARY = {
+  formatVersion: 1,
+  manifest: {
+    name: 'mqtt',
+    version: '1.0.0',
+    namespace: 'mqtt',
+    functions: [],
+    functionBlocks: [],
+    types: [],
+    headers: [],
+  },
+  chunks: ['MQTT_CLIENT', 'MQTT_PUBLISH', 'MQTT_SUBSCRIBE', 'MQTT_UNSUBSCRIBE'].map((name) => ({
+    name,
+    kind: 'functionBlock',
+    header: '',
+    cpp: '',
+    deps: [],
+    headers: [{ name: MQTT_HEADER, version: String(MQTT_API_VERSION) }],
+  })),
+  dependencies: [],
+  sources: [],
+  globalConstants: {},
+}
+
+const RUNTIME_V4_BOARD: BoardInfo = { compiler: 'openplc-compiler', core: 'openplc', preview: 'generic.png', specs: {} }
+const RUNTIME_V3_BOARD: BoardInfo = { ...RUNTIME_V4_BOARD, capabilities: { mqttClient: false } }
+
+describe('PLC completion of the MQTT blocks', () => {
+  it.each<[string, BoardInfo, string[]]>([
+    ['OpenPLC Runtime v4', RUNTIME_V4_BOARD, ['MQTT_CLIENT', 'counter']],
+    ['OpenPLC Runtime v3', RUNTIME_V3_BOARD, ['counter']],
+  ])('offers MQTT_CLIENT to a PLC document per the board set when completion runs: %s', (board, info, labels) => {
+    const { libraryActions } = store.getState()
+    libraryActions.setPouRequirements(libraryPouRequirements([MQTT_LIBRARY]))
+    libraryActions.setBundledLibraryNames(['mqtt'])
+    start()
+    const { deviceActions } = store.getState()
+    deviceActions.setAvailableOptions({ availableBoards: new Map([[board, info]]) })
+    deviceActions.setDeviceBoard(board)
+
+    const items = [{ label: 'MQTT_CLIENT' }, { label: 'counter' }] as monaco.languages.CompletionItem[]
+    const offered = mockCapturedOptions?.filterCompletionItems?.(pouUri('main'), items)
+
+    expect(offered?.map((item) => item.label)).toEqual(labels)
   })
 })

@@ -518,6 +518,13 @@ const OpcUaTrustedCertificateSchema = z.object({
 })
 type OpcUaTrustedCertificate = z.infer<typeof OpcUaTrustedCertificateSchema>
 
+/** One entry of the project certificate list: a name MQTT_CLIENT refers to and its PEM text, both as typed. */
+const PLCProjectCertificateSchema = z.object({
+  name: z.string(),
+  pem: z.string(),
+})
+type PLCProjectCertificate = z.infer<typeof PLCProjectCertificateSchema>
+
 // OPC-UA User Schema
 const OpcUaUserSchema = z.object({
   id: z.string(),
@@ -1042,6 +1049,8 @@ const PLCProjectDataSchema = z.object({
     .optional(),
   /** Opaque VPP screen data keyed by (packageId, screenId). */
   vppExtensions: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
+  /** The project certificate list, in list order; absent reads as an empty list. */
+  certificates: z.array(PLCProjectCertificateSchema).optional(),
   /** Monitoring screen layout. Not checked here: `toMonitorLayout` in `parse-project-files`
    *  normalizes it, so a hand-edited value cannot cost the user the rest of the project. */
   monitor: z.unknown().optional(),
@@ -1103,6 +1112,7 @@ export {
   PLCInstanceSchema,
   PLCPouSchema,
   PLCProgramSchema,
+  PLCProjectCertificateSchema,
   PLCProjectDataSchema,
   PLCProjectLibraryRefSchema,
   PLCProjectMetaSchema,
@@ -1167,6 +1177,7 @@ export type {
   PLCPou,
   PLCProgram,
   PLCProject,
+  PLCProjectCertificate,
   PLCProjectData,
   PLCProjectLibraryRef,
   PLCProjectMeta,

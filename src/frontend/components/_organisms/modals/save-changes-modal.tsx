@@ -1,5 +1,6 @@
 import { ComponentPropsWithoutRef } from 'react'
 
+import { isRefusedOpen, PROJECT_OPEN_REFUSED_TITLE } from '../../../../middleware/shared/ports/project-port'
 import { useCapabilities, useNavigation, useProject, useWindow } from '../../../../middleware/shared/providers'
 import { WarningIcon } from '../../../assets/icons/interface/Warning'
 import { restoreOpenProjectRoot } from '../../../services/restore-open-project-root'
@@ -86,11 +87,11 @@ const SaveChangesModal = ({
           handleOpenProjectResponse(result.data)
           return
         }
-        if (result) return
+        if (result && !isRefusedOpen(result)) return
         restoreOpenProjectRoot(projectPort, openPath)
         toast({
-          title: 'Cannot open the project.',
-          description: 'The selected project could not be loaded.',
+          title: PROJECT_OPEN_REFUSED_TITLE,
+          description: result?.error?.description ?? 'The selected project could not be loaded.',
           variant: 'fail',
         })
         return

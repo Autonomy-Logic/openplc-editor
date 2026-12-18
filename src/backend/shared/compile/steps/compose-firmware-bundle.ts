@@ -30,6 +30,7 @@
  * from one to the other without re-deriving inputs.
  */
 
+import { PROJECT_CERTS_HEADER_FILE } from '../../../../frontend/utils/certificates/generate-project-certs-header'
 import type { CppPouData as CppPouDataCode } from '../../utils/cpp/generateCBlocksCode'
 import { generateCBlocksCode } from '../../utils/cpp/generateCBlocksCode'
 import type { CppPouData as CppPouDataHeader } from '../../utils/cpp/generateCBlocksHeader'
@@ -93,6 +94,14 @@ export interface ComposeFirmwareBundleInput {
    *  `#include "modbus_master_config.h"` unconditionally and compile to nothing
    *  on every target that runs no master. */
   modbusMasterConfigH?: string
+  /** Generated `mqtt_config.h`, on the same contract: the firmware skeleton
+   *  ships a stub with `MQTT_ENABLED 0`, so the MQTT client translation units
+   *  `#include "mqtt_config.h"` unconditionally and compile to nothing on
+   *  every target that runs no MQTT client. */
+  mqttConfigH?: string
+  /** Generated `project_certs.h` (`generateProjectCertsHeader`), written to `src/` only for a build whose
+   *  `mqtt_config.h` turns TLS on; no other build includes it. */
+  projectCertsH?: string
   /** Firmware skeleton: the bundled set of base files arduino-cli
    *  needs but the user doesn't see (`Baremetal.ino`, the Arduino
    *  HAL, strucpp runtime headers, simulator HAL adapter).  Each
@@ -141,8 +150,8 @@ export function buildCBlocksFromPous(
   }
 }
 
-// Included from src/ units (runtime glue, HALs); arduino-cli hides the sketch dir from library builds.
-const VENDOR_FACING_CONTRACT_HEADERS = ['openplc_retain.h'] as const
+// Included from src/ units (runtime glue, HALs, STruC++ output); arduino-cli hides the sketch dir from library builds.
+const VENDOR_FACING_CONTRACT_HEADERS = ['openplc_retain.h', 'openplc_mqtt.h'] as const
 
 /**
  * Assemble the firmware file tree.
@@ -152,6 +161,7 @@ const VENDOR_FACING_CONTRACT_HEADERS = ['openplc_retain.h'] as const
  *  - `src/c_blocks_code.cpp`                         — written when `cBlocks.code !== null`
  *  - `src/arduino.cpp`                               — from skeleton (HAL adapter, simulator-specific)
  *  - `src/openplc_retain.h`                          — mirrored from `examples/Baremetal/` (vendor-facing contract)
+ *  - `src/openplc_mqtt.h`                            — mirrored from `examples/Baremetal/` (MQTT C API)
  *  - `src/c_blocks.h`                                — written verbatim from `cBlocks.header`
  *  - `src/defines.h`                                 — written verbatim from `definesH`
  *  - `src/program_md5.h`                             — written verbatim from `programMd5H`
@@ -176,6 +186,8 @@ export function composeFirmwareBundle(input: ComposeFirmwareBundleInput): Record
     opcuaConfigH,
     s7commConfigH,
     modbusMasterConfigH,
+    mqttConfigH,
+    projectCertsH,
     firmwareSkeleton,
     hmiFiles,
   } = input
@@ -251,6 +263,14 @@ export function composeFirmwareBundle(input: ComposeFirmwareBundleInput): Record
 
   if (modbusMasterConfigH !== undefined) {
     files['src/modbus_master_config.h'] = modbusMasterConfigH
+  }
+
+  if (mqttConfigH !== undefined) {
+    files['src/mqtt_config.h'] = mqttConfigH
+  }
+
+  if (projectCertsH !== undefined) {
+    files[`src/${PROJECT_CERTS_HEADER_FILE}`] = projectCertsH
   }
 
   // OpenPLCUserLib.h stub — Baremetal.ino unconditionally

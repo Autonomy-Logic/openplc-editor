@@ -7,12 +7,14 @@ import type {
   ModbusIOPoint,
   OpcUaServerConfig,
   PLCPou,
+  PLCProjectCertificate,
   PLCServer,
   PLCVariable,
   S7CommLogging,
   S7CommPlcIdentity,
   S7CommServerSettings,
 } from '../../../../middleware/shared/ports/types'
+import { findCertificateListIssue } from '../../../../middleware/shared/utils/certificates'
 import { hmiScreenPath, hmiWidgetPath, sortHmiFiles } from '../../../../middleware/shared/utils/hmi/project-files'
 import { renameBlockHeader, renameHmiReferences } from '../../../../middleware/shared/utils/hmi/references'
 import { defaultHmiSettings } from '../../../../middleware/shared/utils/hmi/settings'
@@ -1042,6 +1044,23 @@ const regenerateGlobalVariableListText = (name: string, getState: ProjectGetStat
   })
 }
 
+/** Stores `next` as the certificate list when it keeps every certificate rule; refused, the list unchanged, otherwise. */
+function commitCertificateList(
+  setState: StoreApi<ProjectSliceRoot>['setState'],
+  next: PLCProjectCertificate[],
+): ProjectResponse {
+  const issue = findCertificateListIssue(next)
+  if (issue !== null) {
+    return fail(`Certificate entry ${issue.position}, field "${issue.field}": ${issue.reason}.`)
+  }
+  setState(
+    produce((slice: ProjectSlice) => {
+      slice.project.data.certificates = next
+    }),
+  )
+  return ok()
+}
+
 const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> = (setState, getState) => ({
   project: {
     meta: { name: '', type: 'plc-project', path: '' },
@@ -1134,6 +1153,27 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
         produce((slice: ProjectSlice) => {
           slice.project.data.libraryManifest = content
         }),
+      )
+    },
+
+    addCertificate: (entry) => {
+      const next = [...(getState().project.data.certificates ?? []), { name: entry.name, pem: entry.pem }]
+      return commitCertificateList(setState, next)
+    },
+    replaceCertificate: (name, pem) => {
+      const current = getState().project.data.certificates ?? []
+      if (!current.some((entry) => entry.name === name)) return fail(`The list holds no certificate "${name}".`)
+      return commitCertificateList(
+        setState,
+        current.map((entry) => (entry.name === name ? { name, pem } : entry)),
+      )
+    },
+    removeCertificate: (name) => {
+      const current = getState().project.data.certificates ?? []
+      if (!current.some((entry) => entry.name === name)) return fail(`The list holds no certificate "${name}".`)
+      return commitCertificateList(
+        setState,
+        current.filter((entry) => entry.name !== name),
       )
     },
 

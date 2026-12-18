@@ -24,16 +24,26 @@ import type {
   PLCInstance,
   PLCMonitorLayout,
   PLCPou,
+  PLCProjectCertificate,
   PLCRemoteDevice,
   PLCServer,
   PLCTask,
   PLCVariable,
 } from '../../../middleware/shared/ports/types'
+import { findCertificateListIssue } from '../../../middleware/shared/utils/certificates'
 import { classifyHmiPath, type ProjectHmi, readHmiFiles } from '../../../middleware/shared/utils/hmi/project-files'
 import { DEFAULT_MONITOR_TABLE_SIZE, MONITOR_TABLE_MIN_SIZE } from '../../../middleware/shared/utils/monitor-layout'
 import { deviceConfigurationSchema, pinMappingFileSchema } from '../types/PLC/devices'
-import { PLCProjectSchema, PLCRemoteDeviceSchema, PLCServerSchema } from '../types/PLC/open-plc'
+import {
+  PLCProjectCertificateSchema,
+  PLCProjectSchema,
+  PLCRemoteDeviceSchema,
+  PLCServerSchema,
+} from '../types/PLC/open-plc'
 import { getDefaultSchemaValues } from './default-zod-schema-values'
+import { ProjectRefusedError } from './project-refused-error'
+
+export { ProjectRefusedError }
 
 // ---------------------------------------------------------------------------
 // Types
@@ -88,6 +98,8 @@ export interface ParsedProjectData {
     vppExtensions?: Record<string, Record<string, unknown>>
     /** Absent when the project has no `hmi/` folder. */
     hmi?: ProjectHmi
+    /** The project certificate list, in list order; `[]` when `project.json` has none. */
+    certificates: PLCProjectCertificate[]
   }
   /** POUs that could not be parsed at all — non-empty means the project must NOT open with
    *  content (see `UnrecoverablePouError`); distinct from recoverable `warnings`. */
@@ -164,6 +176,24 @@ function mergeDataTypes(
   if (dataTypeFiles.length === 0) return fromProjectJson
   const ownedByAFile = new Set(dataTypeFiles.map((file) => getBaseNameFromPath(file.relativePath).toLowerCase()))
   return [...fromFiles, ...fromProjectJson.filter((dt) => !ownedByAFile.has(dt.name.toLowerCase()))]
+}
+
+/**
+ * Throws `ProjectRefusedError` when the certificate list of the raw `project.json` breaks a certificate rule, naming
+ * the entry by position (and name, when it keeps the naming rule) and the field.
+ */
+function refuseBrokenCertificates(rawProject: unknown): void {
+  if (typeof rawProject !== 'object' || rawProject === null) return
+  const data: unknown = Object.getOwnPropertyDescriptor(rawProject, 'data')?.value
+  if (typeof data !== 'object' || data === null) return
+  const certificates: unknown = Object.getOwnPropertyDescriptor(data, 'certificates')?.value
+  if (!Array.isArray(certificates)) return
+  const issue = findCertificateListIssue(certificates)
+  if (issue === null) return
+  const entry = issue.name !== null ? `${issue.position} ("${issue.name}")` : String(issue.position)
+  throw new ProjectRefusedError(
+    `Certificate entry ${entry}, field "${issue.field}": ${issue.reason}. Nothing was loaded.`,
+  )
 }
 
 // ---------------------------------------------------------------------------
@@ -475,6 +505,7 @@ export function parseProjectFiles(
   try {
     const raw = projectJson ? foldLegacyVariableAliases(JSON.parse(projectJson)) : null
     if (raw) {
+      refuseBrokenCertificates(raw)
       const result = PLCProjectSchema.safeParse(raw)
       if (result.success) {
         project = result.data as typeof project
@@ -489,7 +520,8 @@ export function parseProjectFiles(
       warnings.push('project.json was missing or empty. The project was opened with default settings.')
       project = getDefaultSchemaValues(PLCProjectSchema) as typeof project
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof ProjectRefusedError) throw error
     warnings.push('project.json is malformed and could not be read. Using defaults.')
     project = getDefaultSchemaValues(PLCProjectSchema) as typeof project
   }
@@ -637,6 +669,8 @@ export function parseProjectFiles(
     warnings.push(`Data type "${dt.name}" in project.json has an invalid name and was skipped.`)
   }
 
+  const certificates = PLCProjectCertificateSchema.array().safeParse(data.certificates ?? [])
+
   const hmiRead = readHmiFiles(
     metaType === 'plc-library' ? hmiFiles.filter((f) => classifyHmiPath(f.relativePath)?.kind === 'widget') : hmiFiles,
   )
@@ -661,6 +695,7 @@ export function parseProjectFiles(
         ? { vppExtensions: data.vppExtensions as ParsedProjectData['projectData']['vppExtensions'] }
         : {}),
       ...(hmiRead.hmi ? { hmi: hmiRead.hmi } : {}),
+      certificates: certificates.success ? certificates.data : [],
     },
     deviceConfiguration,
     devicePinMapping,

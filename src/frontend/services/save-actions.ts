@@ -89,6 +89,7 @@ function buildProjectJsonContent(state: StoreState): string {
     ? Object.fromEntries(Object.entries(rawVppExtensions).filter(([, screens]) => Object.keys(screens).length > 0))
     : undefined
   const hasVppExtensions = prunedVppExtensions !== undefined && Object.keys(prunedVppExtensions).length > 0
+  const certificates = project.data.certificates ?? []
   // A project with no monitor table stays byte-identical with its baseline shape.
   const monitor = project.data.monitor
   const hasMonitor = monitor !== undefined && monitor.tables.length > 0
@@ -106,6 +107,7 @@ function buildProjectJsonContent(state: StoreState): string {
         debugVariables,
         ...(hasMonitor ? { monitor } : {}),
         ...(hasVppExtensions ? { vppExtensions: prunedVppExtensions } : {}),
+        ...(certificates.length > 0 ? { certificates } : {}),
       },
     },
     null,

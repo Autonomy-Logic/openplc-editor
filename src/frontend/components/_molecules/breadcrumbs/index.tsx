@@ -228,6 +228,7 @@ const Breadcrumbs = () => {
           }
         }
       case 'plc-persistent-storage':
+      case 'plc-certificates':
         return ConfigIcon
       case 'plc-user-management':
         return UsersIcon

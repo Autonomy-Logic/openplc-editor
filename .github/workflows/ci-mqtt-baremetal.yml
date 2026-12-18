@@ -1,0 +1,59 @@
+name: CI - MQTT Baremetal
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main, development]
+    paths:
+      - 'resources/sources/Baremetal/mqtt_client.*'
+      - 'resources/sources/Baremetal/mqtt_log.h'
+      - 'resources/sources/Baremetal/bm_stream*'
+      - 'resources/sources/Baremetal/bm_tls*'
+      - 'resources/sources/Baremetal/core_mqtt*'
+      - 'resources/sources/Baremetal/openplc_mqtt*'
+      - 'resources/sources/Baremetal/baremetal_net.*'
+      - 'resources/sources/Baremetal/modbus_master_tcp.cpp'
+      - 'resources/sources/Baremetal/Baremetal.ino'
+      - 'src/frontend/utils/mqtt/**'
+      - 'src/frontend/utils/certificates/**'
+      - 'tests/mqtt-tls/pki/**'
+      - 'tests/mqtt-baremetal/**'
+      - '.github/workflows/ci-mqtt-baremetal.yml'
+
+jobs:
+  mqtt-baremetal:
+    name: Bare-metal MQTT client (gcc, clang, sanitizers, Mosquitto 2.0)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      # The pinned host mbedTLS (archive and one library per compiler and sanitizer) the TLS programs link.
+      - name: Cache the host mbedTLS
+        uses: actions/cache@v4
+        with:
+          path: node_modules/.cache/mqtt-baremetal
+          key: mqtt-baremetal-mbedtls-3.6.5-${{ runner.os }}-${{ hashFiles('tests/mqtt-baremetal/harness/tls/harness_mbedtls_user_config.h') }}
+
+      # STruC++ builds projects "mqtt-demo" and "mqtt-limits" for the broker run.
+      - name: Install STruC++
+        run: npm run setup:strucpp
+
+      # mosquitto_sub and mosquitto_pub talk to the programs through the broker; the broker itself runs in Docker.
+      - name: Install the Mosquitto clients
+        run: sudo apt-get update && sudo apt-get install -y mosquitto-clients
+
+      # The client, the network seam, the Modbus TCP master and the ESP32 TLS client against fake network libraries on
+      # gcc and clang, sanitized, then "mqtt-demo", "mqtt-limits" and "mqtt-demo" over TLS built for the computer
+      # against Mosquitto 2.0.
+      - name: Test the bare-metal MQTT client
+        run: npm run test:mqtt-baremetal

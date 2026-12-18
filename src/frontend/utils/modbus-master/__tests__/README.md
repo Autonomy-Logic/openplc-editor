@@ -21,9 +21,8 @@
   and stays closed for an RTU-only master or the stub; a NINA board takes `WiFiNINA.h`; `Baremetal.ino` calls
   `mb_master_task()` from `scheduler()` and `loop()` before the forces, maps the empty buffers for a master-only
   build, and calls nothing of the master with the stub. On a NINA board `baremetal_net.cpp` calls no
-  `checkDataSent()`, `delay()` or `setRetry(true)` and names `ServerDrv`; on a W5x00 board `Connection::close()`
-  stops only after a zero connection timeout (or aborts); `modbus_master_tcp.cpp` marks the pass on every close
-  path and `mb_master_tcp_service()` reads that mark. On a NINA board with the OPC-UA server and
+  `checkDataSent()`, `delay()` or `setRetry(true)` and names `ServerDrv`; on an ENC28J60 board `Connection::close()`
+  stops only after a zero connection timeout (or aborts). On a NINA board with the OPC-UA server and
   `OPCUA_DEBUG_LOG 1` (an `opcua_config.h` override), `NinaServer` declares `available()` and every member
   `opcua_log.cpp` calls on the log server, and `NinaClient` declares `port()` and every member `opcua_log.cpp`
   and the accept log of `baremetal_net.cpp` call on a client; with `OPCUA_DEBUG_LOG 0` the log unit is empty.
@@ -47,8 +46,8 @@
   `lwip_send()` with `MSG_DONTWAIT` and calls no client `write()`.
   Skipped unless `MB_MASTER_HOST_COMPILE=1` is set.
 - `firmware-master-tcp-link.test.ts`: the TCP master's network link gate and Reconnect timing on the host. It copies
-  the real master sources unchanged next to stand-ins for the network seam (a scripted `bm_net::Connection` and
-  `bm_net::link_up()`), the clock, the PLC state, the image and the PDU lengths, builds a driver with
+  the real master sources unchanged next to stand-ins for the network seam (a scripted `bm_net::Connection`,
+  `bm_net::link_up()` and the per-pass connect token `bm_net::pass_begin()` / `bm_net::claim_connect()`), the clock, the PLC state, the image and the PDU lengths, builds a driver with
   `g++ -std=gnu++11 -Wall`, once with Reconnect off and once with it on, and plays scenarios S1 to S9 on a 10 ms fake
   pass: no connect while the link is down and at most one link query per pass; a connect that fails while the link is
   down is not counted; the 2 s, x1.5, up to 30 s back-off; a truncated frame or a late answer of an old transaction
@@ -56,7 +55,9 @@
   answer and silence) costs failed polls and keeps the connection. S10 and S11 move the fake clock by 0x10000000 ms
   per pass nine times, an outage past 2^31 ms: after a connection refused that long (S10) the first request goes out
   within five passes of the reconnect, and after the network link was down that long while two endpoints waited (S11)
-  each endpoint connects within three passes of the link coming back, one connect per pass. A probe that includes
+  each endpoint connects within three passes of the link coming back, one connect per pass. Every connect start
+  follows a granted claim of the token in the same pass (S2, S4, S11), and while MQTT holds the token (S12, denied
+  until 1000 ms) the master starts no connect, then connects in the pass it is granted. A probe that includes
   `modbus_master_util.h` is checked by `clang++ --target=avr -mmcu=atmega328p` (16-bit `int`): `mbap_frame_len()`
   never wraps. Skipped unless `MB_MASTER_HOST_COMPILE=1` is set.
 - `firmware-master-rtu-sources.test.ts`: the RTU master and the RS-485 helper ship; the RTU master calls no

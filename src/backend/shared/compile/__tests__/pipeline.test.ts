@@ -88,6 +88,7 @@ jest.mock('../../hmi/firmware/compose-hmi-firmware', () => ({
 
 import { composeHmiArtefact } from '../../hmi/artefact/compose-hmi-artefact'
 import { composeHmiFirmware } from '../../hmi/firmware/compose-hmi-firmware'
+import { bundledMqttLibrary } from '../../library/__tests__/fixtures/bundled-libraries'
 import { runProgramBuildPipeline } from '../../library/program-build-pipeline'
 import { isStrucppCompatibleRuntime } from '../../firmware/runtime-version-gate'
 import { generateRuntimeConfs } from '../steps/generate-confs'
@@ -149,6 +150,7 @@ const deviceContextFixture: PlatformDeviceContext = {
 const simulatorSupportFiles: Record<string, string> = {
   'wasm-sim/sim_main.cpp': '// shim',
   'wasm-sim/sim_python.cpp': '// python blocks',
+  'wasm-sim/sim_mqtt.cpp': '// mqtt stub',
   'wasm-sim/core/api/Common.cpp': '// common',
   'wasm-sim/core/api/Print.cpp': '// print',
   'wasm-sim/core/api/Stream.cpp': '// stream',
@@ -170,7 +172,7 @@ function makeArgs(overrides: Partial<RunCompilePipelineArgs> = {}): RunCompilePi
     isRuntimeV4: false,
     isRuntimeV3: false,
     compileOnly: false,
-    libraryArchives: [],
+    libraryArchives: [bundledMqttLibrary()],
     missingLibraries: [],
     firmwareSkeleton: {
       'examples/Baremetal/Baremetal.ino': '// sketch',
@@ -202,6 +204,7 @@ beforeEach(() => {
     splitterFallbackMessage: null,
     debugMapSummary: null,
     retainBlobSize: null,
+    mqttClientInstances: 0,
   })
   // Default-mock: version gate returns compatible.
   mockedVersionGate.mockReturnValue(true)
@@ -270,6 +273,7 @@ describe('runCompilePipeline — simulator path', () => {
       splitterFallbackMessage: null,
       debugMapSummary: 'Debug map: 3 leaves in 1 arrays; retain blob 148 bytes',
       retainBlobSize: 148,
+      mqttClientInstances: 0,
     })
 
     const port = makePort()
@@ -1506,6 +1510,7 @@ describe('runCompilePipeline — strucpp informational outputs', () => {
       splitterFallbackMessage: 'Falling back to monolithic compile (POU offsets unavailable).',
       debugMapSummary: null,
       retainBlobSize: null,
+      mqttClientInstances: 0,
     })
     const port = makePort()
     const { events, emit } = captureEvents()
@@ -1525,6 +1530,7 @@ describe('runCompilePipeline — strucpp informational outputs', () => {
       splitterFallbackMessage: null,
       debugMapSummary: 'Debug map: 42 leaves in 3 arrays',
       retainBlobSize: null,
+      mqttClientInstances: 0,
     })
     const port = makePort()
     const { events, emit } = captureEvents()
@@ -1545,6 +1551,7 @@ describe('runCompilePipeline — strucpp informational outputs', () => {
       splitterFallbackMessage: null,
       debugMapSummary: null,
       retainBlobSize: null,
+      mqttClientInstances: 0,
     })
     const port = makePort()
     const { events, emit } = captureEvents()
@@ -1568,6 +1575,7 @@ describe('runCompilePipeline — strucpp informational outputs', () => {
       splitterFallbackMessage: null,
       debugMapSummary: null,
       retainBlobSize: null,
+      mqttClientInstances: 0,
     })
     const port = makePort()
     const { events, emit } = captureEvents()
@@ -1688,6 +1696,7 @@ describe('runCompilePipeline — failure propagation', () => {
       splitterFallbackMessage: null,
       debugMapSummary: null,
       retainBlobSize: null,
+      mqttClientInstances: 0,
     })
     const port = makePort()
     const { emit } = captureEvents()
@@ -1782,6 +1791,7 @@ describe('runCompilePipeline — failure propagation', () => {
       splitterFallbackMessage: null,
       debugMapSummary: null,
       retainBlobSize: null,
+      mqttClientInstances: 0,
     })
     mockedConfs.mockImplementationOnce(() => {
       throw new Error('EtherCAT validator: vendor id missing on slave #0')

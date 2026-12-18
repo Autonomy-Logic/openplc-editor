@@ -4,7 +4,7 @@
  * archive and its declared dependencies alone, so a library gives the same objects in every project, preview and
  * Runtime v4 build. Each unit is tagged so its object is also kept next to the library.
  */
-import { HMI_PROVIDED_HEADERS, type ProvidedHeader } from '@root/middleware/shared/utils/hmi/widget-libraries'
+import { HMI_PROVIDED_HEADERS, providedHeaderNames } from '@root/middleware/shared/utils/hmi/widget-libraries'
 
 import type { WasmCompileUnit } from '../../../../middleware/shared/ports/wasm-toolchain-types'
 import { libraryCodeParts, libraryPartIndex } from '../../library/library-code-parts'
@@ -41,10 +41,6 @@ export const HMI_LIBRARY_CXX_FLAGS: readonly string[] = [
   '-DSTRUCPP_NO_FORCING',
   ...INCLUDES,
 ]
-
-/** `name@version` of each header, as library object keys record what a build provides. */
-export const providedHeaderNames = (headers: readonly ProvidedHeader[]): string[] =>
-  headers.map((h) => `${h.name}@${h.version ?? ''}`)
 
 export interface HmiLibraryUnit {
   /** The library's name, as its manifest gives it. */

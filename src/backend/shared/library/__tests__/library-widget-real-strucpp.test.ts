@@ -3,6 +3,7 @@
  * HMI element base, the library declares no header of its own, its plain blocks stay usable in PLC builds and the
  * widget is offered in the palette. Real STruC++, the installed HMI widget libraries.
  */
+import { PLC_PROVIDED_HEADERS } from '../../../../middleware/shared/utils/hmi/widget-libraries'
 import { libraryPouRequirements, plcUnusablePous } from '../../../../middleware/shared/utils/library/pou-requirements'
 import { loadHmiWidgetLibraries } from '../../hmi/lib/widget-libraries'
 import { installedWidgetArchives } from '../../hmi/unit/__tests__/fixtures/widget-libraries'
@@ -54,7 +55,7 @@ describe('a library project with a widget block', () => {
   it('keeps its plain blocks usable in PLC builds and leaves out the widget', () => {
     const archive = buildTankLibrary()
     const requirements = libraryPouRequirements([...installedWidgetArchives(), archive])
-    const unusable = plcUnusablePous(requirements, ['hmi-alarms', 'standard-widgets', 'tank-lib'])
+    const unusable = plcUnusablePous(requirements, ['hmi-alarms', 'standard-widgets', 'tank-lib'], PLC_PROVIDED_HEADERS)
     expect([...(unusable.get('tank-lib')?.keys() ?? [])]).toEqual(['TANKLEVEL'])
   })
 

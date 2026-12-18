@@ -36,6 +36,7 @@ import { type NativePouRef, parseNativePouRefs } from '@root/backend/shared/libr
 import { buildKnownPous, emitCompileErrorEvents } from '@root/backend/shared/library/program-build-helpers'
 import { runProgramBuildPipeline } from '@root/backend/shared/library/program-build-pipeline'
 import { loadStrucpp } from '@root/backend/shared/library/strucpp-runtime'
+import { plcBuildLibraries } from '@root/backend/shared/mqtt/library'
 import {
   fromSchemaShape,
   type SchemaProjectData,
@@ -187,6 +188,8 @@ import JSZip from 'jszip'
 import type { VppScreenConfigInputs } from '../../../middleware/shared/ports/compiler-platform-port'
 import type { PersistentStorageSettings, PlatformOption } from '../../../middleware/shared/ports/types'
 import { parseHmiBuildSources } from '../../../middleware/shared/utils/hmi/build-sources-schema'
+import type { ProvidedHeader } from '../../../middleware/shared/utils/hmi/widget-libraries'
+import { resolveTargetCapabilities } from '../../../middleware/shared/utils/target-capabilities'
 import { BoardInfoResolver } from '../../shared/hardware/board-info-resolver'
 import { findVppDeviceByBoardName } from '../../shared/hardware/find-vpp-device'
 import { persistentStorageSchema } from '../../shared/types/PLC/devices/configuration'
@@ -340,9 +343,19 @@ class CompilerModule {
   /** Whether board firmware with HMI screens gets the test-only display-list readout; only the CLI sets it. */
   readonly hmiTestReadout: boolean
 
-  constructor(options: { dependencyHintSurface?: DependencyHintSurface; hmiTestReadout?: boolean } = {}) {
+  /** Whether bare-metal firmware gets the test-only loop readout (function code 0x51); only the CLI sets it. */
+  readonly loopTestReadout: boolean
+
+  constructor(
+    options: {
+      dependencyHintSurface?: DependencyHintSurface
+      hmiTestReadout?: boolean
+      loopTestReadout?: boolean
+    } = {},
+  ) {
     this.dependencyHintSurface = options.dependencyHintSurface ?? 'desktop'
     this.hmiTestReadout = options.hmiTestReadout ?? false
+    this.loopTestReadout = options.loopTestReadout ?? false
     this.binaryDirectoryPath = this.#constructBinaryDirectoryPath()
     this.sourceDirectoryPath = this.#constructSourceDirectoryPath()
 
@@ -872,6 +885,10 @@ class CompilerModule {
        * message instead of strucpp's per-symbol cascade.
        */
       missingLibraries?: string[]
+      /** Headers the build provides to library code (`plcBuildLibraries`). */
+      providedHeaders?: readonly ProvidedHeader[]
+      /** Library constants the build compiles with (`plcBuildLibraries`). */
+      globalConstants?: Readonly<Record<string, number>>
     },
   ): Promise<{ md5Hash: string; strucppFiles: Record<string, string> }> {
     const stFilePath = join(sourceTargetFolderPath, 'program.st')
@@ -899,6 +916,8 @@ class CompilerModule {
       libraries: options.libraries,
       missingLibraries: options.missingLibraries ?? [],
       hasCBlocks: options.hasCBlocks ?? false,
+      providedHeaders: options.providedHeaders,
+      globalConstants: options.globalConstants,
     })
 
     if (result.splitterFallbackMessage) {
@@ -1207,6 +1226,7 @@ class CompilerModule {
       })
       child.on('close', (code) => {
         if (code === 0) {
+          if (stderrData) handleOutputData(stderrData, 'info')
           resolve({ success: true })
         } else {
           reject(new Error(`Compilation failed with code ${code}\n${stderrData}`))
@@ -2595,6 +2615,7 @@ class CompilerModule {
         dependencyHintSurface: this.dependencyHintSurface,
         hmi: parsedHmi.hmi,
         hmiTestReadout: this.hmiTestReadout,
+        loopTestReadout: this.loopTestReadout,
       },
       platformPort,
       (event) => {
@@ -2701,8 +2722,14 @@ class CompilerModule {
       return
     }
 
-    const debugResolver = await this.#createBoardInfoResolver()
-    const { boardRuntime, isRuntimeV3, isRuntimeV4 } = debugResolver.resolve(boardTarget)
+    const debugSelection = resolveBoardSelection(await this.#createBoardInfoResolver(), boardTarget)
+    if (!debugSelection.ok) {
+      _mainProcessPort.postMessage({ logLevel: 'error', message: debugSelection.error })
+      _mainProcessPort.postMessage({ logLevel: 'error', message: 'Stopping debug compilation process.' })
+      _mainProcessPort.close()
+      return
+    }
+    const { boardEntry: debugBoardEntry, boardRuntime, isRuntimeV3, isRuntimeV4 } = debugSelection
     const wipeBuildFolder = shouldWipeBuildFolder({ cleanBuild: false, isRuntimeV3, isRuntimeV4 })
     // Same reason as the compile path: a cloud project has no directory to build in.
     const normalizedProjectPath = resolveBuildWorkspace(projectPath.replace('project.json', ''))
@@ -2802,8 +2829,13 @@ class CompilerModule {
       const hasCBlocks = ((projectData as ProjectDataWithCppPous).originalCppPous?.length ?? 0) > 0
       const knownPous = buildKnownPous(projectData.pous)
       const enabledLibraryNames = (projectData.libraries ?? []).map((ref) => ref.name)
-      const { archives: libraries, missing: missingLibraries } =
+      const { archives: enabledArchives, missing: missingLibraries } =
         mainProcessBridge.loadEnabledArchives(enabledLibraryNames)
+      const {
+        archives: libraries,
+        providedHeaders,
+        globalConstants,
+      } = plcBuildLibraries(enabledArchives, resolveTargetCapabilities(debugBoardEntry))
       await this.handleCompileSTtoCpp(
         sourceTargetFolderPath,
         (data, logLevel, compileError) => {
@@ -2813,7 +2845,7 @@ class CompilerModule {
             ...(compileError ? { compileError } : {}),
           })
         },
-        { hasCBlocks, pous: knownPous, libraries, missingLibraries },
+        { hasCBlocks, pous: knownPous, libraries, missingLibraries, providedHeaders, globalConstants },
       )
     } catch (error) {
       _mainProcessPort.postMessage({

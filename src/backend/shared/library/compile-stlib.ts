@@ -22,6 +22,8 @@ export interface CompileStlibSource {
    *  Matches the `category` field on the project-file specs the
    *  editor's save pipeline emits. */
   category?: string
+  /** Help text of the POUs the source declares, set on their manifest entries' `documentation`. */
+  documentation?: string
 }
 
 export interface CompileStlibOptions {

@@ -273,11 +273,17 @@ describe('LibraryManagerModule', () => {
   })
 
   describe('uninstall', () => {
-    it('refuses to uninstall a bundled library', () => {
-      writeBundled(makeArchive('iec-standard-fb'))
-      const mod = makeModule()
-      const result = mod.uninstall('iec-standard-fb')
-      expect(result).toEqual({ success: false, error: expect.stringContaining('Cannot uninstall bundled') })
+    it('TC51: lists the MQTT library STruC++ bundles once, as a bundled row, and refuses to uninstall it', () => {
+      const strucppLibs = join(process.cwd(), 'node_modules', 'strucpp', 'libs')
+      const mod = new LibraryManagerModule({ librariesDir, bundledDir: strucppLibs, hmiWidgetsDir })
+
+      expect(mod.listInstalled().filter((row) => row.name === 'MQTT')).toEqual([
+        expect.objectContaining({ bundled: true, origin: 'bundled' }),
+      ])
+      expect(mod.uninstall('MQTT')).toEqual({
+        success: false,
+        error: expect.stringContaining('Cannot uninstall bundled'),
+      })
     })
 
     it("returns an error when the library isn't installed", () => {

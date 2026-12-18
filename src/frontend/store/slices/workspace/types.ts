@@ -46,6 +46,7 @@ export type WorkspaceProjectTreeLeafType =
   | 'library-manifest'
   | 'user-management'
   | 'persistent-storage'
+  | 'certificates'
   | 'hmi-screen'
   | 'hmi-widget'
   | 'hmi-settings'

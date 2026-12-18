@@ -23,7 +23,7 @@ import { createHeadlessCompileBridge, createProgressChannel } from './headless-b
  */
 export function createCliCompileTransport(
   runtime: RuntimeApiClient | null,
-  options: { hmiTestReadout?: boolean } = {},
+  options: { hmiTestReadout?: boolean; loopTestReadout?: boolean } = {},
 ): CompileProgramTransport {
   return {
     getAvailableBoards: () => new HardwareModule().getAvailableBoards(),
@@ -43,7 +43,11 @@ export function createCliCompileTransport(
         onClose: () => onMessage({ closePort: true }),
       })
 
-      void new CompilerModule({ dependencyHintSurface: 'cli', hmiTestReadout: options.hmiTestReadout ?? false })
+      void new CompilerModule({
+        dependencyHintSurface: 'cli',
+        hmiTestReadout: options.hmiTestReadout ?? false,
+        loopTestReadout: options.loopTestReadout ?? false,
+      })
         .compileProgram(compileArgs, channel, createHeadlessCompileBridge(runtime))
         .catch((error: unknown) => {
           onMessage({ logLevel: 'error', message: error instanceof Error ? error.message : String(error) })

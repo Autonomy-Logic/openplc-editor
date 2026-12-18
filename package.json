@@ -45,6 +45,7 @@
     "test:hmi-baremetal": "node tests/hmi-baremetal/run.mjs --cc \"gcc clang\" --sanitize",
     "test:hmi-preview": "ts-node -T -r tsconfig-paths/register tests/hmi-preview/run.ts",
     "test:hmi-client": "ts-node -T -r tsconfig-paths/register tests/hmi-client/run.ts",
+    "test:mqtt-baremetal": "node tests/mqtt-baremetal/run.mjs --cc \"gcc clang\" --sanitize --broker",
     "validate:arch": "npx tsx src/__architecture__/validate.ts",
     "prepare": "husky"
   },

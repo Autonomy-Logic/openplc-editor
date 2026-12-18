@@ -74,6 +74,7 @@ npm run test:hmi-core    # HMI C core: golden scenes (gcc, clang, WebAssembly), 
 npm run test:hmi-unit    # HMI unit generator: a sample project's unit run by a C host (gcc, clang, sanitizers)
 npm run test:hmi-baremetal # HMI baremetal host in simulated time and the readout's Modbus side (gcc, clang, sanitizers)
 npm run test:hmi-client  # Runtime v4 HMI artefact: hmi.wasm driven as the browser does, same pixels as a native build
+npm run test:mqtt-baremetal # Bare-metal MQTT client and network seam in harness time (gcc, clang, sanitizers, Mosquitto with --broker)
 
 npm run validate:arch    # Architecture layer dependency validation
 npm run bench:hostile-slave -- --scenario <name> ...   # Scripted Modbus slave for bench runs (scripts/bench/modbus-hostile-slave/README.md)
@@ -590,8 +591,10 @@ Runtime v3 only warns that remote devices are ignored. The Simulator refuses dev
 on Reconnect and devices on one serial port that disagree on line settings, and warns that it ignores remote
 devices. Runtime v4 also refuses a transport it does not offer. Baremetal also refuses an RTU device on the
 debugger's or the Modbus RTU server's UART, a host that is not IPv4, a UART the board lacks, TCP without the
-network (`OPLC_NET_ENABLED`, `isBuildNetworkEnabled`), a field out of range and a bad RS-485 pin, and warns when
-the TCP endpoints exceed the board's `networkSockets`. A remote device that is not a Modbus device (EtherCAT) gets
+network (`OPLC_NET_ENABLED`, `isBuildNetworkEnabled`), a field out of range and a bad RS-485 pin. After the STruC++
+compile a baremetal build warns once when MQTT connections (MQTT_CLIENT instances, `mqttClientInstances`), Modbus TCP
+master endpoints and the Modbus TCP server's listener exceed the board's `networkSockets`
+(`src/middleware/shared/utils/network-budget/`). A remote device that is not a Modbus device (EtherCAT) gets
 a baremetal warning naming it, and the build ignores it and continues. Switching to a baremetal board that cannot run a device
 opens a dialog saying it stays in the project and the build is refused until it is fixed or removed; the same dialog
 names an EtherCAT device as disabled during compilation when the new board has no EtherCAT.
@@ -783,9 +786,41 @@ load does not. A run keeps at most as many interpreters as fit in half of the co
 - **One kind of library, requirements per POU:** every `.stlib` is the same thing. STruC++ records on each chunk the
   headers its `{external}` code needs, transitively (callees, bases, other archives), with the API version, and each
   archive's `dependencies`. A build states what it provides: every PLC build (program, debug, simulator, Runtime v4,
-  baremetal, CLI) passes `providedHeaders: PLC_PROVIDED_HEADERS` (`[]`), every HMI build (preview, thumbnails, Runtime
-  v4 `hmi.wasm`, panel firmware) `HMI_PROVIDED_HEADERS` (`hmi_core.h` at `HMI_CORE_API_VERSION`), and STruC++ fails a
-  POU the unit uses whose requirements are not met, naming it.
+  baremetal, CLI) passes the headers its target provides, `plcProvidedHeaders(capabilities)`
+  (`src/middleware/shared/utils/library/provided-headers.ts`: `PLC_PROVIDED_HEADERS`, `[]`, plus one row per capability
+  the target has, `openplc_mqtt.h` at `MQTT_API_VERSION` for `mqttClient`), every HMI build (preview, thumbnails,
+  Runtime v4 `hmi.wasm`, panel firmware) `HMI_PROVIDED_HEADERS` (`hmi_core.h` at `HMI_CORE_API_VERSION`), and STruC++
+  fails a POU the unit uses whose requirements are not met, naming it.
+- **MQTT library:** a bundled STruC++ library, `MQTT` (`node_modules/strucpp/libs/mqtt.stlib`, source and tests in
+  STruCpp `libs/sources/mqtt/`), listed by the bundled scan like the IEC libraries: never in `project.json`, never
+  removable. It holds `MQTT_CLIENT`, `MQTT_PUBLISH`, `MQTT_SUBSCRIBE`, `MQTT_UNSUBSCRIBE` (help in each block's
+  documentation) and the handle type `MQTT_CONNECTION` (`STRUCT SLOT : USINT`): MQTT_CLIENT's `CONNECTION` output
+  carries its connection slot (0 while it holds none), and the job blocks take it as the `VAR_INPUT` `CLIENT`
+  (`CLIENT := client1.CONNECTION`; unbound, slot 0, they report `NOT_CONNECTED`) and keep the slot their job started on.
+  Its `{external}` code requires `openplc_mqtt.h` at `MQTT_API_VERSION`; STruCpp's `libs/sources/mqtt/openplc_mqtt.h`
+  is a test copy of `resources/sources/Baremetal/openplc_mqtt.h`, which stays canonical (a drift test compares them).
+  Its STRINGs are sized by the library constants `MQTT_STRING_LENGTH`, `MQTT_PAYLOAD_LENGTH` and `MQTT_KEY_LENGTH`:
+  every PLC build (`plcBuildLibraries`, `src/backend/shared/mqtt/library/`) passes `mqttLibraryConstants` of the
+  target's MQTT profile (`src/middleware/shared/utils/mqtt/library-lengths.ts`: `stringLength` + 1,
+  `maxPayloadBytes` + 1, `privateKeyLength`; the default profile's without one) as STruC++ `globalConstants`, so a text
+  or payload one byte over the target's limit reaches `openplc_mqtt.h` and is refused there, never cut. The archive's
+  own `globalConstants` are the Runtime v4 and simulator values, which the simulator's library unit uses. A build
+  whose libraries lack `MQTT` fails ("The MQTT library is missing from this installation"). Every bare-metal
+  board resolves `mqttClient`, its size class and TLS from the editor's FQBN table and TLS rule
+  (`src/middleware/shared/utils/target-capabilities/mqtt-board-profile.ts`); `mqttClient` and `mqtt` keys in a board
+  package are ignored. Runtime v3 hides the blocks and refuses a program using one, and Runtime v4 refuses build and
+  upload below `MIN_MQTT_RUNTIME_VERSION`. A bare-metal build of a program using the blocks is refused when the board
+  has no network interface, its network is off, its static data overflows the RAM, or, on a board under 128 KiB, it
+  leaves less than 25 % and 8 KiB free (`src/backend/shared/mqtt/firmware/`). The simulator leaves out the MQTT
+  client, coreMQTT, streams and TLS units and links `wasm-sim/sim_mqtt.cpp`, which answers
+  `OPENPLC_MQTT_ERR_NOT_AVAILABLE_IN_SIMULATOR` (18) while the client is enabled.
+- **Project certificate list:** `project.json` `data.certificates` (name and PEM, as typed), edited in Device >
+  Certificates, shown only when the target's MQTT client has TLS (`showsProjectCertificates`). The rules (name, PEM
+  with CERTIFICATE blocks only, no private key, 16 entries, 8 blocks and 16 KiB per entry, 64 KiB in total) live in
+  `src/middleware/shared/utils/certificates/` and are checked on edit, on open (a broken list refuses the project:
+  `openRawProjectFiles`) and on build. A Runtime v4 build of a program using the MQTT blocks adds
+  `openplc_project_certs.cpp` (`generateProjectCertTable`), the strong definition of the table `openplc_mqtt.h`
+  declares.
 - **Library selection:** a project uses the bundled libraries and the libraries it lists (`project.json`
   `libraries`), never another installed library; a listed library that is not installed shows the missing-libraries
   warning. Builds take `selectBuildLibraryArchives` (PLC, HMI and library-project builds); the HMI preview, palette,

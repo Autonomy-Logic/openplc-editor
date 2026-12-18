@@ -9,6 +9,7 @@ import {
 const SUPPORT = {
   'wasm-sim/sim_main.cpp': '// shim',
   'wasm-sim/sim_python.cpp': '// python blocks',
+  'wasm-sim/sim_mqtt.cpp': '// mqtt stub',
   'wasm-sim/stub/Arduino.h': '// arduino',
   'wasm-sim/core/api/Common.cpp': '// common',
   'wasm-sim/core/api/Print.cpp': '// print',
@@ -48,11 +49,36 @@ describe('buildSimulatorWasmRequest', () => {
       'src/generated.cpp',
       'wasm-sim/sim_main.cpp',
       'wasm-sim/sim_python.cpp',
+      'wasm-sim/sim_mqtt.cpp',
       'wasm-sim/core/api/Common.cpp',
       'wasm-sim/core/api/Print.cpp',
       'wasm-sim/core/api/Stream.cpp',
       'wasm-sim/core/api/String.cpp',
     ])
+  })
+
+  it('leaves the MQTT client, coreMQTT, the streams and TLS out and links the stub, keeping the weak certificate table', () => {
+    const built = buildSimulatorWasmRequest(
+      firmware({
+        'examples/Baremetal/mqtt_client.cpp': '// mqtt client',
+        'examples/Baremetal/bm_stream_tcp.cpp': '// tcp stream',
+        'examples/Baremetal/bm_tls.cpp': '// tls',
+        'examples/Baremetal/bm_tls_mbedtls.cpp': '// tls backend',
+        'examples/Baremetal/core_mqtt.c': '// coreMQTT',
+        'examples/Baremetal/core_mqtt_serializer.c': '// coreMQTT serializer',
+        'examples/Baremetal/core_mqtt_state.c': '// coreMQTT state',
+        'examples/Baremetal/openplc_mqtt_certs_weak.cpp': '// weak certificate table',
+      }),
+    )
+    if (!built.ok) throw new Error(built.error)
+    const units = built.request.units.map((unit) => unit.source)
+
+    expect(
+      units.filter((unit) => /\/(mqtt_client|bm_stream_\w+|bm_tls\w*)\.cpp$|\/core_mqtt\w*\.c$/.test(unit)),
+    ).toEqual([])
+    expect(units).toEqual(
+      expect.arrayContaining(['wasm-sim/sim_mqtt.cpp', 'examples/Baremetal/openplc_mqtt_certs_weak.cpp']),
+    )
   })
 
   it('compiles the runtime C units as C with the C flags, as arduino-cli does', () => {

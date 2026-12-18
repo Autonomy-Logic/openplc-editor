@@ -67,6 +67,8 @@ export interface IpcProjectData {
   originalCppPous?: Array<{ name: string; code: string; variables: unknown[] }>
   /** The project's HMI files, verbatim; a library build compiles its widget blocks. */
   hmi?: PLCProjectData['hmi']
+  /** The project certificate list; a Runtime v4 build carries it as its certificate table. */
+  certificates?: PLCProjectData['certificates']
 }
 
 /** Converts a flat port POU to the editor's discriminated-union IPC format. */
@@ -103,6 +105,7 @@ function toIpcProjectData(data: PLCProjectData & { originalCppPous?: unknown[] }
     ...(data.vppExtensions ? { vppExtensions: data.vppExtensions } : {}),
     ...(data.originalCppPous ? { originalCppPous: data.originalCppPous as IpcProjectData['originalCppPous'] } : {}),
     ...(data.hmi ? { hmi: data.hmi } : {}),
+    ...(data.certificates ? { certificates: data.certificates } : {}),
   }
 }
 

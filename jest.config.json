@@ -55,6 +55,8 @@
     "src/backend/shared/simulator/__tests__/fixtures/",
     "src/backend/editor/wasm-toolchain/__tests__/fixtures/",
     "src/backend/editor/package-trust/__tests__/fixtures/",
+    "src/middleware/shared/utils/target-capabilities/__tests__/fixtures/",
+    "src/backend/shared/mqtt/firmware/__tests__/fixtures/",
     "src/__tests__/release/helpers/"
   ],
   "transformIgnorePatterns": [

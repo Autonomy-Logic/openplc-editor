@@ -6,6 +6,8 @@ import {
   type UnusablePous,
 } from '../../../middleware/shared/utils/library/pou-requirements'
 import { projectLibraryNames } from '../../../middleware/shared/utils/library/project-libraries'
+import { plcProvidedHeaders } from '../../../middleware/shared/utils/library/provided-headers'
+import type { TargetCapabilities } from '../../../middleware/shared/utils/target-capabilities'
 import { parseHmiFileUri } from '../hmi-code/uris'
 import { HMI_GLUE_URI } from './hmi-sync'
 
@@ -14,6 +16,8 @@ export interface ProjectLibraryState {
   pouRequirements: readonly LibraryPouRequirements[]
   bundledLibraryNames: readonly string[]
   enabledLibraries: readonly string[]
+  /** The project's target, resolved. */
+  capabilities: TargetCapabilities
 }
 
 /** Names `projectPlcUnusablePous` returned, by the map they came from. */
@@ -27,6 +31,7 @@ export function projectPlcUnusablePous(state: ProjectLibraryState): string[] {
   const unusable = plcUnusablePous(
     state.pouRequirements,
     projectLibraryNames(state.bundledLibraryNames, state.enabledLibraries),
+    plcProvidedHeaders(state.capabilities),
   )
   const cached = namesCache.get(unusable)
   if (cached) return cached

@@ -478,6 +478,7 @@ type IProjectTreeLeafProps = ComponentPropsWithoutRef<'li'> & {
     | 'libraryManifest'
     | 'userManagement'
     | 'persistentStorage'
+    | 'certificates'
     | 'hmiScreen'
     | 'hmiWidget'
     | 'hmiSettings'
@@ -531,6 +532,7 @@ const LeafSources = {
   libraryManifest: { LeafIcon: LibraryManifestIcon },
   userManagement: { LeafIcon: UsersIcon },
   persistentStorage: { LeafIcon: ConfigIcon },
+  certificates: { LeafIcon: ConfigIcon },
   hmiScreen: { LeafIcon: HmiScreenIcon },
   hmiWidget: { LeafIcon: HmiWidgetIcon },
   hmiSettings: { LeafIcon: ConfigIcon },
@@ -947,6 +949,7 @@ const ProjectTreeLeaf = ({
       leafLang === 'devConfig' ||
       leafLang === 'userManagement' ||
       leafLang === 'persistentStorage' ||
+      leafLang === 'certificates' ||
       leafLang === 'hmiSettings' ||
       leafLang === 'monitoring' ? null : (
         <Popover.Root open={isPopoverOpen && !isDebuggerVisible} onOpenChange={setPopoverOpen}>

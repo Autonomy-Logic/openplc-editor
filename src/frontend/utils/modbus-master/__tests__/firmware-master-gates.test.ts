@@ -348,8 +348,11 @@ const netUnit = (defines: string[]): string =>
     'baremetal_net.cpp',
   )
 
-/** A W5x00 shield on an AVR board: the SPI Ethernet branch and the library client. */
+/** A W5x00 shield on an AVR board: the SPI Ethernet branch, whose connections drive the chip's registers (W5X00). */
 const W5X00 = ['MBTCP_ETHERNET']
+
+/** An ENC28J60 module: the SPI Ethernet branch through the library client (CLIENT). */
+const ENC28J60 = ['MBTCP_ETHERNET', 'MBTCP_ETH_ENC28J60']
 
 /** A connection timeout set to zero, the form that makes Ethernet 2.0.2's `stop()` skip its graceful wait. */
 const ZERO_TIMEOUT = /\bsetConnectionTimeout\s*\(\s*(?:\(\s*\w+\s*\)\s*)?0[uU]?[lL]?\s*\)/
@@ -383,61 +386,18 @@ describeOnHost('baremetal_net.cpp on a NINA board sends without waiting for the 
   })
 })
 
-describeOnHost('baremetal_net.cpp on a W5x00 board closes without waiting (P07-2)', () => {
+describeOnHost('baremetal_net.cpp on an ENC28J60 board closes without waiting (P07-2)', () => {
   it('has a close form that does not wait: a zero connection timeout or an abort', () => {
-    const code = netUnit(W5X00)
+    const code = netUnit(ENC28J60)
     expect(ZERO_TIMEOUT.test(code) || /\babort\s*\(/.test(code)).toBe(true)
   })
 
   it('never stops the master connection in Connection::close() with its connect timeout still set', () => {
-    const close = functionsOf(netUnit(W5X00)).find((fn) => fn.name === 'Connection::close')
-    if (close === undefined) throw new Error('Connection::close() is not defined for the W5x00 build')
+    const close = functionsOf(netUnit(ENC28J60)).find((fn) => fn.name === 'Connection::close')
+    if (close === undefined) throw new Error('Connection::close() is not defined for the ENC28J60 build')
     const stops = [...close.body.matchAll(/\.\s*stop\s*\(/g)].map((match) => match.index ?? 0)
     const zeroed = close.body.search(ZERO_TIMEOUT)
     expect(stops.filter((stop) => zeroed < 0 || zeroed > stop)).toEqual([])
-  })
-})
-
-describeOnHost('modbus_master_tcp.cpp starts no connect in a pass that closed a connection (P07-2)', () => {
-  const assignedIn = (body: string): string[] => {
-    const names: string[] = []
-    for (const match of body.matchAll(/(^|[;{}()\s])([A-Za-z_]\w*)\s*(?:=(?!=)|\+=|\|=|\+\+)/g)) {
-      const before = body.slice(0, match.index + match[1].length)
-      const statement = before.slice(
-        Math.max(before.lastIndexOf(';'), before.lastIndexOf('{'), before.lastIndexOf('}')) + 1,
-      )
-      const prefix = statement.trim()
-      if (prefix === '' || prefix.endsWith(')') || prefix === 'else') names.push(match[2])
-    }
-    return names
-  }
-
-  const unit = (): Array<{ name: string; body: string }> =>
-    functionsOf(
-      ownCode(
-        preprocess(
-          { file: join(BAREMETAL_DIR, 'modbus_master_tcp.cpp') },
-          { defines: W5X00, masterConfig: TCP_CONFIG() },
-          false,
-        ),
-        'modbus_master_tcp.cpp',
-      ),
-    )
-
-  it('marks the pass on every close path, and the connect path reads that mark', () => {
-    const functions = unit()
-    const service = functions.find((fn) => fn.name === 'mb_master_tcp_service')
-    if (service === undefined) throw new Error('mb_master_tcp_service() is not defined')
-    const closePaths = functions.filter(
-      (fn) => fn.name !== 'mb_master_tcp_start' && fn.name !== 'mb_master_tcp_stop' && /\.\s*close\s*\(/.test(fn.body),
-    )
-    const readByService = (name: string): boolean =>
-      [...service.body.matchAll(new RegExp(`\\b${name}\\b(?!\\s*(?:=(?!=)|\\+=|\\|=|\\+\\+))`, 'g'))].length > 0
-
-    expect(closePaths.length).toBeGreaterThan(0)
-    expect(
-      closePaths.filter((fn) => !assignedIn(fn.body).some((name) => readByService(name))).map((fn) => fn.name),
-    ).toEqual([])
   })
 })
 

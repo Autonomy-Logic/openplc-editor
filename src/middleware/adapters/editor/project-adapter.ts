@@ -14,7 +14,7 @@ import type * as PdfJsLib from 'pdfjs-dist'
 import { z } from 'zod'
 
 import { renderProjectToPdf } from '../../../backend/shared/print'
-import { parseRawProjectFiles } from '../../../backend/shared/utils/parse-project-files'
+import { openRawProjectFiles } from '../../../backend/shared/utils/open-project-files'
 import type { OpenPLCStore } from '../../../frontend/store'
 import { buildProjectResponseFromPlcopenParse } from '../../../frontend/utils/PLC/build-plcopen-project-response'
 import { parsePlcopenXml } from '../../../frontend/utils/PLC/xml-parser'
@@ -325,8 +325,7 @@ export function createEditorProjectAdapter(
       if (!raw.success || !raw.data) {
         return { success: false, error: raw.error }
       }
-      const parsed = parseRawProjectFiles(raw.data)
-      return { success: true, data: parsed }
+      return openRawProjectFiles(raw.data)
     },
 
     async openProjectByPath(projectPath: string): Promise<ProjectResponse> {
@@ -355,11 +354,12 @@ export function createEditorProjectAdapter(
         }
       }
 
-      const parsed = parseRawProjectFiles(raw.data)
+      const opened = openRawProjectFiles(raw.data)
+      if (!opened.success) return opened
       return {
         success: true,
         data: {
-          ...parsed,
+          ...opened.data,
           // Lets the save flow echo unedited files back byte-for-byte; absent for a local project.
           rawLoadedFiles: raw.data.rawLoadedFiles,
           // Dropping this makes the store fall back to "editable" and leaves the read-only guards dead.

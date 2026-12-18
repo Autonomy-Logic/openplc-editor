@@ -11,7 +11,13 @@
  */
 
 import { IMAGE_TABLES } from '../io-image/tables'
-import type { AddressProducerCapabilities, OpcUaTargetProfile, S7TargetProfile, TargetCapabilities } from './types'
+import type {
+  AddressProducerCapabilities,
+  MqttTargetProfile,
+  OpcUaTargetProfile,
+  S7TargetProfile,
+  TargetCapabilities,
+} from './types'
 
 /**
  * Every address producer active. NOT a target preset — no board reports this,
@@ -126,6 +132,54 @@ export const RUNTIME_V4_S7_PROFILE: S7TargetProfile = {
   buffers: RUNTIME_S7_BUFFERS,
 }
 
+/** MQTT profile of bare-metal class S, the profile of a board the editor's board table does not list, without TLS. */
+export const DEFAULT_MQTT_PROFILE: MqttTargetProfile = {
+  maxConnections: 1,
+  maxSubscriptionsPerConnection: 2,
+  queueDepth: 1,
+  maxPayloadBytes: 256,
+  stringLength: 254,
+  privateKeyLength: 64,
+  tls: false,
+  maxTlsConnections: 0,
+}
+
+/** MQTT profile of bare-metal class M, without TLS. */
+export const MQTT_CLASS_M_PROFILE: MqttTargetProfile = {
+  ...DEFAULT_MQTT_PROFILE,
+  maxSubscriptionsPerConnection: 4,
+  queueDepth: 2,
+  maxPayloadBytes: 512,
+}
+
+/** MQTT profile of bare-metal class L, without TLS. */
+export const MQTT_CLASS_L_PROFILE: MqttTargetProfile = {
+  ...DEFAULT_MQTT_PROFILE,
+  maxConnections: 2,
+  maxSubscriptionsPerConnection: 4,
+  queueDepth: 4,
+  maxPayloadBytes: 1024,
+}
+
+/** MQTT profile of Runtime v4, with TLS. */
+export const RUNTIME_V4_MQTT_PROFILE: MqttTargetProfile = {
+  maxConnections: 16,
+  maxSubscriptionsPerConnection: 16,
+  queueDepth: 16,
+  maxPayloadBytes: 1024,
+  stringLength: 254,
+  privateKeyLength: 2048,
+  tls: true,
+  maxTlsConnections: 16,
+}
+
+/** MQTT profile of the simulator: Runtime v4's dimensions, without TLS. */
+export const SIMULATOR_MQTT_PROFILE: MqttTargetProfile = {
+  ...RUNTIME_V4_MQTT_PROFILE,
+  tls: false,
+  maxTlsConnections: 0,
+}
+
 export const SIMULATOR_CAPABILITIES: TargetCapabilities = {
   pinMapping: false,
   vppIo: false,
@@ -144,6 +198,8 @@ export const SIMULATOR_CAPABILITIES: TargetCapabilities = {
   opcuaServer: true,
   s7Server: true,
   networkSockets: null,
+  mqttClient: true,
+  mqtt: SIMULATOR_MQTT_PROFILE,
   // RTU over the emulated virtual serial port the in-process simulator
   // exposes — not Modbus TCP.
   hmi: null,
@@ -212,6 +268,8 @@ export const RUNTIME_V4_CAPABILITIES: TargetCapabilities = {
   s7Server: true,
   s7: RUNTIME_V4_S7_PROFILE,
   networkSockets: null,
+  mqttClient: true,
+  mqtt: RUNTIME_V4_MQTT_PROFILE,
   hmi: null,
   hmiDataWidgets: true,
   debuggerTransports: ['websocket'],
@@ -248,6 +306,8 @@ export const ARDUINO_CLI_CAPABILITIES: TargetCapabilities = {
   opcuaServer: false,
   s7Server: false,
   networkSockets: null,
+  mqttClient: true,
+  mqtt: DEFAULT_MQTT_PROFILE,
   // Arduino targets speak RTU over USB always; some also speak TCP
   // via an ethernet shield. Both flagged available — the actual
   // user-facing protocol selector picks between them at debug time.

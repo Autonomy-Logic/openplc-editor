@@ -32,6 +32,9 @@ type LibraryProps = {
   setFilterText: (text: string) => void
 }
 
+/** Test id of a system library's folder in the tree; its blocks append `-block-<NAME>`. */
+const libraryTreeTestId = (libraryName: string): string => `library-tree-${libraryName.toLowerCase()}`
+
 const Library = ({
   filterText,
   setFilterText,
@@ -170,6 +173,7 @@ const Library = ({
                 label={tree.label}
                 initiallyOpen={false}
                 shouldBeOpen={filterText.length > 0}
+                data-testid={libraryTreeTestId(library.name)}
               >
                 {tree.children.map((child, idx) =>
                   renderSystemTreeNode(child, library.name, {
@@ -286,6 +290,7 @@ function renderSystemTreeNode(
     <LibraryFile
       key={`${ctx.keySuffix}-${pou.name}`}
       label={pou.name}
+      data-testid={`${libraryTreeTestId(libraryName)}-block-${pou.name}`}
       onClick={() => ctx.setSelectedFileKey(pou.name)}
       onSelect={() => ctx.setSelectedFileKey(pou.name)}
       isSelected={ctx.selectedFileKey === pou.name}

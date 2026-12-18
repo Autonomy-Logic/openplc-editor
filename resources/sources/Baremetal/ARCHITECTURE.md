@@ -230,16 +230,17 @@ MB_MASTER_ENABLED`, so a point with no program variable still has storage.
    module takes none of is `BM_SEND_NO_ROOM`, never retried in the pass. Two rules
    apply on the library-client branch (`BM_NET_CONNECT_CLIENT`), chosen at compile
    time from the client type: a client that declares its own `availableForWrite()`
-   (W5x00 `EthernetClient`, ESP8266 and Pico W `WiFiClient`) is written only when
+   (ESP8266 and Pico W `WiFiClient`) is written only when
    it reports room for the whole request, since its `write()` into a full buffer
    waits for room; a client that inherits `Print::availableForWrite()`, which
    reports 0 (WiFiS3 `WiFiClient` of the Uno R4 WiFi), is written once and the
    count decides as on NINA: none is `BM_SEND_NO_ROOM` with the connection kept,
    part closes the connection as lost, all is sent. The wait
    for its response is bounded by the endpoint timeout from the send; a pass reads
-   at most one buffer per connection. At most one connect starts per pass, and
-   none in a pass in which any endpoint's connection was closed, so a pass is held
-   at most one connect timeout. Closes do not wait (see "Closing a connection"),
+   at most one buffer per connection. At most one outbound connect starts per loop
+   pass, master and MQTT client together (`bm_net::claim_connect()`), and none in a
+   pass in which any outbound connection was closed, so a pass is held at most one
+   connect timeout. Closes do not wait (see "Closing a connection"),
    except on the branches listed there, which close at most one connection per
    pass when the PLC stops.
 2. **A frame is accepted whole or not at all.** Transaction id, protocol id 0,
@@ -276,16 +277,53 @@ MB_MASTER_ENABLED`, so a point with no program variable still has storage.
 
 ## Outbound connections and the slot reserve
 
-`bm_net::Connection` is the master's slot for one endpoint: `start(ip, port,
-timeout_ms)`, `poll()` (`BM_CONN_PENDING`, `BM_CONN_CONNECTED`, `BM_CONN_FAILED`),
-`read()`, `send()` and `close()`. How it connects is chosen per adapter branch
-(`BM_NET_CONNECT`):
+`bm_net::Connection` is the master's slot for one endpoint and the MQTT client's
+slot for one connection: `start(ip, port, timeout_ms)`, `poll()`
+(`BM_CONN_PENDING`, `BM_CONN_CONNECTED`, `BM_CONN_FAILED`), `read()`, `send()`
+(all of the bytes or none), `send_some()` (the bytes the stack takes now: the count,
+0 for no room, -1 when the connection is lost; the MQTT client's stream) and
+`close()`. How it connects is chosen per adapter branch (`BM_NET_CONNECT`):
 
 | Mechanism | Targets | Connect |
 |---|---|---|
 | `BM_NET_CONNECT_LWIP` | ESP32 core (`BOARD_ESP32`, `BOARD_PORTENTA` Wi-Fi on the esp32 core, and the generic `MBTCP_WIFI` branch on the esp32 core, such as the Industrial Shields ESP32 PLC on Wi-Fi) | raw lwIP socket with `O_NONBLOCK`; `poll()` follows it, room from `select()` |
 | `BM_NET_CONNECT_MBED` | mbed core (`MBETH_MBED_LWIP`, `BOARD_PORTENTA` Wi-Fi) | `TCPSocket` with `set_blocking(false)` |
+| `BM_NET_CONNECT_W5X00` | `MBETH_SPI` with the WIZnet `Ethernet.h` (W5100, W5200, W5500) | the chip's socket registers through `W5100Class`, never `EthernetClient::connect()`; see "W5x00 sockets" |
 | `BM_NET_CONNECT_CLIENT` | every other target | the library client, with its connect timeout set to the endpoint timeout (a three-argument `connect`, `setConnectionTimeout` or `setTimeout`, whichever the library has); room from `availableForWrite()` where the client type declares it (otherwise one `write()` and its count, as on NINA), except on `BOARD_WIFININA`, where `NinaClient::write()` is one `ServerDrv::sendData()` exchange and the module's count is the answer (all of it: sent; none: `BM_SEND_NO_ROOM`; part: lost) |
+
+Connect hold per branch: LWIP, MBED and W5X00 never wait in `start()`; `poll()`
+follows the connect and fails it at the timeout. CLIENT waits inside the library's
+connect, bounded by the timeout it is given: the master gives the endpoint timeout,
+the MQTT client at most `BM_NET_CONNECT_HOLD_MAX_MS` (500 ms), its own connect
+timeout then bounding the wait for CONNACK. The library mechanisms bounding that wait:
+ESP8266 core 3.1.2 and Pico W (rp2040 core 6.1.0) wait on the stream timeout
+(`setTimeout`), EthernetENC and `NinaClient` on `setConnectionTimeout`. No branch
+waits in `close()` with the MQTT client built: `bm_stream_plain.cpp` stops the
+build with `#error` on a branch that sets `BM_NET_CLOSE_WAITS`.
+
+**The per-pass connect token.** `bm_net::pass_begin()` runs at the top of
+`loop()`. In a pass, `bm_net::claim_connect()` grants one connect attempt to the
+first outbound user that asks, master endpoint or MQTT connection, and refuses
+every other request in that pass; it refuses all of them in a pass in which an
+open outbound connection was closed. A refused user keeps its timing and asks
+again in a later pass.
+
+### W5x00 sockets
+
+The W5X00 branch was written against Arduino Ethernet 2.0.2 (the version
+installed in the editor's Arduino user libraries; the esp8266 core bundles 2.0.0)
+and its `W5100Class` register API. `start()` takes a closed socket (else one still
+closing, which it closes), clears `EthernetServer::server_port` for it so the
+library's servers never take it as theirs, opens it in TCP mode on a local port
+from 49152 and issues CONNECT; it never waits. `poll()` reads the socket state:
+ESTABLISHED or CLOSE_WAIT is connected, CLOSED or the timeout fails. `read()`
+copies at most the received size (RX_RSR) and the caller's room, across the end
+of the socket's ring, then moves RX_RD and issues RECV. `send()` and
+`send_some()` write at most the free size (TX_FSR), none while the previous SEND
+is not confirmed (SEND_OK), across the ring end, then move TX_WR and issue SEND.
+`close()` issues DISCON on a socket that carries data, CLOSE otherwise, and
+never waits; the chip finishes the close on its own. Every access holds the SPI
+bus as the library does.
 
 `bm_net::link_up()` tells the master whether the board's network interface is
 up and addressed. It never waits: it reads the driver's state or makes at most one
@@ -338,12 +376,13 @@ graceful wait, through the first form the library has:
 | Form | Libraries | Wait |
 |---|---|---|
 | `stop(1)` | ESP8266 core, Pico W (`stop()` and the ESP8266 `abort()` wait up to 300 ms for the peer's acknowledgements) | at most 1 ms |
-| `setConnectionTimeout(0)`, then `stop()` | Ethernet 2.0.2 (W5x00 AVR, P1AM; one status check, at most `delay(1)`, then `socketClose()`), EthernetENC and STM32Ethernet (their `stop()` does not wait), `NinaClient`, WiFiS3 | none, except WiFiS3 below |
+| `setConnectionTimeout(0)`, then `stop()` | Ethernet 2.0.2 on a branch that keeps the library client (one status check, at most `delay(1)`, then `socketClose()`), EthernetENC and STM32Ethernet (their `stop()` does not wait), `NinaClient`, WiFiS3 | none, except WiFiS3 below |
 | `stop()` | Energia lwIP (LOGO!): `stop()` does not wait | none |
 
-The close after a failed connect and after a lost link is this same close. In a
-master pass in which any endpoint's connection was closed no connect starts; the
-due endpoint connects on a later pass.
+The W5X00 branch closes through the socket registers (see "W5x00 sockets"). The
+close after a failed connect and after a lost link is this same close. In a loop
+pass in which any outbound connection was closed no connect starts; the due
+endpoint connects on a later pass.
 
 Branches whose library has no close that skips its wait set
 `BM_NET_CLOSE_WAITS`: `BOARD_PORTENTA` with `MBTCP_WIFI` on the Renesas core (Uno
@@ -416,3 +455,192 @@ report (the mbed cores, Opta and Nano RP2040 Connect among them, and the Renesas
 core): it takes the whole request in one `write()`, which returns once the last
 character is in the UART, so the pass is held for about the request's transmit
 time (8 bytes for a read: 4.2 ms at 19200 bd, 0.7 ms at 115200 bd).
+
+# MQTT client — module architecture
+
+The bare-metal MQTT client serves the program's MQTT blocks through the C1 API of
+`openplc_mqtt.h` (`openplc_mqtt_client_poll`, `openplc_mqtt_publish_start`,
+`openplc_mqtt_job_poll`, `openplc_mqtt_subscribe_start`, `openplc_mqtt_unsubscribe_start`,
+`openplc_mqtt_subscription_poll`, `openplc_mqtt_receive_pop`). It compiles to nothing with the skeleton stub
+`arduino/mqtt_config.h` (`MQTT_ENABLED 0`); the editor writes the real
+`mqtt_config.h` (`generate-mqtt-config-header.ts`) for a program using the MQTT
+blocks on a bare-metal board, sized from the profile of its class in the editor's board table.
+
+This folder's `openplc_mqtt.h` is the canonical copy. A board's build tree also
+carries `src/openplc_mqtt.h`, a copy of it made by the composer
+(`VENDOR_FACING_CONTRACT_HEADERS` in `compose-firmware-bundle.ts`), because
+arduino-cli compiles the generated program in `src/` as a library and only the
+esp32 core puts the sketch folder on that include path.
+
+## Layers
+
+```
+MQTT blocks (STruC++)  ->  openplc_mqtt.h (C1)
+mqtt_client.cpp        slots, jobs, subscriptions, every MQTT 3.1.1 packet, timers
+core_mqtt_serializer   coreMQTT v2.3.1 serializer only (MIT, LICENSE-coreMQTT)
+bm_stream.h            Transport (open, poll, read, send_some, close, open_error), Outbox
+bm_stream_plain        the plain Transport over bm_net::Connection
+bm_tls                 the TLS Transport (MQTT_TLS_ENABLED 1 only), project_certs.h
+bm_tls_worker          the TLS handshake worker task
+baremetal_net          sockets per adapter branch, connect token
+```
+
+`mqtt_client.cpp` sees only C1 and `bm_stream`, never a network class or
+`baremetal_net.h`. coreMQTT is the same version as the runtime's copy; only its
+serializer is built, with no allocation (`core_mqtt_config.h`). Board builds
+compile the serializer with `NDEBUG`, so its internal `assert()` preconditions
+compile to nothing and the serializer adds no reference to `__assert_func`,
+`abort` or `_exit` (the LOGO! 8 core has no `_exit`); its explicit parameter
+and response checks stay. The host harness defines `HOST` and keeps the asserts.
+
+## Scan integration
+
+`mqtt_task(cycle_slack_us())` runs after `mb_master_task()` in `scheduler()` and in
+`loop()`, before `runtime_apply_located_forces()`. The blocks call C1 during the
+scan; the task does the network work. A pass handles at most
+`MQTT_RX_PACKETS_PER_PASS` (1) incoming packet per connection, from what is
+buffered and one bounded read: a flood costs one packet per scan and never
+lengthens it. The slack argument is not consumed. A PUBLISH larger than the
+incoming buffer does not count as a packet while it is dropped.
+
+## Slots and jobs
+
+`MQTT_MAX_CONNECTIONS` slots, numbered from 1 (0 is none), outside the listeners'
+pool (`BM_NET_MQTT_SLOTS`). The rising edge of ENABLE takes a free slot (none:
+`LIMIT_REACHED`, 13) and the configuration; the falling edge marks it closing and
+the next task pass sends DISCONNECT if connected, closes without waiting, ends
+the jobs in flight with `CONNECTION_LOST` (19), wipes the credentials and frees
+the slot. A PLC that leaves RUN closes every slot the same way.
+
+Each connection has 4 jobs (`JOBS_PER_CONNECTION`), shared by publishes and
+unsubscribes. A start with every job in flight is `LIMIT_REACHED` (13). A start takes a free job, else the finished job
+that ended longest ago among those whose end `job_poll` already answered (DONE, or FAILED with its code), else the
+finished job that ended longest ago; a finished job nobody read stays readable while a read one can be taken. A
+handle carries a generation, so a
+stale handle answers `CONNECTION_LOST` (19), as after a release on Runtime v4.
+
+## Connection lifecycle
+
+1. Before any byte: a client certificate or key gives `NOT_SUPPORTED_ON_TARGET`
+   (17), TLS while `MQTT_TLS_ENABLED` is 0 gives 17, a broker that is not an IPv4
+   literal gives `HOST_NAME_NOT_SUPPORTED` (9). With TLS on (see "TLS"), an empty
+   `CA_CERT` gives `CERT_INVALID` (4), one longer than `MQTT_STRING_LEN` `TOO_LONG`
+   (11), one the project list does not hold `CERT_NAME_UNKNOWN` (5), one mbedTLS
+   cannot parse 4, and a TLS connection beyond `MQTT_MAX_TLS_CONNECTIONS` takes no
+   slot and gets `LIMIT_REACHED` (13). None of these is retried while enabled.
+2. The first attempt starts in the first pass after the enable whose
+   `claim_connect()` is granted; a down link (`bm_net::link_up()`) fails it with
+   `BROKER_UNREACHABLE` (2). CONNECT carries a clean session, the keep-alive
+   (default 30 s), the Last Will, username and password; an empty client ID is
+   generated from `openplc`, the device MAC and the slot number (21 characters).
+3. No CONNACK within the connect timeout (default 10 s), a refused connect or a
+   close before CONNACK gives 2; CONNACK 4 and 5 give `AUTH_REFUSED` (3), 1 to 3
+   `CONNECT_REFUSED` (20).
+4. Connected: any end of stream, and no PINGRESP within 10 s of a PINGREQ, give
+   `CONNECTION_LOST` (19); a packet of a type not expected gives
+   `PROTOCOL_VIOLATION` (16).
+5. While enabled, a failed first attempt, a refused CONNACK and a lost connection
+   are retried 1, 2, 4, 8 and 16 s after the failure, then every 30 s; a CONNACK
+   accepted starts the schedule over.
+
+Publishes are serialized into the connection's outgoing buffer in start order and
+sent with `send_some()`, continuing from the cursor across passes. A QoS 0 publish
+is done once all its bytes left; a QoS 1 publish once its PUBACK arrives, or
+`ACK_TIMEOUT` (15) 10 s after the start. A publish not connected is
+`NOT_CONNECTED` (10) at once. A job in flight when the connection ends gets 19 and
+is never resent.
+
+## Subscriptions and receive
+
+Each connection has `MQTT_MAX_SUBSCRIPTIONS` subscriptions (profile: class S 2,
+M and L 4), each with a queue of `MQTT_QUEUE_DEPTH` messages (S 1, M 2, L 4) of
+at most `MQTT_STRING_LEN` topic and `MQTT_MAX_PAYLOAD` payload bytes. A
+subscribe or unsubscribe whose filter is over `MQTT_STRING_LEN` is `TOO_LONG`
+(11), checked after the caller's arguments and before the filter's syntax
+(`INVALID_INPUT`, 21) and the connection. A subscribe with every subscription in
+use is `LIMIT_REACHED` (13); an ended one is taken again, the oldest first.
+Subscribes, unsubscribes and publishes are sent in start order; a subscription
+to restore goes first.
+
+- SUBACK 0 or 1 makes the subscription active, 0x80 ends it with
+  `SUBSCRIPTION_REFUSED` (14); no SUBACK within 10 s of the start is
+  `ACK_TIMEOUT` (15). An UNSUBACK ends every active subscription with that exact
+  filter.
+- A received message goes to every active subscription whose filter matches; a
+  full queue drops it, counts it lost and sets `QUEUE_OVERFLOW` (12). A topic or
+  payload over the profile sets `TOO_LONG` (11) on the matching subscriptions; a
+  topic too long to buffer sets it on every wildcard subscription. Each refusal
+  is reported by the next `subscription_poll` of that subscription, which then
+  resets the code; a queue overflow does not replace a pending `TOO_LONG`. A QoS
+  1 PUBLISH is always acknowledged.
+- A connection lost while enabled ends the subscribes in flight with 19; active
+  subscriptions keep their queue, readable while down, and are subscribed again
+  on the next connection, timed from that send (a refusal or no SUBACK ends
+  them). Disable and PLC stop end every subscription with 19, including one an
+  unsubscribe already ended.
+- The incoming buffer, `MQTT_IN_BUFFER_BYTES`, holds one largest accepted PUBLISH:
+  519 bytes on class S, 775 on M, 1287 on L. A larger PUBLISH is dropped as it
+  streams in, still acknowledged at QoS 1; any other packet larger than it, a
+  malformed packet or one not expected in the state is `PROTOCOL_VIOLATION` (16).
+
+`MQTT_LOG` (`mqtt_log.h`, `MQTT_DEBUG_LOG` 1 only) logs connects, failures with
+their code and closes, never a password, key or payload.
+
+## TLS
+
+`MQTT_TLS_ENABLED` 1 comes only from a board profile with `tls: true`: dual-core
+`esp32:esp32` boards of the editor's allowlist that list their network interfaces,
+none of them Ethernet. `bm_tls.h` stops the build with an
+`#error` on a board without `ARDUINO_ARCH_ESP32` and on a single-core ESP32
+(`CONFIG_FREERTOS_UNICORE`, read from `<sdkconfig.h>`). Off TLS, `bm_tls.cpp` and
+`bm_tls_worker.cpp` compile to nothing.
+
+- **Transport.** A connection with `TLS` set uses its `bm_tls::transport()`, which
+  holds its own `PlainTransport` for TCP (the pass's connect token and the
+  connect timeout as plain TCP), its own `mbedtls_ssl_config` and its trust
+  anchor, parsed when MQTT_CLIENT takes the slot and kept across attempts until
+  the slot takes another CA. Records are read and written on the loop: one `mbedtls_ssl_read()` per
+  read, and a write the stack could not take whole is repeated with the same
+  length. `open_error()` gives the code of a failed attempt: 4 for a broker
+  certificate refused, 8 (`TLS_HANDSHAKE_FAILED`) for any other handshake or
+  setup failure, 2 for TCP. A handshake still running at the connect timeout is 2,
+  as every timeout before CONNACK. 4 and 8 follow the backoff.
+- **Verification (SEC08).** The only trust anchor is the project certificate
+  `CA_CERT` names (`project_certs.h`: names and DER bytes, a bundle as its
+  certificates in order, and `PROJECT_CERTS_TIME_FLOOR`, the build time). The
+  verify callback requires the broker's IPv4 address as an iPAddress
+  subjectAltName (never the common name, and mbedTLS's own name check is off),
+  refuses any chain certificate whose notAfter is before
+  `PROJECT_CERTS_TIME_FLOOR`, and never reads notBefore or a clock. TLS 1.2 at
+  least, X25519 then P-256. No CONNECT is queued before the handshake ends.
+- **Worker (`bm_tls_worker`).** One FreeRTOS task, `mqtt_tls`, pinned to core 0
+  (the loop runs on core 1), stack 8192 bytes, priority 2, under lwIP (18) and the
+  Wi-Fi driver (23); created on the first TLS attempt. It runs one handshake job at
+  a time: `start()` refuses while a job is pending, so a second connection waits
+  in `STREAM_CONNECTING`. Jobs and outcomes cross in single-producer
+  single-consumer slots; the loop never waits for the worker.
+- **Ownership.** From `start()` until `poll()` reports done or failed, the
+  session and its TCP connection belong to the worker, which reads and writes the
+  socket with `Connection::recv_now()` and `send_now()`, which never close it.
+  Otherwise they belong to the loop, which alone closes and frees them. A close
+  during a handshake marks the job cancelled (it ends at its next step) and leaves
+  the transport reaping; `bm_tls::service()`, at the start of each `mqtt_task()`,
+  closes and frees it once the worker gave it back. A new open of that transport
+  is denied until then.
+- **Randomness.** The worker and the loop each draw from their own CTR-DRBG,
+  seeded only from `esp_fill_random()`. A configuration's RNG points at the
+  worker's DRBG while the worker owns its session and at the loop's afterwards.
+- **Host builds.** With `HOST`, `BM_TLS_WORKER_HOST_INLINE` runs the job inside
+  `poll()` and `BM_TLS_WORKER_HOST_PTHREAD` on a pthread; exactly one must be
+  defined (`tests/mqtt-baremetal/`).
+
+## Loop test readout (FC 0x51)
+
+Only with `LOOP_TEST_READOUT` (`openplc-cli compile --loop-test-readout`), on the
+editor's slave id like the HMI readout: request `[FC][flags]`, bit 0 starts the
+counts over after the read; response `[FC][STATUS][n][n x u32 BE]` with the
+longest interval between scan starts in µs, the scan overruns (a scan that started
+more than one task period after its due time), the TLS handshakes completed, the
+most handshakes in progress at once and the scans counted (`loop_readout.cpp`,
+fed at the start of `scheduler()`). Without the define neither the code nor the
+function code exists.

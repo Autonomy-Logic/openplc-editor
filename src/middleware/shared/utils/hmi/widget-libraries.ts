@@ -23,8 +23,12 @@ export const HMI_PROVIDED_HEADERS: readonly ProvidedHeader[] = [
   { name: HMI_CORE_HEADER, version: String(HMI_CORE_API_VERSION) },
 ]
 
-/** Headers a PLC build provides beyond the runtime's own: none. */
+/** Headers every PLC build provides beyond the runtime's own: none; a target's capabilities add theirs (`plcProvidedHeaders`). */
 export const PLC_PROVIDED_HEADERS: readonly ProvidedHeader[] = []
+
+/** `name@version` of each header, as library object keys and requirement caches record what a build provides. */
+export const providedHeaderNames = (headers: readonly ProvidedHeader[]): string[] =>
+  headers.map((h) => `${h.name}@${h.version ?? ''}`)
 
 /** File name of a release's checksum list, the release's only index. */
 export const WIDGETS_RELEASE_SUMS = 'SHA256SUMS'
