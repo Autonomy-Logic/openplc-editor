@@ -35,6 +35,7 @@ import { AIConversationList } from './ai-conversation-list'
 import { AISettingsPopover } from './ai-settings-popover'
 import { AITierBadge } from './ai-tier-badge'
 import { AIToolStatus, type ToolStatusEntry } from './ai-tool-status'
+import { useAgentTurn } from './use-agent-turn'
 import { useAssistantAccess } from './use-assistant-access'
 import { useStickToBottom } from './use-stick-to-bottom'
 
@@ -90,6 +91,8 @@ export const AIChatPanel = ({ transpileProject }: AIChatPanelProps = {}) => {
   const abortRef = useRef<AbortController | null>(null)
   const [streamingMessageId, setStreamingMessageId] = useState<string | null>(null)
   const [toolStatuses, setToolStatuses] = useState<ToolStatusEntry[]>([])
+  // Where a shell agent can be reached, chat turns go to it and the assistant's own path is not used.
+  const agentTurn = useAgentTurn(setStreamingMessageId)
   // Latched once this turn produces diff hunks; reset per turn and on Keep/Undo.
   const [hadDiffsThisTurn, setHadDiffsThisTurn] = useState(false)
 
@@ -265,6 +268,12 @@ export const AIChatPanel = ({ transpileProject }: AIChatPanelProps = {}) => {
 
   const handleSend = useCallback(
     async (userMessage: string) => {
+      if (agentTurn.available) {
+        followTail()
+        await agentTurn.send(userMessage)
+        return
+      }
+
       // Guard only: the composer is disabled in this state.
       if (!ai) {
         setAIError('AI is not available on this platform.')
@@ -533,6 +542,7 @@ export const AIChatPanel = ({ transpileProject }: AIChatPanelProps = {}) => {
     [
       store,
       ai,
+      agentTurn,
       needsSignIn,
       noteRefusal,
       pouName,
@@ -554,12 +564,13 @@ export const AIChatPanel = ({ transpileProject }: AIChatPanelProps = {}) => {
   )
 
   const handleCancel = useCallback(() => {
+    agentTurn.cancel()
     abortRef.current?.abort()
     abortRef.current = null
     setStreamingMessageId(null)
     setAgenticLoopRunning(false)
     setAILoading(false)
-  }, [setAgenticLoopRunning, setAILoading])
+  }, [agentTurn, setAgenticLoopRunning, setAILoading])
 
   const handleClear = useCallback(() => {
     clearConversation()
@@ -729,7 +740,7 @@ export const AIChatPanel = ({ transpileProject }: AIChatPanelProps = {}) => {
       </div>
 
       {/* Where the build opens the sign-in dialog by itself, no second one is offered. */}
-      {needsSignIn && (
+      {needsSignIn && !agentTurn.available && (
         <AIChatSignInNotice
           reason={signInReason}
           onSignIn={capabilities.requiresEdgeAccount ? undefined : () => setSignInOpen(true)}
@@ -740,8 +751,10 @@ export const AIChatPanel = ({ transpileProject }: AIChatPanelProps = {}) => {
         onSend={(msg) => void handleSend(msg)}
         onCancel={handleCancel}
         isLoading={!!streamingMessageId}
-        disabled={!ai || needsSignIn}
-        disabledReason={needsSignIn ? 'Sign in to Autonomy Edge to use the assistant.' : undefined}
+        disabled={!agentTurn.available && (!ai || needsSignIn)}
+        disabledReason={
+          needsSignIn && !agentTurn.available ? 'Sign in to Autonomy Edge to use the assistant.' : undefined
+        }
       />
 
       {needsSignIn && edgeAccount && !capabilities.requiresEdgeAccount && (
