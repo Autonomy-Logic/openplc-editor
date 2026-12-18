@@ -48,7 +48,7 @@ function contextFor(store: OpenPLCStore, variables: readonly PLCVariable[]): Fbd
 }
 
 /** The ST the compiler would emit for the body: shown for a diagram the text form cannot express. */
-function stOf(rung: FBDRungState): string {
+export function fbdBodySt(rung: FBDRungState): string {
   try {
     return emitFbdBody({
       rung: {
@@ -75,7 +75,7 @@ function stOf(rung: FBDRungState): string {
 }
 
 const bodyText = (rung: FBDRungState, context: FbdTextContext): string =>
-  printFbd(fbdToText(rung, context, () => stOf(rung)))
+  printFbd(fbdToText(rung, context, () => fbdBodySt(rung)))
 
 /** The FBD POU file as the agent sees it: declarations as written, then one line per element. */
 export function fbdFileText(store: OpenPLCStore, pouType: string, json: string): string {

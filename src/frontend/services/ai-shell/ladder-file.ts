@@ -43,7 +43,7 @@ function contextFor(store: OpenPLCStore, pouName: string, variables: readonly PL
 }
 
 /** The ST the compiler would emit for one rung: the body of a read-only rung. */
-function stOf(rung: RungLadderState): string {
+export function ladderRungSt(rung: RungLadderState): string {
   const nodes = rung.nodes.map((node) => ({
     id: node.id,
     type: node.type ?? '',
@@ -65,7 +65,7 @@ function stOf(rung: RungLadderState): string {
 }
 
 const textOf = (rung: RungLadderState, context: RungTextContext): string =>
-  printRung(rungToText(rung, context, () => stOf(rung)))
+  printRung(rungToText(rung, context, () => ladderRungSt(rung)))
 
 function lazy<T>(make: () => T): () => T {
   let value: { made: T } | undefined

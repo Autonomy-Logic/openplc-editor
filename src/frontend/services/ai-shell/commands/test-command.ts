@@ -16,7 +16,7 @@ export const TEST_HELP = [
 const MAX_TEST_FILES = 50
 const MAX_TEST_BYTES = 512 * 1024
 
-interface CommandOutput {
+export interface CommandOutput {
   stdout: string
   stderr: string
   exitCode: number
@@ -72,6 +72,17 @@ const STAGE_MESSAGE: Record<Exclude<UnitTestRun, { ok: true }>['stage'], string>
   toolchain: 'the test build failed; no tests ran',
 }
 
+/** Names the cause when the test build could not create a program that declares VAR_EXTERNAL. */
+function programWithGlobalsNote(output: string): string {
+  const program = /no matching constructor for initialization of 'Program_(\w+)'/.exec(output)?.[1]
+  if (program === undefined) return ''
+  return (
+    `The test build cannot create an instance of program ${program}: it declares VAR_EXTERNAL, and a test cannot ` +
+    'give a program its globals. Test the function blocks and functions it calls instead, and read its compiled ' +
+    'logic with openplc pou st.\n'
+  )
+}
+
 /**
  * Runs `openplc test`: builds the project as the overlay has it, pending changes included, with the given test files,
  * and runs them on the editor's WebAssembly toolchain. The runner's output and exit code come back unchanged.
@@ -93,8 +104,10 @@ export async function runTestCommand(
   } catch (error) {
     return failure(`the test build failed: ${error instanceof Error ? error.message : String(error)}; no tests ran`)
   }
-  if (!run.ok)
-    return { stdout: '', stderr: `openplc test: ${STAGE_MESSAGE[run.stage]}\n${run.output.trimEnd()}\n`, exitCode: 1 }
+  if (!run.ok) {
+    const stderr = `openplc test: ${STAGE_MESSAGE[run.stage]}\n${programWithGlobalsNote(run.output)}${run.output.trimEnd()}\n`
+    return { stdout: '', stderr, exitCode: 1 }
+  }
   return { stdout: run.stdout, stderr: `${standInNote(run.standIns)}${run.stderr}`, exitCode: run.exitCode }
 }
 
