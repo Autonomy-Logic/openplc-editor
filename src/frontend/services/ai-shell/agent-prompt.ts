@@ -1,5 +1,5 @@
 import type { OpenPLCStore } from '../../store'
-import { PROJECT_ROOT, TESTS_ROOT } from './project-fs'
+import { PROJECT_ROOT, SCRATCH_ROOT, TESTS_ROOT } from './project-fs'
 import { LIBRARIES_ROOT, PACKAGES_ROOT, REFERENCE_ROOT } from './reference-files'
 import { type SkillBundle, skillIndex, SKILLS_ROOT } from './skills'
 
@@ -19,6 +19,8 @@ const SHELL = [
   `- \`${REFERENCE_ROOT}\`: facts about this editor build (commands, text forms, schemas). \`${SKILLS_ROOT}\`: how to do`,
   '  each kind of work well.',
   `- \`${TESTS_ROOT}\`: your unit tests. They never enter the project.`,
+  `- \`${SCRATCH_ROOT}\`: your scratchpad. Throwaway POUs and tests you write there run with \`openplc scratch test\` on`,
+  "  a copy of the project, so you can try a library block or a construct without touching the user's code.",
   '- `openplc help` lists every command; `openplc help <command>` shows one.',
   '',
   'Nothing you do changes the project straight away. Every change waits for the user, who sees it as a diff in the',
@@ -32,6 +34,9 @@ const RULES = [
   '- Do not guess a command, a syntax or a block name. Look it up: `openplc help`, the reference files, the library',
   '  signatures. A guess that happens to be accepted can still be wrong.',
   '- A refused write or command tells you why on stderr. Fix the cause; do not work around it.',
+  '- Do not reason about how something behaves when you can observe it. `openplc pou st <name>` shows what a diagram',
+  '  compiles to. A small experiment in the scratchpad shows what a library block, an operator or a construct does.',
+  '  Run one before you tell the user that code is wrong or might misbehave.',
   '- Verify your work. After a change to logic, write unit tests in the tests folder and run `openplc test`. Python and',
   '  C++ blocks cannot be unit tested: say so, and say they need a debug session on the simulator or on hardware.',
   '- Check that the project still compiles before you report: `openplc build --check`.',

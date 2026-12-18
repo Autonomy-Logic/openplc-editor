@@ -12,6 +12,8 @@ import { READ_ONLY_ROOTS } from './reference-files'
 
 /** Where the agent keeps its unit tests: outside the project, never reviewed, gone once nothing is pending. */
 export const TESTS_ROOT = '/tests'
+/** Where the agent writes throwaway POUs and tests; never part of the project. */
+export const SCRATCH_ROOT = '/scratch'
 
 type WriteOptions = Parameters<InMemoryFs['writeFile']>[2]
 type ReadOptions = Parameters<InMemoryFs['readFile']>[1]
@@ -56,16 +58,19 @@ export class ProjectFs extends InMemoryFs {
     this.mkdirSync(PROJECT_ROOT, { recursive: true })
     this.mkdirSync('/tmp', { recursive: true })
     this.mkdirSync(TESTS_ROOT, { recursive: true })
+    this.mkdirSync(SCRATCH_ROOT, { recursive: true })
     for (const [path, content] of fixed) {
       this.mkdirSync(path.slice(0, path.lastIndexOf('/')) || '/', { recursive: true })
       this.writeFileSync(path, content)
     }
   }
 
-  /** Deletes the agent's unit tests. */
+  /** Deletes the agent's unit tests and scratch files. */
   async clearTests(): Promise<void> {
-    await super.rm(TESTS_ROOT, { recursive: true, force: true })
-    this.mkdirSync(TESTS_ROOT, { recursive: true })
+    for (const root of [TESTS_ROOT, SCRATCH_ROOT]) {
+      await super.rm(root, { recursive: true, force: true })
+      this.mkdirSync(root, { recursive: true })
+    }
   }
 
   private relative(path: string): string | undefined {

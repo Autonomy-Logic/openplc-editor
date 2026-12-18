@@ -80,4 +80,17 @@ describe('openplc test with a program that uses globals', () => {
     expect(result.stderr).toContain('openplc pou st')
     expect(result.stderr).toContain("initialization of 'Program_MAIN'")
   })
+
+  it('names the cause when a test declares a library block in its own VAR', async () => {
+    setUnitTestRunner(() =>
+      Promise.resolve({
+        ok: false,
+        stage: 'toolchain',
+        output: "test_main.cpp:25:5: error: unknown type name 'IEC_TON'",
+      }),
+    )
+    await run('mkdir -p /tests && echo "TEST \'t\' END_TEST" > /tests/t.st')
+    const result = await session.run('openplc test')
+    expect(result.stderr).toContain('A test cannot declare TON in its own VAR')
+  })
 })
