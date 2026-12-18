@@ -37,8 +37,8 @@ import {
   type MessageConnection,
 } from 'vscode-languageserver-protocol'
 
-import { targetCapabilitiesOf } from '../../hooks/use-target-capabilities'
 import type { OpenPLCStore } from '../../store'
+import { targetCapabilitiesOf } from '../../store/slices/device/selectors'
 import { dataTypeLineSpans, serializeDataTypeToText } from '../../utils/PLC/data-type-serializer'
 import { serializePouScopeForQuery } from '../../utils/PLC/pou-signature-serializer'
 import {
