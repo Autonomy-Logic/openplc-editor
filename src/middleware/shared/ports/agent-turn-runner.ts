@@ -2,18 +2,26 @@
  * A runner that takes a chat turn to the shell agent and streams back what it does. The chat panel asks for it here;
  * the app registers one where such an agent can be reached.
  */
+
+/** What a turn used, as its runner measured it. */
+export interface AgentTurnUsage {
+  costUsd: number
+  /** Input and output tokens of every model call of the turn, cached input included. */
+  tokens: number
+}
+
 export type AgentTurnEvent =
   /** A block of the agent's answer. */
   | { type: 'text'; text: string }
-  /** A shell command the agent ran in the editor. */
-  | { type: 'command'; command: string }
+  /** A shell command the agent ran in the editor; `description` says what it is for, in plain words. */
+  | { type: 'command'; command: string; description?: string }
   | { type: 'error'; message: string }
-  /** The turn ended; `note` says how, for example its cost. */
-  | { type: 'done'; note?: string }
+  /** The turn ended; `note` says how. */
+  | { type: 'done'; note?: string; usage?: AgentTurnUsage }
 
 export interface AgentTurnOptions {
   signal: AbortSignal
-  /** True when the turn opens a new conversation. */
+  /** True when the turn opens a new conversation: the agent starts without the earlier ones. */
   fresh: boolean
 }
 

@@ -27,6 +27,7 @@ import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../store'
 import type { AIReviewCheckpoint } from '../../../../store/slices/ai/types'
 import { EdgeSignInModal } from '../../../_organisms/edge-sign-in-modal'
 import { AgentChangesList } from './agent-changes-list'
+import { AgentUsage } from './agent-usage'
 import { AIChatInput } from './ai-chat-input'
 import { AIChatTurn } from './ai-chat-message'
 import { AIChatSignInNotice } from './ai-chat-sign-in'
@@ -573,8 +574,9 @@ export const AIChatPanel = ({ transpileProject }: AIChatPanelProps = {}) => {
   }, [agentTurn, setAgenticLoopRunning, setAILoading])
 
   const handleClear = useCallback(() => {
+    agentTurn.reset()
     clearConversation()
-  }, [clearConversation])
+  }, [agentTurn, clearConversation])
 
   const turnMutated = toolStatuses.some((s) => s.status === 'success' && isMutatingTool(s.toolName))
   // Non-diff mutations have no per-hunk controls; only the bar can keep/revert them.
@@ -634,9 +636,9 @@ export const AIChatPanel = ({ transpileProject }: AIChatPanelProps = {}) => {
             type='button'
             onClick={handleClear}
             className='rounded px-2 py-1 text-[12px] text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-800 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-white'
-            title='Clear conversation'
+            title={agentTurn.available ? 'Start over: the agent forgets this conversation' : 'Clear conversation'}
           >
-            Clear
+            {agentTurn.available ? 'Clear context' : 'Clear'}
           </button>
         )}
         {ai?.conversations && (
@@ -746,6 +748,8 @@ export const AIChatPanel = ({ transpileProject }: AIChatPanelProps = {}) => {
           onSignIn={capabilities.requiresEdgeAccount ? undefined : () => setSignInOpen(true)}
         />
       )}
+
+      {agentTurn.available && <AgentUsage usage={agentTurn.usage} />}
 
       <AIChatInput
         onSend={(msg) => void handleSend(msg)}

@@ -1,28 +1,59 @@
-import { useCallback, useRef, useSyncExternalStore } from 'react'
+import { useCallback, useRef, useState, useSyncExternalStore } from 'react'
 import { v4 as uuidv4 } from 'uuid'
 
-import { getAgentTurnRunner, subscribeAgentTurnRunner } from '../../../../../middleware/shared/ports/agent-turn-runner'
+import {
+  type AgentTurnEvent,
+  type AgentTurnUsage,
+  getAgentTurnRunner,
+  subscribeAgentTurnRunner,
+} from '../../../../../middleware/shared/ports/agent-turn-runner'
 import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../store'
 
-const COMMAND_PREVIEW = 160
+const STEP_PREVIEW = 120
 
-/** A command as one line of the answer: its first line, shortened, in code style. */
-function commandLine(command: string): string {
-  const first = command.split('\n')[0].replace(/`/g, "'")
-  const more = command.includes('\n') || first.length > COMMAND_PREVIEW ? ' …' : ''
-  return `\`$ ${first.slice(0, COMMAND_PREVIEW)}${more}\``
+/** What the answer shows of one turn, in order: the agent's text, and runs of the steps it took between texts. */
+export type AnswerPart = { kind: 'text'; text: string } | { kind: 'steps'; steps: string[] }
+
+/** A command as one step of the answer: what it is for, or a plain label when the agent did not say. */
+function stepOf(event: Extract<AgentTurnEvent, { type: 'command' }>): string {
+  const description = event.description?.trim().replace(/\s+/g, ' ') ?? ''
+  if (description === '') return 'Ran a shell command'
+  return description.length > STEP_PREVIEW ? `${description.slice(0, STEP_PREVIEW)}…` : description
 }
+
+/** The answer as Markdown: each run of steps is a list, in a lighter voice than the agent's own text. */
+export function renderAnswer(parts: readonly AnswerPart[]): string {
+  return parts
+    .map((part) => (part.kind === 'text' ? part.text : part.steps.map((step) => `- _${step}_`).join('\n')))
+    .join('\n\n')
+}
+
+/** Adds one event to the answer's parts; consecutive commands join one run of steps. */
+export function withEvent(parts: readonly AnswerPart[], event: AgentTurnEvent): AnswerPart[] {
+  if (event.type === 'text') return [...parts, { kind: 'text', text: event.text }]
+  if (event.type === 'error') return [...parts, { kind: 'text', text: `Error: ${event.message}` }]
+  if (event.type === 'done') return event.note ? [...parts, { kind: 'text', text: `_${event.note}_` }] : [...parts]
+  const last = parts[parts.length - 1]
+  if (last?.kind === 'steps') return [...parts.slice(0, -1), { kind: 'steps', steps: [...last.steps, stepOf(event)] }]
+  return [...parts, { kind: 'steps', steps: [stepOf(event)] }]
+}
+
+const NO_USAGE: AgentTurnUsage = { costUsd: 0, tokens: 0 }
 
 export interface AgentTurn {
   /** Whether a shell agent can be reached; chat turns then go to it. */
   available: boolean
+  /** What the turns of this conversation used so far. */
+  usage: AgentTurnUsage
   send: (prompt: string) => Promise<void>
   cancel: () => void
+  /** Ends the running turn and starts the usage count again, for a new conversation. */
+  reset: () => void
 }
 
 /**
- * Chat turns for the shell agent: sends the prompt to the registered runner and shows its answer and the commands it
- * runs in one message. Its changes to the project show in the agent's own review, not here.
+ * Chat turns for the shell agent: sends the prompt to the registered runner and shows its answer and the steps it
+ * takes in one message. Its changes to the project show in the agent's own review, not here.
  */
 export function useAgentTurn(setStreamingMessageId: (id: string | null) => void): AgentTurn {
   const store = useOpenPLCStoreApi()
@@ -30,6 +61,7 @@ export function useAgentTurn(setStreamingMessageId: (id: string | null) => void)
     (s) => s.aiActions,
   )
   const available = useSyncExternalStore(subscribeAgentTurnRunner, () => getAgentTurnRunner() !== null)
+  const [usage, setUsage] = useState<AgentTurnUsage>(NO_USAGE)
   const abortRef = useRef<AbortController | null>(null)
 
   const send = useCallback(
@@ -48,22 +80,27 @@ export function useAgentTurn(setStreamingMessageId: (id: string | null) => void)
       const controller = new AbortController()
       abortRef.current = controller
 
-      const parts: string[] = []
-      const show = (part: string): void => {
-        parts.push(part)
-        updateMessageContent(answerId, parts.join('\n\n'))
+      let parts: AnswerPart[] = []
+      const show = (event: AgentTurnEvent): void => {
+        parts = withEvent(parts, event)
+        updateMessageContent(answerId, renderAnswer(parts))
       }
       try {
         for await (const event of runner(prompt, { signal: controller.signal, fresh })) {
-          if (event.type === 'text') show(event.text)
-          else if (event.type === 'command') show(commandLine(event.command))
-          else if (event.type === 'error') show(`Error: ${event.message}`)
-          else if (event.note) show(`_${event.note}_`)
+          show(event)
+          if (event.type === 'done' && event.usage) {
+            const spent = event.usage
+            setUsage((before) => ({ costUsd: before.costUsd + spent.costUsd, tokens: before.tokens + spent.tokens }))
+          }
         }
       } catch (error) {
-        if (!controller.signal.aborted) show(`Error: ${error instanceof Error ? error.message : String(error)}`)
+        if (!controller.signal.aborted) {
+          show({ type: 'error', message: error instanceof Error ? error.message : String(error) })
+        }
       }
-      if (parts.length === 0) show(controller.signal.aborted ? 'Stopped.' : 'The agent did not answer.')
+      if (parts.length === 0) {
+        show({ type: 'text', text: controller.signal.aborted ? 'Stopped.' : 'The agent did not answer.' })
+      }
       if (abortRef.current === controller) {
         abortRef.current = null
         setStreamingMessageId(null)
@@ -78,5 +115,10 @@ export function useAgentTurn(setStreamingMessageId: (id: string | null) => void)
     abortRef.current?.abort()
   }, [])
 
-  return { available, send, cancel }
+  const reset = useCallback(() => {
+    abortRef.current?.abort()
+    setUsage(NO_USAGE)
+  }, [])
+
+  return { available, usage, send, cancel, reset }
 }
