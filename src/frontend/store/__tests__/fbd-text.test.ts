@@ -114,6 +114,14 @@ describe('FBD text form', () => {
     expect(st(build(text))).toBe(st(rung))
   })
 
+  it('grows a MUX, whose inputs start at IN0, to the highest input written', () => {
+    const text = ['@m = MUX(K := 3, IN0 := 25, IN1 := 12, IN2 := 7, IN3 := 13, IN4 := 42)', '@o = OUT Picked := @m.OUT']
+    const rung = build(text.join('\n'))
+    expect(textOf(rung)).toContain(text[0])
+    expect(st(rung)).toContain('MUX(3, 25, 12, 7, 13, 42)')
+    expect(() => build('@m = MUX(K := 0, IN0 := 1, IN1 := 2)')).not.toThrow()
+  })
+
   it('emits the ST a hand-made program expects', () => {
     const rung = build(['@t = T0:TON(IN := Start, PT := T#2s)', '@o = OUT Lamp := @t.Q'].join('\n'))
     const body = st(rung)

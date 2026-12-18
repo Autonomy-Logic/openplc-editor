@@ -201,6 +201,11 @@ describe('Ladder text form', () => {
     expect(blocksInOutputNetworks).toBeGreaterThan(20)
   }, 60000)
 
+  it('grows a MUX, whose inputs start at IN0, to the highest input written', () => {
+    const text = 'RUNG r5\n  b0 & MUX(EN, K := 3, IN0 := 25, IN1 := 12, IN2 := 7, IN3 := 13, IN4 := 42) -> b2;'
+    expect(printRung(rungToText(build(text), context, () => ''))).toBe(text)
+  })
+
   it('grows an extensible block to its highest input when an input in between is left empty', () => {
     const rung = build('RUNG r4\n  b0 & ADD(EN, IN1 := 1, IN3 := 3) -> b2;')
     expect(printRung(rungToText(rung, context, () => ''))).toBe('RUNG r4\n  b0 & ADD(EN, IN1 := 1, IN3 := 3) -> b2;')
