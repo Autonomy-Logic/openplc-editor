@@ -4,9 +4,10 @@ import { getUnitTestRunner } from '../../../../middleware/shared/ports/unit-test
 import type { IFileSystem } from '../../../vendor/just-bash/browser'
 import type { AgentOverlay } from '../overlay'
 import { normalizePath, PROJECT_ROOT, TESTS_ROOT } from '../project-fs'
+import { checkHmi } from './hmi-check-command'
 
 export const BUILD_HELP = [
-  'build --check               compile the project with the pending changes, without building for a device',
+  'build --check               compile the project and its HMI with the pending changes, without building for a device',
 ]
 
 export const TEST_HELP = [
@@ -119,7 +120,8 @@ export async function runBuildCommand(overlay: AgentOverlay, args: string[]): Pr
   }
   const checker = getProgramChecker()
   if (!checker) return fail('unavailable: this editor cannot compile the project here', 1)
-  const projectData = (await overlay.shadowStore()).getState().projectActions.getCompileReadyProjectData()
+  const store = await overlay.shadowStore()
+  const projectData = store.getState().projectActions.getCompileReadyProjectData()
   let check: ProgramCheck
   try {
     check = await checker({ projectData })
@@ -130,5 +132,16 @@ export async function runBuildCommand(overlay: AgentOverlay, args: string[]): Pr
     const reason = check.stage === 'program' ? 'the project does not compile' : 'this project cannot be checked'
     return fail(`${reason}\n${check.output.trimEnd()}`, 1)
   }
-  return { stdout: 'The project compiles.\n', stderr: standInNote(check.standIns), exitCode: 0 }
+  const notes = [standInNote(check.standIns)]
+  let stdout = 'The project compiles.\n'
+  const hmi = await checkHmi(store)
+  if (hmi.kind === 'failed') {
+    return fail(`the program compiles, but the HMI does not\n${[...hmi.errors, ...hmi.warnings].join('\n')}`, 1)
+  }
+  if (hmi.kind === 'ok') {
+    stdout += `${hmi.summary}\n`
+    notes.push(...hmi.warnings.map((warning) => `warning: ${warning}\n`))
+  }
+  if (hmi.kind === 'unavailable') notes.push('note: the HMI screens and widgets were not compiled here.\n')
+  return { stdout, stderr: notes.join(''), exitCode: 0 }
 }

@@ -13,6 +13,7 @@ import { CreateEditorObjectFromTab } from './frontend/store/slices/tabs/utils'
 import { installMonacoCancellationGuard } from './frontend/utils/monaco-cancellation'
 import { catalogBaseUrl } from './middleware/adapters/editor/package-adapter'
 import { setShellEsiPort } from './middleware/shared/ports/esi-port-registry'
+import { setHmiChecker } from './middleware/shared/ports/hmi-checker'
 import { setProgramChecker } from './middleware/shared/ports/program-checker'
 import { setUnitTestRunner } from './middleware/shared/ports/unit-test-runner'
 
@@ -26,6 +27,12 @@ setProgramChecker(editorPorts.compiler.checkProgram?.bind(editorPorts.compiler) 
 
 // How the agent's `openplc ethercat` reads the ESI repository.
 setShellEsiPort(editorPorts.esi ?? null)
+
+// How the agent's `openplc hmi check` builds the HMI: the preview build, with no session started.
+const hmiPreview = editorPorts.hmiPreview
+setHmiChecker(
+  hmiPreview ? { build: (request) => hmiPreview.build(request), stlibSource: editorPorts.stlibSource } : null,
+)
 
 // The agent's skills: the newest published release this editor supports replaces the ones it started with.
 void loadPublishedSkills({

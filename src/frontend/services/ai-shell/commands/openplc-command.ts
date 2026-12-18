@@ -8,6 +8,7 @@ import { buildConfigCommand, CONFIG_HELP } from './config-commands'
 import { buildDeviceCommand, describeDevice, DEVICE_HELP } from './device-commands'
 import { buildElementCommand, ELEMENT_HELP } from './element-commands'
 import { ETHERCAT_HELP, ethercatCommand } from './ethercat-commands'
+import { HMI_CHECK_HELP, runHmiCheckCommand } from './hmi-check-command'
 import { buildIoCommand, buildPinCommand, describeIo, describePins, IO_HELP, PIN_HELP } from './io-commands'
 import { buildLibraryCommand, describeLibraries, LIBRARY_HELP } from './library-commands'
 import { buildOpcUaCommand, describeOpcUa, OPCUA_HELP } from './opcua-commands'
@@ -25,6 +26,7 @@ export const HELP_LINES: readonly string[] = [
   ...IO_HELP,
   ...DEVICE_HELP,
   ...SETTINGS_HELP,
+  ...HMI_CHECK_HELP,
   ...TEST_HELP,
   ...BUILD_HELP,
 ].map((line) => (line.startsWith('openplc ') ? line : `openplc ${line}`))
@@ -100,6 +102,10 @@ export function createOpenplcCommand(overlay: AgentOverlay, tree: ProjectTree): 
     if (noun === 'build') {
       await tree.reconcile()
       return runBuildCommand(overlay, argv.slice(1))
+    }
+    if (noun === 'hmi' && verb === 'check') {
+      await tree.reconcile()
+      return runHmiCheckCommand(await overlay.shadowStore())
     }
     if (noun === 'test') {
       await tree.reconcile()
