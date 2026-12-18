@@ -105,7 +105,7 @@ export function createOpenplcCommand(overlay: AgentOverlay, tree: ProjectTree): 
     }
     if (noun === 'hmi' && verb === 'check') {
       await tree.reconcile()
-      return runHmiCheckCommand(await overlay.shadowStore())
+      return runHmiCheckCommand(await overlay.shadowStore(), rest)
     }
     if (noun === 'test') {
       await tree.reconcile()

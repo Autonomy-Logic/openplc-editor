@@ -4,6 +4,7 @@ import type {
   HmiPreviewBuild,
   HmiPreviewRequest,
 } from '../../../../middleware/shared/ports/hmi-preview-types'
+import { newHmiScreenSource } from '../../../../middleware/shared/utils/hmi/project-files'
 import { hmiLibraryBlocks, hmiPlcVariables } from '../../../../middleware/shared/utils/hmi/plc-variables'
 import { projectLibraryNames } from '../../../../middleware/shared/utils/library/project-libraries'
 import type { OpenPLCStore } from '../../../store'
@@ -11,31 +12,35 @@ import { hmiPlcDeclarations } from '../../../utils/PLC/hmi-plc-declarations'
 import { loadHmiPlcLibraries } from '../../hmi-code/plc-libraries'
 
 export const HMI_CHECK_HELP = [
-  'openplc hmi check (builds the HMI with the pending changes, as the preview does, and reports what does not compile)',
+  'openplc hmi check <screen|widget> (builds that one preview with the pending changes and reports what does not compile)',
 ]
 
 export type HmiCheck =
-  /** The project has no screen and no widget. */
-  | { kind: 'none' }
+  /** The project has no screen or widget of that name; `names` are the ones it has. */
+  | { kind: 'unknown'; names: string[] }
   /** This editor cannot build the HMI here. */
   | { kind: 'unavailable' }
   | { kind: 'ok'; summary: string; warnings: string[] }
   | { kind: 'failed'; errors: string[]; warnings: string[] }
 
-const plural = (count: number, one: string): string => `${count} ${one}${count === 1 ? '' : 's'}`
-
 const line = (diagnostic: HmiDiagnostic): string =>
   `${diagnostic.file}${diagnostic.line === undefined ? '' : `:${diagnostic.line}`}: ${diagnostic.message}`
 
+const same = (a: string, b: string): boolean => a.toUpperCase() === b.toUpperCase()
+
 /**
- * Builds the HMI of `store`, pending changes included, into a preview module and reports its diagnostics. With
- * screens, one build covers them and the widgets they use; with widgets only, each widget is built on its own.
+ * Builds the preview of one screen or one widget of `store`, pending changes included, and reports its diagnostics.
+ * The other screens go in as empty stand-ins, so their names still resolve and their code is not compiled.
  */
-export async function checkHmi(store: OpenPLCStore): Promise<HmiCheck> {
+export async function checkHmi(store: OpenPLCStore, name: string): Promise<HmiCheck> {
   const state = store.getState()
   const project = state.projectActions.getCompileReadyProjectData()
   const hmi = project.hmi
-  if (!hmi || (hmi.screens.length === 0 && hmi.widgets.length === 0)) return { kind: 'none' }
+  const screen = hmi?.screens.find((each) => same(each.name, name))
+  const widget = screen ? undefined : hmi?.widgets.find((each) => same(each.name, name))
+  if (!hmi || (!screen && !widget)) {
+    return { kind: 'unknown', names: [...(hmi?.screens ?? []), ...(hmi?.widgets ?? [])].map((each) => each.name) }
+  }
   const checker = getHmiChecker()
   if (!checker) return { kind: 'unavailable' }
 
@@ -44,34 +49,28 @@ export async function checkHmi(store: OpenPLCStore): Promise<HmiCheck> {
     libraries.includes(archive.name),
   )
   const request: HmiPreviewRequest = {
-    screens: hmi.screens,
+    screens: hmi.screens.map((each) =>
+      each === screen ? each : { name: each.name, source: newHmiScreenSource(each.name) },
+    ),
     widgets: hmi.widgets,
     settings: hmi.settings,
     plcVariables: hmiPlcVariables(project, hmiLibraryBlocks(archives)),
     plcDeclarations: hmiPlcDeclarations(project),
     projectNames: [...project.pous.map((pou) => pou.name), ...project.dataTypes.map((type) => type.name)],
     libraries,
+    ...(widget ? { widgetPreview: widget.name } : {}),
   }
-  const requests =
-    hmi.screens.length > 0 ? [request] : hmi.widgets.map((widget) => ({ ...request, widgetPreview: widget.name }))
-
-  const errors: string[] = []
-  const warnings: string[] = []
-  for (const each of requests) {
-    let build: HmiPreviewBuild
-    try {
-      build = await checker.build(each)
-    } catch (error) {
-      errors.push(`HMI: the build failed: ${error instanceof Error ? error.message : String(error)}`)
-      continue
-    }
-    warnings.push(...build.warnings.map(line))
-    if (!build.ok) errors.push(...build.errors.map(line))
+  let build: HmiPreviewBuild
+  try {
+    build = await checker.build(request)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    return { kind: 'failed', errors: [`HMI: the build failed: ${message}`], warnings: [] }
   }
-  const unique = (lines: string[]): string[] => [...new Set(lines)]
-  if (errors.length > 0) return { kind: 'failed', errors: unique(errors), warnings: unique(warnings) }
-  const summary = `The HMI compiles: ${plural(hmi.screens.length, 'screen')}, ${plural(hmi.widgets.length, 'widget')}.`
-  return { kind: 'ok', summary, warnings: unique(warnings) }
+  const warnings = build.warnings.map(line)
+  if (!build.ok) return { kind: 'failed', errors: build.errors.map(line), warnings }
+  const what = screen ? `Screen ${screen.name}` : `Widget ${widget?.name ?? name}`
+  return { kind: 'ok', summary: `${what} compiles.`, warnings }
 }
 
 interface CommandOutput {
@@ -82,21 +81,29 @@ interface CommandOutput {
 
 const warningText = (warnings: string[]): string => warnings.map((warning) => `warning: ${warning}\n`).join('')
 
-/** Runs `openplc hmi check`. */
-export async function runHmiCheckCommand(store: OpenPLCStore): Promise<CommandOutput> {
-  const check = await checkHmi(store)
+/** Runs `openplc hmi check <name>`. */
+export async function runHmiCheckCommand(store: OpenPLCStore, args: string[]): Promise<CommandOutput> {
+  const fail = (message: string, exitCode: number): CommandOutput => ({
+    stdout: '',
+    stderr: `openplc hmi: ${message}\n`,
+    exitCode,
+  })
+  const [name] = args
+  if (args.length !== 1 || name.startsWith('-')) return fail('usage: openplc hmi check <screen|widget>', 2)
+  const check = await checkHmi(store, name)
   switch (check.kind) {
-    case 'none':
-      return { stdout: 'The project has no HMI screens or widgets.\n', stderr: '', exitCode: 0 }
+    case 'unknown':
+      return fail(
+        check.names.length === 0
+          ? `no screen or widget '${name}': the project has no HMI`
+          : `no screen or widget '${name}'; the project has: ${check.names.join(', ')}`,
+        1,
+      )
     case 'unavailable':
-      return { stdout: '', stderr: 'openplc hmi: unavailable: this editor cannot build the HMI here\n', exitCode: 1 }
+      return fail('unavailable: this editor cannot build the HMI here', 1)
     case 'ok':
       return { stdout: `${check.summary}\n`, stderr: warningText(check.warnings), exitCode: 0 }
     case 'failed':
-      return {
-        stdout: '',
-        stderr: `openplc hmi: the HMI does not compile\n${check.errors.join('\n')}\n${warningText(check.warnings)}`,
-        exitCode: 1,
-      }
+      return fail(`${name} does not compile\n${check.errors.join('\n')}\n${warningText(check.warnings)}`.trimEnd(), 1)
   }
 }

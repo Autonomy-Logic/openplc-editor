@@ -41,34 +41,53 @@ afterEach(() => {
   setProgramChecker(null)
 })
 
+const STAND_IN = /HorizontalStack1 : HmiHorizontalStack/
+
 describe('openplc hmi check', () => {
-  it('says so when the project has no HMI, without building', async () => {
+  it('needs the name of one screen or widget', async () => {
     const result = await shell.run('openplc hmi check')
-    expect(result.stdout).toBe('The project has no HMI screens or widgets.\n')
-    expect(result.exitCode).toBe(0)
+    expect(result.exitCode).toBe(2)
+    expect(result.stderr).toBe('openplc hmi: usage: openplc hmi check <screen|widget>\n')
     expect(requests).toEqual([])
   })
 
-  it('builds the pending screens with the project program as context', async () => {
-    await shell.run('openplc pou create Main --type program --language st')
+  it('names what the project has when the name is unknown, without building', async () => {
     await shell.run('openplc hmi create screen Home')
     await shell.run('openplc hmi create widget Gauge')
-    const result = await shell.run('openplc hmi check')
-    expect(result.stdout).toBe('The HMI compiles: 1 screen, 1 widget.\n')
-    expect(result.exitCode).toBe(0)
+    const result = await shell.run('openplc hmi check Nope')
+    expect(result.exitCode).toBe(1)
+    expect(result.stderr).toBe("openplc hmi: no screen or widget 'Nope'; the project has: Home, Gauge\n")
+    expect(requests).toEqual([])
+  })
+
+  it('builds the screen asked about, with the other screens as empty stand-ins', async () => {
+    await shell.run('openplc pou create Main --type program --language st')
+    await shell.run('openplc hmi create screen Home')
+    await shell.run('openplc hmi create screen Detail')
+    await shell.run("sed -i 's/HorizontalStack1/Body/' /project/hmi/Home.st /project/hmi/Detail.st")
+    const result = await shell.run('openplc hmi check home')
+    expect(result.stderr).toBe('')
+    expect(result.stdout).toBe('Screen Home compiles.\n')
     expect(requests).toHaveLength(1)
-    expect(requests[0].screens.map((screen) => screen.name)).toEqual(['Home'])
-    expect(requests[0].widgets.map((widget) => widget.name)).toEqual(['Gauge'])
+    const sources = new Map(requests[0].screens.map((screen) => [screen.name, screen.source]))
+    expect([...sources.keys()].sort()).toEqual(['Detail', 'Home'])
+    expect(sources.get('Home')).toContain('Body : HmiHorizontalStack')
+    expect(sources.get('Detail')).toMatch(STAND_IN)
     expect(requests[0].projectNames).toContain('Main')
     expect(requests[0].widgetPreview).toBeUndefined()
   })
 
-  it('builds each widget on its own when there is no screen', async () => {
+  it('builds the preview of the widget asked about, with every screen as a stand-in', async () => {
+    await shell.run('openplc hmi create screen Home')
+    await shell.run("sed -i 's/HorizontalStack1/Body/' /project/hmi/Home.st")
     await shell.run('openplc hmi create widget Gauge')
     await shell.run('openplc hmi create widget Dial')
-    const result = await shell.run('openplc hmi check')
-    expect(result.stdout).toBe('The HMI compiles: 0 screens, 2 widgets.\n')
-    expect(requests.map((request) => request.widgetPreview).sort()).toEqual(['Dial', 'Gauge'])
+    const result = await shell.run('openplc hmi check Dial')
+    expect(result.stdout).toBe('Widget Dial compiles.\n')
+    expect(requests).toHaveLength(1)
+    expect(requests[0].widgetPreview).toBe('Dial')
+    expect(requests[0].screens[0].source).toMatch(STAND_IN)
+    expect(requests[0].widgets.map((widget) => widget.name).sort()).toEqual(['Dial', 'Gauge'])
   })
 
   it('reports the errors with their file and line, and fails', async () => {
@@ -76,12 +95,12 @@ describe('openplc hmi check', () => {
     answer = () => ({
       ok: false,
       errors: [{ file: 'Home', line: 7, message: "Undefined type 'HmiNope'" }],
-      warnings: [{ file: 'HMI', message: 'no start screen is set' }],
+      warnings: [{ file: 'HMI', message: 'a warning' }],
     })
-    const result = await shell.run('openplc hmi check')
+    const result = await shell.run('openplc hmi check Home')
     expect(result.exitCode).toBe(1)
     expect(result.stderr).toBe(
-      "openplc hmi: the HMI does not compile\nHome:7: Undefined type 'HmiNope'\nwarning: HMI: no start screen is set\n",
+      "openplc hmi: Home does not compile\nHome:7: Undefined type 'HmiNope'\nwarning: HMI: a warning\n",
     )
   })
 
@@ -90,7 +109,7 @@ describe('openplc hmi check', () => {
     answer = () => {
       throw new Error('toolchain missing')
     }
-    const result = await shell.run('openplc hmi check')
+    const result = await shell.run('openplc hmi check Home')
     expect(result.exitCode).toBe(1)
     expect(result.stderr).toContain('HMI: the build failed: toolchain missing')
   })
@@ -98,34 +117,19 @@ describe('openplc hmi check', () => {
   it('is unavailable where the editor cannot build the HMI', async () => {
     await shell.run('openplc hmi create screen Home')
     setHmiChecker(null)
-    const result = await shell.run('openplc hmi check')
+    const result = await shell.run('openplc hmi check Home')
     expect(result.exitCode).toBe(1)
     expect(result.stderr).toBe('openplc hmi: unavailable: this editor cannot build the HMI here\n')
   })
 })
 
 describe('openplc build --check with an HMI', () => {
-  it('compiles the HMI after the program', async () => {
+  it('does not build the HMI and says how to check it', async () => {
     await shell.run('openplc hmi create screen Home')
     const result = await shell.run('openplc build --check')
-    expect(result.stdout).toBe('The project compiles.\nThe HMI compiles: 1 screen, 0 widgets.\n')
-    expect(result.exitCode).toBe(0)
-  })
-
-  it('fails when the program compiles and the HMI does not', async () => {
-    await shell.run('openplc hmi create screen Home')
-    answer = () => ({ ok: false, errors: [{ file: 'Home', message: 'bad binding' }], warnings: [] })
-    const result = await shell.run('openplc build --check')
-    expect(result.exitCode).toBe(1)
-    expect(result.stderr).toBe('openplc build: the program compiles, but the HMI does not\nHome: bad binding\n')
-  })
-
-  it('says the HMI was not compiled where it cannot be built', async () => {
-    await shell.run('openplc hmi create screen Home')
-    setHmiChecker(null)
-    const result = await shell.run('openplc build --check')
-    expect(result.exitCode).toBe(0)
-    expect(result.stderr).toContain('the HMI screens and widgets were not compiled here')
+    expect(result.stdout).toBe('The project compiles.\n')
+    expect(result.stderr).toContain('openplc hmi check <name>')
+    expect(requests).toEqual([])
   })
 
   it('says nothing about the HMI when the project has none', async () => {
