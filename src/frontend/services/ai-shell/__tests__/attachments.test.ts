@@ -47,8 +47,8 @@ describe('files the user attaches for the agent', () => {
   it('reads each sheet of a workbook as CSV, keeping column positions', async () => {
     const sheets = await xlsxSheets(await zipOf(WORKBOOK))
     expect(sheets).toEqual([
-      { name: 'IO List', csv: 'Tag,Address\n"Pump, main",,12.5\n' },
-      { name: 'Notes', csv: 'check wiring,TRUE\n' },
+      { name: 'IO List', csv: 'Tag,Address\n"Pump, main",,12.5\n', pictures: [] },
+      { name: 'Notes', csv: 'check wiring,TRUE\n', pictures: [] },
     ])
   })
 
@@ -91,6 +91,120 @@ describe('files the user attaches for the agent', () => {
     expect(prepared.refused[0]).toContain('run.exe: not a supported type')
     expect(prepared.refused[1]).toBe('empty.txt: the file is empty')
     expect(prepared.refused[2]).toContain('broken.docx: could not be read')
+  })
+
+  it('shows the pictures stored in a Word document and marks where each sits', async () => {
+    const zip = new JSZip()
+    zip.file(
+      'word/document.xml',
+      '<w:document><w:body><w:p><w:r><w:t>Wiring of terminal X1:</w:t></w:r></w:p>' +
+        '<w:p><w:r><w:drawing><a:blip r:embed="rId7"/></w:drawing></w:r></w:p>' +
+        '<w:p><w:r><mc:AlternateContent><mc:Choice><wps:wsp><w:txbxContent><w:p><w:r><w:t>Note in a box</w:t></w:r></w:p></w:txbxContent></wps:wsp></mc:Choice>' +
+        '<mc:Fallback><w:pict><w:p><w:r><w:t>Note in a box</w:t></w:r></w:p></w:pict></mc:Fallback></mc:AlternateContent></w:r>' +
+        '<w:r><w:t>After the box.</w:t></w:r></w:p></w:body></w:document>',
+    )
+    zip.file(
+      'word/_rels/document.xml.rels',
+      '<Relationships><Relationship Id="rId7" Type="image" Target="media/image1.png"/></Relationships>',
+    )
+    zip.file('word/media/image1.png', new Uint8Array([137, 80, 78, 71]))
+    zip.file('word/media/image2.emf', new Uint8Array([1, 2, 3]))
+    const prepared = await prepareAttachments([
+      { name: 'wiring.docx', bytes: await zip.generateAsync({ type: 'uint8array' }) },
+    ])
+    expect(prepared.shellFiles).toEqual([
+      {
+        path: '/attachments/wiring.txt',
+        content: 'Wiring of terminal X1:\n[picture: image1.png]\nNote in a box\nAfter the box.\n',
+      },
+    ])
+    expect(prepared.modelFiles).toEqual([{ name: 'wiring.docx: image1.png', mediaType: 'image/png', data: 'iVBORw==' }])
+    expect(prepared.notes[0]).toContain(
+      'pictures from it shown to you in this message, each under its name: image1.png',
+    )
+    expect(prepared.notes[0]).toContain('pictures not shown: image2.emf (a format that cannot be shown)')
+    expect(prepared.notes[0]).toContain('not carried over: drawn shapes and where text boxes are placed')
+  })
+
+  it('says which sheet and cell a picture of a workbook sits on', async () => {
+    const zip = new JSZip()
+    for (const [path, content] of Object.entries(WORKBOOK)) zip.file(path, content)
+    zip.file(
+      'xl/worksheets/sheet1.xml',
+      '<worksheet><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData><drawing r:id="rId1"/></worksheet>',
+    )
+    zip.file(
+      'xl/worksheets/_rels/sheet1.xml.rels',
+      '<Relationships><Relationship Id="rId1" Type="drawing" Target="../drawings/drawing1.xml"/></Relationships>',
+    )
+    zip.file(
+      'xl/drawings/drawing1.xml',
+      '<xdr:wsDr><xdr:twoCellAnchor><xdr:from><xdr:col>3</xdr:col><xdr:row>5</xdr:row></xdr:from><xdr:pic><xdr:blipFill><a:blip r:embed="rId1"/></xdr:blipFill></xdr:pic></xdr:twoCellAnchor></xdr:wsDr>',
+    )
+    zip.file(
+      'xl/drawings/_rels/drawing1.xml.rels',
+      '<Relationships><Relationship Id="rId1" Type="image" Target="../media/image1.jpeg"/></Relationships>',
+    )
+    zip.file('xl/media/image1.jpeg', new Uint8Array([255, 216, 255]))
+    const prepared = await prepareAttachments([
+      { name: 'io.xlsx', bytes: await zip.generateAsync({ type: 'uint8array' }) },
+    ])
+    expect(prepared.modelFiles.map((file) => [file.name, file.mediaType])).toEqual([
+      ['io.xlsx: image1.jpeg', 'image/jpeg'],
+    ])
+    expect(prepared.notes[0]).toContain("image1.jpeg is on sheet 'IO List' at D6")
+  })
+
+  it('reads a presentation slide by slide', async () => {
+    const bytes = await zipOf({
+      'ppt/presentation.xml':
+        '<p:presentation><p:sldIdLst><p:sldId id="256" r:id="rId2"/><p:sldId id="257" r:id="rId1"/></p:sldIdLst></p:presentation>',
+      'ppt/_rels/presentation.xml.rels':
+        '<Relationships><Relationship Id="rId1" Type="slide" Target="slides/slide1.xml"/><Relationship Id="rId2" Type="slide" Target="slides/slide2.xml"/></Relationships>',
+      'ppt/slides/slide1.xml':
+        '<p:sld><a:p><a:r><a:t>Second in order</a:t></a:r></a:p><p:pic><a:blip r:embed="rId3"/></p:pic></p:sld>',
+      'ppt/slides/_rels/slide1.xml.rels':
+        '<Relationships><Relationship Id="rId3" Type="image" Target="../media/image4.png"/></Relationships>',
+      'ppt/slides/slide2.xml': '<p:sld><a:p><a:r><a:t>Pump </a:t></a:r><a:r><a:t>overview</a:t></a:r></a:p></p:sld>',
+      'ppt/media/image4.png': 'x',
+    })
+    const prepared = await prepareAttachments([{ name: 'deck.pptx', bytes }])
+    expect(prepared.shellFiles[0]).toEqual({
+      path: '/attachments/deck.txt',
+      content: '## Slide 1\n\nPump overview\n\n## Slide 2\n\nSecond in order\n[picture: image4.png]\n',
+    })
+    expect(prepared.modelFiles.map((file) => file.name)).toEqual(['deck.pptx: image4.png'])
+  })
+
+  it('reads OpenDocument text and spreadsheets', async () => {
+    const text = await zipOf({
+      'content.xml':
+        '<office:document-content><office:body><office:text><text:h text:outline-level="1">Tank T-2</text:h>' +
+        '<text:p>Level &gt; 80<text:s text:c="2"/>starts<text:line-break/>the pump.</text:p>' +
+        '<text:p><draw:frame><draw:image xlink:href="Pictures/100.png"/></draw:frame></text:p>' +
+        '<table:table table:name="T1"><table:table-row><table:table-cell><text:p>Tag</text:p></table:table-cell><table:table-cell><text:p>Address</text:p></table:table-cell></table:table-row></table:table>' +
+        '</office:text></office:body></office:document-content>',
+      'Pictures/100.png': 'x',
+    })
+    const sheet = await zipOf({
+      'content.xml':
+        '<office:document-content><office:body><office:spreadsheet><table:table table:name="IO">' +
+        '<table:table-row><table:table-cell office:value-type="string"><text:p>P1</text:p></table:table-cell><table:table-cell table:number-columns-repeated="2"/><table:table-cell office:value-type="float"><text:p>12.5</text:p></table:table-cell><table:table-cell table:number-columns-repeated="1020"/></table:table-row>' +
+        '</table:table></office:spreadsheet></office:body></office:document-content>',
+    })
+    const prepared = await prepareAttachments([
+      { name: 'spec.odt', bytes: text },
+      { name: 'io.ods', bytes: sheet },
+    ])
+    expect(prepared.refused).toEqual([])
+    expect(prepared.shellFiles).toEqual([
+      {
+        path: '/attachments/spec.txt',
+        content: 'Tank T-2\nLevel > 80  starts\nthe pump.\n[picture: 100.png]\nTag | Address\n',
+      },
+      { path: '/attachments/io.IO.csv', content: 'P1,,,12.5\n' },
+    ])
+    expect(prepared.modelFiles.map((file) => file.name)).toEqual(['spec.odt: 100.png'])
   })
 
   it('gives two files of the same name different paths', async () => {

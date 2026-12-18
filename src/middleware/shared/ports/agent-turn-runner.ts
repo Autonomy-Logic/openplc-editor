@@ -21,10 +21,10 @@ export type AgentTurnEvent =
   /** The turn ended; `note` says how. */
   | { type: 'done'; note?: string; usage?: AgentTurnUsage }
 
-/** A file of the user's that the model reads itself: an image or a PDF, as base64. */
+/** A file the model reads itself, as base64: an image or a PDF. `name` tells the model which file it is. */
 export interface AgentAttachment {
   name: string
-  mediaType: 'image/png' | 'image/jpeg' | 'application/pdf'
+  mediaType: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp' | 'application/pdf'
   data: string
 }
 
