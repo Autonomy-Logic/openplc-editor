@@ -1,6 +1,6 @@
 import type { OpenPLCStore } from '../../../store'
 import { fbdBodySt, fbdRungOf } from '../fbd-file'
-import { ladderRungsOf,ladderRungSt } from '../ladder-file'
+import { ladderRungsOf, ladderRungSt } from '../ladder-file'
 import type { CommandOutput } from './test-command'
 
 export const POU_ST_HELP = [
