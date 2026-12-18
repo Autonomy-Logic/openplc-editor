@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import Markdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 
 import type { ChatMessage } from '../../../../../middleware/shared/ports/types'
 import { useAI } from '../../../../../middleware/shared/providers'
@@ -102,6 +103,7 @@ const AssistantBubble = ({ turn, language, onInsertAtCursor, onRegenerate }: Ass
       ) : (
         <div className='space-y-2'>
           <Markdown
+            remarkPlugins={[remarkGfm]}
             components={{
               code({ className, children }) {
                 const match = /language-(\w+)/.exec(className || '')
