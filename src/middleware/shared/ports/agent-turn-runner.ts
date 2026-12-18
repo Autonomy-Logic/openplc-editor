@@ -15,14 +15,25 @@ export type AgentTurnEvent =
   | { type: 'text'; text: string }
   /** A shell command the agent ran in the editor; `description` says what it is for, in plain words. */
   | { type: 'command'; command: string; description?: string }
+  /** Something the agent did outside the shell, such as a web search, in plain words. */
+  | { type: 'activity'; description: string }
   | { type: 'error'; message: string }
   /** The turn ended; `note` says how. */
   | { type: 'done'; note?: string; usage?: AgentTurnUsage }
+
+/** A file of the user's that the model reads itself: an image or a PDF, as base64. */
+export interface AgentAttachment {
+  name: string
+  mediaType: 'image/png' | 'image/jpeg' | 'application/pdf'
+  data: string
+}
 
 export interface AgentTurnOptions {
   signal: AbortSignal
   /** True when the turn opens a new conversation: the agent starts without the earlier ones. */
   fresh: boolean
+  /** The files attached to this turn that the model reads itself. */
+  attachments?: readonly AgentAttachment[]
 }
 
 export type AgentTurnRunner = (prompt: string, options: AgentTurnOptions) => AsyncIterable<AgentTurnEvent>

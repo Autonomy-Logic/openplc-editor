@@ -1,7 +1,7 @@
 // @vitest-environment node
 import type { AgentTurnEvent } from '@root/middleware/shared/ports/agent-turn-runner'
 
-import { type AnswerPart, renderAnswer, withEvent } from '../use-agent-turn'
+import { type AnswerPart, renderAnswer, userMessageText, withEvent } from '../use-agent-turn'
 
 const answer = (events: AgentTurnEvent[]): string =>
   renderAnswer(events.reduce<AnswerPart[]>((parts, event) => withEvent(parts, event), []))
@@ -48,5 +48,20 @@ describe('the shell agent answer in the chat', () => {
 
   it('adds nothing for a turn that ends without a note', () => {
     expect(answer([{ type: 'text', text: 'Hello.' }, { type: 'done' }])).toBe('Hello.')
+  })
+
+  it('lists a web search among the steps', () => {
+    const text = answer([
+      { type: 'command', command: 'a', description: 'Reading the device file' },
+      { type: 'activity', description: 'Searching the web: ATV320 Modbus register map' },
+    ])
+    expect(text).toBe('- _Reading the device file_\n- _Searching the web: ATV320 Modbus register map_')
+  })
+
+  it('names the attached files under what the user typed', () => {
+    expect(userMessageText('Map these tags', [])).toBe('Map these tags')
+    expect(userMessageText('Map these tags', [{ name: 'io.xlsx' }, { name: 'panel.png' }])).toBe(
+      'Map these tags\n\nAttached: io.xlsx, panel.png',
+    )
   })
 })

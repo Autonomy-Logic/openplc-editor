@@ -2,6 +2,7 @@
  * The reference files that describe this editor build's own text forms. Every example here is written through the
  * shell, read back and compiled by the tests, so a change to a grammar that breaks one fails the build.
  */
+import { MAX_DURATION_MS, MAX_READ_VARIABLES, MAX_TRACE_SAMPLES, MAX_TRACE_VARIABLES } from './commands/debug-command'
 
 /** A complete POU file: what `cat` shows and what a write must look like. */
 export interface PouExample {
@@ -365,6 +366,68 @@ export function unitTestReference(): string {
   ].join('\n')
 }
 
+export function debugReference(): string {
+  return [
+    '# Debugging',
+    '',
+    '`openplc debug` drives the debugger of this editor. The session you open is the one the user sees: the values',
+    'show on the diagrams and every variable you force is marked forced there.',
+    '',
+    '## What runs',
+    '',
+    '- The project as the user has it. Changes of yours that wait for review are not in it, so `openplc debug open`',
+    '  is refused while any are pending: ask the user to keep or undo them first.',
+    '- `openplc debug open` saves the project and builds it for the selected board, as the Start and Debugger buttons',
+    '  of the editor do. A project that does not build opens no session; the errors come back on stderr.',
+    '- On the simulator nothing is asked. `open` (or `start`) builds and starts it from the initial values; `close`',
+    '  (or `stop`) releases every force and stops it. A session keeps running the build it started with.',
+    '- On a real device the user is asked before the session opens and before every `force`, `start` and `stop`.',
+    '  `read`, `trace`, `list`, `status` and `release` never ask. When stderr says `the user declined`, the action',
+    '  was not done: do not try it again.',
+    '- The simulator keeps real time while the editor is on screen and falls behind when its window is hidden. Judge',
+    '  a timer by its `ET`, not by how long you waited.',
+    '',
+    '## Variables',
+    '',
+    '- A path is `program.variable`, then `.member` for a structure field or a block instance, and `[index]` for an',
+    '  array element: `main.Pump1.TON0.ET`, `main.Levels[3]`. A global is `Config0.name`, or its bare name.',
+    '- Paths ignore case. A path may leave out its leading part when what is left names one thing: `TON0.ET`.',
+    '- A structure, an array or a block instance reads every member. `openplc debug list [FILTER]` shows the paths.',
+    '- Values print as the debugger shows them: `TRUE`, `-12`, `2.500000`, `1s500ms`, an enumeration member by name.',
+    '- A value to force is written the same way, or as an IEC literal: `TRUE`, `-12`, `2.5`, `16#FF`, `T#3s`.',
+    '',
+    '## Forcing',
+    '',
+    '- A forced variable holds its value against the program until it is released. `force` prints the value read',
+    '  back. When that is not the value you forced, the program wrote it in the same scan (a variable a block writes',
+    '  through `VAR_IN_OUT` does this): force what drives it instead.',
+    '- After `release`, a variable the program writes takes the program value on the next scan. A variable nothing',
+    '  writes, such as an input, keeps the value it was forced to: force it back first when the old value matters.',
+    '',
+    '## A session',
+    '',
+    '```',
+    'openplc debug open',
+    'openplc debug read main.Start main.Motor',
+    'openplc debug force main.Start TRUE',
+    'openplc debug trace main.TON0.ET main.Motor --for T#3s --every T#250ms',
+    'openplc debug wait T#500ms',
+    'openplc debug read main.Motor',
+    'openplc debug release --all',
+    'openplc debug close',
+    '```',
+    '',
+    '## Bounds',
+    '',
+    `- \`read\`: at most ${MAX_READ_VARIABLES} variables in one command.`,
+    `- \`trace\`: at most ${MAX_TRACE_VARIABLES} variables, ${MAX_TRACE_SAMPLES} rows and T#${MAX_DURATION_MS / 1000}s.`,
+    '  The default is T#2s every T#100ms; `--changes` keeps the rows where a value changed.',
+    `- \`wait\`: at most T#${MAX_DURATION_MS / 1000}s.`,
+    '- Exit code 2 is a wrong argument, 1 a refusal or a failure, with the reason on stderr.',
+    '',
+  ].join('\n')
+}
+
 export function limitsReference(): string {
   return [
     '# What this editor does not have',
@@ -378,7 +441,8 @@ export function limitsReference(): string {
     '',
     '# What the user does, not the shell',
     '',
-    '- Building for a device, uploading, starting and stopping a PLC.',
+    '- Building for a device and uploading. On a real device the user confirms the debug session and every force,',
+    '  start and stop you ask for with `openplc debug`.',
     '- Adding an ESI file or a library file to the editor, and installing a board package.',
     '- Saving the project, version control, and accepting or rejecting the changes you propose.',
     '',

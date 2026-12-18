@@ -107,6 +107,11 @@ export class AgentOverlay {
     return snapshotProject(this.live).get(path)?.content
   }
 
+  /** The store of the project the user sees, without the pending changes. */
+  liveStore(): OpenPLCStore {
+    return this.live
+  }
+
   /** The shadow store with every pending change applied; read it, never write to it. */
   shadowStore(): Promise<OpenPLCStore> {
     return this.exclusive(() => this.current())

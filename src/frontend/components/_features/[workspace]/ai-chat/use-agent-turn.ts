@@ -7,6 +7,8 @@ import {
   getAgentTurnRunner,
   subscribeAgentTurnRunner,
 } from '../../../../../middleware/shared/ports/agent-turn-runner'
+import { prepareAttachments, promptWithAttachments } from '../../../../services/ai-shell/attachments'
+import { agentShellSession } from '../../../../services/ai-shell/session'
 import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../store'
 
 const STEP_PREVIEW = 120
@@ -14,10 +16,10 @@ const STEP_PREVIEW = 120
 /** What the answer shows of one turn, in order: the agent's text, and runs of the steps it took between texts. */
 export type AnswerPart = { kind: 'text'; text: string } | { kind: 'steps'; steps: string[] }
 
-/** A command as one step of the answer: what it is for, or a plain label when the agent did not say. */
-function stepOf(event: Extract<AgentTurnEvent, { type: 'command' }>): string {
+/** A command or other action as one step of the answer: what it is for, or a plain label when the agent did not say. */
+function stepOf(event: Extract<AgentTurnEvent, { type: 'command' | 'activity' }>): string {
   const description = event.description?.trim().replace(/\s+/g, ' ') ?? ''
-  if (description === '') return 'Ran a shell command'
+  if (description === '') return event.type === 'command' ? 'Ran a shell command' : 'Worked outside the shell'
   return description.length > STEP_PREVIEW ? `${description.slice(0, STEP_PREVIEW)}…` : description
 }
 
@@ -38,6 +40,14 @@ export function withEvent(parts: readonly AnswerPart[], event: AgentTurnEvent): 
   return [...parts, { kind: 'steps', steps: [stepOf(event)] }]
 }
 
+const ATTACHMENTS_ONLY_PROMPT = 'Look at the attached files.'
+
+/** The user's message as the chat shows it: what they typed and the names of the files they attached. */
+export function userMessageText(text: string, files: readonly { name: string }[]): string {
+  if (files.length === 0) return text
+  return `${text}\n\nAttached: ${files.map((file) => file.name).join(', ')}`
+}
+
 const NO_USAGE: AgentTurnUsage = { costUsd: 0, tokens: 0 }
 
 export interface AgentTurn {
@@ -45,7 +55,8 @@ export interface AgentTurn {
   available: boolean
   /** What the turns of this conversation used so far. */
   usage: AgentTurnUsage
-  send: (prompt: string) => Promise<void>
+  /** Sends a turn; `files` are the files the user attached to it. */
+  send: (prompt: string, files?: readonly File[]) => Promise<void>
   cancel: () => void
   /** Ends the running turn and starts the usage count again, for a new conversation. */
   reset: () => void
@@ -65,11 +76,12 @@ export function useAgentTurn(setStreamingMessageId: (id: string | null) => void)
   const abortRef = useRef<AbortController | null>(null)
 
   const send = useCallback(
-    async (prompt: string) => {
+    async (typed: string, files: readonly File[] = []) => {
       const runner = getAgentTurnRunner()
       if (!runner) return
       const fresh = store.getState().ai.messages.length === 0
-      addMessage({ id: uuidv4(), role: 'user', content: prompt, timestamp: Date.now() })
+      const text = typed.trim() === '' ? ATTACHMENTS_ONLY_PROMPT : typed
+      addMessage({ id: uuidv4(), role: 'user', content: userMessageText(text, files), timestamp: Date.now() })
       const answerId = uuidv4()
       addMessage({ id: answerId, role: 'assistant', content: '', timestamp: Date.now() })
       setStreamingMessageId(answerId)
@@ -86,7 +98,17 @@ export function useAgentTurn(setStreamingMessageId: (id: string | null) => void)
         updateMessageContent(answerId, renderAnswer(parts))
       }
       try {
-        for await (const event of runner(prompt, { signal: controller.signal, fresh })) {
+        const picked = await Promise.all(
+          files.map(async (file) => ({ name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) })),
+        )
+        const prepared = await prepareAttachments(picked)
+        if (prepared.refused.length > 0) {
+          show({ type: 'text', text: `Not attached:\n${prepared.refused.map((line) => `- ${line}`).join('\n')}` })
+        }
+        if (prepared.shellFiles.length > 0) await agentShellSession(store).shell.putFiles(prepared.shellFiles)
+        const prompt = promptWithAttachments(text, prepared.notes)
+        const options = { signal: controller.signal, fresh, attachments: prepared.modelFiles }
+        for await (const event of runner(prompt, options)) {
           show(event)
           if (event.type === 'done' && event.usage) {
             const spent = event.usage

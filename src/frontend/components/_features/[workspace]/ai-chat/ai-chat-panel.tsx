@@ -268,10 +268,10 @@ export const AIChatPanel = ({ transpileProject }: AIChatPanelProps = {}) => {
   ])
 
   const handleSend = useCallback(
-    async (userMessage: string) => {
+    async (userMessage: string, files: readonly File[] = []) => {
       if (agentTurn.available) {
         followTail()
-        await agentTurn.send(userMessage)
+        await agentTurn.send(userMessage, files)
         return
       }
 
@@ -752,7 +752,8 @@ export const AIChatPanel = ({ transpileProject }: AIChatPanelProps = {}) => {
       {agentTurn.available && <AgentUsage usage={agentTurn.usage} />}
 
       <AIChatInput
-        onSend={(msg) => void handleSend(msg)}
+        onSend={(msg, files) => void handleSend(msg, files)}
+        attachments={agentTurn.available}
         onCancel={handleCancel}
         isLoading={!!streamingMessageId}
         disabled={!agentTurn.available && (!ai || needsSignIn)}

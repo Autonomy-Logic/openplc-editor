@@ -10,6 +10,7 @@ import type { OpenPLCStore } from '@root/frontend/store'
 import { createTestStore } from '@root/frontend/store/testing'
 
 import { AgentShell } from '../agent-shell'
+import { MAX_DURATION_MS, MAX_READ_VARIABLES, MAX_TRACE_SAMPLES, MAX_TRACE_VARIABLES } from '../commands/debug-command'
 import { AgentOverlay } from '../overlay'
 import { examplePath, FBD_EXAMPLES, LADDER_EXAMPLES, type PouExample, UNIT_TEST_EXAMPLE } from '../reference-docs'
 
@@ -72,14 +73,29 @@ describe('reference examples', () => {
 
   it('serves the reference files, each naming only commands that exist', async () => {
     const readme = (await run('cat /reference/README')).stdout
-    for (const file of ['commands.md', 'ladder.md', 'fbd.md', 'unit-tests.md', 'limits.md']) {
+    for (const file of ['commands.md', 'ladder.md', 'fbd.md', 'unit-tests.md', 'debugging.md', 'limits.md']) {
       expect(readme).toContain(file)
       expect((await run(`wc -c < /reference/${file}`)).stdout.trim()).not.toBe('0')
     }
-    const text = (await run('cat /reference/ladder.md /reference/fbd.md /reference/unit-tests.md')).stdout
+    const text = (
+      await run('cat /reference/ladder.md /reference/fbd.md /reference/unit-tests.md /reference/debugging.md')
+    ).stdout
     for (const [, noun] of text.matchAll(/`openplc (\w+)/g)) {
       expect((await shell.run(`openplc help ${noun}`)).exitCode).toBe(0)
     }
     expect((await shell.run('echo x > /reference/ladder.md')).exitCode).not.toBe(0)
+  })
+
+  it('debugging reference: every debug command it names is one the shell has, and the bounds are the real ones', async () => {
+    const text = (await run('cat /reference/debugging.md')).stdout
+    const help = (await run('openplc help debug')).stdout
+    const named = new Set([...text.matchAll(/openplc debug (\w+)/g)].map(([, verb]) => verb))
+    expect([...named].sort()).toEqual(['close', 'force', 'list', 'open', 'read', 'release', 'trace', 'wait'])
+    for (const verb of named) expect(help).toContain(`debug ${verb}`)
+    expect(text).toContain(`at most ${MAX_READ_VARIABLES} variables in one command`)
+    expect(text).toContain(
+      `at most ${MAX_TRACE_VARIABLES} variables, ${MAX_TRACE_SAMPLES} rows and T#${MAX_DURATION_MS / 1000}s`,
+    )
+    expect((await shell.run(`openplc debug wait T#${MAX_DURATION_MS / 1000 + 1}s`)).exitCode).toBe(2)
   })
 })

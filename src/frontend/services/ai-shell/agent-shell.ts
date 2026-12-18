@@ -61,6 +61,17 @@ export class AgentShell {
     return this.enqueue(() => this.execute(command))
   }
 
+  /** Writes files outside the project, such as the text of the user's attachments, before the next command runs. */
+  putFiles(files: readonly { path: string; content: string }[]): Promise<void> {
+    return this.enqueue(async () => {
+      await this.ready
+      for (const file of files) {
+        this.fs.mkdirSync(file.path.slice(0, file.path.lastIndexOf('/')) || '/', { recursive: true })
+        this.fs.writeFileSync(file.path, file.content)
+      }
+    })
+  }
+
   /** Runs `task` after every command and task queued before it, and before any queued after. */
   enqueue<T>(task: () => Promise<T>): Promise<T> {
     const next = this.queue.then(task)

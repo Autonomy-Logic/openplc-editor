@@ -5,6 +5,7 @@ import type { ParsedArgs } from './args'
 import { parseArgs } from './args'
 import { buildWith, type BuiltCommand, usage } from './command-kit'
 import { buildConfigCommand, CONFIG_HELP } from './config-commands'
+import { DEBUG_HELP, runDebugCommand } from './debug-command'
 import { buildDeviceCommand, describeDevice, DEVICE_HELP } from './device-commands'
 import { buildElementCommand, ELEMENT_HELP } from './element-commands'
 import { ETHERCAT_HELP, ethercatCommand } from './ethercat-commands'
@@ -33,6 +34,7 @@ export const HELP_LINES: readonly string[] = [
   ...SCRATCH_HELP,
   ...TEST_HELP,
   ...BUILD_HELP,
+  ...DEBUG_HELP,
 ].map((line) => (line.startsWith('openplc ') ? line : `openplc ${line}`))
 
 const topicOf = (line: string): string => line.split(/\s+/)[1] ?? ''
@@ -118,6 +120,10 @@ export function createOpenplcCommand(overlay: AgentOverlay, tree: ProjectTree): 
     if (noun === 'scratch') {
       await tree.reconcile()
       return runScratchCommand(overlay, ctx.fs, ctx.cwd, argv.slice(1))
+    }
+    if (noun === 'debug') {
+      await tree.reconcile()
+      return runDebugCommand(overlay, argv.slice(1))
     }
     if (noun === 'test') {
       await tree.reconcile()

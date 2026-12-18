@@ -8,6 +8,7 @@ import { httpSkillSource, loadPublishedSkills, SKILL_PACKAGE_ID } from './backen
 import { TRUSTED_SKILL_KEYS } from './backend/shared/skills/trusted-skill-keys'
 import { appStore, editorPorts } from './composition-root'
 import { APP_VERSION } from './frontend/data/constants/app-version'
+import { registerAgentConsentDialog } from './frontend/services/agent-consent-dialog'
 import { installSkillBundle } from './frontend/services/ai-shell/skills'
 import { CreateEditorObjectFromTab } from './frontend/store/slices/tabs/utils'
 import { installMonacoCancellationGuard } from './frontend/utils/monaco-cancellation'
@@ -34,6 +35,9 @@ setHmiChecker(
   hmiPreview ? { build: (request) => hmiPreview.build(request), stlibSource: editorPorts.stlibSource } : null,
 )
 
+// How the agent's `openplc debug` asks the user before it acts on a real device: the editor's message dialog.
+registerAgentConsentDialog(appStore)
+
 // The agent's skills: the newest published release this editor supports replaces the ones it started with.
 void loadPublishedSkills({
   packageId: SKILL_PACKAGE_ID,
@@ -45,6 +49,12 @@ void loadPublishedSkills({
   if (result.ok) installSkillBundle(result.skills)
   else console.info(`[skills] keeping the installed skills: ${result.reason}`)
 })
+
+// Development only: connects the AI panel to a local agent harness relay, which runs the agent outside the app.
+const agentHarnessUrl = process.env.OPENPLC_AGENT_HARNESS_URL
+if (agentHarnessUrl) {
+  void import('./dev/agent-harness').then((module) => module.startAgentHarness(agentHarnessUrl))
+}
 
 // End-to-end builds only: drives the agent's shell from a test until the chat panel does.
 if (process.env.OPENPLC_E2E_DEBUG_SEAM === '1') {
