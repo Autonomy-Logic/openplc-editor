@@ -206,7 +206,7 @@ describe('FBD text form', () => {
       '@a = AND(IN1 := X, IN2 := !Stop)',
       "line 1, column 27: an FBD pin takes a variable, a literal or @element.PIN, not '!Stop'",
     ],
-    ['@a = AND(IN1 := X | Y, IN2 := Z)', 'line 1, column 17: an FBD pin takes a variable, a literal or @element.PIN'],
+    ['@a = AND(IN1 := X & Y, IN2 := Z)', 'line 1, column 17: an FBD pin takes a variable, a literal or @element.PIN'],
     ['@a = AND(IN1 := (X), IN2 := Z)', 'line 1, column 17: an FBD pin takes a variable, a literal or @element.PIN'],
     ['@a = ADD(IN1 := LEN(X), IN2 := 1)', 'line 1, column 17: an FBD pin takes a variable, a literal or @element.PIN'],
     ['@o = OUT Y := NOT X', "line 1, column 15: an FBD pin takes a variable, a literal or @element.PIN, not 'NOT X'"],
@@ -474,18 +474,123 @@ describe('FBD text form', () => {
 
   it('shows a diagram the text cannot express as read-only Structured Text', () => {
     const rung = build('@a = AND(IN1 := X, IN2 := Y)\n@o = OUT Q1 := @a.OUT')
-    const doubled = {
+    const backwards = {
       ...rung,
-      edges: [...rung.edges, { ...rung.edges[0], id: 'extra', source: rung.edges[1].source }],
+      edges: [...rung.edges, { ...rung.edges[0], id: 'extra', source: 'o' }],
     }
-    const text = fbdToText(doubled, context, () => 'Q1 := AND(X, Y);')
+    const text = fbdToText(backwards, context, () => 'Q1 := AND(X, Y);')
     expect(text.kind).toBe('readonly')
     const printed = printFbd(text)
-    expect(printed).toContain('(* READONLY: pin IN1 of a has two sources *)')
+    expect(printed).toContain('(* READONLY: a wire starts on an element with no output *)')
     expect(parseFbd(printed)).toEqual({
       kind: 'readonly',
-      reason: 'pin IN1 of a has two sources',
+      reason: 'a wire starts on an element with no output',
       st: 'Q1 := AND(X, Y);',
+    })
+  })
+
+  describe('several wires into one pin, box or connector', () => {
+    const sorted = (rung: FBDRungState) => JSON.stringify([...rung.nodes].sort((a, b) => a.id.localeCompare(b.id)))
+    const HEAD = ['@t = T0:TON(IN := Start, PT := T#5s)', '@c = C0:CTU(CU := @t.Q, PV := 3)']
+
+    it.each([
+      ['two into an input of a function block', '@u = T1:TON(IN := @t.Q | Start, PT := T#1s)'],
+      ['three into an input of a function block', '@u = C1:CTU(CU := @t.Q, R := @c.Q | Reset | @t.Q, PV := 3)'],
+      ['two into an input of a function', '@u = SEL(G := @t.Q | @c.Q, IN0 := 1, IN1 := 2)'],
+      ['two into an input of an extensible function', '@u = ADD(IN1 := A | B, IN2 := 2)'],
+      ['three into an input of an extensible function', '@u = AND(IN1 := @t.Q | Start | @c.Q, IN2 := Stop)'],
+      ['two into an input of a MUX', '@u = MUX(K := 1, IN0 := A | B, IN1 := @c.CV)'],
+      ['two into EN', '@u = ADD(EN := Run | @t.Q, IN1 := 1, IN2 := 2)'],
+      ['a box that also feeds other pins', '@u = AND(IN1 := Start | Stop, IN2 := Start)'],
+      ['text between back-ticks', '@u = T1:TON(IN := `a OR b` | Start | `x | y`, PT := T#1s)'],
+      ['the same output twice', '@u = T1:TON(IN := @t.Q | @t.Q, PT := T#1s)'],
+      ['the same variable twice', '@u = T1:TON(IN := Start | Start, PT := T#1s)'],
+    ])('keeps %s, in the order of the wires', (_, line) => {
+      const text = [...HEAD, line].join('\n')
+      const rung = build(text)
+      expect(textOf(rung)).toBe(text)
+      expect(st(build(textOf(rung)))).toBe(st(rung))
+      expect(sorted(build(text, rung))).toBe(sorted(rung))
+      expect(build(text, rung).edges).toEqual(rung.edges)
+      expect(new Set(rung.edges.map((edge) => edge.id)).size).toBe(rung.edges.length)
+    })
+
+    it.each([
+      ['an output box', '@o = OUT Lamp := @t.Q | @c.Q | Manual'],
+      ['a connector', '@k = CONNECTOR ready := @t.Q | Manual\n@o = OUT Lamp := @n'],
+    ])('keeps several wires into %s, which the compiler joins with OR', (_, lines) => {
+      const text = [...(lines.includes('@n') ? ['@n = CONTINUATION ready'] : []), ...HEAD, lines].join('\n')
+      const rung = build(text)
+      expect(textOf(rung)).toBe(text)
+      expect(st(rung)).toMatch(/Lamp := (?=.*T0\.Q)(?=.*Manual).* OR /)
+      expect(st(build(textOf(rung)))).toBe(st(rung))
+      expect(sorted(build(text, rung))).toBe(sorted(rung))
+    })
+
+    it('reads the wires of a pin in the order the diagram holds them', () => {
+      const rung = build([...HEAD, '@o = OUT Lamp := @t.Q | @c.Q'].join('\n'))
+      const [first, second] = rung.edges.filter((edge) => edge.target === 'o')
+      const swapped = {
+        ...rung,
+        edges: rung.edges.map((edge) => (edge === first ? second : edge === second ? first : edge)),
+      }
+      expect(textOf(swapped)).toContain('@o = OUT Lamp := @c.Q | @t.Q')
+      expect(st(build(textOf(swapped)))).toBe(st(swapped))
+      expect(build(textOf(swapped), swapped).edges).toEqual(swapped.edges)
+    })
+
+    it('reads a second wire drawn into a pin in the editor', () => {
+      const rung = build('@a = AND(IN1 := X, IN2 := Y)\n@o = OUT Q1 := @a.OUT')
+      const doubled = {
+        ...rung,
+        edges: [...rung.edges, { ...rung.edges[0], id: 'extra', source: rung.edges[1].source }],
+      }
+      const text = textOf(doubled)
+      expect(text).toBe('@a = AND(IN1 := X | Y, IN2 := Y)\n@o = OUT Q1 := @a.OUT')
+      expect(st(build(text))).toBe(st(doubled))
+      expect(sorted(build(text, doubled))).toBe(sorted(doubled))
+      const byId = (edges: FBDRungState['edges']) => [...edges].sort((one, other) => one.id.localeCompare(other.id))
+      expect(byId(build(text, doubled).edges)).toEqual(byId(doubled.edges))
+    })
+
+    it('reads a block retyped in the editor, which leaves every wire on its first pin', () => {
+      const rung = build('@s = SEL(G := Fast, IN0 := @n, IN1 := Fast)\n@n = CONTINUATION low\n@o = OUT Q1 := @s.OUT')
+      const box = rung.edges.find((edge) => edge.target === 's' && edge.targetHandle === 'G')?.source
+      const spare = rung.edges.find((edge) => edge.target === 's' && edge.targetHandle === 'IN1')?.source
+      const retyped: FBDRungState = {
+        ...rung,
+        nodes: rung.nodes.filter((node) => node.id !== spare),
+        edges: rung.edges.map((edge) =>
+          edge.target === 's'
+            ? { ...edge, source: edge.source === spare && box ? box : edge.source, targetHandle: 'G' }
+            : edge,
+        ),
+      }
+      const text = textOf(retyped)
+      expect(text).toContain('@s = SEL(G := Fast | @n | Fast)')
+      expect(st(build(text))).toBe(st(retyped))
+      expect(sorted(build(text, retyped))).toBe(sorted(retyped))
+      expect(build(text, retyped).edges).toEqual(retyped.edges)
+    })
+
+    it('keeps the boxes and wires of the sources an edit leaves on a pin', () => {
+      const rung = build('@a = T0:TON(IN := X | Y | @n, PT := T#1s)\n@n = CONTINUATION go')
+      const sourceOf = (state: FBDRungState, name: string) =>
+        state.nodes.find((node) => JSON.stringify(node.data.variable).includes(`"${name}"`))
+      const edited = build(textOf(rung).replace('X | Y | @n', 'Y | Z | X'), rung)
+      expect(textOf(edited)).toContain('IN := Y | Z | X')
+      expect(sourceOf(edited, 'X')).toEqual(sourceOf(rung, 'X'))
+      expect(sourceOf(edited, 'Y')).toEqual(sourceOf(rung, 'Y'))
+      const wire = (state: FBDRungState, name: string) =>
+        state.edges.find((edge) => edge.source === sourceOf(state, name)?.id)
+      expect(wire(edited, 'Y')).toEqual(wire(rung, 'Y'))
+      expect(edited.edges.filter((edge) => edge.target === 'a' && edge.targetHandle === 'IN')).toHaveLength(3)
+    })
+
+    it('still refuses a pin written twice, and a | with nothing after it', () => {
+      expect(() => parseFbd('@a = AND(IN1 := X, IN1 := Y)')).toThrow('pin IN1 is bound twice')
+      expect(() => parseFbd('@a = AND(IN1 := X |, IN2 := Y)')).toThrow('expected a source')
+      expect(() => parseFbd('@o = OUT Q := X |')).toThrow('expected a source')
     })
   })
 
@@ -509,13 +614,17 @@ describe('FBD text form', () => {
       }
     }
 
+    /** The ST with the operands of each OR sorted: the compiler orders them by name, and temporaries are named by id. */
+    const anyOrder = (body: string): string =>
+      body.replace(/[^\s(,]+(?: OR [^\s),;]+)+/g, (chain) => chain.split(' OR ').sort().join(' OR '))
+
     function diagram(seed: number): string {
       const next = random(seed)
       const pick = <T>(items: readonly T[]): T => items[Math.floor(next() * items.length)]
       const outputs: string[] = []
       const lines: string[] = []
-      const source = () =>
-        outputs.length > 0 && next() < 0.6 ? pick(outputs) : pick(['A', 'B', 'C', '1', 'T#1s', 'Run'])
+      const one = () => (outputs.length > 0 && next() < 0.6 ? pick(outputs) : pick(['A', 'B', 'C', '1', 'T#1s', 'Run']))
+      const source = () => (next() < 0.2 ? Array.from({ length: 2 + Math.floor(next() * 2) }, one).join(' | ') : one())
       const elements = 2 + Math.floor(next() * 8)
       for (let index = 0; index < elements; index++) {
         const roll = next()
@@ -546,7 +655,8 @@ describe('FBD text form', () => {
         const rebuilt = build(text)
         if (textOf(rebuilt) !== text)
           throw new Error(`seed ${seed} reads back differently:\n${text}\n${textOf(rebuilt)}`)
-        if (st(rebuilt) !== st(original)) throw new Error(`seed ${seed} emits different ST:\n${text}`)
+        if (anyOrder(st(rebuilt)) !== anyOrder(st(original)))
+          throw new Error(`seed ${seed} emits different ST:\n${text}`)
         const kept = build(text, original)
         const sorted = (rung: FBDRungState) => JSON.stringify([...rung.nodes].sort((a, b) => a.id.localeCompare(b.id)))
         if (sorted(kept) !== sorted(original)) {
@@ -673,5 +783,33 @@ describe('layout of elements written as text', () => {
     ])
     expect(at(rung, 'timer').y).toBe(at(rung, 'latch').y)
     expect(at(rung, 'speed').y).toBeGreaterThan(at(rung, 'count').y)
+  })
+
+  it('overlaps no two elements when pins take several wires', () => {
+    const text = [
+      '@go = CONTINUATION go',
+      '@latch = L0:SR(S1 := Start | Jog | @go, R := Stop | Fault)',
+      '@ready = AND(IN1 := @latch.Q1 | Force, IN2 := Full | @go | Bypass)',
+      '@timer = T0:TON(IN := @ready.OUT | @latch.Q1, PT := T#30s)',
+      '@done = OUT Done := @timer.Q | @ready.OUT | Manual | Test',
+      '@k = CONNECTOR next := Manual | @timer.Q | Test',
+    ].join('\n')
+    const rung = build(text)
+    expect(textOf(rung)).toBe(text)
+    const boxes = rung.nodes.map((node) => ({
+      id: node.id,
+      left: node.position.x,
+      top: node.position.y,
+      right: node.position.x + (node.width ?? 0),
+      bottom: node.position.y + (node.height ?? 0),
+    }))
+    for (const one of boxes) {
+      for (const other of boxes) {
+        if (one.id >= other.id) continue
+        const apart =
+          one.right <= other.left || other.right <= one.left || one.bottom <= other.top || other.bottom <= one.top
+        expect(`${one.id}/${other.id} apart: ${String(apart)}`).toBe(`${one.id}/${other.id} apart: true`)
+      }
+    }
   })
 })

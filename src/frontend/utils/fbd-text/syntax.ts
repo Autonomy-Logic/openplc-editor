@@ -9,8 +9,9 @@
  *   @c1 = COMMENT "free text"
  *
  * A source is `@id.PIN` (a block output), `@id` (an element with one output) or a variable or literal, which becomes an
- * input variable box. `IN expr` declares an input variable box of its own; `INOUT expr := source` an in-out box. A bare
- * `EN` in a block's pin list turns on execution control. `ORDER n` sets the execution order. Lines run in the order the
+ * input variable box; several wires into one pin, box or connector are its sources joined by `|`, in wire order.
+ * `IN expr` declares an input variable box of its own; `INOUT expr := source` an in-out box. A bare `EN` in a
+ * block's pin list turns on execution control. `ORDER n` sets the execution order. Lines run in the order the
  * compiler runs them; new elements run after the existing ones unless given an order. Text that is not a variable, a
  * literal or a name, such as an expression typed in a box or a name left empty, goes between back-ticks, verbatim.
  */
@@ -28,7 +29,8 @@ export type FbdSource =
 
 export interface FbdPin {
   pin: string
-  source: FbdSource
+  /** One source per wire into the pin, in wire order; never empty. */
+  sources: FbdSource[]
   at: Position
 }
 
@@ -43,9 +45,9 @@ export type FbdElement =
       order: number
       at: Position
     }
-  | { kind: 'out' | 'inout'; id: string; expr: string; source: FbdSource | undefined; order: number; at: Position }
+  | { kind: 'out' | 'inout'; id: string; expr: string; sources: FbdSource[]; order: number; at: Position }
   | { kind: 'in'; id: string; expr: string; order: number; at: Position }
-  | { kind: 'connector'; id: string; name: string; source: FbdSource | undefined; at: Position }
+  | { kind: 'connector'; id: string; name: string; sources: FbdSource[]; at: Position }
   | { kind: 'continuation'; id: string; name: string; at: Position }
   | { kind: 'comment'; id: string; text: string; at: Position }
 
@@ -64,7 +66,8 @@ const ID = /^[A-Za-z_][A-Za-z0-9_]*/
 const ORDER_SUFFIX = /\s+ORDER\s+(\d+)\s*$/
 const READONLY_HEAD = '(* READONLY: '
 const ST_HEAD = '(* Structured Text equivalent:'
-const PIN_STOPS: readonly string[] = [',', ')']
+const PIN_STOPS: readonly string[] = [',', ')', '|']
+const BOX_STOPS: readonly string[] = ['|']
 
 export const isFbdId = (text: string): boolean => /^[A-Za-z_][A-Za-z0-9_]{0,31}$/.test(text)
 
@@ -90,10 +93,17 @@ const printValue = (text: string, stops: readonly string[]): string =>
   isPinValue(text) && readsBack(text, stops) ? text : printRaw(text)
 const printTarget = (text: string): string => (isTarget(text) && readsBack(text, [':=']) ? text : printRaw(text))
 
-const printSource = (source: FbdSource, stops: readonly string[] = []): string =>
+const printSource = (source: FbdSource, stops: readonly string[]): string =>
   source.kind === 'expr'
     ? printValue(source.text, stops)
     : `@${source.id}${source.pin !== undefined ? `.${printName(source.pin)}` : ''}`
+
+const printSources = (sources: readonly FbdSource[], stops: readonly string[]): string =>
+  sources.map((source) => printSource(source, stops)).join(' | ')
+
+/** ` := a | b` for the wires into a box or a connector, or nothing when it has none. */
+const printFeed = (sources: readonly FbdSource[]): string =>
+  sources.length > 0 ? ` := ${printSources(sources, BOX_STOPS)}` : ''
 
 const withOrder = (text: string, order: number): string => (order > 0 ? `${text} ORDER ${order}` : text)
 
@@ -101,7 +111,7 @@ export function printElement(element: FbdElement): string {
   const head = `@${element.id} = `
   switch (element.kind) {
     case 'block': {
-      const pins = element.pins.map((pin) => `${printName(pin.pin)} := ${printSource(pin.source, PIN_STOPS)}`)
+      const pins = element.pins.map((pin) => `${printName(pin.pin)} := ${printSources(pin.sources, PIN_STOPS)}`)
       if (element.executionControl && !element.pins.some((pin) => pin.pin === 'EN')) pins.push('EN')
       const type = printName(element.type)
       const callee = element.instance !== undefined ? `${printName(element.instance)}:${type}` : type
@@ -109,13 +119,15 @@ export function printElement(element: FbdElement): string {
     }
     case 'out':
     case 'inout': {
-      const source = element.source ? ` := ${printSource(element.source)}` : ''
-      return withOrder(`${head}${element.kind.toUpperCase()} ${printTarget(element.expr)}${source}`, element.order)
+      return withOrder(
+        `${head}${element.kind.toUpperCase()} ${printTarget(element.expr)}${printFeed(element.sources)}`,
+        element.order,
+      )
     }
     case 'in':
       return withOrder(`${head}IN ${printValue(element.expr, [])}`, element.order)
     case 'connector':
-      return `${head}CONNECTOR ${printName(element.name)}${element.source ? ` := ${printSource(element.source)}` : ''}`
+      return `${head}CONNECTOR ${printName(element.name)}${printFeed(element.sources)}`
     case 'continuation':
       return `${head}CONTINUATION ${printName(element.name)}`
     case 'comment':
@@ -258,6 +270,16 @@ class Line {
     return text
   }
 
+  /** The sources of a pin, a box or a connector: one, or several joined by `|`. */
+  sources(stops: readonly string[]): FbdSource[] {
+    const sources = [this.source(stops)]
+    while (this.peek('|')) {
+      this.expect('|')
+      sources.push(this.source(stops))
+    }
+    return sources
+  }
+
   source(stops: readonly string[]): FbdSource {
     this.skipSpace()
     const at = this.at()
@@ -310,7 +332,7 @@ function parseBlock(line: Line, id: string, order: number, at: Position): FbdEle
         if (seen.has(upper)) line.fail(`pin ${pin} is bound twice`, pinAt.column - 1)
         seen.add(upper)
         if (upper === 'EN') executionControl = true
-        pins.push({ pin, source: line.source([',', ')']), at: pinAt })
+        pins.push({ pin, sources: line.sources(PIN_STOPS), at: pinAt })
       }
       if (line.peek(')')) break
       line.expect(',')
@@ -340,14 +362,14 @@ function parseElement(line: Line): FbdElement {
   if (outKind !== undefined) {
     const kind = outKind
     const text = body.target(kind.toUpperCase())
-    const source = body.peek(':=') ? (body.expect(':='), body.source([])) : undefined
-    element = { kind, id, expr: text, source, order, at }
+    const sources = body.peek(':=') ? (body.expect(':='), body.sources(BOX_STOPS)) : []
+    element = { kind, id, expr: text, sources, order, at }
   } else if (body.keyword('IN')) {
     element = { kind: 'in', id, expr: body.value([], 'a variable or literal').text, order, at }
   } else if (body.keyword('CONNECTOR')) {
     const name = body.name('a connector name')
-    const source = body.peek(':=') ? (body.expect(':='), body.source([])) : undefined
-    element = { kind: 'connector', id, name, source, at }
+    const sources = body.peek(':=') ? (body.expect(':='), body.sources(BOX_STOPS)) : []
+    element = { kind: 'connector', id, name, sources, at }
   } else if (body.keyword('CONTINUATION')) {
     element = { kind: 'continuation', id, name: body.name('a connector name'), at }
   } else if (body.keyword('COMMENT')) {

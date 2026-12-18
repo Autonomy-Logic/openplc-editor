@@ -166,7 +166,7 @@ function readDiagram(rung: FBDRungState): FbdText {
     if (kindOf(node) === undefined) throw new Inexpressible(`element type ${node.type ?? '(none)'} is not supported`)
   }
   const ids = textIds(rung.nodes)
-  const incoming = new Map<string, Edge>()
+  const incoming = new Map<string, Edge[]>()
   const outgoing = new Set<string>()
   for (const edge of rung.edges) {
     const source = byId.get(edge.source)
@@ -175,38 +175,35 @@ function readDiagram(rung: FBDRungState): FbdText {
     const sourceKind = kindOf(source)
     if (sourceKind === undefined || !hasOutput(sourceKind))
       throw new Inexpressible('a wire starts on an element with no output')
-    const key = `${edge.target}\u0000${edge.targetHandle ?? ''}`
-    if (incoming.has(key)) {
-      throw new Inexpressible(
-        `pin ${edge.targetHandle ?? ''} of ${ids.get(edge.target) ?? edge.target} has two sources`,
-      )
-    }
+    // A box or a connector has one input: its wires are one list whatever handle each names.
+    const key = kindOf(target) === 'block' ? `${edge.target}\u0000${edge.targetHandle ?? ''}` : edge.target
     if (sourceKind === 'block' && !handleIds(source, 'outputHandles').includes(edge.sourceHandle ?? '')) {
       throw new Inexpressible(`a wire starts on a pin ${ids.get(source.id) ?? source.id} does not have`)
     }
     if (kindOf(target) === 'block' && !handleIds(target, 'inputHandles').includes(edge.targetHandle ?? '')) {
       throw new Inexpressible(`a wire ends on a pin ${ids.get(target.id) ?? target.id} does not have`)
     }
-    incoming.set(key, edge)
+    incoming.set(key, [...(incoming.get(key) ?? []), edge])
     outgoing.add(edge.source)
   }
 
-  const sourceOf = (node: Node, handle: string | undefined): FbdSource | undefined => {
-    const edge =
-      handle !== undefined
-        ? incoming.get(`${node.id}\u0000${handle}`)
-        : rung.edges.find((candidate) => candidate.target === node.id)
-    if (!edge) return undefined
-    const source = byId.get(edge.source)
-    if (!source) return undefined
+  /** One source per wire into `handle` of a block, or into a box or connector, in the order the diagram holds them. */
+  const sourcesOf = (node: Node, handle: string | undefined): FbdSource[] => {
+    const edges = incoming.get(handle !== undefined ? `${node.id}\u0000${handle}` : node.id) ?? []
     const at = { line: 0, column: 0 }
-    if (kindOf(source) === 'in' && outgoing.has(source.id) && variableName(source) !== '') {
-      return { kind: 'expr', text: variableName(source), at }
-    }
-    const id = ids.get(source.id) ?? source.id
-    return kindOf(source) === 'block'
-      ? { kind: 'element', id, pin: edge.sourceHandle ?? '', at }
-      : { kind: 'element', id, at }
+    return edges.flatMap((edge): FbdSource[] => {
+      const source = byId.get(edge.source)
+      if (!source) return []
+      if (kindOf(source) === 'in' && variableName(source) !== '') {
+        return [{ kind: 'expr', text: variableName(source), at }]
+      }
+      const id = ids.get(source.id) ?? source.id
+      return [
+        kindOf(source) === 'block'
+          ? { kind: 'element', id, pin: edge.sourceHandle ?? '', at }
+          : { kind: 'element', id, at },
+      ]
+    })
   }
 
   const elements: FbdElement[] = []
@@ -221,8 +218,8 @@ function readDiagram(rung: FBDRungState): FbdText {
         if (type === '') throw new Inexpressible(`block ${id} has no type`)
         const instance = text(variant, 'type') === 'function-block' ? variableName(node) : undefined
         const pins = handleIds(node, 'inputHandles').flatMap((pin) => {
-          const source = sourceOf(node, pin)
-          return source ? [{ pin, source, at }] : []
+          const sources = sourcesOf(node, pin)
+          return sources.length > 0 ? [{ pin, sources, at }] : []
         })
         elements.push({
           kind: 'block',
@@ -248,14 +245,14 @@ function readDiagram(rung: FBDRungState): FbdText {
           kind,
           id,
           expr: variableName(node),
-          source: sourceOf(node, undefined),
+          sources: sourcesOf(node, undefined),
           order,
           at,
         })
         break
       }
       case 'connector':
-        elements.push({ kind: 'connector', id, name: variableName(node), source: sourceOf(node, undefined), at })
+        elements.push({ kind: 'connector', id, name: variableName(node), sources: sourcesOf(node, undefined), at })
         break
       case 'continuation':
         elements.push({ kind: 'continuation', id, name: variableName(node), at })
@@ -341,6 +338,8 @@ class FbdBuilder {
   private readonly elements = new Map<string, FbdElement>()
   private numeric: number
   private readonly blockSignatures = new Map<string, BlockVariant>()
+  /** The width of one column of input boxes beside each newly placed node, by node id. */
+  private readonly columnWidths = new Map<string, number>()
 
   private readonly resolveBlock: FbdTextContext['resolveBlock']
 
@@ -462,14 +461,14 @@ class FbdBuilder {
               `${signature.name} has no input pin ${pin.pin} (inputs: ${inputs.join(', ')})`,
             )
           }
-          this.checkSource(pin.source)
+          for (const source of pin.sources) this.checkSource(source)
         }
         return
       }
       case 'out':
       case 'inout':
       case 'connector':
-        this.checkSource(element.source)
+        for (const source of element.sources) this.checkSource(source)
         return
       default:
         return
@@ -539,18 +538,28 @@ class FbdBuilder {
     }
   }
 
-  /** The element sources of an element with the input handle each one feeds. */
-  private feeds(entry: Built): { source: FbdSource; handle: string }[] {
+  /**
+   * The sources of an element with the input handle each one feeds, and its column: how many sources drawn as a box
+   * beside the element come before it on the same pin.
+   */
+  private feeds(entry: Built): { source: FbdSource; handle: string; column: number }[] {
     const { element, node } = entry
+    const beside = (source: FbdSource): boolean => {
+      const kind = source.kind === 'expr' ? 'in' : this.elements.get(source.id.toLowerCase())?.kind
+      return kind === 'in' || kind === 'continuation'
+    }
+    const onPin = (sources: readonly FbdSource[], handle: string) => {
+      let column = 0
+      return sources.map((source) => ({ source, handle, column: beside(source) ? column++ : column }))
+    }
     if (element.kind === 'block') {
       const handles = handleIds(node, 'inputHandles')
-      return element.pins.map((pin) => ({
-        source: pin.source,
-        handle: handles.find((id) => id.toUpperCase() === pin.pin.toUpperCase()) ?? pin.pin,
-      }))
+      return element.pins.flatMap((pin) =>
+        onPin(pin.sources, handles.find((id) => id.toUpperCase() === pin.pin.toUpperCase()) ?? pin.pin),
+      )
     }
-    if ((element.kind === 'out' || element.kind === 'inout' || element.kind === 'connector') && element.source) {
-      return [{ source: element.source, handle: handleIds(node, 'inputHandles')[0] ?? '' }]
+    if (element.kind === 'out' || element.kind === 'inout' || element.kind === 'connector') {
+      return onPin(element.sources, handleIds(node, 'inputHandles')[0] ?? 'input-variable')
     }
     return []
   }
@@ -583,15 +592,17 @@ class FbdBuilder {
       from: string
       fromHandle: string
       toHandle: string
+      column: number
     }
     const linksTo = new Map<string, Link[]>()
-    const hasText = new Set<string>()
+    /** How many columns of input boxes the text sources of an element need beside it. */
+    const textColumns = new Map<string, number>()
     for (const entry of fresh) {
       const key = keyOf(entry)
       const links: Link[] = []
-      for (const { source, handle } of this.feeds({ ...entry, node: probe(key) })) {
+      for (const { source, handle, column } of this.feeds({ ...entry, node: probe(key) })) {
         if (source.kind === 'expr') {
-          hasText.add(key)
+          textColumns.set(key, Math.max(textColumns.get(key) ?? 0, column + 1))
           continue
         }
         const from = source.id.toLowerCase()
@@ -599,7 +610,7 @@ class FbdBuilder {
         if (!origin) continue
         const outputs = handleIds(origin, 'outputHandles')
         const fromHandle = outputs.find((pin) => pin.toUpperCase() === source.pin?.toUpperCase()) ?? outputs[0] ?? ''
-        links.push({ from, fromHandle, toHandle: handle })
+        links.push({ from, fromHandle, toHandle: handle, column })
       }
       linksTo.set(key, links)
     }
@@ -644,10 +655,15 @@ class FbdBuilder {
       }
       const sources = links.filter((link) => isStatement(link.from) && position.has(link.from))
       const lazy = links.filter((link) => !isStatement(link.from) && !position.has(link.from))
-      const lane =
-        hasText.has(key) || lazy.length > 0 || sources.length === 0
-          ? Math.max(INPUT_WIDTH, ...lazy.map((link) => width(link.from))) + INPUT_GAP
-          : 0
+      const columnWidth = Math.max(INPUT_WIDTH, ...lazy.map((link) => width(link.from))) + INPUT_GAP
+      const columns = Math.max(
+        textColumns.get(key) ?? 0,
+        sources.length === 0 ? 1 : 0,
+        ...lazy.map((link) => link.column + 1),
+      )
+      const lane = columns * columnWidth
+      const placedNode = entries.get(key)?.node
+      if (placedNode) this.columnWidths.set(placedNode.id, columnWidth)
       const right = sources.reduce(
         (max, link) => Math.max(max, (position.get(link.from)?.x ?? 0) + width(link.from)),
         0,
@@ -676,7 +692,7 @@ class FbdBuilder {
       for (const link of lazy) {
         if (position.has(link.from)) continue
         position.set(link.from, {
-          x: x - INPUT_GAP - width(link.from),
+          x: x - INPUT_GAP - link.column * columnWidth - width(link.from),
           y: y + handleY(probe(key), link.toHandle) - handleY(probe(link.from), link.fromHandle),
         })
       }
@@ -746,56 +762,73 @@ class FbdBuilder {
     const edges: Edge[] = []
     const reused = new Map<string, Node>()
 
+    // Each live wire is kept once: two wires between the same two pins are two wires.
+    const used = new Set<Edge>()
+    const drawn = new Map<string, Node>()
+    const taken = new Set(this.liveEdges.map((edge) => edge.id))
+    const into = (edge: Edge, target: Node, targetHandle: string): boolean =>
+      !used.has(edge) && edge.target === target.id && (edge.targetHandle ?? '') === targetHandle
+
     const connect = (source: Node, sourceHandle: string, target: Node, targetHandle: string) => {
       const live = this.liveEdges.find(
         (edge) =>
-          edge.source === source.id &&
-          edge.target === target.id &&
-          (edge.sourceHandle ?? '') === sourceHandle &&
-          (edge.targetHandle ?? '') === targetHandle,
+          into(edge, target, targetHandle) && edge.source === source.id && (edge.sourceHandle ?? '') === sourceHandle,
       )
-      edges.push(
-        live
-          ? stripEdge(live)
-          : {
-              id: `xy-edge__${source.id}${sourceHandle}-${target.id}${targetHandle}`,
-              source: source.id,
-              sourceHandle,
-              target: target.id,
-              targetHandle,
-              type: 'smoothstep',
-            },
-      )
-    }
-
-    const inputFor = (expr: string, target: Node, targetHandle: string): Node => {
-      const liveEdge = this.liveEdges.find(
-        (edge) => edge.target === target.id && (edge.targetHandle ?? '') === targetHandle,
-      )
-      const liveSource = liveEdge ? this.liveNode(liveEdge.source) : undefined
-      if (liveSource && liveSource.type === 'input-variable' && variableName(liveSource) === expr) {
-        const known = reused.get(liveSource.id)
-        if (known) return known
-        const kept = withoutUiState(liveSource)
-        reused.set(liveSource.id, kept)
-        inputs.push(kept)
-        return kept
+      if (live) {
+        used.add(live)
+        edges.push(stripEdge(live))
+        return
       }
-      const y = handleY(target, targetHandle) - 16
-      const position = { x: target.position.x - INPUT_WIDTH - INPUT_GAP, y }
-      const node = buildVariableNode({ id: newGraphicalEditorNodeID('FBD'), position, variant: 'input-variable' })
-      const made = withoutUiState({
-        ...node,
-        data: { ...node.data, variable: this.reference(expr), numericId: this.nextNumericId() },
-      })
-      inputs.push(made)
-      return made
+      const base = `xy-edge__${source.id}${sourceHandle}-${target.id}${targetHandle}`
+      let id = base
+      for (let copy = 2; taken.has(id); copy++) id = `${base}_${copy}`
+      taken.add(id)
+      edges.push({ id, source: source.id, sourceHandle, target: target.id, targetHandle, type: 'smoothstep' })
     }
 
-    const bind = (source: FbdSource, target: Node, targetHandle: string) => {
+    /** The live input box named `expr` on a wire into the pin that is not kept yet, with that wire. */
+    const liveInput = (expr: string, target: Node, targetHandle: string): { node: Node; edge: Edge } | undefined => {
+      for (const edge of this.liveEdges) {
+        if (!into(edge, target, targetHandle)) continue
+        const source = this.liveNode(edge.source)
+        if (source?.type === 'input-variable' && variableName(source) === expr) return { node: source, edge }
+      }
+      return undefined
+    }
+
+    const bind = (source: FbdSource, target: Node, targetHandle: string, column: number) => {
       if (source.kind === 'expr') {
-        const input = inputFor(source.text, target, targetHandle)
-        connect(input, handleIds(input, 'outputHandles')[0] ?? 'output-variable', target, targetHandle)
+        const live = liveInput(source.text, target, targetHandle)
+        if (live) {
+          used.add(live.edge)
+          edges.push(stripEdge(live.edge))
+          if (!reused.has(live.node.id)) {
+            const kept = withoutUiState(live.node)
+            reused.set(live.node.id, kept)
+            inputs.push(kept)
+          }
+          return
+        }
+        // The same text again on one pin is a second wire from the same new box.
+        const key = `${target.id}\u0000${targetHandle}\u0000${source.text}`
+        const again = drawn.get(key)
+        if (again) {
+          connect(again, handleIds(again, 'outputHandles')[0] ?? 'output-variable', target, targetHandle)
+          return
+        }
+        const columnWidth = this.columnWidths.get(target.id) ?? INPUT_WIDTH + INPUT_GAP
+        const position = {
+          x: target.position.x - INPUT_GAP - column * columnWidth - INPUT_WIDTH,
+          y: handleY(target, targetHandle) - 16,
+        }
+        const node = buildVariableNode({ id: newGraphicalEditorNodeID('FBD'), position, variant: 'input-variable' })
+        const made = withoutUiState({
+          ...node,
+          data: { ...node.data, variable: this.reference(source.text), numericId: this.nextNumericId() },
+        })
+        inputs.push(made)
+        drawn.set(key, made)
+        connect(made, handleIds(made, 'outputHandles')[0] ?? 'output-variable', target, targetHandle)
         return
       }
       const from = nodeOf.get(source.id.toLowerCase())
@@ -807,19 +840,8 @@ class FbdBuilder {
       connect(from.node, sourceHandle, target, targetHandle)
     }
 
-    for (const { element, node } of built) {
-      if (element.kind === 'block') {
-        for (const pin of element.pins) {
-          const handle =
-            handleIds(node, 'inputHandles').find((id) => id.toUpperCase() === pin.pin.toUpperCase()) ?? pin.pin
-          bind(pin.source, node, handle)
-        }
-      } else if (
-        (element.kind === 'out' || element.kind === 'inout' || element.kind === 'connector') &&
-        element.source
-      ) {
-        bind(element.source, node, handleIds(node, 'inputHandles')[0] ?? 'input-variable')
-      }
+    for (const entry of built) {
+      for (const { source, handle, column } of this.feeds(entry)) bind(source, entry.node, handle, column)
     }
     return { nodes: [...inputs, ...built.map((entry) => entry.node)], edges }
   }
