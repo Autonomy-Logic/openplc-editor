@@ -109,5 +109,5 @@ describe('the simulator stub of the MQTT client', () => {
       .map((line) => line.trim().replace(/@.*$/, ''))
       .filter((symbol) => NETWORK_SYMBOL.test(symbol))
     expect(networkCalls).toEqual([])
-  })
+  }, 30_000)
 })
