@@ -13,6 +13,7 @@ import type {
 
 import { createDefaultSlaveConfig } from '../device-config-defaults'
 import { generateEtherdogConfigs } from '../generate-ethercat-config'
+import { UR20_4AI_UI_16, UR20_4DI_P, UR20_4DO_P, ur20Station } from './fixtures/ur20-modular-project'
 
 type BusPdo = { index: string; entries: { index: string; bit_length: number; data_type: string }[] }
 
@@ -528,5 +529,79 @@ describe('station, mandatory and fixed fields for EtherDOG', () => {
       ['0x1A00', true],
     ])
     expect(pdos.rx_pdos.map((p) => 'fixed' in p)).toEqual([false])
+  })
+})
+
+describe('PDO assignment of a modular coupler', () => {
+  const withFlags = (device: ConfiguredEtherCATDevice, completeAccess: boolean): ConfiguredEtherCATDevice => ({
+    ...device,
+    config: { ...device.config, coeFlags: { pdoAssign: true, pdoConfig: true, completeAccess } },
+  })
+  const writes = (rows: IoSdoRow[], index: string) =>
+    rows.filter((e) => e.index === index).map((e) => [e.subindex, e.value_bytes ?? e.value])
+
+  test('a module PDO is assigned on a coupler with no PDO of its own; an unassigned one is left out', () => {
+    const out = { index: '0x7000', subIndex: '0x01', bitLen: 16, name: 'Out', dataType: 'UINT' }
+    const device = withFlags(
+      coupler({
+        txPdos: [makePdo('0x1AFF', 'Coupler status')],
+        modules: [
+          module_({
+            slot: 1,
+            ident: '0x1',
+            rxPdos: [makePdo('0x1600', 'Outputs', [out]), { ...makePdo('0x1601', 'Unused', [out]), assigned: false }],
+          }),
+        ],
+      }),
+      false,
+    )
+    const slave = firstSlave([device])
+    const rx = slave.sdo_configurations
+      .filter((e) => ['0x1C12', '0x1600', '0x1601'].includes(e.index))
+      .map((e) => `${e.index}:${e.subindex}=${e.value}`)
+    expect(rx).toEqual([
+      '0x1C12:0=0',
+      '0x1600:0=0',
+      `0x1600:1=${(0x7000 << 16) | (1 << 8) | 16}`,
+      '0x1600:0=1',
+      `0x1C12:1=${0x1600}`,
+      '0x1C12:0=1',
+    ])
+    expect(slave.rx_pdos.map((p) => p.index)).toEqual(['0x1600'])
+  })
+
+  test('UR20 station: both sync managers list the coupler and module PDOs in bus order', () => {
+    const station = ur20Station([
+      { slot: 1, ident: UR20_4DI_P },
+      { slot: 2, ident: UR20_4DO_P },
+      { slot: 3, ident: UR20_4AI_UI_16 },
+    ])
+    const plain = firstSlave([withFlags(station, false)])
+    expect(plain.rx_pdos.map((p) => p.index)).toEqual(['0x16FF', '0x1601'])
+    expect(plain.tx_pdos.map((p) => p.index)).toEqual(['0x1AFF', '0x1A00', '0x1A01', '0x1A02'])
+    expect(writes(plain.sdo_configurations, '0x1C12')).toEqual([
+      [0, 0],
+      [1, 0x16ff],
+      [2, 0x1601],
+      [0, 2],
+    ])
+    expect(writes(plain.sdo_configurations, '0x1C13')).toEqual([
+      [0, 0],
+      [1, 0x1aff],
+      [2, 0x1a00],
+      [3, 0x1a01],
+      [4, 0x1a02],
+      [0, 4],
+    ])
+
+    const complete = firstSlave([withFlags(station, true)]).sdo_configurations
+    expect(writes(complete, '0x1C12')).toEqual([
+      [0, 0],
+      [0, '0x0200FF160116'],
+    ])
+    expect(writes(complete, '0x1C13')).toEqual([
+      [0, 0],
+      [0, '0x0400FF1A001A011A021A'],
+    ])
   })
 })

@@ -13,7 +13,14 @@ import type { PLCRemoteDevice } from '@root/backend/shared/types/PLC/open-plc'
 import { createDefaultSlaveConfig } from '../device-config-defaults'
 import { generateEtherdogConfigs } from '../generate-ethercat-config'
 
-type IoEntry = { slave: number; index: string; subindex: number; value: number | string; name?: string }
+type IoEntry = {
+  slave: number
+  index: string
+  subindex: number
+  value: number | string
+  name?: string
+  complete_access?: boolean
+}
 
 const configuredSlave = (over: Partial<ConfiguredEtherCATDevice> = {}): ConfiguredEtherCATDevice => ({
   id: 's',
@@ -168,17 +175,23 @@ describe('PDO-assignment SDO block', () => {
     expect(rxWrites[rxWrites.length - 1]).toMatchObject({ subindex: 0, value: 2 })
   })
 
-  test('every PDO unassigned on a direction empties that sync manager', () => {
+  test('a direction with no assigned PDO gets the clear alone, as a plain write even with Complete Access', () => {
     const slave = configuredSlave({
+      config: {
+        ...createDefaultSlaveConfig(),
+        coeFlags: { pdoAssign: true, pdoConfig: true, completeAccess: true },
+      },
       rxPdos: [pdo('0x1600', false), pdo('0x1601', false)],
       txPdos: [pdo('0x1A00')],
     })
     const [first] = firstBusConfig([slave])
     const rx = first!.sdo_configurations.filter((e: IoEntry) => e.index === '0x1C12')
-    expect(rx.map((e: IoEntry) => [e.subindex, e.value])).toEqual([
-      [0, 0],
-      [0, 0],
-    ])
+    expect(rx.map((e) => [e.subindex, e.value, e.complete_access])).toEqual([[0, 0, undefined]])
     expect(first!.sdo_configurations.some((e: IoEntry) => e.index === '0x1C13')).toBe(true)
+
+    // No PDO declared for a direction and no modules: that sync manager is left alone.
+    const inputsOnly = configuredSlave({ txPdos: [pdo('0x1A00')] })
+    const [second] = firstBusConfig([inputsOnly])
+    expect(second!.sdo_configurations.some((e: IoEntry) => e.index === '0x1C12')).toBe(false)
   })
 })

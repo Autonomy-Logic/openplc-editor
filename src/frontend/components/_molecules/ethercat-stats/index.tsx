@@ -1,7 +1,14 @@
-import { RangeCell, StatsTable, type StatsTableColumn } from '@root/frontend/components/_molecules/stats-table'
+import {
+  NO_VALUE,
+  RangeCell,
+  StatsTable,
+  type StatsTableColumn,
+} from '@root/frontend/components/_molecules/stats-table'
 import { useOpenPLCStore } from '@root/frontend/store'
 import { normalizeEthercatStatus } from '@root/frontend/utils/ethercat-status'
-import type { EtherCATMasterStatus } from '@root/middleware/shared/ports/ethercat-types'
+import type { EtherCATMasterStatus, EtherCATSlaveStatus } from '@root/middleware/shared/ports/ethercat-types'
+
+const masterName = (master: EtherCATMasterStatus): string => master.name || 'default'
 
 const columns: StatsTableColumn<EtherCATMasterStatus>[] = [
   {
@@ -9,12 +16,12 @@ const columns: StatsTableColumn<EtherCATMasterStatus>[] = [
     header: 'Master',
     align: 'left',
     className: 'font-mono',
-    render: (m) => m.name || 'default',
+    render: masterName,
   },
   {
     key: 'state',
     header: 'State',
-    render: (m) => m.plugin_state,
+    render: (m) => m.plugin_state || NO_VALUE,
   },
   {
     key: 'slaves',
@@ -71,6 +78,51 @@ const columns: StatsTableColumn<EtherCATMasterStatus>[] = [
   },
 ]
 
+interface SlaveRow {
+  master: string
+  slave: EtherCATSlaveStatus
+}
+
+const slaveColumns: StatsTableColumn<SlaveRow>[] = [
+  {
+    key: 'master',
+    header: 'Master',
+    align: 'left',
+    className: 'font-mono',
+    render: (row) => row.master,
+  },
+  {
+    key: 'position',
+    header: 'Position',
+    render: (row) => row.slave.position,
+  },
+  {
+    key: 'name',
+    header: 'Name',
+    align: 'left',
+    render: (row) => row.slave.name,
+  },
+  {
+    key: 'state',
+    header: 'State',
+    render: (row) => row.slave.state || NO_VALUE,
+  },
+  {
+    key: 'al-status',
+    header: 'AL Status',
+    className: 'font-mono',
+    render: (row) =>
+      row.slave.al_status_code > 0
+        ? `0x${row.slave.al_status_code.toString(16).toUpperCase().padStart(4, '0')}`
+        : NO_VALUE,
+  },
+  {
+    key: 'errors',
+    header: 'Errors',
+    render: (row) => row.slave.error_count.toLocaleString(),
+  },
+]
+
 /**
  * EtherCAT bus statistics — one row per configured master.
  *
@@ -85,6 +137,9 @@ const columns: StatsTableColumn<EtherCATMasterStatus>[] = [
  * started cycling yet, the row still renders with zeroed metrics —
  * matches the rest of the screen's "show the panel immediately,
  * fill in the numbers as they arrive" behaviour.
+ *
+ * A second table lists every slave the masters report, from the same
+ * status; it is absent while no slave is reported.
  */
 export const EtherCATStats = () => {
   const ethercatStatus = useOpenPLCStore((state) => state.runtimeConnection.ethercatStatus)
@@ -95,14 +150,30 @@ export const EtherCATStats = () => {
   const masters = normalizeEthercatStatus(ethercatStatus)
   if (masters.length === 0) return null
 
+  const slaves = masters.flatMap((master) =>
+    (master.slaves ?? []).map((slave): SlaveRow => ({ master: masterName(master), slave })),
+  )
+
   return (
-    <StatsTable
-      context='ethercat-stats'
-      title='EtherCAT Bus Statistics'
-      description='Times in microseconds. Each cell shows a moving average with min / max below.'
-      columns={columns}
-      rows={masters}
-      rowKey={(m) => m.name || 'default'}
-    />
+    <>
+      <StatsTable
+        context='ethercat-stats'
+        title='EtherCAT Bus Statistics'
+        description='Times in microseconds. Each cell shows a moving average with min / max below.'
+        columns={columns}
+        rows={masters}
+        rowKey={masterName}
+      />
+      {slaves.length > 0 && (
+        <StatsTable
+          context='ethercat-slaves'
+          title='EtherCAT Slaves'
+          description='State and last AL status code of each slave, as the runtime reports them.'
+          columns={slaveColumns}
+          rows={slaves}
+          rowKey={(row) => `${row.master}:${row.slave.position}`}
+        />
+      )}
+    </>
   )
 }

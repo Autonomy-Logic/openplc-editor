@@ -34,38 +34,52 @@ const esiModule = (ident: string): ESIModule => {
 const slots = esiCoupler.slots
 if (slots === undefined) throw new Error('UR20-FBC-EC excerpt has no <Slots>')
 
-const used = new Set<string>()
-const { coeFlags, ...enriched } = enrichDeviceData(esiCoupler, used)
-for (const m of enriched.channelMappings) used.add(m.iecLocation)
-
-const modules = [
-  { slot: 1, ident: '0x00091F84' },
-  { slot: 2, ident: '0x01012FA0' },
-  { slot: 4, ident: '0x040115C4' },
-].map(({ slot, ident }) =>
-  buildModuleForSlot({
-    id: `module-${slot}`,
-    slot,
-    esiModule: esiModule(ident),
-    increments: slots,
-    repositoryItemId: 'ur20-io',
-    usedAddresses: used,
-  }),
-)
-
-const coupler: ConfiguredEtherCATDevice = {
-  id: 'ur20-coupler',
-  position: 1,
-  name: 'UR20_Coupler',
-  esiDeviceRef: { repositoryItemId: 'ur20-fbc', deviceIndex: 0 },
-  vendorId: '0x00000230',
-  productCode: esiCoupler.type.productCode,
-  revisionNo: esiCoupler.type.revisionNo,
-  addedFrom: 'repository',
-  config: { ...createDefaultSlaveConfig(), coeFlags },
-  ...enriched,
-  modules,
+export interface Ur20Placement {
+  slot: number
+  ident: string
 }
+
+export const UR20_4DI_P = '0x00091F84'
+export const UR20_4DO_P = '0x01012FA0'
+export const UR20_4AI_UI_16 = '0x040115C4'
+
+/** The coupler with the given modules, built the way the editor builds it. */
+export const ur20Station = (placements: readonly Ur20Placement[]): ConfiguredEtherCATDevice => {
+  const used = new Set<string>()
+  const { coeFlags, ...enriched } = enrichDeviceData(esiCoupler, used)
+  for (const m of enriched.channelMappings) used.add(m.iecLocation)
+
+  const modules = placements.map(({ slot, ident }) =>
+    buildModuleForSlot({
+      id: `module-${slot}`,
+      slot,
+      esiModule: esiModule(ident),
+      increments: slots,
+      repositoryItemId: 'ur20-io',
+      usedAddresses: used,
+    }),
+  )
+
+  return {
+    id: 'ur20-coupler',
+    position: 1,
+    name: 'UR20_Coupler',
+    esiDeviceRef: { repositoryItemId: 'ur20-fbc', deviceIndex: 0 },
+    vendorId: '0x00000230',
+    productCode: esiCoupler.type.productCode,
+    revisionNo: esiCoupler.type.revisionNo,
+    addedFrom: 'repository',
+    config: { ...createDefaultSlaveConfig(), coeFlags },
+    ...enriched,
+    modules,
+  }
+}
+
+const coupler = ur20Station([
+  { slot: 1, ident: UR20_4DI_P },
+  { slot: 2, ident: UR20_4DO_P },
+  { slot: 4, ident: UR20_4AI_UI_16 },
+])
 
 export const ur20ModularProject: PLCRemoteDevice[] = [
   {
