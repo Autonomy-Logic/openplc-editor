@@ -4,8 +4,8 @@ import type {
   HmiPreviewBuild,
   HmiPreviewRequest,
 } from '../../../../middleware/shared/ports/hmi-preview-types'
-import { newHmiScreenSource } from '../../../../middleware/shared/utils/hmi/project-files'
 import { hmiLibraryBlocks, hmiPlcVariables } from '../../../../middleware/shared/utils/hmi/plc-variables'
+import { newHmiScreenSource } from '../../../../middleware/shared/utils/hmi/project-files'
 import { projectLibraryNames } from '../../../../middleware/shared/utils/library/project-libraries'
 import type { OpenPLCStore } from '../../../store'
 import { hmiPlcDeclarations } from '../../../utils/PLC/hmi-plc-declarations'
