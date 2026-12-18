@@ -11,6 +11,11 @@ export interface ChangeCommand {
   /** One line for the review list, written by the editor from the command's effect. */
   summary: string
   apply: (store: OpenPLCStore) => ApplyResult | Promise<ApplyResult>
+  /**
+   * Commands run one after another with the same key are reviewed as one change: `summary` names it from how many
+   * commands it holds.
+   */
+  group?: { key: string; summary: (commands: number) => string }
 }
 
 type TextOp = {
@@ -25,6 +30,8 @@ type CommandOp = {
   command: ChangeCommand
   /** Paths whose content the command changed on the shadow project when it ran. */
   touched: ReadonlySet<string>
+  /** How many commands of one group this change holds; absent for a single command. */
+  grouped?: number
 }
 export type OverlayOp = TextOp | CommandOp
 
@@ -186,7 +193,29 @@ export class AgentOverlay {
         await this.rebuild()
         return result
       }
-      this.ops.push({ type: 'command', command, touched: new Set(changedPaths(before, snapshotProject(shadow))) })
+      const touched = new Set(changedPaths(before, snapshotProject(shadow)))
+      const last = this.ops[this.ops.length - 1]
+      const group = command.group
+      if (group && last?.type === 'command' && last.command.group?.key === group.key) {
+        const earlier = last.command
+        const grouped = (last.grouped ?? 1) + 1
+        this.ops[this.ops.length - 1] = {
+          type: 'command',
+          command: {
+            id: earlier.id,
+            summary: group.summary(grouped),
+            group,
+            apply: async (store) => {
+              const first = await earlier.apply(store)
+              return first.ok ? command.apply(store) : first
+            },
+          },
+          touched: new Set([...last.touched, ...touched]),
+          grouped,
+        }
+      } else {
+        this.ops.push({ type: 'command', command, touched })
+      }
       this.builtFrom = this.live.getState()
       return { ok: true }
     })

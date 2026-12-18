@@ -128,6 +128,23 @@ describe('openplc pou geometry', () => {
 })
 
 describe('openplc pou move', () => {
+  it('shows layout commands run one after another on a diagram as one change to review', async () => {
+    await run('openplc pou move Main @o --to 60,30')
+    await run('openplc pou move Main @o --by 2,1')
+    await run('openplc pou move Main @t --to 30,40')
+    const summaries = () => store.getState().aiShell.changeItems.map((item) => item.summary)
+    expect(summaries()).toEqual(['Change the layout of FBD Main (3 steps)'])
+    await run('openplc pou rename Main Other')
+    await run('openplc pou move Other @o --by 1,0')
+    expect(summaries()).toHaveLength(3)
+    await session.rejectAll()
+    await run('openplc pou move Main @o --to 60,30')
+    await run('openplc pou move Main @o --by 2,1')
+    expect(await session.acceptAll()).toBe(true)
+    expect(place('o')).toEqual({ x: 62, y: 31 })
+    expect(summaries()).toEqual([])
+  })
+
   it('moves an element to a position as a pending change the user reviews', async () => {
     const before = place('o')
     const moved = await run('openplc pou move Main @o --to 60,30')

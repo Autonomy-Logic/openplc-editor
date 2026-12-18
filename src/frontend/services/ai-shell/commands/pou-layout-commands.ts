@@ -499,7 +499,11 @@ export async function runPouLayoutCommand(
       }
     })
     if (!command.ok) throw new Refusal(command.usage, 2)
-    const applied = await overlay.runCommand(command.command)
+    const group = {
+      key: `fbd-layout:${diagram.pou.toLowerCase()}`,
+      summary: (commands: number) => `Change the layout of FBD ${diagram.pou} (${commands} steps)`,
+    }
+    const applied = await overlay.runCommand({ ...command.command, group })
     if (!applied.ok) throw new Refusal(applied.reason)
     await sync()
     return output([...lines, `${summary} (pending review)`].join('\n'))
