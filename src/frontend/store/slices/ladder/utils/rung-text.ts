@@ -33,6 +33,7 @@ import {
   buildLadderRung,
   extensibleInputCount,
   type LadderPinNetwork,
+  withDrawnBlocks,
   withExtensibleInputCount,
 } from '../../../../utils/PLC/xml-parser/language/ladder-xml'
 import type { SeriesParallel } from '../../../../utils/PLC/xml-parser/language/series-parallel'
@@ -87,8 +88,9 @@ function pinsOf(element: Extract<LdElement, { kind: 'block' }>): PinBinding[] {
       if (pin === undefined) continue
       const value = pin.variable === undefined ? '' : variableName(pin.variable.data)
       if (pin.network !== undefined) {
-        if (value !== '' || pin.network.railHandleId === undefined || pin.network.elements.length === 0) {
-          throw new Inexpressible()
+        if (value !== '') throw new Inexpressible(`pin ${pin.handleId} has both a variable and a network`)
+        if (pin.network.railHandleId === undefined || pin.network.elements.length === 0) {
+          throw new Inexpressible(`the network on pin ${pin.handleId} does not reach the power rail`)
         }
         pins.push({ pin: pin.handleId, direction, value: '', network: seriesText(pin.network.elements), at: NOWHERE })
       } else if (value !== '') {
@@ -108,16 +110,15 @@ function elementText(element: LdElement): LadderExpr {
     const { node } = element
     const name = variableName(node.data)
     const variant = getString(node.data, 'variant') ?? 'default'
-    if (name === '') throw new Inexpressible()
     if (node.type === 'contact' && isContactVariant(variant)) return { kind: 'contact', name, variant, at: NOWHERE }
     if (node.type === 'coil' && isCoilVariant(variant)) return { kind: 'coil', name, variant, at: NOWHERE }
-    throw new Inexpressible()
+    throw new Inexpressible(`a ${node.type ?? 'node'} has the unknown variant ${variant}`)
   }
   if (element.kind === 'block') {
     const { node } = element
     const variant = getRecord(node.data, 'variant')
     const type = getString(variant, 'name')
-    if (type === undefined) throw new Inexpressible()
+    if (type === undefined) throw new Inexpressible('a block has no type')
     const instance = getString(variant, 'type') === 'function-block' ? variableName(node.data) : undefined
     return {
       kind: 'block',
@@ -128,7 +129,9 @@ function elementText(element: LdElement): LadderExpr {
       at: NOWHERE,
     }
   }
-  if (element.branches.some((branch) => branch.length === 0)) throw new Inexpressible()
+  if (element.branches.some((branch) => branch.length === 0)) {
+    throw new Inexpressible('a parallel branch has no element on it')
+  }
   return { kind: 'parallel', branches: element.branches.map(seriesText), at: NOWHERE }
 }
 
@@ -156,28 +159,30 @@ function visitedIds(elements: LdElement[], into: Set<string>): Set<string> {
 
 const DRAWN_TYPES = new Set(['contact', 'coil', 'block', 'parallel'])
 
-/** The expression of a rung, or undefined when the text form cannot say everything the diagram does. */
-function rungExpression(rung: RungLadderState): SeriesExpr | undefined {
+/** The expression of a rung; throws `Inexpressible` when the text form cannot say everything the diagram does. */
+function rungExpression(rung: RungLadderState): SeriesExpr {
   const structure = readRungStructure(rung)
   const visited = visitedIds(structure.main, new Set())
-  const stray = rung.nodes.some((node) => DRAWN_TYPES.has(node.type ?? '') && !visited.has(node.id))
-  if (stray) return undefined
-  if (structure.main.length === 0 && structure.railHandles.size > 0) return undefined
-  try {
-    return seriesText(structure.main)
-  } catch (error) {
-    if (error instanceof Inexpressible) return undefined
-    throw error
+  const stray = rung.nodes.find((node) => DRAWN_TYPES.has(node.type ?? '') && !visited.has(node.id))
+  if (stray) {
+    const name = variableName(stray.data)
+    throw new Inexpressible(
+      `a ${stray.type ?? 'node'}${name === '' ? '' : ` (${name})`} is not wired in series between the power rails`,
+    )
   }
+  if (structure.main.length === 0 && structure.railHandles.size > 0) {
+    throw new Inexpressible('a pin network is wired to a rail of a rung with no element between the rails')
+  }
+  return seriesText(structure.main)
 }
 
-/** Whether the printed rung is text the parser reads, and reads as the same rung. */
-function parsesBack(printed: string): boolean {
+/** Why the parser would not read the printed rung back as the same text, or undefined when it does. */
+function parseProblem(printed: string): string | undefined {
   try {
     const rungs = parseRungs(printed)
-    return rungs.length === 1 && printRung(rungs[0]) === printed
+    return rungs.length === 1 && printRung(rungs[0]) === printed ? undefined : 'its text does not parse back the same'
   } catch (error) {
-    if (error instanceof LadderTextError) return false
+    if (error instanceof LadderTextError) return `its text would not parse back: ${error.reason}`
     throw error
   }
 }
@@ -187,17 +192,26 @@ function parsesBack(printed: string): boolean {
  * rebuilt diagram would read back differently, comes back read-only with `stEquivalent(rung)` as its body.
  */
 export function rungToText(rung: RungLadderState, context: RungTextContext, stEquivalent: () => string): RungText {
-  const body = rungExpression(rung)
-  if (body !== undefined) {
-    const text: RungText = { kind: 'rung', id: rung.id, comment: rung.comment, body, at: NOWHERE }
+  try {
+    const text: RungText = { kind: 'rung', id: rung.id, comment: rung.comment, body: rungExpression(rung), at: NOWHERE }
     const printed = printRung(text)
-    const rebuilt = parsesBack(printed) ? buildRungFromText(text, context, { typeChecks: false }) : undefined
-    if (rebuilt?.ok) {
-      const again = rungExpression(rebuilt.rung)
-      if (again !== undefined && printRung({ ...text, body: again }) === printed) return text
+    const problem = parseProblem(printed)
+    if (problem !== undefined) throw new Inexpressible(problem)
+    // A block drawn with other pins than its type has now, or whose type is gone, reads back by its drawn pins.
+    const asDrawn = { ...context, resolveBlock: withDrawnBlocks(context.resolveBlock, rung.nodes, true) }
+    let failure = ''
+    for (const candidate of [context, asDrawn]) {
+      const rebuilt = buildRungFromText(text, candidate, { typeChecks: false })
+      if (!rebuilt.ok) failure = failure || rebuilt.error.reason
+      else if (printRung({ ...text, body: rungExpression(rebuilt.rung) }) === printed) return text
+      else failure = failure || 'its diagram does not read back the same'
     }
+    throw new Inexpressible(failure)
+  } catch (error) {
+    if (!(error instanceof Inexpressible)) throw error
+    const { id, comment } = rung
+    return { kind: 'readonly', id, comment, reason: error.message, st: stEquivalent(), at: NOWHERE }
   }
-  return { kind: 'readonly', id: rung.id, comment: rung.comment, st: stEquivalent(), at: NOWHERE }
 }
 
 /* ───────────────────────────── text → diagram ───────────────────────────── */
@@ -346,7 +360,7 @@ class Builder {
 
   private pinValue(pin: PinBinding): PLCVariable | { name: string } {
     const declared = findVariable(this.context.variables, pin.value)
-    if (!declared && pin.direction === 'output' && getLiteralType(pin.value)) {
+    if (this.typeChecks && !declared && pin.direction === 'output' && getLiteralType(pin.value)) {
       throw new LadderTextError(pin.at, `output pin ${pin.pin} needs a variable, not ${pin.value}`)
     }
     return declared ?? { name: pin.value }
@@ -396,9 +410,15 @@ const canonicalBody = (body: SeriesExpr): string =>
 
 /**
  * Builds the diagram of a written rung and reads it back: a rung that would come back read-only, or as other text
- * than the one written, is refused at the position of the rung.
+ * than the one written, is refused at the position of the rung. `drawn` is the rung it replaces, when there is one.
  */
-export function buildWrittenRung(text: Extract<RungText, { kind: 'rung' }>, context: RungTextContext): RungBuildResult {
+export function buildWrittenRung(
+  text: Extract<RungText, { kind: 'rung' }>,
+  written: RungTextContext,
+  drawn?: RungLadderState,
+): RungBuildResult {
+  // A block type the project no longer defines keeps the pins it is drawn with in the rung being rewritten.
+  const context = drawn ? { ...written, resolveBlock: withDrawnBlocks(written.resolveBlock, drawn.nodes) } : written
   const built = buildRungFromText(text, context)
   if (!built.ok) return built
   const back = rungToText(built.rung, context, () => '')

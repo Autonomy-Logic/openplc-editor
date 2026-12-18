@@ -371,23 +371,141 @@ describe('Ladder text form', () => {
   })
 
   it.each([
-    ['a contact named with a space', 'contact', 'Start Button'],
-    ['a contact named with a dash', 'contact', 'a-b'],
-    ['a coil named as an expression', 'coil', 'b1 OR b2'],
-    ['a block with no instance name', 'block', ''],
-  ])('reads %s as a read-only rung, since its text would not parse', (_, type, name) => {
-    const rung = renamed(build('RUNG r\n  b0 & C0:CTU(R := {b1}, PV := 3) -> b2;'), type, name)
-    const text = rungToText(rung, context, () => 'C0(CU := b0);')
-    expect(text.kind).toBe('readonly')
+    ['a contact named with a space', 'contact', 'Start Button', '`Start Button` & C0:CTU'],
+    ['a contact named with a dash', 'contact', 'a-b', '`a-b` & C0:CTU'],
+    ['a contact with no name yet', 'contact', '', '`` & C0:CTU'],
+    ['a contact named as a keyword', 'contact', 'READONLY', '`READONLY` & C0:CTU'],
+    ['a contact named with a back-tick and a backslash', 'contact', 'a`b\\c', '`a\\`b\\\\c` & C0:CTU'],
+    ['a coil named as an expression', 'coil', 'b1 OR b2', '-> `b1 OR b2`;'],
+    ['a coil with no name yet', 'coil', '', '-> ``;'],
+    ['a block with no instance name', 'block', '', '& ``:CTU('],
+    ['a block whose instance name has a space', 'block', 'my counter', '& `my counter`:CTU('],
+    ['a pin bound to an expression', 'variable', 'NOT(man_mode)', 'CTU(R := `NOT(man_mode)`, PV := 3)'],
+    ['a pin bound to an operator expression', 'variable', 'b1 OR b3', 'CTU(R := `b1 OR b3`, PV := 3)'],
+  ])('reads %s as text between back-ticks, and builds the same diagram from it', (_, type, name, expected) => {
+    const rung = renamed(build('RUNG r\n  b0 & C0:CTU(R := b1, PV := 3) -> b2;'), type, name)
+    const text = rungToText(rung, context, () => 'unexpected')
+    expect(text.kind).toBe('rung')
     const printed = printRung(text)
+    expect(printed).toContain(expected)
     expect(printRung(parseRungs(printed)[0])).toBe(printed)
+    const rebuilt = build(printed)
+    expect(printRung(rungToText(rebuilt, context, () => 'unexpected'))).toBe(printed)
+    expect(st(rebuilt)).toBe(st(rung))
   })
 
-  it('reads a pin bound to an expression as a read-only rung', () => {
-    const rung = renamed(build('RUNG r\n  b0 & C0:CTU(R := b1, PV := 3) -> b2;'), 'variable', 'b1 OR b3')
-    const text = rungToText(rung, context, () => 'C0(CU := b0, R := b1 OR b3, PV := 3);')
-    expect(text.kind).toBe('readonly')
-    expect(printRung(text)).toContain('R := b1 OR b3')
+  it('prints names and values the grammar reads without back-ticks exactly as before', () => {
+    const text = 'RUNG r\n  b0 & grid[1].cell & %IX0.1 & EQ(EN, IN1 := table[3], IN2 := T#2s) -> lamp.on;'
+    expect(printRung(only(text))).toBe(text)
+    expect(text).not.toContain('`')
+  })
+
+  it('refuses back-ticked text that is not closed, and an empty one as a pin value', () => {
+    expect(errorOf(() => parseRungs('RUNG r\n  `b0 -> b1;')).reason).toContain('back-ticked text is not closed')
+    expect(errorOf(() => parseRungs('RUNG r\n  b0 & C0:CTU(R := ``) -> b1;')).reason).toContain('a pin needs a value')
+  })
+
+  it('reads a literal in the box of an output pin as text, and refuses to write one', () => {
+    const rung = build('RUNG r\n  b0 & C0:CTU(CV => b4) -> b2;')
+    const literal: RungLadderState = {
+      ...rung,
+      nodes: rung.nodes.map((node) =>
+        node.type === 'variable' && JSON.stringify(node.data.variable).includes('"b4"')
+          ? { ...node, data: { ...node.data, variable: { name: '5' } } }
+          : node,
+      ),
+    }
+    expect(printRung(rungToText(literal, context, () => 'unexpected'))).toBe('RUNG r\n  b0 & C0:CTU(CV => 5) -> b2;')
+    expect(buildWrittenRung(only('RUNG r\n  b0 & C0:CTU(CV => 5) -> b2;'), context).ok).toBe(false)
+  })
+
+  describe('a block whose type the project no longer defines as drawn', () => {
+    const custom = (pins: string[]) => ({
+      name: 'Mixer',
+      type: 'function-block',
+      variables: [
+        ...pins.map((pin) => ({ name: pin, class: 'input', type: { definition: 'base-type', value: 'BOOL' } })),
+        { name: 'DONE', class: 'output', type: { definition: 'base-type', value: 'BOOL' } },
+      ],
+      documentation: '',
+      extensible: false,
+    })
+    const having = (pins: string[]): RungTextContext => ({
+      ...context,
+      resolveBlock: (type) => (type.toUpperCase() === 'MIXER' ? custom(pins) : context.resolveBlock(type)),
+    })
+    const text = 'RUNG r\n  b0 & M0:Mixer(SLOW := b1, FAST := b3) -> b2;'
+    const drawn = (): RungLadderState => {
+      const built = buildWrittenRung(only(text), having(['RUN', 'SLOW', 'FAST']))
+      if (!built.ok) throw built.error
+      return built.rung
+    }
+
+    it('reads a block of a deleted POU as text, by the pins it is drawn with', () => {
+      const rung = drawn()
+      expect(printRung(rungToText(rung, context, () => 'unexpected'))).toBe(text)
+      const edited = only(text.replace('b0 &', 'b0 & b5 &'))
+      expect(buildWrittenRung(edited, context).ok).toBe(false)
+      const rewritten = buildWrittenRung(edited, context, rung)
+      if (!rewritten.ok) throw rewritten.error
+      expect(st(rewritten.rung)).toBe(st(rung).replace('b0', 'b5 AND b0'))
+    })
+
+    it('reads a block drawn with a pin its POU has since lost as text, and names the pin when it is rewritten', () => {
+      const rung = drawn()
+      const now = having(['RUN', 'SLOW'])
+      expect(printRung(rungToText(rung, now, () => 'unexpected'))).toBe(text)
+      const rewritten = buildWrittenRung(only(text.replace('b0 &', 'b0 & b5 &')), now, rung)
+      expect(rewritten.ok).toBe(false)
+      if (rewritten.ok) return
+      expect(rewritten.error.reason).toContain('Mixer has no input pin FAST')
+    })
+  })
+
+  it('reads a block dropped with no type chosen, which the editor names ???, and builds it again', () => {
+    const rung = build('RUNG r\n  b0 & AND(IN2 := b1) -> b2;')
+    const pin = (name: string, pinClass: string) => ({
+      name,
+      class: pinClass,
+      type: { definition: 'base-type', value: 'BOOL' },
+    })
+    const variant = {
+      name: '???',
+      type: 'function',
+      variables: [pin('???', 'input'), pin('???', 'output')],
+      documentation: '',
+      extensible: false,
+    }
+    const placeholder = buildRungFromText(only('RUNG r\n  b0 & `???`() -> b2;'), {
+      ...context,
+      resolveBlock: () => variant,
+    })
+    if (!placeholder.ok) throw placeholder.error
+    const text = rungToText(placeholder.rung, context, () => 'unexpected')
+    expect(printRung(text)).toBe('RUNG r\n  b0 & `???`() -> b2;')
+    const rewritten = buildWrittenRung(only('RUNG r\n  b0 & b1 & `???`() -> b2;'), context, placeholder.rung)
+    expect(rewritten.ok).toBe(true)
+    expect(printRung(rungToText(rung, context, () => 'unexpected'))).toBe('RUNG r\n  b0 & AND(IN2 := b1) -> b2;')
+  })
+
+  it('says why a rung is read-only, and still reads one printed without a reason', () => {
+    const rung = build('RUNG r4\n  b0 & C0:CTU(R := {b1}, PV := 3) -> b2;')
+    const railEdge = rung.edges.find((edge) => edge.sourceHandle?.startsWith('branch_'))
+    const cut: RungLadderState = { ...rung, edges: rung.edges.filter((edge) => edge !== railEdge) }
+    const printed = printRung(rungToText(cut, context, () => 'C0(CU := b0, PV := 3);'))
+    expect(printed.split('\n').slice(0, 3)).toEqual([
+      'RUNG r4 READONLY',
+      '  (* READONLY: a contact (b1) is not wired in series between the power rails *)',
+      '  (* Structured Text equivalent:',
+    ])
+    expect(parseRungs(printed)[0]).toMatchObject({
+      kind: 'readonly',
+      reason: 'a contact (b1) is not wired in series between the power rails',
+      st: 'C0(CU := b0, PV := 3);',
+    })
+    const old = 'RUNG r4 READONLY "note"\n  (* Structured Text equivalent:\n    C0(CU := b0);\n  *);'
+    expect(parseRungs(old)[0]).toMatchObject({ kind: 'readonly', comment: 'note', reason: '', st: 'C0(CU := b0);' })
+    expect(printRung(parseRungs(old)[0])).toBe(old)
   })
 
   it('still reads as text a diagram whose instance is declared with another type, and refuses to write it', () => {

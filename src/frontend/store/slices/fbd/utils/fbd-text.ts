@@ -19,7 +19,12 @@ import {
   printFbd,
 } from '../../../../utils/fbd-text/syntax'
 import { newGraphicalEditorNodeID } from '../../../../utils/new-graphical-editor-node-id'
-import { extensibleInputCount, withExtensibleInputCount } from '../../../../utils/PLC/xml-parser/language/ladder-xml'
+import {
+  drawnBlockSignature,
+  extensibleInputCount,
+  withDrawnBlocks,
+  withExtensibleInputCount,
+} from '../../../../utils/PLC/xml-parser/language/ladder-xml'
 
 export interface FbdTextContext {
   variables: readonly PLCVariable[]
@@ -29,6 +34,8 @@ export interface FbdTextContext {
 /** `typeChecks: false` skips the checks against declared types, for reading a diagram that already exists. */
 export interface FbdBuildOptions {
   typeChecks?: boolean
+  /** A live block keeps the pins it is drawn with, even when its type now declares others. */
+  asDrawn?: boolean
 }
 
 export type FbdBuildResult = { ok: true; rung: FBDRungState } | { ok: false; error: FbdTextError }
@@ -153,7 +160,7 @@ function textIds(nodes: readonly Node[]): Map<string, string> {
 
 /* ───────────────────────────── diagram → text ───────────────────────────── */
 
-function readDiagram(rung: FBDRungState, context: FbdTextContext): FbdText {
+function readDiagram(rung: FBDRungState): FbdText {
   const byId = new Map(rung.nodes.map((node) => [node.id, node]))
   for (const node of rung.nodes) {
     if (kindOf(node) === undefined) throw new Inexpressible(`element type ${node.type ?? '(none)'} is not supported`)
@@ -202,12 +209,6 @@ function readDiagram(rung: FBDRungState, context: FbdTextContext): FbdText {
       : { kind: 'element', id, at }
   }
 
-  const named = (node: Node, what: string): string => {
-    const name = variableName(node)
-    if (name === '') throw new Inexpressible(`${what} ${ids.get(node.id) ?? node.id} has no name`)
-    return name
-  }
-
   const elements: FbdElement[] = []
   const at = { line: 0, column: 0 }
   for (const node of inEmissionOrder(rung.nodes)) {
@@ -217,10 +218,8 @@ function readDiagram(rung: FBDRungState, context: FbdTextContext): FbdText {
       case 'block': {
         const variant = record(node.data.variant)
         const type = text(variant, 'name')
-        if (type === '' || !context.resolveBlock(type))
-          throw new Inexpressible(`block type ${type || '(none)'} is not defined`)
+        if (type === '') throw new Inexpressible(`block ${id} has no type`)
         const instance = text(variant, 'type') === 'function-block' ? variableName(node) : undefined
-        if (instance === '') throw new Inexpressible(`function block ${id} has no instance name`)
         const pins = handleIds(node, 'inputHandles').flatMap((pin) => {
           const source = sourceOf(node, pin)
           return source ? [{ pin, source, at }] : []
@@ -239,7 +238,7 @@ function readDiagram(rung: FBDRungState, context: FbdTextContext): FbdText {
       }
       case 'in':
         if (!outgoing.has(node.id) || variableName(node) === '') {
-          elements.push({ kind: 'in', id, expr: named(node, 'input variable'), order, at })
+          elements.push({ kind: 'in', id, expr: variableName(node), order, at })
         }
         break
       case 'out':
@@ -248,7 +247,7 @@ function readDiagram(rung: FBDRungState, context: FbdTextContext): FbdText {
         elements.push({
           kind,
           id,
-          expr: named(node, `${kind === 'out' ? 'output' : 'in-out'} variable`),
+          expr: variableName(node),
           source: sourceOf(node, undefined),
           order,
           at,
@@ -256,10 +255,10 @@ function readDiagram(rung: FBDRungState, context: FbdTextContext): FbdText {
         break
       }
       case 'connector':
-        elements.push({ kind: 'connector', id, name: named(node, 'connector'), source: sourceOf(node, undefined), at })
+        elements.push({ kind: 'connector', id, name: variableName(node), source: sourceOf(node, undefined), at })
         break
       case 'continuation':
-        elements.push({ kind: 'continuation', id, name: named(node, 'continuation'), at })
+        elements.push({ kind: 'continuation', id, name: variableName(node), at })
         break
       case 'comment':
         elements.push({ kind: 'comment', id, text: text(node.data, 'content'), at })
@@ -285,16 +284,18 @@ function parseProblem(printed: string): string | undefined {
  */
 export function fbdToText(rung: FBDRungState, context: FbdTextContext, stEquivalent: () => string): FbdText {
   try {
-    const diagram = readDiagram(rung, context)
+    const diagram = readDiagram(rung)
     const printed = printFbd(diagram)
     const problem = parseProblem(printed)
     if (problem !== undefined) throw new Inexpressible(problem)
-    const rebuilt = buildFbdFromText(diagram, context, rung, { typeChecks: false })
-    if (!rebuilt.ok) throw new Inexpressible(rebuilt.error.reason)
-    if (printFbd(readDiagram(rebuilt.rung, context)) !== printed) {
-      throw new Inexpressible('the diagram does not read back the same')
+    let failure = ''
+    for (const asDrawn of [false, true]) {
+      const rebuilt = buildFbdFromText(diagram, context, rung, { typeChecks: false, asDrawn })
+      if (!rebuilt.ok) failure = failure || rebuilt.error.reason
+      else if (printFbd(readDiagram(rebuilt.rung)) === printed) return diagram
+      else failure = failure || 'the diagram does not read back the same'
     }
-    return diagram
+    throw new Inexpressible(failure)
   } catch (error) {
     if (error instanceof Inexpressible) return { kind: 'readonly', reason: error.message, st: stEquivalent() }
     throw error
@@ -341,11 +342,16 @@ class FbdBuilder {
   private numeric: number
   private readonly blockSignatures = new Map<string, BlockVariant>()
 
+  private readonly resolveBlock: FbdTextContext['resolveBlock']
+
   constructor(
     private readonly context: FbdTextContext,
     live: FBDRungState | undefined,
     private readonly typeChecks: boolean,
+    private readonly asDrawn: boolean,
   ) {
+    // A type the project no longer defines keeps the pins of a live block of that type.
+    this.resolveBlock = withDrawnBlocks(context.resolveBlock, live?.nodes ?? [])
     this.liveEdges = live?.edges ?? []
     if (live) {
       const ids = textIds(live.nodes)
@@ -372,7 +378,9 @@ class FbdBuilder {
   private signature(element: Extract<FbdElement, { kind: 'block' }>): BlockVariant {
     const cached = this.blockSignatures.get(element.id)
     if (cached) return cached
-    const found = this.context.resolveBlock(element.type)
+    const live = this.liveById.get(element.id.toLowerCase())
+    const drawn = this.asDrawn && live?.type === 'block' ? drawnBlockSignature(live.data) : undefined
+    const found = drawn?.name.toUpperCase() === element.type.toUpperCase() ? drawn : this.resolveBlock(element.type)
     if (!found)
       throw new FbdTextError(element.at, `block type ${element.type} is not defined in the project or its libraries`)
     const extensible = extensibleInputCount(element.pins.map((pin) => pin.pin))
@@ -848,7 +856,10 @@ export function buildFbdFromText(
   try {
     return {
       ok: true,
-      rung: new FbdBuilder(context, live, options.typeChecks ?? true).build(text, live?.comment ?? ''),
+      rung: new FbdBuilder(context, live, options.typeChecks ?? true, options.asDrawn ?? false).build(
+        text,
+        live?.comment ?? '',
+      ),
     }
   } catch (error) {
     if (error instanceof FbdTextError) return { ok: false, error }

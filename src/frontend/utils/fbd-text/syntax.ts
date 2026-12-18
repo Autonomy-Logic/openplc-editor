@@ -11,10 +11,11 @@
  * A source is `@id.PIN` (a block output), `@id` (an element with one output) or a variable or literal, which becomes an
  * input variable box. `IN expr` declares an input variable box of its own; `INOUT expr := source` an in-out box. A bare
  * `EN` in a block's pin list turns on execution control. `ORDER n` sets the execution order. Lines run in the order the
- * compiler runs them; new elements run after the existing ones unless given an order.
+ * compiler runs them; new elements run after the existing ones unless given an order. Text that is not a variable, a
+ * literal or a name, such as an expression typed in a box or a name left empty, goes between back-ticks, verbatim.
  */
 
-import { isLiteral, isPinValue, isVariableReference } from '../ladder-text/syntax'
+import { isLiteral, isPinValue, isVariableReference, printRaw, readRaw } from '../ladder-text/syntax'
 
 export interface Position {
   line: number
@@ -63,13 +64,36 @@ const ID = /^[A-Za-z_][A-Za-z0-9_]*/
 const ORDER_SUFFIX = /\s+ORDER\s+(\d+)\s*$/
 const READONLY_HEAD = '(* READONLY: '
 const ST_HEAD = '(* Structured Text equivalent:'
+const PIN_STOPS: readonly string[] = [',', ')']
 
 export const isFbdId = (text: string): boolean => /^[A-Za-z_][A-Za-z0-9_]{0,31}$/.test(text)
 
 /* ───────────────────────────── printing ───────────────────────────── */
 
-const printSource = (source: FbdSource): string =>
-  source.kind === 'expr' ? source.text : `@${source.id}${source.pin !== undefined ? `.${source.pin}` : ''}`
+const isName = (text: string): boolean => /^[A-Za-z_][A-Za-z0-9_]*$/.test(text)
+/** What an OUT or INOUT box can name without back-ticks. */
+const isTarget = (text: string): boolean => isVariableReference(text) && !isLiteral(text)
+
+/** Whether a line reads `text` back whole as one operand that ends at `stops`. */
+function readsBack(text: string, stops: readonly string[]): boolean {
+  try {
+    const line = new Line(text, 1)
+    return line.expr(stops, 'an operand').text === text && line.done()
+  } catch (error) {
+    if (error instanceof FbdTextError) return false
+    throw error
+  }
+}
+
+const printName = (name: string): string => (isName(name) ? name : printRaw(name))
+const printValue = (text: string, stops: readonly string[]): string =>
+  isPinValue(text) && readsBack(text, stops) ? text : printRaw(text)
+const printTarget = (text: string): string => (isTarget(text) && readsBack(text, [':=']) ? text : printRaw(text))
+
+const printSource = (source: FbdSource, stops: readonly string[] = []): string =>
+  source.kind === 'expr'
+    ? printValue(source.text, stops)
+    : `@${source.id}${source.pin !== undefined ? `.${printName(source.pin)}` : ''}`
 
 const withOrder = (text: string, order: number): string => (order > 0 ? `${text} ORDER ${order}` : text)
 
@@ -77,22 +101,23 @@ export function printElement(element: FbdElement): string {
   const head = `@${element.id} = `
   switch (element.kind) {
     case 'block': {
-      const pins = element.pins.map((pin) => `${pin.pin} := ${printSource(pin.source)}`)
+      const pins = element.pins.map((pin) => `${printName(pin.pin)} := ${printSource(pin.source, PIN_STOPS)}`)
       if (element.executionControl && !element.pins.some((pin) => pin.pin === 'EN')) pins.push('EN')
-      const callee = element.instance !== undefined ? `${element.instance}:${element.type}` : element.type
+      const type = printName(element.type)
+      const callee = element.instance !== undefined ? `${printName(element.instance)}:${type}` : type
       return withOrder(`${head}${callee}(${pins.join(', ')})`, element.order)
     }
     case 'out':
     case 'inout': {
       const source = element.source ? ` := ${printSource(element.source)}` : ''
-      return withOrder(`${head}${element.kind.toUpperCase()} ${element.expr}${source}`, element.order)
+      return withOrder(`${head}${element.kind.toUpperCase()} ${printTarget(element.expr)}${source}`, element.order)
     }
     case 'in':
-      return withOrder(`${head}IN ${element.expr}`, element.order)
+      return withOrder(`${head}IN ${printValue(element.expr, [])}`, element.order)
     case 'connector':
-      return `${head}CONNECTOR ${element.name}${element.source ? ` := ${printSource(element.source)}` : ''}`
+      return `${head}CONNECTOR ${printName(element.name)}${element.source ? ` := ${printSource(element.source)}` : ''}`
     case 'continuation':
-      return `${head}CONTINUATION ${element.name}`
+      return `${head}CONTINUATION ${printName(element.name)}`
     case 'comment':
       return `${head}COMMENT ${JSON.stringify(element.text)}`
   }
@@ -158,6 +183,21 @@ class Line {
     return match[0]
   }
 
+  /** The back-ticked text at the cursor, verbatim, or undefined when the cursor is not on one. */
+  raw(): string | undefined {
+    this.skipSpace()
+    if (this.text[this.index] !== '`') return undefined
+    const raw = readRaw(this.text.slice(this.index))
+    if (!raw) this.fail('back-ticked text is not closed with `')
+    this.index += raw.length
+    return raw.value
+  }
+
+  /** A connector or instance name: a word, or any text between back-ticks. */
+  name(what: string): string {
+    return this.raw() ?? this.word(what)
+  }
+
   /** A word followed by a space, without consuming it otherwise. */
   keyword(word: string): boolean {
     this.skipSpace()
@@ -193,6 +233,10 @@ class Line {
 
   /** A variable box's content: a variable reference or a literal, nothing that has to be evaluated. */
   value(stops: readonly string[], what: string): { text: string; at: Position } {
+    this.skipSpace()
+    const at = this.at()
+    const raw = this.raw()
+    if (raw !== undefined) return { text: raw, at }
     const value = this.expr(stops, what)
     if (!isPinValue(value.text)) {
       this.fail(
@@ -205,6 +249,8 @@ class Line {
 
   /** The variable an OUT or INOUT box writes to. */
   target(kind: string): string {
+    const raw = this.raw()
+    if (raw !== undefined) return raw
     const { text, at } = this.expr([':='], 'a variable')
     if (isLiteral(text)) this.fail(`${kind} needs a variable to write to, not the literal ${text}`, at.column - 1)
     if (/\s/.test(text)) this.fail(`a variable cannot contain spaces: ${text}`, at.column - 1)
@@ -220,8 +266,16 @@ class Line {
       const id = this.word('an element id after @')
       if (this.text[this.index] !== '.') return { kind: 'element', id, at }
       this.index++
-      return { kind: 'element', id, pin: this.word('a pin name after .'), at }
+      return {
+        kind: 'element',
+        id,
+        pin: this.text[this.index] === '`' ? this.name('') : this.word('a pin name after .'),
+        at,
+      }
     }
+    const raw = this.raw()
+    if (raw === '') this.fail('expected a source, found empty back-ticks', at.column - 1)
+    if (raw !== undefined) return { kind: 'expr', text: raw, at }
     const value = this.expr(stops, 'a source')
     if (!isPinValue(value.text)) {
       this.fail(`an FBD pin takes a variable, a literal or @element.PIN, not '${value.text}'`, value.at.column - 1)
@@ -230,13 +284,14 @@ class Line {
   }
 }
 
-function parseBlock(line: Line, id: string, first: string, order: number, at: Position): FbdElement {
+function parseBlock(line: Line, id: string, order: number, at: Position): FbdElement {
+  const first = line.name('OUT, INOUT, IN, CONNECTOR, CONTINUATION, COMMENT or a block')
   let type = first
   let instance: string | undefined
   if (line.peek(':')) {
     line.expect(':')
     instance = first
-    type = line.word('a block type after the instance name')
+    type = line.name('a block type after the instance name')
   }
   line.expect('(')
   const pins: FbdPin[] = []
@@ -246,7 +301,7 @@ function parseBlock(line: Line, id: string, first: string, order: number, at: Po
     for (;;) {
       line.skipSpace()
       const pinAt = line.at()
-      const pin = line.word('a pin name')
+      const pin = line.name('a pin name')
       if (pin === 'EN' && (line.peek(',') || line.peek(')'))) {
         executionControl = true
       } else {
@@ -290,11 +345,11 @@ function parseElement(line: Line): FbdElement {
   } else if (body.keyword('IN')) {
     element = { kind: 'in', id, expr: body.value([], 'a variable or literal').text, order, at }
   } else if (body.keyword('CONNECTOR')) {
-    const name = body.word('a connector name')
+    const name = body.name('a connector name')
     const source = body.peek(':=') ? (body.expect(':='), body.source([])) : undefined
     element = { kind: 'connector', id, name, source, at }
   } else if (body.keyword('CONTINUATION')) {
-    element = { kind: 'continuation', id, name: body.word('a connector name'), at }
+    element = { kind: 'continuation', id, name: body.name('a connector name'), at }
   } else if (body.keyword('COMMENT')) {
     body.skipSpace()
     const start = body.index
@@ -304,8 +359,7 @@ function parseElement(line: Line): FbdElement {
     element = { kind: 'comment', id, text: commentText(match[0], body.at(start)), at }
   } else {
     body.skipSpace()
-    const first = body.word('OUT, INOUT, IN, CONNECTOR, CONTINUATION, COMMENT or a block')
-    element = parseBlock(body, id, first, order, at)
+    element = parseBlock(body, id, order, at)
   }
   if (!body.done()) body.fail(`unexpected ${body.found()}`)
   if (order > 0 && (element.kind === 'connector' || element.kind === 'continuation' || element.kind === 'comment')) {

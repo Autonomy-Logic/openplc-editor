@@ -270,19 +270,137 @@ describe('FBD text form', () => {
     )
   })
 
-  it('shows a diagram with an expression in a variable box as read-only, since its text would not parse', () => {
-    const rung = build('@a = AND(IN1 := X, IN2 := Stop)\n@o = OUT Q1 := @a.OUT')
-    const negated: FBDRungState = {
-      ...rung,
-      nodes: rung.nodes.map((node) =>
-        node.type === 'input-variable' && JSON.stringify(node.data.variable).includes('"Stop"')
-          ? { ...node, data: { ...node.data, variable: { name: '!Stop' } } }
-          : node,
-      ),
+  /** The diagram with the box or block that holds `from` renamed to `to`, as typing in the editor leaves it. */
+  const retyped = (rung: FBDRungState, from: string, to: string): FBDRungState => ({
+    ...rung,
+    nodes: rung.nodes.map((node) =>
+      JSON.stringify(node.data.variable).includes(`"${from}"`)
+        ? { ...node, data: { ...node.data, variable: { name: to } } }
+        : node,
+    ),
+  })
+
+  const DRAWN = [
+    '@t = T0:TON(IN := Start, PT := T#5s)',
+    '@a = AND(IN1 := @t.Q, IN2 := Stop)',
+    '@o = OUT Q1 := @a.OUT',
+    '@k = CONNECTOR done := @t.Q',
+    '@n = CONTINUATION done',
+    '@p = OUT Q2 := @n',
+    '@i = IN Spare',
+  ].join('\n')
+
+  it.each([
+    ['an expression in an input box', 'Stop', '!Stop', 'IN2 := `!Stop`'],
+    ['a call in an input box', 'Stop', 'NOT(man_mode)', 'IN2 := `NOT(man_mode)`'],
+    ['an expression with a comma and a parenthesis', 'Stop', 'MAX(a, b))', 'IN2 := `MAX(a, b))`'],
+    ['text with a back-tick and a backslash', 'Stop', 'a`b\\c', 'IN2 := `a\\`b\\\\c`'],
+    ['an input box wired to a pin and left empty', 'Stop', '', 'IN2 := @'],
+    ['an input box of its own left empty', 'Spare', '', '= IN ``'],
+    ['an expression in an input box of its own', 'Spare', 'a + 1', '= IN `a + 1`'],
+    ['an output box left empty', 'Q1', '', '@o = OUT `` := @a.OUT'],
+    ['an output box that holds a literal', 'Q1', 'TRUE', '@o = OUT `TRUE` := @a.OUT'],
+    ['an output box that holds an expression', 'Q1', 'a := b', '@o = OUT `a := b` := @a.OUT'],
+    ['an instance name with a space', 'T0', 'my timer', '@t = `my timer`:TON('],
+    ['a function block with no instance name', 'T0', '', '@t = ``:TON('],
+  ])('reads %s as text between back-ticks, and builds the same diagram from it', (_, from, to, expected) => {
+    const rung = retyped(build(DRAWN), from, to)
+    const text = fbdToText(rung, context, () => 'unexpected')
+    expect(text.kind).toBe('diagram')
+    const printed = printFbd(text)
+    expect(printed).toContain(expected)
+    expect(printFbd(parseFbd(printed))).toBe(printed)
+    expect(textOf(build(printed, rung))).toBe(printed)
+    expect(st(build(printed))).toBe(st(rung))
+  })
+
+  it.each([
+    ['left empty', '', '@k = CONNECTOR `` := @t.Q', '@n = CONTINUATION ``'],
+    ['named with a space', 'step done', '@k = CONNECTOR `step done` := @t.Q', '@n = CONTINUATION `step done`'],
+  ])(
+    'reads a connector and its continuation %s, and builds the same diagram from them',
+    (_, name, connector, continuation) => {
+      const rung = retyped(build(DRAWN), 'done', name)
+      const printed = textOf(rung)
+      expect(printed.split('\n')).toEqual(expect.arrayContaining([connector, continuation]))
+      expect(textOf(build(printed, rung))).toBe(printed)
+      expect(st(build(printed))).toBe(st(rung))
+    },
+  )
+
+  it('prints values and names the grammar reads without back-ticks exactly as before', () => {
+    expect(textOf(build(DRAWN))).not.toContain('`')
+    expect(textOf(build(MIXED))).not.toContain('`')
+  })
+
+  it('reads a block dropped with no type chosen, which the editor names ???, and builds it again', () => {
+    const pin = (name: string, pinClass: string) => ({
+      name,
+      class: pinClass,
+      type: { definition: 'base-type', value: 'BOOL' },
+    })
+    const variant = {
+      name: '???',
+      type: 'function',
+      variables: [pin('???', 'input'), pin('???', 'output')],
+      documentation: '',
+      extensible: false,
     }
-    const text = fbdToText(negated, context, () => 'Q1 := AND(X, NOT Stop);')
-    expect(text.kind).toBe('readonly')
-    expect(printFbd(text)).toContain("an FBD pin takes a variable, a literal or @element.PIN, not '!Stop'")
+    const text = '@b = `???`(`???` := Start)\n@o = OUT Lamp := @b.`???`'
+    const drawn = buildFbdFromText(parseFbd(text), { ...context, resolveBlock: () => variant }, undefined)
+    if (!drawn.ok) throw drawn.error
+    expect(textOf(drawn.rung)).toBe(text)
+    const rewritten = buildFbdFromText(parseFbd(text.replace('Start', 'Stop')), context, drawn.rung)
+    if (!rewritten.ok) throw rewritten.error
+    expect(textOf(rewritten.rung)).toBe(text.replace('Start', 'Stop'))
+  })
+
+  it('refuses back-ticked text that is not closed, and an empty one as a source', () => {
+    expect(() => parseFbd('@a = AND(IN1 := `X, IN2 := Y)')).toThrow('back-ticked text is not closed')
+    expect(() => parseFbd('@a = AND(IN1 := ``, IN2 := Y)')).toThrow('expected a source, found empty back-ticks')
+  })
+
+  describe('a block whose type the project no longer defines as drawn', () => {
+    const custom = (pins: string[]) => ({
+      name: 'Mixer',
+      type: 'function-block',
+      variables: [
+        ...pins.map((pin) => ({ name: pin, class: 'input', type: { definition: 'base-type', value: 'BOOL' } })),
+        { name: 'DONE', class: 'output', type: { definition: 'base-type', value: 'BOOL' } },
+      ],
+      documentation: '',
+      extensible: false,
+    })
+    const having = (pins: string[]): FbdTextContext => ({
+      ...context,
+      resolveBlock: (type) => (type.toUpperCase() === 'MIXER' ? custom(pins) : context.resolveBlock(type)),
+    })
+    const text = '@m = M0:Mixer(RUN := Start, SLOW := Low, FAST := High)\n@o = OUT Ready := @m.DONE'
+    const drawn = (): FBDRungState => {
+      const built = buildFbdFromText(parseFbd(text), having(['RUN', 'SLOW', 'FAST']), undefined)
+      if (!built.ok) throw built.error
+      return built.rung
+    }
+    const edited = text.replace('High', 'Fastest')
+
+    it('reads a block of a deleted POU as text, by the pins it is drawn with', () => {
+      const rung = drawn()
+      expect(printFbd(fbdToText(rung, context, () => 'unexpected'))).toBe(text)
+      expect(buildFbdFromText(parseFbd(edited), context, undefined).ok).toBe(false)
+      const rewritten = buildFbdFromText(parseFbd(edited), context, rung)
+      if (!rewritten.ok) throw rewritten.error
+      expect(st(rewritten.rung)).toBe(st(rung).replace('High', 'Fastest'))
+    })
+
+    it('reads a block drawn with a pin its POU has since lost as text, and names the pin when it is rewritten', () => {
+      const rung = drawn()
+      const now = having(['RUN', 'SLOW'])
+      expect(printFbd(fbdToText(rung, now, () => 'unexpected'))).toBe(text)
+      const rewritten = buildFbdFromText(parseFbd(edited), now, rung)
+      expect(rewritten.ok).toBe(false)
+      if (rewritten.ok) return
+      expect(rewritten.error.reason).toContain('Mixer has no input pin FAST')
+    })
   })
 
   describe('text ids of elements drawn in the editor', () => {

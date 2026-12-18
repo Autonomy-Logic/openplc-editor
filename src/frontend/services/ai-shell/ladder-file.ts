@@ -151,7 +151,7 @@ export function ladderFileFromText(
           : `line ${line}: a new rung cannot be READONLY`,
       }
     }
-    const built = buildWrittenRung(rung, context())
+    const built = buildWrittenRung(rung, context(), existing)
     if (!built.ok) return { ok: false, reason: at(built.error, sections.bodyLine) }
     rungs.push(built.rung)
   }

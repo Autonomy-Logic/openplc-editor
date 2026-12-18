@@ -730,6 +730,61 @@ export function withExtensibleInputCount(signature: BlockSignature, highestInput
   }
 }
 
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
+
+/**
+ * The signature a drawn block node carries in `data.variant`, without its EN and ENO pins, or undefined when the data
+ * is not a block's. It stands in for a type the project no longer defines, or defines with other pins.
+ */
+export function drawnBlockSignature(data: unknown): BlockSignature | undefined {
+  const variant = isObject(data) ? data.variant : undefined
+  if (!isObject(variant) || typeof variant.name !== 'string' || !Array.isArray(variant.variables)) return undefined
+  const pins: unknown[] = variant.variables
+  const variables: BlockSignature['variables'] = []
+  for (const pin of pins) {
+    if (!isObject(pin) || typeof pin.name !== 'string' || typeof pin.class !== 'string') return undefined
+    if (EXECUTION_CONTROL_PINS.has(pin.name.toUpperCase())) continue
+    const type = isObject(pin.type) ? pin.type : {}
+    variables.push({
+      name: pin.name,
+      class: pin.class,
+      type: {
+        definition: typeof type.definition === 'string' ? type.definition : 'generic-type',
+        value: typeof type.value === 'string' ? type.value : 'ANY',
+      },
+    })
+  }
+  return {
+    name: variant.name,
+    type: variant.type === 'function-block' ? 'function-block' : 'function',
+    variables,
+    documentation: typeof variant.documentation === 'string' ? variant.documentation : '',
+    extensible: variant.extensible === true,
+  }
+}
+
+/**
+ * A resolver that also knows the blocks drawn in `nodes`, by type name. With `prefer` a drawn block wins over the
+ * project's definition; without it a drawn block only stands in for a type the project does not define.
+ */
+export function withDrawnBlocks(
+  resolve: BlockSignatureResolver,
+  nodes: readonly { type?: string; data: unknown }[],
+  prefer = false,
+): BlockSignatureResolver {
+  const drawn = new Map<string, BlockSignature>()
+  for (const node of nodes) {
+    if (node.type !== 'block') continue
+    const signature = drawnBlockSignature(node.data)
+    const key = signature?.name.toUpperCase() ?? ''
+    if (signature && signature.variables.length >= (drawn.get(key)?.variables.length ?? 0)) drawn.set(key, signature)
+  }
+  return (type) => {
+    const own = drawn.get(type.toUpperCase())
+    return prefer ? (own ?? resolve(type)) : (resolve(type) ?? own)
+  }
+}
+
 export type LadderRungElement = ContactNode | CoilNode | BlockNode<BlockVariant>
 
 /** Elements wired between a rail and a block's secondary pin: from the left rail to an input, from an output to the right rail. */
