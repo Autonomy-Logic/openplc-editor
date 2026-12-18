@@ -1,12 +1,12 @@
 /**
- * FBD text form: one line per element, each input pin naming its source, no layout.
+ * FBD text form: one line per element, each input pin naming its source, with an optional position.
  *
- *   @b1 = T0:TON(IN := Start, PT := T#5s)
+ *   @b1 = T0:TON(IN := Start AT 4,3, PT := T#5s AT 4,6) AT 15,1
  *   @b2 = ADD(IN1 := @b1.ET, IN2 := 10, EN := Run)
- *   @o1 = OUT Motor := @b1.Q ORDER 2
+ *   @o1 = OUT Motor := @b1.Q ORDER 2 AT 24,3
  *   @k1 = CONNECTOR done := @b1.Q
  *   @n1 = CONTINUATION done
- *   @c1 = COMMENT "free text"
+ *   @c1 = COMMENT "free text" AT 0,20
  *
  * A source is `@id.PIN` (a block output), `@id` (an element with one output) or a variable or literal, which becomes an
  * input variable box; several wires into one pin, box or connector are its sources joined by `|`, in wire order.
@@ -14,6 +14,12 @@
  * block's pin list turns on execution control. `ORDER n` sets the execution order. Lines run in the order the
  * compiler runs them; new elements run after the existing ones unless given an order. Text that is not a variable, a
  * literal or a name, such as an expression typed in a box or a name left empty, goes between back-ticks, verbatim.
+ *
+ * `AT x,y` is the top-left corner of an element in whole grid units (one unit is 16 px; negative values are legal).
+ * It comes last on the line, after `ORDER n`; the last `AT` of a line is always the element's own. A variable or
+ * literal source may carry the position of its input box right after it. An element or box without `AT` is placed by
+ * the layout. An input box wired to several pins carries its position where it is first named. A position after an
+ * `@id` source is read and dropped: a wire has no box.
  */
 
 import { isLiteral, isPinValue, isVariableReference, printRaw, readRaw } from '../ladder-text/syntax'
@@ -23,9 +29,15 @@ export interface Position {
   column: number
 }
 
+/** A top-left corner in grid units. */
+export interface GridPoint {
+  x: number
+  y: number
+}
+
 export type FbdSource =
   | { kind: 'element'; id: string; pin?: string; at: Position }
-  | { kind: 'expr'; text: string; at: Position }
+  | { kind: 'expr'; text: string; at: Position; place?: GridPoint }
 
 export interface FbdPin {
   pin: string
@@ -44,12 +56,21 @@ export type FbdElement =
       pins: FbdPin[]
       order: number
       at: Position
+      place?: GridPoint
     }
-  | { kind: 'out' | 'inout'; id: string; expr: string; sources: FbdSource[]; order: number; at: Position }
-  | { kind: 'in'; id: string; expr: string; order: number; at: Position }
-  | { kind: 'connector'; id: string; name: string; sources: FbdSource[]; at: Position }
-  | { kind: 'continuation'; id: string; name: string; at: Position }
-  | { kind: 'comment'; id: string; text: string; at: Position }
+  | {
+      kind: 'out' | 'inout'
+      id: string
+      expr: string
+      sources: FbdSource[]
+      order: number
+      at: Position
+      place?: GridPoint
+    }
+  | { kind: 'in'; id: string; expr: string; order: number; at: Position; place?: GridPoint }
+  | { kind: 'connector'; id: string; name: string; sources: FbdSource[]; at: Position; place?: GridPoint }
+  | { kind: 'continuation'; id: string; name: string; at: Position; place?: GridPoint }
+  | { kind: 'comment'; id: string; text: string; at: Position; place?: GridPoint }
 
 export type FbdText = { kind: 'diagram'; elements: FbdElement[] } | { kind: 'readonly'; reason: string; st: string }
 
@@ -64,6 +85,10 @@ export class FbdTextError extends Error {
 
 const ID = /^[A-Za-z_][A-Za-z0-9_]*/
 const ORDER_SUFFIX = /\s+ORDER\s+(\d+)\s*$/
+const PLACE_SUFFIX = /\s+AT\s+(-?\d+)\s*,\s*(-?\d+)\s*$/
+const PLACE_AHEAD = /^\s+AT\s+-?\d/
+const PLACE_HERE = /^\s+AT\s+(-?\d+)\s*,\s*(-?\d+)(?![\w.])/
+const PLACE_HELP = 'a position is written AT x,y, in whole grid units'
 const READONLY_HEAD = '(* READONLY: '
 const ST_HEAD = '(* Structured Text equivalent:'
 const PIN_STOPS: readonly string[] = [',', ')', '|']
@@ -93,9 +118,14 @@ const printValue = (text: string, stops: readonly string[]): string =>
   isPinValue(text) && readsBack(text, stops) ? text : printRaw(text)
 const printTarget = (text: string): string => (isTarget(text) && readsBack(text, [':=']) ? text : printRaw(text))
 
+/** A whole number of grid units, with no negative zero. */
+const unit = (value: number): number => Math.round(value) || 0
+const withPlace = (text: string, place: GridPoint | undefined): string =>
+  place ? `${text} AT ${unit(place.x)},${unit(place.y)}` : text
+
 const printSource = (source: FbdSource, stops: readonly string[]): string =>
   source.kind === 'expr'
-    ? printValue(source.text, stops)
+    ? withPlace(printValue(source.text, stops), source.place)
     : `@${source.id}${source.pin !== undefined ? `.${printName(source.pin)}` : ''}`
 
 const printSources = (sources: readonly FbdSource[], stops: readonly string[]): string =>
@@ -108,6 +138,10 @@ const printFeed = (sources: readonly FbdSource[]): string =>
 const withOrder = (text: string, order: number): string => (order > 0 ? `${text} ORDER ${order}` : text)
 
 export function printElement(element: FbdElement): string {
+  return withPlace(printBody(element), element.place)
+}
+
+function printBody(element: FbdElement): string {
   const head = `@${element.id} = `
   switch (element.kind) {
     case 'block': {
@@ -220,7 +254,7 @@ class Line {
   }
 
   /** The text up to one of `stops` outside quotes and brackets; the caller checks what it may be. */
-  expr(stops: readonly string[], what: string): { text: string; at: Position } {
+  expr(stops: readonly string[], what: string, beforePlace = false): { text: string; at: Position } {
     this.skipSpace()
     const start = this.index
     let depth = 0
@@ -236,6 +270,7 @@ class Line {
       else if (char === '[' || char === '(') depth++
       else if ((char === ']' || char === ')') && depth > 0) depth--
       else if (depth === 0 && stops.some((stop) => this.text.startsWith(stop, this.index))) break
+      else if (beforePlace && depth === 0 && /\s/.test(char) && PLACE_AHEAD.test(this.text.slice(this.index))) break
     }
     if (quote) this.fail('a quoted literal is not closed', start)
     const text = this.text.slice(start, this.index).trim()
@@ -270,6 +305,16 @@ class Line {
     return text
   }
 
+  /** The `AT x,y` at the cursor, or undefined when the cursor is not on one. */
+  place(): GridPoint | undefined {
+    const rest = this.text.slice(this.index)
+    if (!PLACE_AHEAD.test(rest)) return undefined
+    const match = PLACE_HERE.exec(rest)
+    if (!match) this.fail(PLACE_HELP, this.index + rest.search(/\S/))
+    this.index += match[0].length
+    return { x: Number(match[1]) || 0, y: Number(match[2]) || 0 }
+  }
+
   /** The sources of a pin, a box or a connector: one, or several joined by `|`. */
   sources(stops: readonly string[]): FbdSource[] {
     const sources = [this.source(stops)]
@@ -286,23 +331,27 @@ class Line {
     if (this.text[this.index] === '@') {
       this.index++
       const id = this.word('an element id after @')
-      if (this.text[this.index] !== '.') return { kind: 'element', id, at }
-      this.index++
-      return {
-        kind: 'element',
-        id,
-        pin: this.text[this.index] === '`' ? this.name('') : this.word('a pin name after .'),
-        at,
-      }
+      const pin =
+        this.text[this.index] !== '.'
+          ? undefined
+          : (this.index++, this.text[this.index] === '`' ? this.name('') : this.word('a pin name after .'))
+      // A position left behind by the input box this source replaced: a wire has none.
+      this.place()
+      return pin === undefined ? { kind: 'element', id, at } : { kind: 'element', id, pin, at }
     }
     const raw = this.raw()
     if (raw === '') this.fail('expected a source, found empty back-ticks', at.column - 1)
-    if (raw !== undefined) return { kind: 'expr', text: raw, at }
-    const value = this.expr(stops, 'a source')
+    if (raw !== undefined) return this.placed({ kind: 'expr', text: raw, at })
+    const value = this.expr(stops, 'a source', true)
     if (!isPinValue(value.text)) {
       this.fail(`an FBD pin takes a variable, a literal or @element.PIN, not '${value.text}'`, value.at.column - 1)
     }
-    return { kind: 'expr', ...value }
+    return this.placed({ kind: 'expr', ...value })
+  }
+
+  private placed(source: Extract<FbdSource, { kind: 'expr' }>): FbdSource {
+    const place = this.place()
+    return place ? { ...source, place } : source
   }
 }
 
@@ -350,10 +399,13 @@ function parseElement(line: Line): FbdElement {
   if (!isFbdId(id)) line.fail(`element id ${id} is longer than 32 characters`, at.column)
   line.expect('=')
 
-  const orderMatch = ORDER_SUFFIX.exec(line.text)
+  const placeMatch = PLACE_SUFFIX.exec(line.text)
+  const place = placeMatch ? { x: Number(placeMatch[1]) || 0, y: Number(placeMatch[2]) || 0 } : undefined
+  const unplaced = placeMatch ? line.text.slice(0, placeMatch.index) : line.text
+  const orderMatch = ORDER_SUFFIX.exec(unplaced)
   const commentLine = /^\s*COMMENT\s/.test(line.text.slice(line.index))
   const order = orderMatch && !commentLine ? Number(orderMatch[1]) : 0
-  const end = orderMatch && !commentLine ? orderMatch.index : line.text.length
+  const end = orderMatch && !commentLine ? orderMatch.index : unplaced.length
   const body = new Line(line.text.slice(0, end), line.number)
   body.index = line.index
 
@@ -383,11 +435,11 @@ function parseElement(line: Line): FbdElement {
     body.skipSpace()
     element = parseBlock(body, id, order, at)
   }
-  if (!body.done()) body.fail(`unexpected ${body.found()}`)
+  if (!body.done()) body.fail(body.keyword('AT') ? PLACE_HELP : `unexpected ${body.found()}`)
   if (order > 0 && (element.kind === 'connector' || element.kind === 'continuation' || element.kind === 'comment')) {
     line.fail(`${element.kind} takes no ORDER`, orderMatch?.index ?? 0)
   }
-  return element
+  return place ? { ...element, place } : element
 }
 
 /** The text of a quoted comment, with JSON string escapes. */

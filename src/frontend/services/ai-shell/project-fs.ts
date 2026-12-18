@@ -10,7 +10,7 @@ import type { AgentOverlay } from './overlay'
 import { isTextEditable, type ProjectFileKind } from './project-files'
 import { READ_ONLY_ROOTS } from './reference-files'
 
-/** Where the agent keeps its unit tests: outside the project, never reviewed, gone once nothing is pending. */
+/** Where the agent keeps its unit tests: outside the project, never reviewed, kept for the whole conversation. */
 export const TESTS_ROOT = '/tests'
 /** Where the agent writes throwaway POUs and tests; never part of the project. */
 export const SCRATCH_ROOT = '/scratch'
@@ -68,9 +68,9 @@ export class ProjectFs extends InMemoryFs {
     }
   }
 
-  /** Deletes the agent's unit tests and scratch files. */
-  async clearTests(): Promise<void> {
-    for (const root of [TESTS_ROOT, SCRATCH_ROOT]) {
+  /** Deletes everything the agent keeps outside the project: tests, scratch files, attachments and /tmp. */
+  async clearWorkFiles(): Promise<void> {
+    for (const root of [TESTS_ROOT, SCRATCH_ROOT, ATTACHMENTS_ROOT, '/tmp']) {
       await super.rm(root, { recursive: true, force: true })
       this.mkdirSync(root, { recursive: true })
     }

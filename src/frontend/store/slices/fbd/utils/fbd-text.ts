@@ -14,6 +14,7 @@ import {
   type FbdSource,
   type FbdText,
   FbdTextError,
+  type GridPoint,
   isFbdId,
   parseFbd,
   printFbd,
@@ -25,6 +26,27 @@ import {
   withDrawnBlocks,
   withExtensibleInputCount,
 } from '../../../../utils/PLC/xml-parser/language/ladder-xml'
+import {
+  FBD_GRID,
+  fromGrid,
+  INPUT_GAP,
+  movedTo,
+  newOverlap,
+  pinY,
+  type Point,
+  rectOf,
+  rectsOverlap,
+  ROW_GAP,
+  sizeOf,
+  snap,
+  snapDown,
+  snapPoint,
+  snapUp,
+  toGrid,
+  unitPoint,
+  units,
+  WIRE_GAP,
+} from './fbd-layout'
 
 export interface FbdTextContext {
   variables: readonly PLCVariable[]
@@ -123,7 +145,7 @@ function hashOf(text: string): string {
  * id. An id depends only on its node, so it stays the same when other elements are added or removed; two that would
  * be equal, or equal to a node's own short id, take more of the hash.
  */
-function textIds(nodes: readonly Node[]): Map<string, string> {
+export function fbdTextIds(nodes: readonly Node[]): Map<string, string> {
   const own = new Map<string, number>()
   for (const node of nodes)
     if (isFbdId(node.id)) own.set(node.id.toLowerCase(), (own.get(node.id.toLowerCase()) ?? 0) + 1)
@@ -165,7 +187,7 @@ function readDiagram(rung: FBDRungState): FbdText {
   for (const node of rung.nodes) {
     if (kindOf(node) === undefined) throw new Inexpressible(`element type ${node.type ?? '(none)'} is not supported`)
   }
-  const ids = textIds(rung.nodes)
+  const ids = fbdTextIds(rung.nodes)
   const incoming = new Map<string, Edge[]>()
   const outgoing = new Set<string>()
   for (const edge of rung.edges) {
@@ -187,6 +209,8 @@ function readDiagram(rung: FBDRungState): FbdText {
     outgoing.add(edge.source)
   }
 
+  /** The input boxes whose position is already printed: a box wired to several pins carries it once. */
+  const located = new Set<string>()
   /** One source per wire into `handle` of a block, or into a box or connector, in the order the diagram holds them. */
   const sourcesOf = (node: Node, handle: string | undefined): FbdSource[] => {
     const edges = incoming.get(handle !== undefined ? `${node.id}\u0000${handle}` : node.id) ?? []
@@ -195,7 +219,9 @@ function readDiagram(rung: FBDRungState): FbdText {
       const source = byId.get(edge.source)
       if (!source) return []
       if (kindOf(source) === 'in' && variableName(source) !== '') {
-        return [{ kind: 'expr', text: variableName(source), at }]
+        if (located.has(source.id)) return [{ kind: 'expr', text: variableName(source), at }]
+        located.add(source.id)
+        return [{ kind: 'expr', text: variableName(source), at, place: toGrid(source.position) }]
       }
       const id = ids.get(source.id) ?? source.id
       return [
@@ -211,6 +237,7 @@ function readDiagram(rung: FBDRungState): FbdText {
   for (const node of inEmissionOrder(rung.nodes)) {
     const id = ids.get(node.id) ?? node.id
     const order = count(node.data, 'executionOrder')
+    const place = toGrid(node.position)
     switch (kindOf(node)) {
       case 'block': {
         const variant = record(node.data.variant)
@@ -230,12 +257,13 @@ function readDiagram(rung: FBDRungState): FbdText {
           pins,
           order,
           at,
+          place,
         })
         break
       }
       case 'in':
         if (!outgoing.has(node.id) || variableName(node) === '') {
-          elements.push({ kind: 'in', id, expr: variableName(node), order, at })
+          elements.push({ kind: 'in', id, expr: variableName(node), order, at, place })
         }
         break
       case 'out':
@@ -248,17 +276,25 @@ function readDiagram(rung: FBDRungState): FbdText {
           sources: sourcesOf(node, undefined),
           order,
           at,
+          place,
         })
         break
       }
       case 'connector':
-        elements.push({ kind: 'connector', id, name: variableName(node), sources: sourcesOf(node, undefined), at })
+        elements.push({
+          kind: 'connector',
+          id,
+          name: variableName(node),
+          sources: sourcesOf(node, undefined),
+          at,
+          place,
+        })
         break
       case 'continuation':
-        elements.push({ kind: 'continuation', id, name: variableName(node), at })
+        elements.push({ kind: 'continuation', id, name: variableName(node), at, place })
         break
       case 'comment':
-        elements.push({ kind: 'comment', id, text: text(node.data, 'content'), at })
+        elements.push({ kind: 'comment', id, text: text(node.data, 'content'), at, place })
         break
     }
   }
@@ -301,17 +337,29 @@ export function fbdToText(rung: FBDRungState, context: FbdTextContext, stEquival
 
 /* ───────────────────────────── text → diagram ───────────────────────────── */
 
-const WIRE_GAP = 72
 /** The compiler runs unordered elements by Y first unless they are within this many units, then by X. */
 const POSITION_BAND = 10
-const ROW_GAP = 40
-const INPUT_GAP = 48
 const INPUT_WIDTH = 128
+/** How many columns to the left an input box looks for a free place beside a pin. */
+const INPUT_TRIES = 100
 
 interface Built {
   element: FbdElement
   node: Node
   kept: boolean
+  /** Whether the text gives the element's position; the layout places the others. */
+  fixed: boolean
+}
+
+/** An input box drawn for a variable or literal source. */
+interface InputBox {
+  source: Extract<FbdSource, { kind: 'expr' }>
+  node: Node
+  fixed: boolean
+  /** The element and pin the box is placed beside, and its column there. */
+  target: Built
+  handle: string
+  column: number
 }
 
 function withoutUiState(node: Node): Node {
@@ -319,21 +367,11 @@ function withoutUiState(node: Node): Node {
   return { ...rest, selected: false }
 }
 
-const handleY = (node: Node, handle: string): number => {
-  const handles = node.data.handles
-  if (Array.isArray(handles)) {
-    for (const raw of handles) {
-      const found = record(raw)
-      if (text(found, 'id') !== handle) continue
-      const position = record(found?.glbPosition)
-      if (position) return count(position, 'y')
-    }
-  }
-  return node.position.y
-}
+const samePlace = (a: GridPoint, b: GridPoint): boolean => a.x === b.x && a.y === b.y
 
 class FbdBuilder {
   private readonly liveById = new Map<string, Node>()
+  private readonly liveNodes: readonly Node[]
   private readonly liveEdges: Edge[]
   private readonly elements = new Map<string, FbdElement>()
   private numeric: number
@@ -351,9 +389,10 @@ class FbdBuilder {
   ) {
     // A type the project no longer defines keeps the pins of a live block of that type.
     this.resolveBlock = withDrawnBlocks(context.resolveBlock, live?.nodes ?? [])
+    this.liveNodes = live?.nodes ?? []
     this.liveEdges = live?.edges ?? []
     if (live) {
-      const ids = textIds(live.nodes)
+      const ids = fbdTextIds(live.nodes)
       for (const node of live.nodes) this.liveById.set((ids.get(node.id) ?? node.id).toLowerCase(), node)
     }
     this.numeric = 1_000_000_000 + Math.floor(Math.random() * 900_000) * 1_000
@@ -369,9 +408,16 @@ class FbdBuilder {
     for (const element of text.elements) this.check(element)
 
     const built: Built[] = text.elements.map((element) => this.node(element))
-    const placed = this.layout(built)
-    const { nodes, edges } = this.wire(placed)
-    return { comment, nodes, edges, selectedNodes: [] }
+    const { boxes, edges } = this.wire(built)
+    const placed = this.layout(built, boxes)
+    const inputs = this.placeBoxes(placed, boxes)
+    this.checkOverlaps(placed, inputs)
+    return {
+      comment,
+      nodes: [...inputs.map((box) => box.node), ...placed.map((entry) => entry.node)],
+      edges,
+      selectedNodes: [],
+    }
   }
 
   private signature(element: Extract<FbdElement, { kind: 'block' }>): BlockVariant {
@@ -488,12 +534,13 @@ class FbdBuilder {
     const live = this.liveById.get(element.id.toLowerCase())
     const same = live !== undefined && kindOf(live) === element.kind ? live : undefined
     const id = same?.id ?? live?.id ?? (isFbdId(element.id) ? element.id : newGraphicalEditorNodeID('FBD'))
-    const position = same?.position ?? { x: 0, y: 0 }
+    const position = element.place ? fromGrid(element.place) : { x: 0, y: 0 }
     const numericId = same ? text(same.data, 'numericId') || this.nextNumericId() : this.nextNumericId()
     const finish = (node: Node): Built => ({
       element,
-      node: withoutUiState({ ...node, data: { ...node.data, numericId } }),
+      node: withoutUiState(movedTo({ ...node, data: { ...node.data, numericId } }, position)),
       kept: same !== undefined,
+      fixed: element.place !== undefined,
     })
     switch (element.kind) {
       case 'block': {
@@ -565,20 +612,20 @@ class FbdBuilder {
   }
 
   /**
-   * Lays out the new elements below the kept ones as a ladder reads: a statement element goes to the right of what
-   * feeds it, on the line of the pin it reads, and a chain with no source starts a new row below. Unordered statement
-   * elements keep the position order of the text, since that is the order they run in. Depends only on that order, on
-   * ORDER values and on the wiring, so printing a built diagram and building it again gives the same layout.
+   * Lays out the elements with no position below the ones that have one, as a ladder reads: a statement element goes
+   * to the right of what feeds it, on the line of the pin it reads, and a chain with no source starts a new row
+   * below. Unordered statement elements keep the position order of the text, since that is the order they run in.
+   * Every position is on the grid. Depends only on the text order, on ORDER values and on the wiring.
    */
-  private layout(built: Built[]): Built[] {
-    const fresh = built.filter((entry) => !entry.kept)
+  private layout(built: Built[], boxes: readonly InputBox[]): Built[] {
+    const fresh = built.filter((entry) => !entry.fixed)
     if (fresh.length === 0) return built
     const keyOf = (entry: Built): string => entry.element.id.toLowerCase()
-    const probes = new Map(fresh.map((entry) => [keyOf(entry), this.moved(entry, { x: 0, y: 0 })]))
+    const probes = new Map(fresh.map((entry) => [keyOf(entry), movedTo(entry.node, { x: 0, y: 0 })]))
     const entries = new Map(fresh.map((entry) => [keyOf(entry), entry]))
     const probe = (key: string): Node => probes.get(key) ?? { id: key, position: { x: 0, y: 0 }, data: {} }
-    const width = (key: string): number => probe(key).width ?? 0
-    const height = (key: string): number => probe(key).height ?? 0
+    const width = (key: string): number => sizeOf(probe(key)).width
+    const height = (key: string): number => sizeOf(probe(key)).height
     const isStatement = (key: string): boolean => {
       const kind = entries.get(key)?.element.kind
       return kind === 'block' || kind === 'out' || kind === 'inout' || kind === 'connector'
@@ -620,29 +667,39 @@ class FbdBuilder {
       right: number
       top: number
       bottom: number
+      /** A box on its own: two of them on neighbouring pins of one block stay level with their pins. */
+      slim: boolean
     }
-    const kept = built.filter((entry) => entry.kept)
-    const start = kept.reduce((max, entry) => Math.max(max, entry.node.position.y + (entry.node.height ?? 0)), 0)
-    const origin = kept.length > 0 ? start + ROW_GAP * 2 : 0
-    const boxes: Box[] = []
-    const position = new Map<string, { x: number; y: number }>()
-    const unordered: { x: number; y: number }[] = []
-    const floor = (): number => boxes.reduce((max, box) => Math.max(max, box.bottom), origin - ROW_GAP * 2)
+    const isSlim = (key: string): boolean => {
+      const kind = entries.get(key)?.element.kind
+      return kind === 'out' || kind === 'inout' || kind === 'connector'
+    }
+    const fixed = [
+      ...built.filter((entry) => entry.fixed).map((entry) => entry.node),
+      ...boxes.filter((box) => box.fixed).map((box) => box.node),
+    ]
+    const start = fixed.reduce((max, node) => Math.max(max, rectOf(node).bottom), 0)
+    const origin = fixed.length > 0 ? snapUp(start + ROW_GAP * 2) : 0
+    const taken: Box[] = []
+    const position = new Map<string, Point>()
+    const unordered: Point[] = []
+    const floor = (): number => taken.reduce((max, box) => Math.max(max, box.bottom), origin - ROW_GAP * 2)
     const clear = (box: Omit<Box, 'bottom'>, size: number): number => {
-      let top = box.top
+      let top = snapUp(box.top)
       for (let moved = true; moved; ) {
         moved = false
-        for (const other of boxes) {
+        for (const other of taken) {
           const beside = box.left < other.right && box.right > other.left
-          if (beside && top < other.bottom + ROW_GAP && top + size + ROW_GAP > other.top) {
-            top = other.bottom + ROW_GAP
+          const gap = box.slim && other.slim ? FBD_GRID : ROW_GAP
+          if (beside && top < other.bottom + gap && top + size + gap > other.top) {
+            top = snapUp(other.bottom + gap)
             moved = true
           }
         }
       }
       return top
     }
-    const runsAfter = (earlier: { x: number; y: number }, x: number, y: number): boolean => {
+    const runsAfter = (earlier: Point, x: number, y: number): boolean => {
       const gap = Math.trunc(y) - Math.trunc(earlier.y)
       return Math.abs(gap) >= POSITION_BAND ? gap > 0 : Math.trunc(x) > Math.trunc(earlier.x)
     }
@@ -655,7 +712,7 @@ class FbdBuilder {
       }
       const sources = links.filter((link) => isStatement(link.from) && position.has(link.from))
       const lazy = links.filter((link) => !isStatement(link.from) && !position.has(link.from))
-      const columnWidth = Math.max(INPUT_WIDTH, ...lazy.map((link) => width(link.from))) + INPUT_GAP
+      const columnWidth = snapUp(Math.max(INPUT_WIDTH, ...lazy.map((link) => width(link.from))) + INPUT_GAP)
       const columns = Math.max(
         textColumns.get(key) ?? 0,
         sources.length === 0 ? 1 : 0,
@@ -668,14 +725,14 @@ class FbdBuilder {
         (max, link) => Math.max(max, (position.get(link.from)?.x ?? 0) + width(link.from)),
         0,
       )
-      const x = sources.length > 0 ? right + WIRE_GAP + lane : lane
+      const x = snapUp(sources.length > 0 ? right + WIRE_GAP + lane : lane)
       const lead = sources[0]
       const leadAt = lead ? position.get(lead.from) : undefined
       const wanted =
         lead && leadAt
-          ? leadAt.y + handleY(probe(lead.from), lead.fromHandle) - handleY(probe(key), lead.toHandle)
+          ? leadAt.y + pinY(probe(lead.from), lead.fromHandle) - pinY(probe(key), lead.toHandle)
           : floor() + ROW_GAP * 2
-      const span = { left: x - lane, right: x + width(key) }
+      const span = { left: x - lane, right: x + width(key), slim: isSlim(key) && lane === 0 }
       let y = clear({ ...span, top: Math.max(wanted, origin) }, height(key))
       // An unordered element runs after the earlier ones: it moves down just far enough to keep that order.
       for (let late = !isOrdered(key); late; ) {
@@ -692,13 +749,13 @@ class FbdBuilder {
       for (const link of lazy) {
         if (position.has(link.from)) continue
         position.set(link.from, {
-          x: x - INPUT_GAP - link.column * columnWidth - width(link.from),
-          y: y + handleY(probe(key), link.toHandle) - handleY(probe(link.from), link.fromHandle),
+          x: snapDown(x - INPUT_GAP - link.column * columnWidth - width(link.from)),
+          y: snap(y + pinY(probe(key), link.toHandle) - pinY(probe(link.from), link.fromHandle)),
         })
       }
       const tops = lazy.map((link) => position.get(link.from)?.y ?? y)
       const bottoms = lazy.map((link) => (position.get(link.from)?.y ?? y) + height(link.from))
-      boxes.push({ ...span, top: Math.min(y, ...tops), bottom: Math.max(y + height(key), ...bottoms) })
+      taken.push({ ...span, top: Math.min(y, ...tops), bottom: Math.max(y + height(key), ...bottoms) })
     }
 
     const order = fresh.map(keyOf)
@@ -709,62 +766,121 @@ class FbdBuilder {
       return element !== undefined && 'order' in element ? (element.order ?? 0) : 0
     }
     for (const key of ordered.sort((a, b) => orderOf(a) - orderOf(b))) placeStatement(key)
+    const settled = (): Node[] => [
+      ...fixed,
+      ...fresh.flatMap((entry) => {
+        const at = position.get(keyOf(entry))
+        return at ? [movedTo(entry.node, at)] : []
+      }),
+    ]
     for (const key of order) {
       if (position.has(key)) continue
-      const y = floor() + ROW_GAP * 2
+      const beside = this.besideFixedPin(key, built, settled())
+      if (beside) {
+        position.set(key, beside)
+        continue
+      }
+      const y = snapUp(floor() + ROW_GAP * 2)
       position.set(key, { x: 0, y })
-      boxes.push({ left: 0, right: width(key), top: y, bottom: y + height(key) })
+      taken.push({ left: 0, right: width(key), top: y, bottom: y + height(key), slim: false })
     }
-
     return built.map((entry) => {
       const at = position.get(keyOf(entry))
-      return entry.kept || !at ? entry : { ...entry, node: this.moved(entry, at) }
+      return entry.fixed || !at ? entry : { ...entry, node: movedTo(entry.node, at) }
     })
   }
 
-  private moved(entry: Built, position: { x: number; y: number }): Node {
-    const { element, node } = entry
-    if (element.kind === 'block') {
-      const rebuilt = buildBlockNode({
-        id: node.id,
-        position,
-        variant: this.signature(element),
-        executionControl: element.executionControl,
-      })
-      return withoutUiState({
-        ...rebuilt,
-        data: { ...rebuilt.data, ...pick(node.data, ['variable', 'executionOrder', 'numericId']) },
-      })
+  /**
+   * Where an input box or a continuation with no position goes when the first pin it feeds is on an element with
+   * one: level with that pin, to its left, clear of `obstacles`.
+   */
+  private besideFixedPin(key: string, built: readonly Built[], obstacles: readonly Node[]): Point | undefined {
+    const entry = built.find((each) => each.element.id.toLowerCase() === key)
+    if (!entry || (entry.element.kind !== 'in' && entry.element.kind !== 'continuation')) return undefined
+    for (const target of built) {
+      if (!target.fixed) continue
+      const feed = this.feeds(target).find(({ source }) => source.kind === 'element' && source.id.toLowerCase() === key)
+      if (feed) return this.freeBeside(entry.node, target.node, feed.handle, feed.column, obstacles)
     }
-    const variant = text(node.data, 'variant')
-    const fresh =
-      element.kind === 'comment'
-        ? buildCommentNode({ id: node.id, position })
-        : element.kind === 'connector' || element.kind === 'continuation'
-          ? buildConnectionNode({ id: node.id, position, variant: element.kind, label: element.name })
-          : buildVariableNode({
-              id: node.id,
-              position,
-              variant:
-                variant === 'output-variable'
-                  ? 'output-variable'
-                  : variant === 'inout-variable'
-                    ? 'inout-variable'
-                    : 'input-variable',
-            })
-    const geometry = pick(fresh.data, ['handles', 'inputHandles', 'outputHandles', 'inputConnector', 'outputConnector'])
-    return withoutUiState({ ...node, position, data: { ...node.data, ...geometry } })
+    return undefined
   }
 
-  private wire(built: Built[]): { nodes: Node[]; edges: Edge[] } {
+  /** The first free place for the box `node` level with `handle` of `target`, going left from its column. */
+  private freeBeside(node: Node, target: Node, handle: string, column: number, obstacles: readonly Node[]): Point {
+    const { width, height } = sizeOf(node)
+    const columnWidth = this.columnWidths.get(target.id) ?? snapUp(Math.max(INPUT_WIDTH, width) + INPUT_GAP)
+    const own = pinY(node, handleIds(node, 'outputHandles')[0] ?? '') - node.position.y
+    const y = snap(pinY(target, handle) - own)
+    const first = snapDown(target.position.x - INPUT_GAP - column * columnWidth - width)
+    const rects = obstacles.map(rectOf)
+    for (let attempt = 0; attempt < INPUT_TRIES; attempt++) {
+      const x = first - attempt * columnWidth
+      const rect = { left: x, top: y, right: x + width, bottom: y + height }
+      if (!rects.some((other) => rectsOverlap(rect, other))) return { x, y }
+    }
+    return { x: first, y }
+  }
+
+  /** The input boxes at their place: the ones with no position go beside the pin they feed. */
+  private placeBoxes(placed: readonly Built[], boxes: readonly InputBox[]): InputBox[] {
+    const byId = new Map(placed.map((entry) => [entry.node.id, entry]))
+    const done: InputBox[] = boxes.filter((box) => box.fixed)
+    return boxes.map((box) => {
+      if (box.fixed) return box
+      const target = byId.get(box.target.node.id) ?? box.target
+      // Beside a laid out element the box has its own column; beside one with a position it looks for a free place.
+      const obstacles = target.fixed ? [...placed.map((entry) => entry.node), ...done.map((other) => other.node)] : []
+      const at = this.freeBeside(box.node, target.node, box.handle, box.column, obstacles)
+      const moved = { ...box, node: movedTo(box.node, at) }
+      done.push(moved)
+      return moved
+    })
+  }
+
+  /** Refuses two elements that share area, unless neither was placed anew or they already did in the live diagram. */
+  private checkOverlaps(placed: readonly Built[], boxes: readonly InputBox[]): void {
+    const live = new Map(this.liveNodes.map((node) => [node.id, node]))
+    const nodes = [...placed.map((entry) => entry.node), ...boxes.map((box) => box.node)]
+    const changed = new Set(
+      nodes
+        .filter((node) => {
+          const old = live.get(node.id)
+          if (!old) return true
+          const before = snapPoint(old.position)
+          return before.x !== node.position.x || before.y !== node.position.y
+        })
+        .map((node) => node.id),
+    )
+    const pair = newOverlap(nodes, changed, this.liveNodes)
+    if (!pair) return
+    const describe = (node: Node): { name: string; at: FbdTextError['at'] } => {
+      const entry = placed.find((each) => each.node.id === node.id)
+      if (entry) return { name: `@${entry.element.id}`, at: entry.element.at }
+      const box = boxes.find((each) => each.node.id === node.id)
+      if (!box) return { name: node.id, at: { line: 1, column: 1 } }
+      return { name: `the input box ${box.source.text} of @${box.target.element.id}`, at: box.source.at }
+    }
+    const [first, second] = changed.has(pair[0].id) ? pair : [pair[1], pair[0]]
+    const where = (node: Node): string => {
+      const { width, height } = sizeOf(node)
+      return `${describe(node).name} at ${unitPoint(node.position)} (size ${units(width)} x ${units(height)})`
+    }
+    throw new FbdTextError(
+      describe(first).at,
+      `${where(first)} overlaps ${where(second)}: give one of them another position, or no AT to have it placed`,
+    )
+  }
+
+  /** The wires of the diagram, and the input box of every variable or literal source, not placed yet. */
+  private wire(built: Built[]): { boxes: InputBox[]; edges: Edge[] } {
     const nodeOf = new Map(built.map((entry) => [entry.element.id.toLowerCase(), entry]))
-    const inputs: Node[] = []
+    const boxes: InputBox[] = []
     const edges: Edge[] = []
-    const reused = new Map<string, Node>()
+    const reused = new Map<string, InputBox>()
 
     // Each live wire is kept once: two wires between the same two pins are two wires.
     const used = new Set<Edge>()
-    const drawn = new Map<string, Node>()
+    const drawn = new Map<string, InputBox>()
     const taken = new Set(this.liveEdges.map((edge) => edge.id))
     const into = (edge: Edge, target: Node, targetHandle: string): boolean =>
       !used.has(edge) && edge.target === target.id && (edge.targetHandle ?? '') === targetHandle
@@ -796,39 +912,60 @@ class FbdBuilder {
       return undefined
     }
 
-    const bind = (source: FbdSource, target: Node, targetHandle: string, column: number) => {
+    /** A box named again takes no second position. */
+    const sameBox = (box: InputBox, source: Extract<FbdSource, { kind: 'expr' }>): void => {
+      if (source.place === undefined || (box.source.place && samePlace(box.source.place, source.place))) return
+      throw new FbdTextError(
+        source.at,
+        `${source.text} is the input box already named on line ${box.source.at.line}: give its position there`,
+      )
+    }
+
+    const bind = (source: FbdSource, entry: Built, targetHandle: string, column: number) => {
+      const target = entry.node
       if (source.kind === 'expr') {
+        const place = (node: Node): Node => (source.place ? movedTo(node, fromGrid(source.place)) : node)
+        const box = (node: Node): InputBox => ({
+          source,
+          node: place(node),
+          fixed: source.place !== undefined,
+          target: entry,
+          handle: targetHandle,
+          column,
+        })
         const live = liveInput(source.text, target, targetHandle)
         if (live) {
           used.add(live.edge)
           edges.push(stripEdge(live.edge))
-          if (!reused.has(live.node.id)) {
-            const kept = withoutUiState(live.node)
-            reused.set(live.node.id, kept)
-            inputs.push(kept)
-          }
+          const again = reused.get(live.node.id)
+          if (again) return sameBox(again, source)
+          const kept = box(withoutUiState(live.node))
+          reused.set(live.node.id, kept)
+          boxes.push(kept)
           return
         }
         // The same text again on one pin is a second wire from the same new box.
         const key = `${target.id}\u0000${targetHandle}\u0000${source.text}`
         const again = drawn.get(key)
         if (again) {
-          connect(again, handleIds(again, 'outputHandles')[0] ?? 'output-variable', target, targetHandle)
+          sameBox(again, source)
+          connect(again.node, handleIds(again.node, 'outputHandles')[0] ?? 'output-variable', target, targetHandle)
           return
         }
-        const columnWidth = this.columnWidths.get(target.id) ?? INPUT_WIDTH + INPUT_GAP
-        const position = {
-          x: target.position.x - INPUT_GAP - column * columnWidth - INPUT_WIDTH,
-          y: handleY(target, targetHandle) - 16,
-        }
-        const node = buildVariableNode({ id: newGraphicalEditorNodeID('FBD'), position, variant: 'input-variable' })
-        const made = withoutUiState({
-          ...node,
-          data: { ...node.data, variable: this.reference(source.text), numericId: this.nextNumericId() },
+        const node = buildVariableNode({
+          id: newGraphicalEditorNodeID('FBD'),
+          position: { x: 0, y: 0 },
+          variant: 'input-variable',
         })
-        inputs.push(made)
+        const made = box(
+          withoutUiState({
+            ...node,
+            data: { ...node.data, variable: this.reference(source.text), numericId: this.nextNumericId() },
+          }),
+        )
+        boxes.push(made)
         drawn.set(key, made)
-        connect(made, handleIds(made, 'outputHandles')[0] ?? 'output-variable', target, targetHandle)
+        connect(made.node, handleIds(made.node, 'outputHandles')[0] ?? 'output-variable', target, targetHandle)
         return
       }
       const from = nodeOf.get(source.id.toLowerCase())
@@ -841,9 +978,9 @@ class FbdBuilder {
     }
 
     for (const entry of built) {
-      for (const { source, handle, column } of this.feeds(entry)) bind(source, entry.node, handle, column)
+      for (const { source, handle, column } of this.feeds(entry)) bind(source, entry, handle, column)
     }
-    return { nodes: [...inputs, ...built.map((entry) => entry.node)], edges }
+    return { boxes, edges }
   }
 
   private liveNode(id: string): Node | undefined {
@@ -852,19 +989,16 @@ class FbdBuilder {
   }
 }
 
-function pick(data: Data, keys: readonly string[]): Data {
-  return Object.fromEntries(keys.filter((key) => key in data).map((key) => [key, data[key]]))
-}
-
 function stripEdge(edge: Edge): Edge {
   const { selected: _selected, ...rest } = edge
   return rest
 }
 
 /**
- * Builds the FBD body from its text. Elements whose id names a live element of the same kind keep its node, position
- * and size; new ones are laid out below. Input variable boxes are reused when the same variable still feeds the same
- * pin. Errors carry the line and column of the text.
+ * Builds the FBD body from its text. An element with `AT` goes there, in grid units; one without is laid out below
+ * the others, or beside the pin it feeds when it is an input box. Elements whose id names a live element of the same
+ * kind keep its node. Input variable boxes are reused when the same variable still feeds the same pin. Two elements
+ * that share area are refused when the text moved or added one of them. Errors carry the line and column of the text.
  */
 export function buildFbdFromText(
   text: FbdText,

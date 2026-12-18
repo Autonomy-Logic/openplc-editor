@@ -3,6 +3,7 @@ import type { Edge, Node } from '@xyflow/react'
 import { emitFbdBody } from '../../../backend/shared/transpilers/st-transpiler/walker/fbd'
 import type { FBDRungState, PLCPou, PLCVariable } from '../../../middleware/shared/ports/types'
 import type { OpenPLCStore } from '../../store'
+import { snappedNodes } from '../../store/slices/fbd/utils/fbd-layout'
 import { buildFbdFromText, type FbdTextContext, fbdToText } from '../../store/slices/fbd/utils/fbd-text'
 import { FbdTextError, parseFbd, printFbd } from '../../utils/fbd-text/syntax'
 import { parseGraphicalPouFromString, readGraphicalPouSections } from '../../utils/PLC/pou-text-parser'
@@ -77,6 +78,20 @@ export function fbdBodySt(rung: FBDRungState): string {
 const bodyText = (rung: FBDRungState, context: FbdTextContext): string =>
   printFbd(fbdToText(rung, context, () => fbdBodySt(rung)))
 
+/** The diagram with every element on the grid; the same object when all of them already are. */
+function onGrid(rung: FBDRungState): FBDRungState {
+  const nodes = snappedNodes(rung.nodes)
+  return nodes.every((node, index) => node === rung.nodes[index]) ? rung : { ...rung, nodes }
+}
+
+/** The POU file `liveJson` with `rung` as its diagram and everything else as it is. */
+export function fbdFileWithRung(pouName: string, pouType: string, liveJson: string, rung: FBDRungState): string {
+  const live = parseGraphicalPouFromString(liveJson, 'fbd', pouType)
+  const liveBody: unknown = live.body.value
+  const body = typeof liveBody === 'object' && liveBody !== null ? { ...liveBody, rung } : { name: pouName, rung }
+  return serializeGraphicalPouWithBody(live, JSON.stringify(body, null, 2))
+}
+
 /** The FBD POU file as the agent sees it: declarations as written, then one line per element. */
 export function fbdFileText(store: OpenPLCStore, pouType: string, json: string): string {
   let pou: PLCPou
@@ -92,8 +107,9 @@ export function fbdFileText(store: OpenPLCStore, pouType: string, json: string):
 }
 
 /**
- * The project file for the agent's FBD text, against the live file `liveJson`. Unchanged text keeps the diagram as it
- * is; otherwise elements keep their place by id and new ones are laid out. A read-only body can only be kept.
+ * The project file for the agent's FBD text, against the live file `liveJson`. Unchanged text keeps the diagram and
+ * only puts its elements on the grid; otherwise each element goes where the text says and the ones with no position
+ * are laid out. A read-only body can only be kept.
  */
 export function fbdFileFromText(
   store: OpenPLCStore,
@@ -123,8 +139,9 @@ export function fbdFileFromText(
 
   const liveBody: unknown = live.body.value
   const liveRung = fbdRungOf(liveBody)
-  const liveText = bodyText(liveRung, contextFor(store, live.interface?.variables ?? []))
-  let rung = liveRung
+  const liveForm = fbdToText(liveRung, contextFor(store, live.interface?.variables ?? []), () => fbdBodySt(liveRung))
+  const liveText = printFbd(liveForm)
+  let rung = liveForm.kind === 'diagram' ? onGrid(liveRung) : liveRung
   if (sections.body.trim() !== liveText.trim()) {
     let parsed
     try {

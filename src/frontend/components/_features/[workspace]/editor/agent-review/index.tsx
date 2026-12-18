@@ -1,3 +1,4 @@
+import { openAgentChange } from '../../../../../services/ai-shell/session'
 import { pouOfPath } from '../../../../../services/pou-diff/pou-diff'
 import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../../store'
 import { FileDiffView } from '../diff-viewer/file-diff-view'
@@ -53,6 +54,11 @@ export function AgentReviewEditor() {
                 <span className='rounded bg-yellow-500/10 px-2 py-0.5 text-xs text-yellow-600'>
                   You changed this file after the agent wrote it
                 </span>
+              )}
+              {pouName !== undefined && (
+                <button type='button' className={REJECT_BUTTON} onClick={() => openAgentChange(store, change.path)}>
+                  {change.diagram ? 'View as diagram' : 'View in editor'}
+                </button>
               )}
               {change.command ? (
                 <span className='text-xs text-neutral-500 dark:text-neutral-400'>

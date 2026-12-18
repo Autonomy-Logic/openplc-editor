@@ -19,6 +19,8 @@ const SHELL = [
   `- \`${REFERENCE_ROOT}\`: facts about this editor build (commands, text forms, schemas). \`${SKILLS_ROOT}\`: how to do`,
   '  each kind of work well.',
   `- \`${TESTS_ROOT}\`: your unit tests. They never enter the project.`,
+  `- \`${TESTS_ROOT}\`, \`${SCRATCH_ROOT}\` and \`/tmp\` keep what you write for the whole conversation, across the user's`,
+  '  messages. Keep notes there if they help, and delete tests that no longer apply: `openplc test` runs them all.',
   `- \`${SCRATCH_ROOT}\`: your scratchpad. Throwaway POUs and tests you write there run with \`openplc scratch test\` on`,
   "  a copy of the project, so you can try a library block or a construct without touching the user's code.",
   `- \`${ATTACHMENTS_ROOT}\`: the text of files the user attached to a message (documents, spreadsheets as CSV). The`,
@@ -47,6 +49,9 @@ const RULES = [
   '- Check that the project still compiles before you report: `openplc build --check`.',
   '- Keep to what was asked. Do not rename, reformat or reorganise what the request did not mention.',
   '- When the request is ambiguous in a way that changes what you would build, ask before building.',
+  '- Write to the user in the language of their latest message, and in that language only: the whole answer and the',
+  '  description of every step. A document or a file in another language does not change it. Code, names, file paths',
+  '  and command output stay as they are; do not translate them.',
   '- Report plainly: what you changed, which tests ran and their result, and anything you could not verify. Never say',
   '  that something works when you did not run it.',
 ].join('\n')

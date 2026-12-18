@@ -12,7 +12,14 @@ import { createTestStore } from '@root/frontend/store/testing'
 import { AgentShell } from '../agent-shell'
 import { MAX_DURATION_MS, MAX_READ_VARIABLES, MAX_TRACE_SAMPLES, MAX_TRACE_VARIABLES } from '../commands/debug-command'
 import { AgentOverlay } from '../overlay'
-import { examplePath, FBD_EXAMPLES, LADDER_EXAMPLES, type PouExample, UNIT_TEST_EXAMPLE } from '../reference-docs'
+import {
+  examplePath,
+  FBD_EXAMPLE_READ_BACK,
+  FBD_EXAMPLES,
+  LADDER_EXAMPLES,
+  type PouExample,
+  UNIT_TEST_EXAMPLE,
+} from '../reference-docs'
 
 const LIBRARIES: unknown[] = ['iec-standard-fb', 'iec-std-functions'].map((name): unknown =>
   JSON.parse(readFileSync(join(process.cwd(), 'node_modules/strucpp/libs', `${name}.stlib`), 'utf8')),
@@ -54,14 +61,53 @@ beforeEach(() => {
   shell = new AgentShell(overlay)
 })
 
+const withoutPositions = (text: string): string => text.replace(/ AT -?\d+,-?\d+/g, '')
+
 describe('reference examples', () => {
   it.each([...LADDER_EXAMPLES, ...FBD_EXAMPLES])('$language: $title', async (example) => {
-    expect(await write(example)).toBe(example.text.trimEnd())
+    const written = await write(example)
+    expect(example.language === 'fbd' ? withoutPositions(written) : written).toBe(example.text.trimEnd())
     await run(`openplc task add t0 --interval T#20ms && openplc instance add i0 --task t0 --program ${example.name}`)
     const { st, pous } = await programSt()
     expect(checkProgramSt(st, pous, LIBRARIES)).toEqual({ ok: true })
     expect((await overlay.acceptAll()).ok).toBe(true)
-    expect((await run(`cat ${examplePath(example)}`)).stdout.trimEnd()).toBe(example.text.trimEnd())
+    const accepted = (await run(`cat ${examplePath(example)}`)).stdout.trimEnd()
+    expect(example.language === 'fbd' ? withoutPositions(accepted) : accepted).toBe(example.text.trimEnd())
+    if (example.language === 'fbd') {
+      const elements = accepted.split('\n').filter((line) => line.startsWith('@'))
+      for (const line of elements) expect(line).toMatch(/ AT -?\d+,-?\d+$/)
+      await run(`cat ${examplePath(example)} > /tmp/same && cat /tmp/same > ${examplePath(example)}`)
+      expect((await overlay.textChanges()).map((change) => change.path)).toEqual([])
+      expect((await run(`openplc pou check ${example.name}`)).stdout).toContain('result: no layout problem')
+    }
+  })
+
+  it('fbd reference: the positions it shows are the ones the first example reads back with', async () => {
+    const [example] = FBD_EXAMPLES
+    await write(example)
+    const lines = (await run(`cat ${examplePath(example)}`)).stdout.split('\n')
+    expect(lines.filter((line) => line.startsWith('@'))).toEqual(FBD_EXAMPLE_READ_BACK)
+    const text = (await run('cat /reference/fbd.md')).stdout
+    for (const line of FBD_EXAMPLE_READ_BACK) expect(text).toContain(line)
+    const usages = (await run('openplc help pou')).stdout
+    for (const [, verb] of text.matchAll(/openplc pou (\w+)/g)) expect(usages).toContain(`openplc pou ${verb} `)
+  })
+
+  it('fbd reference: the sizes it states are the ones the editor draws', async () => {
+    const path = examplePath(FBD_EXAMPLES[0])
+    await write(FBD_EXAMPLES[0])
+    const geometry = (await run('openplc pou geometry Filler @t0 @c0 @lamp')).stdout
+    expect(geometry).toMatch(/@t0 {3}T0:TON {3}at 11,0 {3}size 3\.75 x 7\.5 /)
+    expect(geometry).toMatch(/inputs {4}IN {3}at 11,3 {3}PT {3}at 11,6/)
+    expect(geometry).toMatch(/@c0 {3}C0:CTU {3}at \d+,0 {3}size 3\.75 x 10\.5 /)
+    expect(geometry).toMatch(/@lamp {3}OUT Lamp {3}at \d+,2 {3}size 8 x 2 /)
+    await run(`printf '%s\\n' '@k = CONNECTOR x := @t0.Q' '@n = CONTINUATION x' '@c = COMMENT "note"' > /tmp/more`)
+    await run(`sed -i '/^@count = /r /tmp/more' ${path}`)
+    const table = (await run('openplc pou geometry Filler')).stdout
+    expect(table).toMatch(/@k +CONNECTOR x +at -?\d+,-?\d+ +size 7 x 2/)
+    expect(table).toMatch(/@n +CONTINUATION x +at -?\d+,-?\d+ +size 7 x 2/)
+    expect(table).toMatch(/@c +COMMENT +at -?\d+,-?\d+ +size 9 x 5/)
+    expect(table).toMatch(/IN Start +at 0,2 +size 8 x 2 +-> @t0\.IN/)
   })
 
   it('unit test example: the block compiles and its tests are accepted by the test compiler', async () => {

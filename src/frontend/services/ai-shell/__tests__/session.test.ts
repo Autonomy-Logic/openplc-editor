@@ -87,6 +87,24 @@ describe('agent shell session', () => {
     expect(session.reviewOf('Nothing')).toBeUndefined()
   })
 
+  it("keeps the agent's own files when the last pending change is accepted or rejected", async () => {
+    await run('echo keep > /tests/keep.st && echo note > /scratch/note.txt && echo x > /tmp/x')
+    await run(`sed -i 's/END_VAR/  b : INT;\\nEND_VAR/' ${MAIN}`)
+    expect(await session.acceptAll()).toBe(true)
+    await run(`sed -i 's/END_VAR/  c : INT;\\nEND_VAR/' ${MAIN}`)
+    expect(await session.rejectFile(MAIN)).toBe(true)
+    expect(hasPendingAgentChanges(store.getState())).toBe(false)
+    expect((await run('ls /tests /scratch /tmp')).stdout).toBe('/scratch:\nnote.txt\n\n/tests:\nkeep.st\n\n/tmp:\nx\n')
+  })
+
+  it("empties the agent's own files when a new conversation starts, leaving pending changes", async () => {
+    await run('echo a > /tests/a.st && echo b > /scratch/b.txt && echo c > /attachments/c.txt && echo d > /tmp/d')
+    await run(`sed -i 's/END_VAR/  b : INT;\\nEND_VAR/' ${MAIN}`)
+    await session.clearWorkFiles()
+    expect((await run('ls /tests /scratch /attachments /tmp | grep -c .')).stdout.trim()).toBe('4')
+    expect(review().textChanges.map((change) => change.path)).toEqual([MAIN])
+  })
+
   it('rejects a file back to the live content', async () => {
     await run(`sed -i 's/END_VAR/  b : INT;\\nEND_VAR/' ${MAIN}`)
     expect(await session.rejectFile(MAIN)).toBe(true)

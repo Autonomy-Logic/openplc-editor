@@ -58,7 +58,7 @@ export interface AgentTurn {
   /** Sends a turn; `files` are the files the user attached to it. */
   send: (prompt: string, files?: readonly File[]) => Promise<void>
   cancel: () => void
-  /** Ends the running turn and starts the usage count again, for a new conversation. */
+  /** Ends the running turn, starts the usage count again and empties the agent's own folders: a new conversation. */
   reset: () => void
 }
 
@@ -140,7 +140,8 @@ export function useAgentTurn(setStreamingMessageId: (id: string | null) => void)
   const reset = useCallback(() => {
     abortRef.current?.abort()
     setUsage(NO_USAGE)
-  }, [])
+    void agentShellSession(store).clearWorkFiles()
+  }, [store])
 
   return { available, usage, send, cancel, reset }
 }

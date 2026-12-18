@@ -93,6 +93,13 @@ export class AgentShellSession {
     })
   }
 
+  /** Empties the agent's own folders (tests, scratchpad, attachments, /tmp), as a new conversation starts. */
+  clearWorkFiles(): Promise<void> {
+    return this.shell.enqueue(async () => {
+      if (!this.disposed) await this.shell.fs.clearWorkFiles()
+    })
+  }
+
   /** Runs a review action after the shell commands already queued, then publishes what is left to review. */
   private review(task: () => Promise<ApplyResult | void>): Promise<boolean> {
     return this.shell.enqueue(async () => {
@@ -107,7 +114,6 @@ export class AgentShellSession {
         }
         return true
       } finally {
-        if (!this.overlay.hasPending()) await this.shell.fs.clearTests()
         await this.publish()
       }
     })

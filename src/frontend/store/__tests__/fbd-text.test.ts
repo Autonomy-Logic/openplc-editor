@@ -47,6 +47,10 @@ function st(rung: FBDRungState): string {
 
 const textOf = (rung: FBDRungState): string => printFbd(fbdToText(rung, context, () => st(rung)))
 
+/** The text without its positions. */
+const bare = (text: string): string => text.replace(/ AT -?\d+,-?\d+/g, '')
+const bareTextOf = (rung: FBDRungState): string => bare(textOf(rung))
+
 /** A deterministic stand-in for the editor's UUIDs, so a failing case can be replayed. */
 function uuid(seed: number, index: number): string {
   const hex = (value: number): string => (Math.imul(value + 1, 0x9e3779b1) >>> 0).toString(16).padStart(8, '0')
@@ -106,10 +110,10 @@ describe('FBD text form', () => {
   it('reads a built diagram back to the same text, in the order the compiler runs it', () => {
     const rung = build(MIXED)
     const text = textOf(rung)
-    expect(text.split('\n')[0]).toBe('@n1 = CONTINUATION timer_done')
-    expect(text).toContain('@o2 = OUT Done := @c0.Q ORDER 1')
-    expect(text).toContain('@c0 = C0:CTU(CU := @t0.Q, R := Reset, PV := 10)')
-    expect(text).toContain('@add = ADD(IN1 := @c0.CV, IN2 := 1, IN3 := Offset)')
+    expect(bare(text).split('\n')[0]).toBe('@n1 = CONTINUATION timer_done')
+    expect(bare(text)).toContain('@o2 = OUT Done := @c0.Q ORDER 1')
+    expect(bare(text)).toContain('@c0 = C0:CTU(CU := @t0.Q, R := Reset, PV := 10)')
+    expect(bare(text)).toContain('@add = ADD(IN1 := @c0.CV, IN2 := 1, IN3 := Offset)')
     expect(textOf(build(text))).toBe(text)
     expect(st(build(text))).toBe(st(rung))
   })
@@ -117,7 +121,7 @@ describe('FBD text form', () => {
   it('grows a MUX, whose inputs start at IN0, to the highest input written', () => {
     const text = ['@m = MUX(K := 3, IN0 := 25, IN1 := 12, IN2 := 7, IN3 := 13, IN4 := 42)', '@o = OUT Picked := @m.OUT']
     const rung = build(text.join('\n'))
-    expect(textOf(rung)).toContain(text[0])
+    expect(bareTextOf(rung)).toContain(text[0])
     expect(st(rung)).toContain('MUX(3, 25, 12, 7, 13, 42)')
     expect(() => build('@m = MUX(K := 0, IN0 := 1, IN1 := 2)')).not.toThrow()
   })
@@ -132,7 +136,7 @@ describe('FBD text form', () => {
   it('keeps every untouched node in place when one pin is rewired', () => {
     const rung = build(MIXED)
     const text = textOf(rung)
-    const edited = build(text.replace('R := Reset', 'R := @t0.Q'), rung)
+    const edited = build(text.replace(/R := Reset AT \S+,/, 'R := @t0.Q,'), rung)
     const before = new Map(rung.nodes.map((node) => [node.id, node]))
     for (const node of edited.nodes) {
       const old = before.get(node.id)
@@ -142,7 +146,7 @@ describe('FBD text form', () => {
     expect(edited.edges.some((edge) => edge.target === 'c0' && edge.targetHandle === 'R' && edge.source === 't0')).toBe(
       true,
     )
-    expect(textOf(edited)).toContain('@c0 = C0:CTU(CU := @t0.Q, R := @t0.Q, PV := 10)')
+    expect(bareTextOf(edited)).toContain('@c0 = C0:CTU(CU := @t0.Q, R := @t0.Q, PV := 10)')
   })
 
   it('places a new element below the diagram and runs it after the existing ones', () => {
@@ -158,7 +162,7 @@ describe('FBD text form', () => {
   it('changes a block type in place and deletes elements whose lines are gone', () => {
     const rung = build(MIXED)
     const text = textOf(rung)
-      .replace('@t0 = T0:TON(IN := Start, PT := T#5s)', '@t0 = T0:TOF(IN := Start, PT := T#5s)')
+      .replace('@t0 = T0:TON(', '@t0 = T0:TOF(')
       .split('\n')
       .filter((line) => !line.startsWith('@o3') && !line.startsWith('@sel'))
       .join('\n')
@@ -168,7 +172,7 @@ describe('FBD text form', () => {
     )
     expect(edited.nodes.some((node) => node.id === 'sel' || node.id === 'o3')).toBe(false)
     expect(st(edited)).toContain('T0(IN := Start, PT := T#5s);')
-    expect(textOf(edited)).toContain('T0:TOF(')
+    expect(bareTextOf(edited)).toContain('T0:TOF(')
   })
 
   it('reuses an input box that still feeds the same pin, fan-out included', () => {
@@ -183,9 +187,9 @@ describe('FBD text form', () => {
     const rung = build(
       ['@m = MOVE(EN := Run, IN := 5)', '@o = OUT Value := @m.OUT', '@e = OUT Ok := @m.ENO'].join('\n'),
     )
-    expect(textOf(rung)).toContain('@m = MOVE(EN := Run, IN := 5)')
-    const bare = build('@m = MOVE(IN := 5, EN)\n@o = OUT Value := @m.OUT')
-    expect(textOf(bare)).toContain('@m = MOVE(IN := 5, EN)')
+    expect(bareTextOf(rung)).toContain('@m = MOVE(EN := Run, IN := 5)')
+    const enabled = build('@m = MOVE(IN := 5, EN)\n@o = OUT Value := @m.OUT')
+    expect(bareTextOf(enabled)).toContain('@m = MOVE(IN := 5, EN)')
   })
 
   it.each([
@@ -244,13 +248,13 @@ describe('FBD text form', () => {
     ['@e = EQ(IN1 := D#2024-01-31, IN2 := DT#2024-01-31-12:30:00)'],
   ])('takes the pin values of %j and reads them back as written', (line) => {
     const text = `${line}\n@o = OUT Result := @${line.slice(1, 2)}.${line.includes('TON') ? 'Q' : 'OUT'}`
-    expect(textOf(build(text))).toBe(text)
+    expect(bareTextOf(build(text))).toBe(text)
   })
 
   it('takes a literal or a variable in an IN box, and a field or an address as an OUT target', () => {
     const text = ['@i = IN T#5s', '@j = IN limits[2].high', '@o = OUT machine.lamp := Start', '@p = OUT %QX0.1 := Stop']
     expect(
-      textOf(build(text.join('\n')))
+      bareTextOf(build(text.join('\n')))
         .split('\n')
         .sort(),
     ).toEqual([...text].sort())
@@ -265,7 +269,7 @@ describe('FBD text form', () => {
     expect(result.error.message).toBe('line 2, column 1: T0 is declared as TON, not CTU: use an instance of CTU')
     const lenient = buildFbdFromText(parsed, declared, undefined, { typeChecks: false })
     if (!lenient.ok) throw lenient.error
-    expect(printFbd(fbdToText(lenient.rung, declared, () => 'unexpected'))).toContain(
+    expect(bare(printFbd(fbdToText(lenient.rung, declared, () => 'unexpected')))).toContain(
       '@c = T0:CTU(CU := @t.Q, PV := 3)',
     )
   })
@@ -308,7 +312,7 @@ describe('FBD text form', () => {
     const text = fbdToText(rung, context, () => 'unexpected')
     expect(text.kind).toBe('diagram')
     const printed = printFbd(text)
-    expect(printed).toContain(expected)
+    expect(bare(printed)).toContain(expected)
     expect(printFbd(parseFbd(printed))).toBe(printed)
     expect(textOf(build(printed, rung))).toBe(printed)
     expect(st(build(printed))).toBe(st(rung))
@@ -322,15 +326,15 @@ describe('FBD text form', () => {
     (_, name, connector, continuation) => {
       const rung = retyped(build(DRAWN), 'done', name)
       const printed = textOf(rung)
-      expect(printed.split('\n')).toEqual(expect.arrayContaining([connector, continuation]))
+      expect(bare(printed).split('\n')).toEqual(expect.arrayContaining([connector, continuation]))
       expect(textOf(build(printed, rung))).toBe(printed)
       expect(st(build(printed))).toBe(st(rung))
     },
   )
 
   it('prints values and names the grammar reads without back-ticks exactly as before', () => {
-    expect(textOf(build(DRAWN))).not.toContain('`')
-    expect(textOf(build(MIXED))).not.toContain('`')
+    expect(bareTextOf(build(DRAWN))).not.toContain('`')
+    expect(bareTextOf(build(MIXED))).not.toContain('`')
   })
 
   it('reads a block dropped with no type chosen, which the editor names ???, and builds it again', () => {
@@ -349,10 +353,10 @@ describe('FBD text form', () => {
     const text = '@b = `???`(`???` := Start)\n@o = OUT Lamp := @b.`???`'
     const drawn = buildFbdFromText(parseFbd(text), { ...context, resolveBlock: () => variant }, undefined)
     if (!drawn.ok) throw drawn.error
-    expect(textOf(drawn.rung)).toBe(text)
+    expect(bareTextOf(drawn.rung)).toBe(text)
     const rewritten = buildFbdFromText(parseFbd(text.replace('Start', 'Stop')), context, drawn.rung)
     if (!rewritten.ok) throw rewritten.error
-    expect(textOf(rewritten.rung)).toBe(text.replace('Start', 'Stop'))
+    expect(bareTextOf(rewritten.rung)).toBe(text.replace('Start', 'Stop'))
   })
 
   it('refuses back-ticked text that is not closed, and an empty one as a source', () => {
@@ -385,7 +389,7 @@ describe('FBD text form', () => {
 
     it('reads a block of a deleted POU as text, by the pins it is drawn with', () => {
       const rung = drawn()
-      expect(printFbd(fbdToText(rung, context, () => 'unexpected'))).toBe(text)
+      expect(bare(printFbd(fbdToText(rung, context, () => 'unexpected')))).toBe(text)
       expect(buildFbdFromText(parseFbd(edited), context, undefined).ok).toBe(false)
       const rewritten = buildFbdFromText(parseFbd(edited), context, rung)
       if (!rewritten.ok) throw rewritten.error
@@ -395,7 +399,7 @@ describe('FBD text form', () => {
     it('reads a block drawn with a pin its POU has since lost as text, and names the pin when it is rewritten', () => {
       const rung = drawn()
       const now = having(['RUN', 'SLOW'])
-      expect(printFbd(fbdToText(rung, now, () => 'unexpected'))).toBe(text)
+      expect(bare(printFbd(fbdToText(rung, now, () => 'unexpected')))).toBe(text)
       const rewritten = buildFbdFromText(parseFbd(edited), now, rung)
       expect(rewritten.ok).toBe(false)
       if (rewritten.ok) return
@@ -419,7 +423,7 @@ describe('FBD text form', () => {
     })
 
     it('starts an id with the letter of its kind', () => {
-      const text = textOf(drawn())
+      const text = bareTextOf(drawn())
       expect(text).toMatch(/^@b\w+ = T0:TON\(/m)
       expect(text).toMatch(/^@o\w+ = OUT Count := @b\w+\.OUT$/m)
       expect(text).toMatch(/^@k\w+ = CONNECTOR timer_done := @b\w+\.Q$/m)
@@ -443,7 +447,7 @@ describe('FBD text form', () => {
       const before = textOf(rung).split('\n')
       const edited = build(`${before.join('\n')}\n@alarm = OUT Alarm := Run`, rung)
       const after = textOf(edited).split('\n')
-      expect(after.filter((line) => !before.includes(line))).toEqual(['@alarm = OUT Alarm := Run'])
+      expect(after.filter((line) => !before.includes(line)).map(bare)).toEqual(['@alarm = OUT Alarm := Run'])
       expect(before.filter((line) => !after.includes(line))).toEqual([])
     })
 
@@ -508,7 +512,7 @@ describe('FBD text form', () => {
     ])('keeps %s, in the order of the wires', (_, line) => {
       const text = [...HEAD, line].join('\n')
       const rung = build(text)
-      expect(textOf(rung)).toBe(text)
+      expect(bareTextOf(rung)).toBe(text)
       expect(st(build(textOf(rung)))).toBe(st(rung))
       expect(sorted(build(text, rung))).toBe(sorted(rung))
       expect(build(text, rung).edges).toEqual(rung.edges)
@@ -521,7 +525,7 @@ describe('FBD text form', () => {
     ])('keeps several wires into %s, which the compiler joins with OR', (_, lines) => {
       const text = [...(lines.includes('@n') ? ['@n = CONTINUATION ready'] : []), ...HEAD, lines].join('\n')
       const rung = build(text)
-      expect(textOf(rung)).toBe(text)
+      expect(bareTextOf(rung)).toBe(text)
       expect(st(rung)).toMatch(/Lamp := (?=.*T0\.Q)(?=.*Manual).* OR /)
       expect(st(build(textOf(rung)))).toBe(st(rung))
       expect(sorted(build(text, rung))).toBe(sorted(rung))
@@ -534,7 +538,7 @@ describe('FBD text form', () => {
         ...rung,
         edges: rung.edges.map((edge) => (edge === first ? second : edge === second ? first : edge)),
       }
-      expect(textOf(swapped)).toContain('@o = OUT Lamp := @c.Q | @t.Q')
+      expect(bareTextOf(swapped)).toContain('@o = OUT Lamp := @c.Q | @t.Q')
       expect(st(build(textOf(swapped)))).toBe(st(swapped))
       expect(build(textOf(swapped), swapped).edges).toEqual(swapped.edges)
     })
@@ -546,7 +550,7 @@ describe('FBD text form', () => {
         edges: [...rung.edges, { ...rung.edges[0], id: 'extra', source: rung.edges[1].source }],
       }
       const text = textOf(doubled)
-      expect(text).toBe('@a = AND(IN1 := X | Y, IN2 := Y)\n@o = OUT Q1 := @a.OUT')
+      expect(bare(text)).toBe('@a = AND(IN1 := X | Y, IN2 := Y)\n@o = OUT Q1 := @a.OUT')
       expect(st(build(text))).toBe(st(doubled))
       expect(sorted(build(text, doubled))).toBe(sorted(doubled))
       const byId = (edges: FBDRungState['edges']) => [...edges].sort((one, other) => one.id.localeCompare(other.id))
@@ -567,7 +571,7 @@ describe('FBD text form', () => {
         ),
       }
       const text = textOf(retyped)
-      expect(text).toContain('@s = SEL(G := Fast | @n | Fast)')
+      expect(bare(text)).toContain('@s = SEL(G := Fast | @n | Fast)')
       expect(st(build(text))).toBe(st(retyped))
       expect(sorted(build(text, retyped))).toBe(sorted(retyped))
       expect(build(text, retyped).edges).toEqual(retyped.edges)
@@ -577,8 +581,9 @@ describe('FBD text form', () => {
       const rung = build('@a = T0:TON(IN := X | Y | @n, PT := T#1s)\n@n = CONTINUATION go')
       const sourceOf = (state: FBDRungState, name: string) =>
         state.nodes.find((node) => JSON.stringify(node.data.variable).includes(`"${name}"`))
-      const edited = build(textOf(rung).replace('X | Y | @n', 'Y | Z | X'), rung)
-      expect(textOf(edited)).toContain('IN := Y | Z | X')
+      const [, x, y] = /IN := (X AT \S+) \| (Y AT \S+) \| @n/.exec(textOf(rung)) ?? []
+      const edited = build(textOf(rung).replace(`${x} | ${y} | @n`, `${y} | Z | ${x}`), rung)
+      expect(bareTextOf(edited)).toContain('IN := Y | Z | X')
       expect(sourceOf(edited, 'X')).toEqual(sourceOf(rung, 'X'))
       expect(sourceOf(edited, 'Y')).toEqual(sourceOf(rung, 'Y'))
       const wire = (state: FBDRungState, name: string) =>
@@ -647,64 +652,82 @@ describe('FBD text form', () => {
       return lines.join('\n')
     }
 
-    for (let seed = 1; seed <= 300; seed++) {
-      it(`seed ${seed} reads back to stable text and the same ST`, () => {
-        const original = build(diagram(seed))
-        const text = textOf(original)
-        if (text.startsWith('(* READONLY')) throw new Error(`seed ${seed} is read-only:\n${text}\n${diagram(seed)}`)
-        const rebuilt = build(text)
-        if (textOf(rebuilt) !== text)
-          throw new Error(`seed ${seed} reads back differently:\n${text}\n${textOf(rebuilt)}`)
-        if (anyOrder(st(rebuilt)) !== anyOrder(st(original)))
-          throw new Error(`seed ${seed} emits different ST:\n${text}`)
-        const kept = build(text, original)
-        const sorted = (rung: FBDRungState) => JSON.stringify([...rung.nodes].sort((a, b) => a.id.localeCompare(b.id)))
-        if (sorted(kept) !== sorted(original)) {
-          throw new Error(`seed ${seed}: unchanged text moved or changed nodes`)
+    const SEEDS = 300
+
+    /** Runs `check` for every seed and reports each seed that fails, with its error. */
+    const everySeed = (check: (seed: number) => void): void => {
+      const failures: string[] = []
+      for (let seed = 1; seed <= SEEDS; seed++) {
+        try {
+          check(seed)
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error)
+          failures.push(message.startsWith(`seed ${seed}`) ? message : `seed ${seed}: ${message}`)
         }
-      })
+      }
+      expect(failures).toEqual([])
     }
 
-    for (let seed = 1; seed <= 300; seed++) {
-      it(`seed ${seed} drawn with editor ids: a deleted line leaves every other element its id and place`, () => {
-        const next = random(seed + 5000)
-        const original = withEditorIds(build(diagram(seed)), seed)
-        const text = textOf(original)
-        if (text.startsWith('(* READONLY')) throw new Error(`seed ${seed} is read-only:\n${text}`)
-        const sorted = (rung: FBDRungState) => JSON.stringify([...rung.nodes].sort((a, b) => a.id.localeCompare(b.id)))
-        if (sorted(build(text, original)) !== sorted(original)) {
-          throw new Error(`seed ${seed}: unchanged text moved or changed nodes:\n${text}`)
-        }
-
-        const lines = text.split('\n')
-        const unread = lines.filter((line) => {
-          const id = idsOf(line)[0]
-          return lines.every((other) => other === line || !new RegExp(`@${id}\\b`).test(other))
-        })
-        const deleted = unread[Math.floor(next() * unread.length)]
-        const remaining = lines.filter((line) => line !== deleted)
-        if (remaining.length === 0) return
-        const edited = build(remaining.join('\n'), original)
-        const before = new Map(original.nodes.map((node) => [node.id, node]))
-        for (const node of edited.nodes) {
-          const old = before.get(node.id)
-          if (!old) throw new Error(`seed ${seed}: deleting ${deleted} made a new node ${node.id}`)
-          if (JSON.stringify(node) !== JSON.stringify(old)) {
-            throw new Error(`seed ${seed}: deleting ${deleted} moved or changed ${node.id}`)
-          }
-        }
-        if (edited.nodes.length >= original.nodes.length) throw new Error(`seed ${seed}: nothing was deleted`)
-        const reread = textOf(edited)
-        if (reread !== remaining.join('\n')) {
-          throw new Error(
-            `seed ${seed}: after deleting ${deleted} the text reads\n${reread}\ninstead of\n${remaining.join('\n')}`,
-          )
-        }
-        if (sorted(build(reread, edited)) !== sorted(edited)) {
-          throw new Error(`seed ${seed}: re-applying the re-read text moved or changed nodes`)
-        }
-      })
+    const readsBackStable = (seed: number): void => {
+      const original = build(diagram(seed))
+      const text = textOf(original)
+      if (text.startsWith('(* READONLY')) throw new Error(`seed ${seed} is read-only:\n${text}\n${diagram(seed)}`)
+      const rebuilt = build(text)
+      if (textOf(rebuilt) !== text) throw new Error(`seed ${seed} reads back differently:\n${text}\n${textOf(rebuilt)}`)
+      if (anyOrder(st(rebuilt)) !== anyOrder(st(original))) throw new Error(`seed ${seed} emits different ST:\n${text}`)
+      const kept = build(text, original)
+      const sorted = (rung: FBDRungState) => JSON.stringify([...rung.nodes].sort((a, b) => a.id.localeCompare(b.id)))
+      if (sorted(kept) !== sorted(original)) {
+        throw new Error(`seed ${seed}: unchanged text moved or changed nodes`)
+      }
     }
+
+    const keepsIdsAndPlaces = (seed: number): void => {
+      const next = random(seed + 5000)
+      const original = withEditorIds(build(diagram(seed)), seed)
+      const text = textOf(original)
+      if (text.startsWith('(* READONLY')) throw new Error(`seed ${seed} is read-only:\n${text}`)
+      const sorted = (rung: FBDRungState) => JSON.stringify([...rung.nodes].sort((a, b) => a.id.localeCompare(b.id)))
+      if (sorted(build(text, original)) !== sorted(original)) {
+        throw new Error(`seed ${seed}: unchanged text moved or changed nodes:\n${text}`)
+      }
+
+      const lines = text.split('\n')
+      const unread = lines.filter((line) => {
+        const id = idsOf(line)[0]
+        return lines.every((other) => other === line || !new RegExp(`@${id}\\b`).test(other))
+      })
+      const deleted = unread[Math.floor(next() * unread.length)]
+      const remaining = lines.filter((line) => line !== deleted)
+      if (remaining.length === 0) return
+      const edited = build(remaining.join('\n'), original)
+      const before = new Map(original.nodes.map((node) => [node.id, node]))
+      for (const node of edited.nodes) {
+        const old = before.get(node.id)
+        if (!old) throw new Error(`seed ${seed}: deleting ${deleted} made a new node ${node.id}`)
+        if (JSON.stringify(node) !== JSON.stringify(old)) {
+          throw new Error(`seed ${seed}: deleting ${deleted} moved or changed ${node.id}`)
+        }
+      }
+      if (edited.nodes.length >= original.nodes.length) throw new Error(`seed ${seed}: nothing was deleted`)
+      const reread = textOf(edited)
+      if (reread !== remaining.join('\n')) {
+        throw new Error(
+          `seed ${seed}: after deleting ${deleted} the text reads\n${reread}\ninstead of\n${remaining.join('\n')}`,
+        )
+      }
+      if (sorted(build(reread, edited)) !== sorted(edited)) {
+        throw new Error(`seed ${seed}: re-applying the re-read text moved or changed nodes`)
+      }
+    }
+
+    it('every seed reads back to stable text and the same ST', () => {
+      everySeed(readsBackStable)
+    })
+
+    it('every seed drawn with editor ids: a deleted line leaves every other element its id and place', () => {
+      everySeed(keepsIdsAndPlaces)
+    })
   })
 })
 
@@ -795,7 +818,7 @@ describe('layout of elements written as text', () => {
       '@k = CONNECTOR next := Manual | @timer.Q | Test',
     ].join('\n')
     const rung = build(text)
-    expect(textOf(rung)).toBe(text)
+    expect(bareTextOf(rung)).toBe(text)
     const boxes = rung.nodes.map((node) => ({
       id: node.id,
       left: node.position.x,
@@ -811,5 +834,246 @@ describe('layout of elements written as text', () => {
         expect(`${one.id}/${other.id} apart: ${String(apart)}`).toBe(`${one.id}/${other.id} apart: true`)
       }
     }
+  })
+})
+
+describe('positions in the text form', () => {
+  const CHAIN = [
+    '@a = AND(IN1 := Start, IN2 := Ready)',
+    '@t = T0:TON(IN := @a.OUT, PT := T#5s)',
+    '@o = OUT Done := @t.Q',
+  ]
+  const node = (rung: FBDRungState, id: string) => {
+    const found = rung.nodes.find((candidate) => candidate.id === id)
+    if (!found) throw new Error(`no element ${id}`)
+    return found
+  }
+  const boxOf = (rung: FBDRungState, name: string) => {
+    const found = rung.nodes.find((candidate) => JSON.stringify(candidate.data.variable).includes(`"${name}"`))
+    if (!found) throw new Error(`no box ${name}`)
+    return found
+  }
+  const at = (rung: FBDRungState, id: string) => ({
+    x: node(rung, id).position.x / 16,
+    y: node(rung, id).position.y / 16,
+  })
+  const failure = (text: string, live?: FBDRungState): string => {
+    try {
+      const result = buildFbdFromText(parseFbd(text), context, live)
+      return result.ok ? '' : result.error.message
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error)
+    }
+  }
+  const movedBy = (rung: FBDRungState, id: string, dx: number, dy: number): FBDRungState => ({
+    ...rung,
+    nodes: rung.nodes.map((each) =>
+      each.id === id ? { ...each, position: { x: each.position.x + dx, y: each.position.y + dy } } : each,
+    ),
+  })
+
+  it('reads and prints AT x,y last on a line, after ORDER, and after a variable or literal source', () => {
+    const text = [
+      '@t = T0:TON(IN := Start AT -4,3, PT := T#5s AT 2,6) ORDER 2 AT 13,1',
+      '@o = OUT Done := @t.Q | Manual AT 20,9 ORDER 1 AT 30,3',
+      '@i = IN Spare AT 0,-12',
+      '@k = CONNECTOR done := @t.Q AT 30,8',
+      '@n = CONTINUATION done AT 0,20',
+      '@c = COMMENT "see AT 3,4" AT 0,30',
+    ].join('\n')
+    const parsed = parseFbd(text)
+    expect(printFbd(parsed)).toBe(text)
+    if (parsed.kind !== 'diagram') throw new Error('not a diagram')
+    const [timer, out, , , , comment] = parsed.elements
+    expect(timer).toMatchObject({ order: 2, place: { x: 13, y: 1 } })
+    expect(timer.kind === 'block' && timer.pins[0].sources[0]).toMatchObject({ text: 'Start', place: { x: -4, y: 3 } })
+    expect(out).toMatchObject({ order: 1, place: { x: 30, y: 3 } })
+    expect(out.kind === 'out' && out.sources[1]).toMatchObject({ text: 'Manual', place: { x: 20, y: 9 } })
+    expect(comment).toMatchObject({ text: 'see AT 3,4', place: { x: 0, y: 30 } })
+    expect(parseFbd('@o = OUT Done := Start AT 4, 5')).toEqual(parseFbd('@o = OUT Done := Start AT 4,5'))
+  })
+
+  it('drops the position an input box leaves behind when an element takes its place on the pin', () => {
+    const text = '@a = AND(IN1 := X AT 0,2, IN2 := Y AT 0,5) AT 11,0\n@b = AND(IN1 := @a.OUT AT 3,3, IN2 := Z) AT 30,0'
+    expect(printFbd(parseFbd(text))).toBe(text.replace('@a.OUT AT 3,3', '@a.OUT'))
+  })
+
+  it('reads a line with no AT as an element the layout places', () => {
+    const parsed = parseFbd('@t = T0:TON(IN := Start, PT := T#5s) ORDER 2')
+    if (parsed.kind !== 'diagram') throw new Error('not a diagram')
+    expect(parsed.elements[0].place).toBeUndefined()
+    expect(parsed.elements[0].kind === 'block' && parsed.elements[0].pins[0].sources[0]).not.toHaveProperty('place')
+  })
+
+  it.each([
+    ['@t = T0:TON(IN := Start AT 1.5,2)', 'line 1, column 25: a position is written AT x,y, in whole grid units'],
+    ['@t = T0:TON(IN := Start AT 4)', 'a position is written AT x,y, in whole grid units'],
+    ['@t = T0:TON(IN := Start) AT 4', 'a position is written AT x,y, in whole grid units'],
+    ['@c = COMMENT "x" AT 1,2 AT 3,4', 'a position is written AT x,y, in whole grid units'],
+  ])('refuses %j', (text, message) => {
+    expect(failure(text)).toContain(message)
+  })
+
+  it('prints the position of every element and of every input box', () => {
+    const lines = textOf(build(MIXED)).split('\n')
+    for (const line of lines) expect(line).toMatch(/ AT -?\d+,-?\d+$/)
+    const sources = lines.join(' ').match(/:= (?:Start|Reset|10|1|Offset|0|T#5s)\b[^)|]{0,9}/g) ?? []
+    expect(sources).toHaveLength(7)
+    for (const source of sources) expect(source).toMatch(/ AT -?\d+,-?\d+/)
+  })
+
+  it('lays a new diagram out on the grid, and builds the printed text into the same positions', () => {
+    const rung = build(MIXED)
+    for (const each of rung.nodes) {
+      expect(each.position.x % 16).toBe(0)
+      expect(each.position.y % 16).toBe(0)
+    }
+    const again = build(textOf(rung))
+    const places = (state: FBDRungState) =>
+      state.nodes.map((each) => `${each.type ?? ''} ${each.position.x},${each.position.y}`).sort()
+    expect(places(again)).toEqual(places(rung))
+    expect(textOf(again)).toBe(textOf(rung))
+  })
+
+  it('lays the output boxes of neighbouring pins out level with their pins', () => {
+    const rung = build('@c = C0:CTU(CU := Start, PV := 5)\n@q = OUT Done := @c.Q\n@v = OUT Count := @c.CV')
+    expect(at(rung, 'q').y).toBe(at(rung, 'c').y + 3 - 1)
+    expect(at(rung, 'v').y).toBe(at(rung, 'c').y + 6 - 1)
+    expect(at(rung, 'v').x).toBe(at(rung, 'q').x)
+  })
+
+  it('puts an element where its AT says, with the pins and the wires that follow it', () => {
+    const rung = build(CHAIN.join('\n'))
+    const text = textOf(rung).replace(/(@t = .*) AT \S+$/m, '$1 AT 40,20')
+    const edited = build(text, rung)
+    expect(at(edited, 't')).toEqual({ x: 40, y: 20 })
+    const handles: unknown = node(edited, 't').data.handles
+    expect(JSON.stringify(handles)).toContain('"glbPosition":{"x":640,"y":368}')
+    expect(edited.edges).toEqual(rung.edges)
+    for (const id of ['a', 'o']) expect(node(edited, id)).toEqual(node(rung, id))
+    expect(textOf(edited).split('\n').sort()).toEqual(text.split('\n').sort())
+  })
+
+  it('prints an element off the grid at the nearest unit, and a write puts it there', () => {
+    const rung = movedBy(build(CHAIN.join('\n')), 't', 5, -7)
+    const before = build(CHAIN.join('\n'))
+    expect(textOf(rung)).toBe(textOf(before))
+    const written = build(textOf(rung), rung)
+    expect(node(written, 't').position).toEqual(node(before, 't').position)
+    for (const id of ['a', 'o']) expect(node(written, id)).toEqual(node(rung, id))
+    const far = movedBy(before, 't', 9, 0)
+    expect(textOf(far)).toMatch(new RegExp(`@t = .* AT ${at(before, 't').x + 1},${at(before, 't').y}$`, 'm'))
+  })
+
+  it('changes nothing when the text of a diagram on the grid is written back', () => {
+    const rung = build(MIXED)
+    const sorted = (state: FBDRungState) => JSON.stringify([...state.nodes].sort((a, b) => a.id.localeCompare(b.id)))
+    expect(sorted(build(textOf(rung), rung))).toBe(sorted(rung))
+    const wires = (state: FBDRungState) => [...state.edges].sort((a, b) => a.id.localeCompare(b.id))
+    expect(wires(build(textOf(rung), rung))).toEqual(wires(rung))
+  })
+
+  it('puts an input box whose position was removed back beside the pin it feeds', () => {
+    const rung = build(CHAIN.join('\n'))
+    const home = boxOf(rung, 'Ready').position
+    const away = movedBy(rung, boxOf(rung, 'Ready').id, -160, 96)
+    expect(textOf(away)).not.toBe(textOf(rung))
+    const edited = build(textOf(away).replace(/IN2 := Ready AT \S+\)/, 'IN2 := Ready)'), away)
+    expect(boxOf(edited, 'Ready').id).toBe(boxOf(rung, 'Ready').id)
+    expect(boxOf(edited, 'Ready').position).toEqual(home)
+    expect(node(edited, 'a')).toEqual(node(away, 'a'))
+  })
+
+  it('moves a re-placed input box further left when its place beside the pin is taken', () => {
+    const rung = build(CHAIN.join('\n'))
+    const home = boxOf(rung, 'Ready').position
+    const text = textOf(rung).replace(/IN2 := Ready AT \S+\)/, 'IN2 := Ready)')
+    const blocked = build(`${text}\n@c = COMMENT "here" AT ${home.x / 16},${home.y / 16 - 1}`, rung)
+    const box = boxOf(blocked, 'Ready')
+    expect(box.position.y).toBe(home.y)
+    expect(box.position.x).toBeLessThan(home.x - 144)
+    expect(Math.abs(box.position.x % 16)).toBe(0)
+  })
+
+  it('lays an element whose position was removed, and a new one, out below the elements that have one', () => {
+    const rung = build(CHAIN.join('\n'))
+    const lowest = Math.max(...rung.nodes.map((each) => each.position.y + (each.height ?? 0)))
+    const text = textOf(rung).replace(/(@o = .*) AT \S+$/m, '$1')
+    const edited = build(`${text}\n@p = OUT Lamp := @t.Q`, rung)
+    for (const id of ['o', 'p']) {
+      expect(node(edited, id).position.y).toBeGreaterThan(lowest)
+      expect(node(edited, id).position.y % 16).toBe(0)
+    }
+    for (const id of ['a', 't']) expect(node(edited, id)).toEqual(node(rung, id))
+    expect(textOf(build(textOf(edited), edited))).toBe(textOf(edited))
+  })
+
+  it('places a new input box or continuation with no position beside the pin of a placed element', () => {
+    const rung = build(CHAIN.join('\n'))
+    const text = textOf(rung).replace(/PT := T#5s AT \S+\)/, 'PT := @n)')
+    const edited = build(`${text}\n@n = CONTINUATION preset`, rung)
+    const pin = node(edited, 't').position.y + 96
+    expect(node(edited, 'n').position.y + 16).toBe(pin)
+    expect(node(edited, 'n').position.x + 112).toBeLessThanOrEqual(node(edited, 't').position.x - 48)
+  })
+
+  it('refuses two elements that overlap, naming both with their positions', () => {
+    const rung = build(CHAIN.join('\n'))
+    const { x, y } = at(rung, 'a')
+    const text = textOf(rung).replace(/(@o = .*) AT \S+$/m, `$1 AT ${x + 1},${y + 1}`)
+    const message = failure(text, rung)
+    expect(message).toMatch(
+      /^line 3, column 1: @o at \d+,\d+ \(size 8 x 2\) overlaps @a at \d+,\d+ \(size [\d.]+ x [\d.]+\)/,
+    )
+    expect(failure(text)).toContain('overlaps')
+    const box = textOf(rung).replace(/IN2 := Ready AT \S+\)/, `IN2 := Ready AT ${x},${y})`)
+    expect(failure(box, rung)).toMatch(/line 1, column \d+: the input box Ready of @a at .* overlaps @a at /)
+  })
+
+  it('accepts two elements that touch', () => {
+    const rung = build(CHAIN.join('\n'))
+    const { x, y } = at(rung, 'o')
+    expect(failure(`${textOf(rung)}\n@p = OUT Lamp := @t.Q AT ${x},${y + 2}`, rung)).toBe('')
+  })
+
+  it('keeps a diagram drawn with overlapping elements writable, and refuses only an overlap the text makes', () => {
+    const clean = build(CHAIN.join('\n'))
+    const { x, y } = at(clean, 'a')
+    const drawn = movedBy(
+      clean,
+      'o',
+      (x + 1) * 16 - node(clean, 'o').position.x,
+      (y + 1) * 16 - node(clean, 'o').position.y,
+    )
+    const text = textOf(drawn)
+    expect(text.startsWith('(* READONLY')).toBe(false)
+    expect(failure(text, drawn)).toBe('')
+    expect(failure(text.replace('T#5s', 'T#9s'), drawn)).toBe('')
+    const elsewhere = text.replace(/(@t = .*) AT \S+$/m, '$1 AT 60,40')
+    expect(failure(elsewhere, drawn)).toBe('')
+    const nudged = text.replace(/(@o = .*) AT \S+$/m, `$1 AT ${x + 2},${y + 1}`)
+    expect(failure(nudged, drawn)).toBe('')
+    const onto = text.replace(/(@t = .*) AT \S+$/m, `$1 AT ${x},${y}`)
+    expect(failure(onto, drawn)).toContain('@t at')
+  })
+
+  it('carries the position of an input box wired to several pins where it is first named', () => {
+    const rung = build('@a = AND(IN1 := X, IN2 := Y)\n@o = OUT Q1 := @a.OUT')
+    const [first, second] = rung.edges.filter((edge) => edge.target === 'a')
+    const shared: FBDRungState = {
+      ...rung,
+      nodes: rung.nodes.filter((each) => each.id !== second.source),
+      edges: rung.edges.map((edge) => (edge === second ? { ...edge, source: first.source } : edge)),
+    }
+    const text = textOf(shared)
+    expect(text).toMatch(/@a = AND\(IN1 := X AT \d+,\d+, IN2 := X\) AT/)
+    const sorted = (state: FBDRungState) => JSON.stringify([...state.nodes].sort((a, b) => a.id.localeCompare(b.id)))
+    expect(sorted(build(text, shared))).toBe(sorted(shared))
+    const moved = build(text.replace(/IN1 := X AT \S+,/, 'IN1 := X AT -20,-9,'), shared)
+    expect(moved.nodes.filter((each) => each.type === 'input-variable')).toHaveLength(1)
+    expect(boxOf(moved, 'X').position).toEqual({ x: -320, y: -144 })
+    expect(failure(text.replace('IN2 := X)', 'IN2 := X AT 0,30)'), shared)).toContain(
+      'X is the input box already named on line 1: give its position there',
+    )
   })
 })

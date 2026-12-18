@@ -13,6 +13,7 @@ import { HMI_CHECK_HELP, runHmiCheckCommand } from './hmi-check-command'
 import { buildIoCommand, buildPinCommand, describeIo, describePins, IO_HELP, PIN_HELP } from './io-commands'
 import { buildLibraryCommand, describeLibraries, LIBRARY_HELP } from './library-commands'
 import { buildOpcUaCommand, describeOpcUa, OPCUA_HELP } from './opcua-commands'
+import { POU_LAYOUT_HELP, POU_LAYOUT_VERBS, runPouLayoutCommand } from './pou-layout-commands'
 import { POU_ST_HELP, runPouStCommand } from './pou-st-command'
 import { runScratchCommand, SCRATCH_HELP } from './scratch-command'
 import { buildSettingsCommand, SETTINGS_HELP } from './settings-commands'
@@ -31,6 +32,7 @@ export const HELP_LINES: readonly string[] = [
   ...SETTINGS_HELP,
   ...HMI_CHECK_HELP,
   ...POU_ST_HELP,
+  ...POU_LAYOUT_HELP,
   ...SCRATCH_HELP,
   ...TEST_HELP,
   ...BUILD_HELP,
@@ -116,6 +118,10 @@ export function createOpenplcCommand(overlay: AgentOverlay, tree: ProjectTree): 
     if (noun === 'pou' && verb === 'st') {
       await tree.reconcile()
       return runPouStCommand(await overlay.shadowStore(), rest)
+    }
+    if (noun === 'pou' && verb !== undefined && POU_LAYOUT_VERBS.includes(verb)) {
+      await tree.reconcile()
+      return runPouLayoutCommand(overlay, () => tree.sync(), verb, rest)
     }
     if (noun === 'scratch') {
       await tree.reconcile()

@@ -90,21 +90,21 @@ export function AgentPouReviewBar() {
             You changed this file after the agent wrote it
           </span>
         )}
+        {!review.isNew && (
+          <button
+            type='button'
+            className={REJECT_BUTTON}
+            onClick={() => openAgentChange(liveStore, review.path, 'text')}
+          >
+            View as text
+          </button>
+        )}
         {preview ? (
           <span className='text-xs text-neutral-500 dark:text-neutral-400'>
             Preview of “{preview}”: accept or reject it in the changes list
           </span>
         ) : (
           <>
-            {!review.isNew && (
-              <button
-                type='button'
-                className={REJECT_BUTTON}
-                onClick={() => openAgentChange(liveStore, review.path, 'text')}
-              >
-                View as text
-              </button>
-            )}
             <button
               type='button'
               className={ACCEPT_BUTTON}

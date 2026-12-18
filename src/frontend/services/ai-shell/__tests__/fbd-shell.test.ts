@@ -1,8 +1,10 @@
 // @vitest-environment node
+import { applyPouText, listProjectFiles } from '@root/frontend/services/save-actions'
 import type { OpenPLCStore } from '@root/frontend/store'
 import type { FBDRungState } from '@root/frontend/store/slices/fbd/types'
 import { createTestStore } from '@root/frontend/store/testing'
 
+import { fbdFileWithRung } from '../fbd-file'
 import { agentShellSession, AgentShellSession, endAgentShellSession } from '../session'
 
 const MAIN = 'pous/programs/Main.fbd'
@@ -35,6 +37,9 @@ async function run(command: string) {
 
 const diagram = (): FBDRungState | undefined => store.getState().fbdFlows.find((flow) => flow.name === 'Main')?.rung
 
+/** The text without its positions. */
+const bare = (text: string): string => text.replace(/ AT -?\d+,-?\d+/g, '')
+
 async function writeBody(body: string) {
   return session.run(`cat > ${MAIN} <<'EOF'\nPROGRAM Main\n${DECLARATIONS}\n\n${body}\nEND_PROGRAM\nEOF`)
 }
@@ -63,7 +68,63 @@ describe('FBD POUs in the agent shell', () => {
     expect(types.filter((type) => type === 'output-variable')).toHaveLength(2)
     expect(types.filter((type) => type === 'input-variable')).toHaveLength(4)
     const { stdout } = await run(`cat ${MAIN}`)
-    for (const line of BODY.split('\n')) expect(stdout).toContain(line)
+    for (const line of BODY.split('\n')) expect(bare(stdout)).toContain(line)
+    const lines = stdout.split('\n').filter((line) => line.startsWith('@'))
+    expect(lines).toHaveLength(4)
+    for (const line of lines) expect(line).toMatch(/ AT \d+,\d+$/)
+    expect(lines[0]).toMatch(/^@t0 = T0:TON\(IN := Start AT \d+,\d+, PT := T#2s AT \d+,\d+\) AT \d+,\d+$/)
+  })
+
+  it('changes nothing when the file is written back as it reads, and puts an element where its AT says', async () => {
+    await writeBody(BODY)
+    await session.acceptAll()
+    const before = diagram()?.nodes ?? []
+    await run(`cat ${MAIN} > /tmp/main.fbd && cat /tmp/main.fbd > ${MAIN}`)
+    expect(store.getState().aiShell.textChanges).toEqual([])
+    await run(`sed -i -E 's/^(@lamp = .*) AT [0-9]+,[0-9]+$/\\1 AT 70,40/' ${MAIN}`)
+    expect(await session.acceptAll()).toBe(true)
+    const after = diagram()?.nodes ?? []
+    expect(after.find((node) => node.id === 'lamp')?.position).toEqual({ x: 1120, y: 640 })
+    const others = (nodes: typeof after) => nodes.filter((node) => node.id !== 'lamp')
+    expect(others(after)).toEqual(others(before))
+  })
+
+  it('puts the elements of a drawn diagram on the grid when the file is written, its body unchanged included', async () => {
+    await writeBody(BODY)
+    await session.acceptAll()
+    const live = listProjectFiles(store).find((spec) => spec.path === MAIN)
+    const rung = diagram()
+    if (!live || !rung) throw new Error('Main has no file')
+    const drawn = {
+      ...rung,
+      nodes: rung.nodes.map((node) =>
+        node.id === 't0' ? { ...node, position: { x: node.position.x + 5, y: node.position.y - 6 } } : node,
+      ),
+    }
+    applyPouText(store, 'Main', fbdFileWithRung('Main', 'program', live.content, drawn))
+    const before = diagram()?.nodes ?? []
+    const body = (await run(`cat ${MAIN}`)).stdout
+    expect(before.find((node) => node.id === 't0')?.position).toEqual({ x: 181, y: -6 })
+    await run(`sed -i 's/    Run : BOOL;/    Run : BOOL;\\n    Extra : BOOL;/' ${MAIN}`)
+    expect(await session.acceptAll()).toBe(true)
+    const after = diagram()?.nodes ?? []
+    expect(after.find((node) => node.id === 't0')?.position).toEqual({ x: 176, y: 0 })
+    const others = (nodes: typeof after) => nodes.filter((node) => node.id !== 't0')
+    expect(others(after)).toEqual(others(before))
+    expect((await run(`cat ${MAIN}`)).stdout).toBe(
+      body.replace('    Run : BOOL;', '    Run : BOOL;\n    Extra : BOOL;'),
+    )
+  })
+
+  it('refuses a write that puts one element over another, naming both', async () => {
+    await writeBody(BODY)
+    await session.acceptAll()
+    const refused = await session.run(`sed -i -E 's/^(@lamp = .*) AT [0-9]+,[0-9]+$/\\1 AT 31,1/' ${MAIN}`)
+    expect(refused.exitCode).not.toBe(0)
+    expect(refused.stderr).toMatch(
+      /line \d+, column 1: @lamp at 31,1 \(size 8 x 2\) overlaps @c0 at 31,0 \(size [\d.]+ x [\d.]+\)/,
+    )
+    expect(store.getState().aiShell.textChanges).toEqual([])
   })
 
   it('rewires an existing pin and keeps every element where it was', async () => {
@@ -80,7 +141,7 @@ describe('FBD POUs in the agent shell', () => {
     expect(after?.edges.some((edge) => edge.target === 'c0' && edge.targetHandle === 'R' && edge.source === 't0')).toBe(
       true,
     )
-    expect((await run(`cat ${MAIN}`)).stdout).toContain('@c0 = C0:CTU(CU := @t0.Q, R := @t0.Q, PV := 5)')
+    expect(bare((await run(`cat ${MAIN}`)).stdout)).toContain('@c0 = C0:CTU(CU := @t0.Q, R := @t0.Q, PV := 5)')
   })
 
   it('adds and deletes elements, laying new ones out below the diagram', async () => {
@@ -88,7 +149,7 @@ describe('FBD POUs in the agent shell', () => {
     await session.acceptAll()
     const bottom = Math.max(...(diagram()?.nodes ?? []).map((node) => node.position.y + (node.height ?? 0)))
     await run(`sed -i '/^@count = /d' ${MAIN}`)
-    await run(`sed -i 's/^@lamp = OUT Lamp := @c0.Q$/@lamp = OUT Lamp := @c0.Q\\n@blink = OUT Run := @t0.Q/' ${MAIN}`)
+    await run(`sed -i -E 's/^(@lamp = OUT Lamp := @c0.Q.*)$/\\1\\n@blink = OUT Run := @t0.Q/' ${MAIN}`)
     await session.acceptAll()
     const nodes = diagram()?.nodes ?? []
     expect(nodes.some((node) => node.id === 'count')).toBe(false)
