@@ -42,6 +42,9 @@ export type ModalTypes =
    *  item. Acts on whatever project is currently open — no targeted
    *  data payload (unlike `confirm-delete-project`). */
   | 'confirm-plcopen-import'
+  /** Save As into a folder that already holds an OpenPLC project. Data shape:
+   *  `ConfirmOverwriteProjectModalData`; `onResolve` answers the waiting Save As. */
+  | 'confirm-overwrite-project'
   /** "Add variable" on a generic block pin (`ANY`, `ANY_NUM`, …) of a graphical editor, where the user
    *  picks name, class and type. Data shape: `CreateGraphicalVariableModalData`. */
   | 'create-graphical-variable'
@@ -72,6 +75,12 @@ export type CreateGraphicalVariableModalData = {
 
 /** Payload of the graphical element dialogs: the node and the POU whose editor owns it. */
 export type GraphicalElementModalData = { pouName: string; node: Node }
+
+/** Payload of `confirm-overwrite-project`. `onResolve` must be called exactly once, `false` on any dismissal. */
+export type ConfirmOverwriteProjectModalData = {
+  projectPath: string
+  onResolve: (overwrite: boolean) => void
+}
 
 export type ModalsState = Record<ModalTypes, { open: boolean; data: unknown }>
 
