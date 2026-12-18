@@ -1,3 +1,5 @@
+import { BASELINE_SKILL_FILES, BASELINE_SKILLS_VERSION } from './baseline-skills'
+
 /** Read-only folder holding the installed agent skills, one folder per skill. */
 export const SKILLS_ROOT = '/skills'
 
@@ -14,9 +16,10 @@ export interface SkillEntry {
   path: string
 }
 
-const EMPTY: SkillBundle = { version: 'none', files: new Map() }
+/** The skills this editor build ships with, used until a newer release is installed. */
+export const BASELINE_SKILLS: SkillBundle = { version: BASELINE_SKILLS_VERSION, files: new Map(BASELINE_SKILL_FILES) }
 
-let installed: SkillBundle = EMPTY
+let installed: SkillBundle = BASELINE_SKILLS
 
 /** Makes `bundle` the skills new agent sessions start with; a running session keeps the one it started with. */
 export function installSkillBundle(bundle: SkillBundle): void {
