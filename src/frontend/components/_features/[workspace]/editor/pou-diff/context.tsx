@@ -4,7 +4,8 @@ import type { AgentShellSession } from '../../../../../services/ai-shell/session
 import type { PouDiff } from '../../../../../services/pou-diff/pou-diff'
 import { type OpenPLCStore, OpenPLCStoreProvider, useOpenPLCStoreApi } from '../../../../../store'
 
-export type ReviewRunner = (task: (session: AgentShellSession) => Promise<boolean>) => void
+/** Runs a review action; `target` names what it acts on (`all`, `item:<id>`, `file:<path>`), for the working indicator. */
+export type ReviewRunner = (task: (session: AgentShellSession) => Promise<boolean>, target?: string) => void
 
 /** What turns a diff into a review: the project the changes are accepted into, and the way to act on them. */
 export interface PouDiffReview {

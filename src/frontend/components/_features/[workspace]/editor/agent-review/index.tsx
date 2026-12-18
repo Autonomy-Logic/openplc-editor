@@ -62,7 +62,6 @@ export function AgentReviewEditor() {
                   You changed this file after the agent wrote it
                 </span>
               )}
-              {reviewing && <ReviewWorking />}
               {pouName !== undefined && (
                 <button type='button' className={REJECT_BUTTON} onClick={() => openAgentChange(store, change.path)}>
                   {change.diagram ? 'View as diagram' : 'View in editor'}
@@ -72,13 +71,15 @@ export function AgentReviewEditor() {
                 <span className='text-xs text-neutral-500 dark:text-neutral-400'>
                   Preview of “{change.command.summary}”: accept or reject it in the changes list
                 </span>
+              ) : reviewing === `file:${change.path}` || reviewing === 'all' ? (
+                <ReviewWorking />
               ) : (
                 <>
                   <button
                     type='button'
                     className={ACCEPT_BUTTON}
                     disabled={busy || Boolean(change.conflict)}
-                    onClick={() => run((session) => session.acceptFile(change.path))}
+                    onClick={() => run((session) => session.acceptFile(change.path), `file:${change.path}`)}
                   >
                     Accept file
                   </button>
@@ -86,7 +87,7 @@ export function AgentReviewEditor() {
                     type='button'
                     className={REJECT_BUTTON}
                     disabled={busy}
-                    onClick={() => run((session) => session.rejectFile(change.path))}
+                    onClick={() => run((session) => session.rejectFile(change.path), `file:${change.path}`)}
                   >
                     Reject file
                   </button>

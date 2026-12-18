@@ -39,23 +39,28 @@ export function AgentChangesList() {
         <p className='flex-1 text-[12px] font-medium text-neutral-800 dark:text-neutral-200'>
           {total} {total === 1 ? 'change' : 'changes'} to review{running ? ' (the agent is working…)' : ''}
         </p>
-        {reviewing && <ReviewWorking />}
-        <button
-          type='button'
-          className={REJECT_BUTTON}
-          disabled={busy || total === 0}
-          onClick={() => run((session) => session.rejectAll())}
-        >
-          Reject all
-        </button>
-        <button
-          type='button'
-          className={ACCEPT_BUTTON}
-          disabled={busy || total === 0}
-          onClick={() => run((session) => session.acceptAll())}
-        >
-          Accept all
-        </button>
+        {reviewing === 'all' ? (
+          <ReviewWorking label='Applying changes…' />
+        ) : (
+          <>
+            <button
+              type='button'
+              className={REJECT_BUTTON}
+              disabled={busy || total === 0}
+              onClick={() => run((session) => session.rejectAll(), 'all')}
+            >
+              Reject all
+            </button>
+            <button
+              type='button'
+              className={ACCEPT_BUTTON}
+              disabled={busy || total === 0}
+              onClick={() => run((session) => session.acceptAll(), 'all')}
+            >
+              Accept all
+            </button>
+          </>
+        )}
       </header>
       {error && <p className='shrink-0 bg-red-500/10 px-3.5 py-1 text-[11px] text-red-600'>{error}</p>}
       {failures.length > 0 && (
@@ -85,23 +90,29 @@ export function AgentChangesList() {
             <span className='min-w-0 flex-1 truncate' title={item.summary}>
               {item.summary}
             </span>
-            <button
-              type='button'
-              className={REJECT_BUTTON}
-              disabled={busy}
-              onClick={() => run((session) => session.rejectItem(item.id))}
-            >
-              Reject
-            </button>
-            <button
-              type='button'
-              className={ACCEPT_BUTTON}
-              disabled={busy || index > 0}
-              title='Changes are accepted in the order the agent made them'
-              onClick={() => run((session) => session.acceptItem(item.id))}
-            >
-              Accept
-            </button>
+            {reviewing === `item:${item.id}` ? (
+              <ReviewWorking />
+            ) : (
+              <>
+                <button
+                  type='button'
+                  className={REJECT_BUTTON}
+                  disabled={busy}
+                  onClick={() => run((session) => session.rejectItem(item.id), `item:${item.id}`)}
+                >
+                  Reject
+                </button>
+                <button
+                  type='button'
+                  className={ACCEPT_BUTTON}
+                  disabled={busy || index > 0}
+                  title='Changes are accepted in the order the agent made them'
+                  onClick={() => run((session) => session.acceptItem(item.id), `item:${item.id}`)}
+                >
+                  Accept
+                </button>
+              </>
+            )}
           </li>
         ))}
         {textChanges.map((change) => {
@@ -138,6 +149,8 @@ export function AgentChangesList() {
                 >
                   from: {change.command.summary}
                 </span>
+              ) : reviewing === `file:${change.path}` ? (
+                <ReviewWorking />
               ) : (
                 <>
                   <button
@@ -145,7 +158,7 @@ export function AgentChangesList() {
                     aria-label={`Reject ${change.path}`}
                     className={REJECT_BUTTON}
                     disabled={busy}
-                    onClick={() => run((session) => session.rejectFile(change.path))}
+                    onClick={() => run((session) => session.rejectFile(change.path), `file:${change.path}`)}
                   >
                     Reject
                   </button>
@@ -154,7 +167,7 @@ export function AgentChangesList() {
                     aria-label={`Accept ${change.path}`}
                     className={ACCEPT_BUTTON}
                     disabled={busy || Boolean(change.conflict)}
-                    onClick={() => run((session) => session.acceptFile(change.path))}
+                    onClick={() => run((session) => session.acceptFile(change.path), `file:${change.path}`)}
                   >
                     Accept
                   </button>

@@ -23,31 +23,39 @@ const afterPaint = (): Promise<void> =>
  * Runs review actions against the project's session, and reports whether one is running anywhere in the editor.
  * The action starts after the next frame, so the working indicator is on screen before the project is rebuilt.
  */
-export function useReviewRunner(liveStore: OpenPLCStore): { busy: boolean; reviewing: boolean; run: ReviewRunner } {
+export function useReviewRunner(liveStore: OpenPLCStore): {
+  busy: boolean
+  reviewing: string | null
+  run: ReviewRunner
+} {
   const running = useStore(liveStore, (state) => state.aiShell.running)
   const reviewing = useStore(liveStore, (state) => state.aiShell.reviewing)
-  const run: ReviewRunner = (task) => {
+  const run: ReviewRunner = (task, target = 'other') => {
     const actions = liveStore.getState().aiShellActions
-    if (liveStore.getState().aiShell.reviewing) return
-    actions.setReviewing(true)
+    if (liveStore.getState().aiShell.reviewing !== null) return
+    actions.setReviewing(target)
     afterPaint()
       .then(() => task(agentShellSession(liveStore)))
       .catch((reason: unknown) => actions.setError(String(reason)))
-      .finally(() => liveStore.getState().aiShellActions.setReviewing(false))
+      .finally(() => liveStore.getState().aiShellActions.setReviewing(null))
   }
-  return { busy: reviewing || running, reviewing, run }
+  return { busy: reviewing !== null || running, reviewing, run }
 }
 
 /**
- * A turning ring with a label, shown while a review action is applied. The ring turns by a CSS transform on its own
- * layer, which the browser animates off the main thread, so it keeps turning while the project is rebuilt.
+ * A turning ring with a label, shown in place of the buttons of the review action being applied. The ring turns by a
+ * CSS transform on its own layer, which the browser animates off the main thread, so it keeps turning while the
+ * project is rebuilt.
  */
-export function ReviewWorking({ label = 'Applying changes…' }: { label?: string }) {
+export function ReviewWorking({ label = 'Applying…' }: { label?: string }) {
   return (
-    <span role='status' className='flex items-center gap-1.5 text-xs text-neutral-600 dark:text-neutral-300'>
+    <span
+      role='status'
+      className='flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs text-neutral-600 dark:text-neutral-300'
+    >
       <span
         aria-hidden='true'
-        className='border-brand/30 h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-t-brand will-change-transform'
+        className='border-brand/25 h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-t-brand will-change-transform'
       />
       {label}
     </span>
@@ -120,7 +128,6 @@ export function AgentPouReviewBar() {
             You changed this file after the agent wrote it
           </span>
         )}
-        {reviewing && <ReviewWorking />}
         {!review.isNew && (
           <button
             type='button'
@@ -134,13 +141,15 @@ export function AgentPouReviewBar() {
           <span className='text-xs text-neutral-500 dark:text-neutral-400'>
             Preview of “{preview}”: accept or reject it in the changes list
           </span>
+        ) : reviewing === `file:${review.path}` || reviewing === 'all' ? (
+          <ReviewWorking />
         ) : (
           <>
             <button
               type='button'
               className={ACCEPT_BUTTON}
               disabled={busy || Boolean(conflict)}
-              onClick={() => run((session) => session.acceptFile(review.path))}
+              onClick={() => run((session) => session.acceptFile(review.path), `file:${review.path}`)}
             >
               Accept file
             </button>
@@ -148,7 +157,7 @@ export function AgentPouReviewBar() {
               type='button'
               className={REJECT_BUTTON}
               disabled={busy}
-              onClick={() => run((session) => session.rejectFile(review.path))}
+              onClick={() => run((session) => session.rejectFile(review.path), `file:${review.path}`)}
             >
               Reject file
             </button>

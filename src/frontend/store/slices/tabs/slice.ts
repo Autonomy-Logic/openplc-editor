@@ -1,9 +1,10 @@
 import { produce } from 'immer'
 import { StateCreator } from 'zustand'
 
+import { allowShown, mayShow } from '../../quiet-open'
 import type { TabsSlice } from './types'
 
-export const createTabsSlice: StateCreator<TabsSlice, [], [], TabsSlice> = (setState, getState) => ({
+export const createTabsSlice: StateCreator<TabsSlice, [], [], TabsSlice> = (setState, getState, store) => ({
   tabs: [],
   selectedTab: null,
 
@@ -17,6 +18,7 @@ export const createTabsSlice: StateCreator<TabsSlice, [], [], TabsSlice> = (setS
     },
 
     updateTabs: (tab) => {
+      if (!mayShow(store, tab.name)) return
       setState(
         produce((slice: TabsSlice) => {
           const idx = slice.tabs.findIndex((t) => t.name === tab.name)
@@ -48,6 +50,7 @@ export const createTabsSlice: StateCreator<TabsSlice, [], [], TabsSlice> = (setS
     },
 
     updateTabName: (oldName, newName) => {
+      if (mayShow(store, oldName)) allowShown(store, newName)
       setState(
         produce((state: TabsSlice) => {
           const tabExists = state.tabs.find((tab) => tab.name === oldName)
@@ -72,6 +75,7 @@ export const createTabsSlice: StateCreator<TabsSlice, [], [], TabsSlice> = (setS
     },
 
     setSelectedTab: (tabName) => {
+      if (!mayShow(store, tabName)) return
       setState(
         produce((slice: TabsSlice) => {
           slice.selectedTab = tabName

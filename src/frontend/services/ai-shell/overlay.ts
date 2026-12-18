@@ -1,4 +1,5 @@
 import type { OpenPLCStore } from '../../store'
+import { withoutOpeningEditors } from '../../store/quiet-open'
 import { applyPouText } from '../save-actions'
 import { applyCodeText, type ApplyResult } from './apply-code-text'
 import { isTextEditable, type ProjectFile, type ProjectFileKind, snapshotProject } from './project-files'
@@ -376,11 +377,20 @@ export class AgentOverlay {
   }
 
   /** Applies the command at `index` to the live project and drops it from the pending changes. */
+  /**
+   * Runs `task` on the live project without opening an editor for what it creates: accepting a change changes the
+   * project and leaves the open tabs as they are.
+   */
+  private withTabsKept<T>(task: () => T | Promise<T>): Promise<T> {
+    const open = this.live.getState().tabs.map((tab) => tab.name)
+    return withoutOpeningEditors(this.live, open, task)
+  }
+
   private async acceptCommandAt(index: number): Promise<ApplyResult> {
     const op = this.ops[index]
     if (!op || op.type !== 'command') return refuse('the change is not pending')
     const before = snapshotProject(this.live)
-    const result = await op.command.apply(this.live)
+    const result = await this.withTabsKept(() => op.command.apply(this.live))
     if (!result.ok) return result
     this.ops.splice(index, 1)
     this.rebase(before, snapshotProject(this.live))

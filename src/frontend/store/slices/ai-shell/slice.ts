@@ -5,7 +5,7 @@ import type { AIShellSlice } from './types'
 
 const initialState = (): AIShellSlice['aiShell'] => ({
   running: false,
-  reviewing: false,
+  reviewing: null,
   textChanges: [],
   changeItems: [],
   failures: [],

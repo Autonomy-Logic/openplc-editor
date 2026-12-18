@@ -66,14 +66,25 @@ describe('agent changes list', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Accept all' }))
     expect(screen.getByRole('status').textContent).toBe('Applying changes…')
-    expect(store.getState().aiShell.reviewing).toBe(true)
-    expect(screen.getByRole('button', { name: 'Accept all' })).toHaveProperty('disabled', true)
-    expect(screen.getByRole('button', { name: 'Reject all' })).toHaveProperty('disabled', true)
+    expect(store.getState().aiShell.reviewing).toBe('all')
+    expect(screen.queryByRole('button', { name: 'Accept all' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Reject all' })).toBeNull()
+    expect(screen.getByRole('button', { name: `Accept ${MAIN}` })).toHaveProperty('disabled', true)
 
-    await waitFor(() => expect(store.getState().aiShell.reviewing).toBe(false))
+    await waitFor(() => expect(store.getState().aiShell.reviewing).toBeNull())
     expect(store.getState().aiShell.changeItems).toEqual([])
     expect(store.getState().aiShell.textChanges).toEqual([])
     expect(screen.queryByRole('status')).toBeNull()
+  })
+
+  it('shows the indicator in place of the buttons of the one change being applied', async () => {
+    await agent(`sed -i 's/END_PROGRAM/x := 1;\\nEND_PROGRAM/' ${MAIN}`)
+    render(<AgentChangesList />, wrapper())
+    fireEvent.click(screen.getByRole('button', { name: `Accept ${MAIN}` }))
+    expect(screen.getByRole('status').textContent).toBe('Applying…')
+    expect(screen.queryByRole('button', { name: `Accept ${MAIN}` })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Accept all' })).toHaveProperty('disabled', true)
+    await waitFor(() => expect(store.getState().aiShell.textChanges).toEqual([]))
   })
 
   it('dismisses the changes that no longer apply', async () => {

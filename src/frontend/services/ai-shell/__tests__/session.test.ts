@@ -105,6 +105,25 @@ describe('agent shell session', () => {
     expect(review().textChanges.map((change) => change.path)).toEqual([MAIN])
   })
 
+  it('opens no tab when it accepts changes that create things, and keeps the tab that was showing', async () => {
+    openAgentChange(store, MAIN)
+    const before = store.getState().tabs.map((tab) => tab.name)
+    const selected = store.getState().selectedTab
+    await run('openplc pou create Extra --type function-block --language st')
+    await run('openplc datatype create Point --kind structure')
+    await run('openplc pou create Other --type function --language st')
+    expect(await session.acceptAll()).toBe(true)
+    expect(
+      store
+        .getState()
+        .project.data.pous.map((pou) => pou.name)
+        .sort(),
+    ).toEqual(['Extra', 'Main', 'Other'])
+    expect(store.getState().tabs.map((tab) => tab.name)).toEqual(before)
+    expect(store.getState().selectedTab).toBe(selected)
+    expect(store.getState().editor.meta.name).toBe('Main')
+  })
+
   it('rejects a file back to the live content', async () => {
     await run(`sed -i 's/END_VAR/  b : INT;\\nEND_VAR/' ${MAIN}`)
     expect(await session.rejectFile(MAIN)).toBe(true)
