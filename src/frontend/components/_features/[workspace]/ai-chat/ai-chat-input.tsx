@@ -26,6 +26,14 @@ function namedFile(file: File, taken: readonly File[]): File {
   return new File([file], name, { type: file.type })
 }
 
+/**
+ * Whether the clipboard holds text with a picture of it beside, as cells copied from a spreadsheet or text copied
+ * from a word processor do: the text is then pasted as text and the picture is not attached.
+ */
+function isPictureOfText(clipboard: DataTransfer, files: readonly File[]): boolean {
+  return clipboard.getData('text/plain') !== '' && files.every((file) => file.type.startsWith('image/'))
+}
+
 export const AIChatInput = ({
   onSend,
   onCancel,
@@ -75,6 +83,7 @@ export const AIChatInput = ({
     if (!canAttach) return
     const pasted = Array.from(e.clipboardData.files)
     if (pasted.length === 0) return
+    if (isPictureOfText(e.clipboardData, pasted)) return
     e.preventDefault()
     addFiles(pasted)
   }

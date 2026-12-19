@@ -265,4 +265,48 @@ describe('FBD POUs in the agent shell', () => {
     )
     expect((await run(`cat ${MAIN}`)).stdout).toMatch(/@note = COMMENT "Start delay" AT 0,\d+\n/)
   })
+
+  it('says on stderr, without failing, that a write changed the order elements with no ORDER run in', async () => {
+    await writeBody(['@o1 = OUT Lamp := Start', '@o2 = OUT Run := Reset', '@o3 = OUT Count := 5'].join('\n'))
+    await session.acceptAll()
+    const lines = (await run(`cat ${MAIN}`)).stdout.split('\n').filter((line) => line.startsWith('@'))
+    const same = await writeBody(lines.map((line) => line.replace('5 AT', '6 AT')).join('\n'))
+    expect(same.stderr).toBe('')
+    const write = await writeBody(['@o1 = OUT Lamp := Start', ...lines.slice(1)].join('\n'))
+    expect(write.exitCode).toBe(0)
+    expect(write.stderr).toBe(
+      'openplc: /project/pous/programs/Main.fbd: note: elements with no ORDER run by position, and they now run in another order: @o2, @o3, @o1 (check with openplc pou st Main)\n',
+    )
+    expect((await run('openplc pou st Main')).stdout).toMatch(/Run := Reset;[^]*Count := 5;[^]*Lamp := Start;/)
+  })
+
+  it('refuses a block that grows over the element below it, and the one AT of a box line', async () => {
+    await writeBody(['@b1 = AND(IN1 := Start, IN2 := Reset) AT 20,5', '@c1 = COMMENT "below" AT 20,13'].join('\n'))
+    expect(await session.acceptAll()).toBe(true)
+    const lines = (await run(`cat ${MAIN}`)).stdout.split('\n').filter((line) => line.startsWith('@'))
+    const grown = await writeBody(
+      lines.map((line) => line.replace(/, IN2 := Reset AT \S+\)/, ', IN2 := Reset, EN := Run)')).join('\n'),
+    )
+    expect(grown.exitCode).not.toBe(0)
+    expect(grown.stderr).toMatch(/column 1: @b1 at 20,5 \(size [\d.]+ x [\d.]+\) overlaps @c1 at 20,13 /)
+    expect((await session.run('openplc pou check Main')).exitCode).toBe(0)
+    const lone = await writeBody([...lines, '@o1 = OUT Lamp := Start AT 0,0'].join('\n'))
+    expect(lone.exitCode).not.toBe(0)
+    expect(lone.stderr).toContain('this AT could be the position of the element or of its input box Start: write both')
+    expect(store.getState().aiShell.textChanges).toEqual([])
+  })
+
+  it('gives an element its own node when its id is that of an input box drawn inside a pin', async () => {
+    await writeBody(['@i1 = IN Start', '@b1 = AND(IN1 := @i1, IN2 := Reset)', '@o1 = OUT Lamp := @b1.OUT'].join('\n'))
+    await session.acceptAll()
+    const lines = (await run(`cat ${MAIN}`)).stdout.split('\n').filter((line) => line.startsWith('@'))
+    expect(lines.join('\n')).not.toContain('@i1')
+    expect((await writeBody([...lines, '@i1 = OUT Run := @b1.OUT'].join('\n'))).stderr).toBe('')
+    await session.acceptAll()
+    const ids = (diagram()?.nodes ?? []).map((node) => node.id)
+    expect(new Set(ids).size).toBe(ids.length)
+    const body = (await run(`cat ${MAIN}`)).stdout
+    expect(body).not.toContain('READONLY')
+    expect(bare(body)).toContain('@i1 = OUT Run := @b1.OUT')
+  })
 })

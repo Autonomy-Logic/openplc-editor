@@ -2,7 +2,9 @@
 import type { OpenPLCStore } from '@root/frontend/store'
 import { createTestStore } from '@root/frontend/store/testing'
 
-import { AgentShell } from '../agent-shell'
+import { defineCommand } from '@root/frontend/vendor/just-bash/browser'
+
+import { AgentShell, STOPPED_EXIT_CODE } from '../agent-shell'
 import { AgentOverlay } from '../overlay'
 
 const MAIN = 'pous/programs/main.st'
@@ -141,5 +143,80 @@ describe('AgentOverlay review', () => {
     await overlay.rejectAll()
     expect(overlay.hasPending()).toBe(false)
     expect((await shell.run(`cat ${MAIN}`)).stdout).toContain('counter := 1;')
+  })
+})
+
+describe('a command that is stopped', () => {
+  const soon = (task: () => void): void => void setTimeout(task, 50)
+
+  it('ends a sleeping command when it is cancelled, and takes the next command', async () => {
+    const started = Date.now()
+    soon(() => shell.cancel())
+    const result = await shell.run('echo before; sleep 3000; echo after')
+    expect(Date.now() - started).toBeLessThan(5000)
+    expect(result.exitCode).toBe(STOPPED_EXIT_CODE)
+    expect(result.stderr).toContain('the command was cancelled')
+    expect(result.stdout).not.toContain('after')
+    expect(await shell.run('echo next')).toEqual({ stdout: 'next\n', stderr: '', exitCode: 0 })
+  })
+
+  it('ends the commands waiting behind a cancelled one, and runs one asked for afterwards', async () => {
+    const first = shell.run('sleep 3000')
+    const second = shell.run('echo second > /tmp/second.txt')
+    soon(() => shell.cancel())
+    expect((await first).exitCode).toBe(STOPPED_EXIT_CODE)
+    expect(await second).toMatchObject({ stdout: '', exitCode: STOPPED_EXIT_CODE })
+    expect((await shell.run('ls /tmp')).stdout).not.toContain('second.txt')
+  })
+
+  it('still runs a task queued behind a cancelled command', async () => {
+    const first = shell.run('sleep 3000')
+    const task = shell.enqueue(() => Promise.resolve('ran'))
+    soon(() => shell.cancel())
+    expect((await first).exitCode).toBe(STOPPED_EXIT_CODE)
+    expect(await task).toBe('ran')
+  })
+
+  it('keeps what a cancelled command had written, as a pending change', async () => {
+    soon(() => shell.cancel())
+    const result = await shell.run(`sed -i 's/counter := 1;/counter := 2;/' ${MAIN}; sleep 3000`)
+    expect(result.exitCode).toBe(STOPPED_EXIT_CODE)
+    expect(liveBody()).toBe('counter := 1;')
+    expect((await overlay.textChanges()).map((change) => change.path)).toEqual([MAIN])
+    expect((await shell.run(`cat ${MAIN}`)).stdout).toContain('counter := 2;')
+  })
+
+  it('stops a command that runs longer than the time limit', async () => {
+    const limited = new AgentShell(new AgentOverlay(store), { timeLimitMs: 300 })
+    const started = Date.now()
+    const result = await limited.run('sleep 3000')
+    expect(Date.now() - started).toBeLessThan(5000)
+    expect(result.exitCode).toBe(STOPPED_EXIT_CODE)
+    expect(result.stderr).toContain('ran longer than 300 ms and was stopped')
+    expect((await limited.run('echo next')).stdout).toBe('next\n')
+  })
+
+  it('stops a loop that never ends', async () => {
+    const limited = new AgentShell(new AgentOverlay(store), { timeLimitMs: 300 })
+    const result = await limited.run('while true; do sleep 0.01; done')
+    expect(result.exitCode).not.toBe(0)
+    expect(result.stderr).not.toBe('')
+    expect((await limited.run('echo next')).stdout).toBe('next\n')
+  })
+
+  it('stops waiting for an openplc command that is cancelled', async () => {
+    let release: () => void = () => undefined
+    const held = new Promise<void>((resolve) => (release = resolve))
+    const hang = defineCommand('hang', async () => {
+      await held
+      return { stdout: 'late\n', stderr: '', exitCode: 0 }
+    })
+    const custom = new AgentShell(new AgentOverlay(store), { customCommands: [hang] })
+    soon(() => custom.cancel())
+    const result = await custom.run('hang')
+    expect(result.exitCode).toBe(STOPPED_EXIT_CODE)
+    expect(result.stdout).toBe('')
+    release()
+    expect((await custom.run('echo next')).stdout).toBe('next\n')
   })
 })

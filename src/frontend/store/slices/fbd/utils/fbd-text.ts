@@ -27,6 +27,8 @@ import {
   withExtensibleInputCount,
 } from '../../../../utils/PLC/xml-parser/language/ladder-xml'
 import {
+  alignBoxes,
+  BOX_WIDTH,
   COMMENT_GAP,
   commentSize,
   FBD_GRID,
@@ -34,6 +36,7 @@ import {
   INPUT_GAP,
   movedTo,
   newOverlap,
+  type NodeMove,
   pinY,
   type Point,
   type Rect,
@@ -237,7 +240,7 @@ function readDiagram(rung: FBDRungState): FbdText {
     outgoing.add(edge.source)
   }
 
-  /** The input boxes whose position is already printed: a box wired to several pins carries it once. */
+  /** The input boxes whose position a block line already printed: one wired to several block pins carries it once. */
   const located = new Set<string>()
   /** One source per wire into `handle` of a block, or into a box or connector, in the order the diagram holds them. */
   const sourcesOf = (node: Node, handle: string | undefined): FbdSource[] => {
@@ -247,7 +250,8 @@ function readDiagram(rung: FBDRungState): FbdText {
       const source = byId.get(edge.source)
       if (!source) return []
       if (kindOf(source) === 'in' && variableName(source) !== '') {
-        if (located.has(source.id)) return [{ kind: 'expr', text: variableName(source), at }]
+        // A box or connector line always carries it: one AT after a variable there would not read back.
+        if (located.has(source.id) && handle !== undefined) return [{ kind: 'expr', text: variableName(source), at }]
         located.add(source.id)
         return [{ kind: 'expr', text: variableName(source), at, place: toGrid(source.position) }]
       }
@@ -380,13 +384,15 @@ export function fbdToText(rung: FBDRungState, context: FbdTextContext, stEquival
 
 /** The compiler runs unordered elements by Y first unless they are within this many units, then by X. */
 const POSITION_BAND = 10
-const INPUT_WIDTH = 128
+const INPUT_WIDTH = BOX_WIDTH
 /** How many columns to the left an input box looks for a free place beside a pin. */
 const INPUT_TRIES = 100
 /** How many units up and to the left of its place a comment looks for a free one above a positioned element. */
 const COMMENT_REACH = { up: 12, left: 24 }
 /** How many times an element moves down to make room for the comments above it. */
 const HEADING_TRIES = 50
+/** How many times the boxes of a new diagram are aligned again after comments moved with them. */
+const ALIGN_ROUNDS = 8
 
 interface Built {
   element: FbdElement
@@ -416,6 +422,8 @@ const samePlace = (a: GridPoint, b: GridPoint): boolean => a.x === b.x && a.y ==
 
 class FbdBuilder {
   private readonly liveById = new Map<string, Node>()
+  /** The ids of the live input boxes that print inside the line of the pin they feed: no text id names them. */
+  private readonly inlineBoxes = new Set<string>()
   private readonly liveNodes: readonly Node[]
   private readonly liveEdges: Edge[]
   private readonly elements = new Map<string, FbdElement>()
@@ -423,6 +431,8 @@ class FbdBuilder {
   private readonly blockSignatures = new Map<string, BlockVariant>()
   /** The width of one column of input boxes beside each newly placed node, by node id. */
   private readonly columnWidths = new Map<string, number>()
+  /** The comments the layout stacked above the row of a statement element, by the node id of that element. */
+  private readonly headed = new Map<string, string[]>()
 
   private readonly resolveBlock: FbdTextContext['resolveBlock']
   /** What the layout could not do as asked. */
@@ -441,6 +451,10 @@ class FbdBuilder {
     if (live) {
       const ids = fbdTextIds(live.nodes)
       for (const node of live.nodes) this.liveById.set((ids.get(node.id) ?? node.id).toLowerCase(), node)
+      const feeding = new Set(live.edges.map((edge) => edge.source))
+      for (const node of live.nodes) {
+        if (kindOf(node) === 'in' && variableName(node) !== '' && feeding.has(node.id)) this.inlineBoxes.add(node.id)
+      }
     }
     this.numeric = 1_000_000_000 + Math.floor(Math.random() * 900_000) * 1_000
   }
@@ -456,15 +470,121 @@ class FbdBuilder {
 
     const built: Built[] = text.elements.map((element) => this.node(element))
     const { boxes, edges } = this.wire(built)
-    const placed = this.layout(built, boxes)
-    const inputs = this.placeBoxes(placed, boxes)
+    const laidOut = this.layout(built, boxes)
+    this.checkIds(
+      laidOut,
+      [...boxes, ...laidOut].map((each) => each.node),
+    )
+    const { placed, inputs } = this.aligned(laidOut, this.placeBoxes(laidOut, boxes), edges)
     this.checkOverlaps(placed, inputs)
-    return {
-      comment,
-      nodes: [...inputs.map((box) => box.node), ...placed.map((entry) => entry.node)],
-      edges,
-      selectedNodes: [],
+    const nodes = [...inputs.map((box) => box.node), ...placed.map((entry) => entry.node)]
+    this.noteOrder(nodes)
+    return { comment, nodes, edges, selectedNodes: [] }
+  }
+
+  /**
+   * A diagram laid out whole with its boxes where `alignBoxes` puts them, so that aligning it moves nothing. The
+   * comments above a box that moves up or down go with it; a box whose comments find no place there stays.
+   */
+  private aligned(
+    placed: readonly Built[],
+    inputs: readonly InputBox[],
+    edges: readonly Edge[],
+  ): { placed: Built[]; inputs: InputBox[] } {
+    const start = [...inputs, ...placed].map((each) => each.node)
+    if ([...placed, ...inputs].some((each) => each.fixed)) return { placed: [...placed], inputs: [...inputs] }
+    const kept = new Set<string>()
+    let nodes: readonly Node[] = start
+    for (let attempt = 0; attempt < ALIGN_ROUNDS; attempt++) {
+      const settled = this.alignedWithout(start, edges, kept)
+      nodes = settled.nodes
+      if (settled.stuck === undefined) break
+      kept.add(settled.stuck)
     }
+    const moved = new Map(nodes.map((node) => [node.id, node]))
+    return {
+      placed: placed.map((entry) => ({ ...entry, node: moved.get(entry.node.id) ?? entry.node })),
+      inputs: inputs.map((box) => ({ ...box, node: moved.get(box.node.id) ?? box.node })),
+    }
+  }
+
+  /** `start` with every box but `kept` aligned until nothing moves; `stuck` is a box its comments cannot follow. */
+  private alignedWithout(
+    start: readonly Node[],
+    edges: readonly Edge[],
+    kept: ReadonlySet<string>,
+  ): { nodes: readonly Node[]; stuck?: string } {
+    const chosen = kept.size > 0 ? new Set(start.map((node) => node.id).filter((id) => !kept.has(id))) : undefined
+    let nodes: readonly Node[] = start
+    for (let round = 0; round < ALIGN_ROUNDS; round++) {
+      const result = alignBoxes({ nodes, edges }, chosen, true)
+      if (result.moves.length === 0) break
+      const followed = this.withComments(result.nodes, result.moves)
+      if (followed.stuck !== undefined) return followed
+      nodes = followed.nodes
+    }
+    return { nodes }
+  }
+
+  /**
+   * The comments above each box of `moves` that changed row, stacked right above it again; `stuck` is a box whose
+   * comments have no free place there.
+   */
+  private withComments(nodes: readonly Node[], moves: readonly NodeMove[]): { nodes: Node[]; stuck?: string } {
+    const next = [...nodes]
+    const index = new Map(next.map((node, at) => [node.id, at]))
+    for (const move of moves) {
+      const comments = this.headed.get(move.id) ?? []
+      const box = next[index.get(move.id) ?? -1]
+      if (comments.length === 0 || move.from.y === move.to.y || !box) continue
+      const obstacles = next.filter((node) => !comments.includes(node.id)).map(rectOf)
+      let head = rectOf(box)
+      for (const id of [...comments].reverse()) {
+        const at = index.get(id)
+        if (at === undefined) continue
+        const above = { x: snapDown(head.left), y: snapDown(head.top - COMMENT_GAP - sizeOf(next[at]).height) }
+        const free = this.freeAbove(next[at], head, obstacles)
+        if (!free || free.x !== above.x || free.y !== above.y) return { nodes: next, stuck: move.id }
+        next[at] = movedTo(next[at], free)
+        head = rectOf(next[at])
+        obstacles.push(head)
+      }
+    }
+    return { nodes: next }
+  }
+
+  /** Refuses a diagram in which two nodes have the same id. */
+  private checkIds(placed: readonly Built[], nodes: readonly Node[]): void {
+    const seen = new Set<string>()
+    for (const node of nodes) {
+      if (seen.has(node.id)) {
+        const sharing = placed.filter((each) => each.node.id === node.id)
+        const entry = sharing.find((each) => !each.kept) ?? sharing[0]
+        throw new FbdTextError(
+          entry?.element.at ?? { line: 1, column: 1 },
+          `two elements of the diagram would have the id ${node.id}: give ${entry ? `@${entry.element.id}` : 'one of them'} another id`,
+        )
+      }
+      seen.add(node.id)
+    }
+  }
+
+  /** Notes that the elements with no ORDER the live diagram already had now run in another order. */
+  private noteOrder(nodes: readonly Node[]): void {
+    if (this.liveNodes.length === 0) return
+    const after = ldSinkBuckets([{ nodes }])
+    const liveIds = ldSinkBuckets([{ nodes: this.liveNodes }]).others.map((node) => node.id)
+    const builtIds = after.others.map((node) => node.id)
+    const inLive = new Set(liveIds)
+    const inBuilt = new Set(builtIds)
+    const was = liveIds.filter((id) => inBuilt.has(id))
+    const is = builtIds.filter((id) => inLive.has(id))
+    if (was.join('\u0000') === is.join('\u0000')) return
+    const ids = fbdTextIds(nodes)
+    const order = [...after.ordered, ...after.others].map((node) => `@${ids.get(node.id) ?? node.id}`)
+    this.notes.push(
+      `elements with no ORDER run by position, and they now run in another order: ${order.join(', ')} (check with openplc pou st <pou>)`,
+    )
   }
 
   private signature(element: Extract<FbdElement, { kind: 'block' }>): BlockVariant {
@@ -578,7 +698,8 @@ class FbdBuilder {
 
   /** The element's node: the live one with its fields updated when it is the same kind, otherwise a new one. */
   private node(element: FbdElement): Built {
-    const live = this.liveById.get(element.id.toLowerCase())
+    const named = this.liveById.get(element.id.toLowerCase())
+    const live = named !== undefined && !this.inlineBoxes.has(named.id) ? named : undefined
     const same = live !== undefined && kindOf(live) === element.kind ? live : undefined
     const id = same?.id ?? live?.id ?? (isFbdId(element.id) ? element.id : newGraphicalEditorNodeID('FBD'))
     const position = element.place ? fromGrid(element.place) : { x: 0, y: 0 }
@@ -871,6 +992,12 @@ class FbdBuilder {
           y = settle(y + free - top)
         }
         stack(comments, left, y + above - room)
+        if (placedNode) {
+          this.headed.set(
+            placedNode.id,
+            comments.flatMap((comment) => entries.get(comment)?.node.id ?? []),
+          )
+        }
       }
       position.set(key, { x, y })
       if (!isOrdered(key)) unordered.push({ x, y })
@@ -1003,7 +1130,7 @@ class FbdBuilder {
     })
   }
 
-  /** Refuses two elements that share area, unless neither was placed anew or they already did in the live diagram. */
+  /** Refuses two elements that share area, unless neither changed place or size or they did in the live diagram. */
   private checkOverlaps(placed: readonly Built[], boxes: readonly InputBox[]): void {
     const live = new Map(this.liveNodes.map((node) => [node.id, node]))
     const nodes = [...placed.map((entry) => entry.node), ...boxes.map((box) => box.node)]
@@ -1013,7 +1140,14 @@ class FbdBuilder {
           const old = live.get(node.id)
           if (!old) return true
           const before = snapPoint(old.position)
-          return before.x !== node.position.x || before.y !== node.position.y
+          const was = sizeOf(old)
+          const is = sizeOf(node)
+          return (
+            before.x !== node.position.x ||
+            before.y !== node.position.y ||
+            was.width !== is.width ||
+            was.height !== is.height
+          )
         })
         .map((node) => node.id),
     )
@@ -1043,6 +1177,7 @@ class FbdBuilder {
     const boxes: InputBox[] = []
     const edges: Edge[] = []
     const reused = new Map<string, InputBox>()
+    const elementIds = new Set(built.map((entry) => entry.node.id.toLowerCase()))
 
     // Each live wire is kept once: two wires between the same two pins are two wires.
     const used = new Set<Edge>()
@@ -1100,7 +1235,8 @@ class FbdBuilder {
           column,
         })
         const live = liveInput(source.text, target, targetHandle)
-        if (live) {
+        // A live box whose id an element of the text now has is drawn anew, under an id of its own.
+        if (live && !elementIds.has(live.node.id.toLowerCase())) {
           used.add(live.edge)
           edges.push(stripEdge(live.edge))
           const again = reused.get(live.node.id)
@@ -1162,9 +1298,11 @@ function stripEdge(edge: Edge): Edge {
 
 /**
  * Builds the FBD body from its text. An element with `AT` goes there, in grid units; one without is laid out below
- * the others, or beside the pin it feeds when it is an input box. Elements whose id names a live element of the same
- * kind keep its node. Input variable boxes are reused when the same variable still feeds the same pin. Two elements
- * that share area are refused when the text moved or added one of them. Errors carry the line and column of the text.
+ * the others, or beside the pin it feeds when it is an input box. A diagram with no `AT` at all is laid out whole, its
+ * boxes where `alignBoxes` puts them. Elements whose id names a live element of the same kind keep its node; the id
+ * of a live input box that prints inside a pin names none. Input variable boxes are reused when the same variable
+ * still feeds the same pin. Two elements that share area are refused when the text moved, added or resized one of
+ * them. `notes` says when elements with no ORDER run in another order. Errors carry the line and column of the text.
  */
 export function buildFbdFromText(
   text: FbdText,

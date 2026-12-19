@@ -154,7 +154,6 @@ const configuration: webpack.Configuration = {
       // falls back to https://edge.autonomylogic.com.
       OPENPLC_EDGE_WEB_URL: '',
       OPENPLC_E2E_DEBUG_SEAM: '',
-      OPENPLC_AGENT_HARNESS_URL: '',
     }),
 
     new MiniCssExtractPlugin({

@@ -21,6 +21,10 @@
  * the layout. An input box wired to several pins carries its position where it is first named. A position after an
  * `@id` source is read and dropped: a wire has no box.
  *
+ * An OUT, INOUT or CONNECTOR line whose last source is a variable or literal takes both positions or none:
+ * `@o1 = OUT Motor := Start AT 0,3 AT 11,3` (the input box, then the element) or `@o1 = OUT Motor := Start`. One `AT`
+ * there is refused, since it could be either. An `AT` before `ORDER` with none after it is refused too.
+ *
  * A comment line heads the lines after it, up to the next comment: without `AT` it is placed above the element of
  * its next line, and a diagram prints each comment before the line of the nearest element at or below its top.
  */
@@ -287,7 +291,7 @@ class Line {
     const at = this.at()
     const raw = this.raw()
     if (raw !== undefined) return { text: raw, at }
-    const value = this.expr(stops, what)
+    const value = this.expr(stops, what, true)
     if (!isPinValue(value.text)) {
       this.fail(
         `expected ${what}, found '${value.text}': an expression cannot go in a variable box`,
@@ -301,7 +305,7 @@ class Line {
   target(kind: string): string {
     const raw = this.raw()
     if (raw !== undefined) return raw
-    const { text, at } = this.expr([':='], 'a variable')
+    const { text, at } = this.expr([':='], 'a variable', true)
     if (isLiteral(text)) this.fail(`${kind} needs a variable to write to, not the literal ${text}`, at.column - 1)
     if (/\s/.test(text)) this.fail(`a variable cannot contain spaces: ${text}`, at.column - 1)
     if (!isVariableReference(text)) this.fail(`${kind} needs a variable to write to, not '${text}'`, at.column - 1)
@@ -394,6 +398,40 @@ function parseBlock(line: Line, id: string, order: number, at: Position): FbdEle
   return { kind: 'block', id, type, instance, executionControl, pins, order, at }
 }
 
+const afterSpace = (match: RegExpExecArray): number => match.index + match[0].search(/\S/)
+const orderText = (order: number): string => (order > 0 ? ` ORDER ${order}` : '')
+
+/** Refuses the one `AT` after the variable or literal that ends a box or connector line: either position. */
+function refuseLonePlace(
+  line: Line,
+  body: string,
+  sources: readonly FbdSource[],
+  order: number,
+  place: RegExpExecArray,
+): void {
+  const last = sources[sources.length - 1]
+  if (last?.kind !== 'expr' || last.place) return
+  const head = body.trim()
+  line.fail(
+    `this AT could be the position of the element or of its input box ${last.text}: write both, the input box first, as in '${head} AT bx,by${orderText(order)} AT ex,ey', or neither, as in '${head}${orderText(order)}', and both are placed for you`,
+    afterSpace(place),
+  )
+}
+
+/** Refuses an `AT` written before `ORDER` when none follows it. */
+function refuseEarlyPlace(line: Line, body: string, order: number): void {
+  const early = PLACE_SUFFIX.exec(body)
+  if (!early) return
+  const head = body.slice(0, early.index).trim()
+  const feed = Math.max(head.lastIndexOf(':=') + 2, head.lastIndexOf('|') + 1)
+  const boxLine =
+    /^@\w+\s*=\s*(OUT|INOUT)\s/.test(head) && head.includes(':=') && !head.slice(feed).trim().startsWith('@')
+  const shape = boxLine
+    ? `after a variable or literal source it is the position of the input box, so write both, as in '${head} AT bx,by${orderText(order)} AT ex,ey', or neither, as in '${head}${orderText(order)}'`
+    : `write '${head}${orderText(order)} AT ${early[1]},${early[2]}'`
+  line.fail(`AT comes after ORDER: ${shape}`, afterSpace(early))
+}
+
 function parseElement(line: Line): FbdElement {
   line.skipSpace()
   const at = line.at()
@@ -405,12 +443,13 @@ function parseElement(line: Line): FbdElement {
   const placeMatch = PLACE_SUFFIX.exec(line.text)
   const place = placeMatch ? { x: Number(placeMatch[1]) || 0, y: Number(placeMatch[2]) || 0 } : undefined
   const unplaced = placeMatch ? line.text.slice(0, placeMatch.index) : line.text
-  const orderMatch = ORDER_SUFFIX.exec(unplaced)
   const commentLine = /^\s*COMMENT\s/.test(line.text.slice(line.index))
-  const order = orderMatch && !commentLine ? Number(orderMatch[1]) : 0
-  const end = orderMatch && !commentLine ? orderMatch.index : unplaced.length
+  const orderMatch = commentLine ? null : ORDER_SUFFIX.exec(unplaced)
+  const order = orderMatch ? Number(orderMatch[1]) : 0
+  const end = orderMatch ? orderMatch.index : unplaced.length
   const body = new Line(line.text.slice(0, end), line.number)
   body.index = line.index
+  if (orderMatch && !placeMatch) refuseEarlyPlace(line, body.text, order)
 
   let element: FbdElement
   const outKind = body.keyword('INOUT') ? 'inout' : body.keyword('OUT') ? 'out' : undefined
@@ -418,12 +457,14 @@ function parseElement(line: Line): FbdElement {
     const kind = outKind
     const text = body.target(kind.toUpperCase())
     const sources = body.peek(':=') ? (body.expect(':='), body.sources(BOX_STOPS)) : []
+    if (placeMatch && body.done()) refuseLonePlace(line, body.text, sources, order, placeMatch)
     element = { kind, id, expr: text, sources, order, at }
   } else if (body.keyword('IN')) {
     element = { kind: 'in', id, expr: body.value([], 'a variable or literal').text, order, at }
   } else if (body.keyword('CONNECTOR')) {
     const name = body.name('a connector name')
     const sources = body.peek(':=') ? (body.expect(':='), body.sources(BOX_STOPS)) : []
+    if (placeMatch && body.done()) refuseLonePlace(line, body.text, sources, order, placeMatch)
     element = { kind: 'connector', id, name, sources, at }
   } else if (body.keyword('CONTINUATION')) {
     element = { kind: 'continuation', id, name: body.name('a connector name'), at }

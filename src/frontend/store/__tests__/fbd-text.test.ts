@@ -1,5 +1,7 @@
 import { emitFbdBody } from '@root/backend/shared/transpilers/st-transpiler/walker/fbd'
 import type { FBDRungState, PLCVariable } from '@root/middleware/shared/ports/types'
+import { ldSinkOrder } from '@root/middleware/shared/utils/ladder-layout'
+import { alignBoxes, movedTo, overlappingPairs, unitPoint } from '@root/frontend/store/slices/fbd/utils/fbd-layout'
 import { buildFbdFromText, type FbdTextContext, fbdToText } from '@root/frontend/store/slices/fbd/utils/fbd-text'
 import { createTestStore } from '@root/frontend/store/testing'
 import { isFbdId, parseFbd, printFbd } from '@root/frontend/utils/fbd-text/syntax'
@@ -652,7 +654,39 @@ describe('FBD text form', () => {
       return lines.join('\n')
     }
 
-    const SEEDS = 300
+    /** Diagrams of boxes wired to boxes: IN and INOUT elements, a continuation with several readers, comments. */
+    function boxDiagram(seed: number): string {
+      const next = random(seed * 31 + 7)
+      const pick = <T>(items: readonly T[]): T => items[Math.floor(next() * items.length)]
+      const sources: string[] = []
+      const lines: string[] = []
+      const value = () => pick(['A', 'B', '1', 'Run'])
+      const one = () => (sources.length > 0 && next() < 0.6 ? pick(sources) : value())
+      const elements = 2 + Math.floor(next() * 9)
+      for (let index = 0; index < elements; index++) {
+        const roll = next()
+        if (roll < 0.1) lines.push(`@c${index} = COMMENT "note ${index}"`)
+        else if (roll < 0.25) {
+          lines.push(`@i${index} = IN ${value()}`)
+          sources.push(`@i${index}`)
+        } else if (roll < 0.45) {
+          lines.push(`@io${index} = INOUT V${index}${next() < 0.7 ? ` := ${one()}` : ''}`)
+          sources.push(`@io${index}`)
+        } else if (roll < 0.6) {
+          lines.push(`@n${index} = CONTINUATION L${index}`)
+          sources.push(`@n${index}`)
+        } else if (roll < 0.7) lines.push(`@k${index} = CONNECTOR K${index} := ${one()}`)
+        else if (roll < 0.85)
+          lines.push(`@o${index} = OUT V${index} := ${next() < 0.2 ? `${one()} | ${one()}` : one()}`)
+        else {
+          lines.push(`@b${index} = AND(IN1 := ${one()}, IN2 := ${one()})${next() < 0.2 ? ' ORDER 1' : ''}`)
+          sources.push(`@b${index}.OUT`)
+        }
+      }
+      return lines.join('\n')
+    }
+
+    const SEEDS = 400
 
     /** Runs `check` for every seed and reports each seed that fails, with its error. */
     const everySeed = (check: (seed: number) => void): void => {
@@ -724,6 +758,84 @@ describe('FBD text form', () => {
         throw new Error(`seed ${seed}: re-applying the re-read text moved or changed nodes`)
       }
     }
+
+    const generated = (seed: number): string => (seed % 2 === 1 ? diagram(seed) : boxDiagram(seed))
+    const sinks = (nodes: FBDRungState['nodes']): string => ldSinkOrder([{ nodes }]).join(' ')
+    const overlapping = (nodes: FBDRungState['nodes']): string[] =>
+      overlappingPairs(nodes).map(([first, second]) => [first.id, second.id].sort().join('+'))
+
+    /** Whether a comment sits right above the node: the layout keeps such a box where its comment is. */
+    const headed = (rung: FBDRungState, id: string): boolean => {
+      const node = rung.nodes.find((each) => each.id === id)
+      return rung.nodes.some(
+        (each) =>
+          each.type === 'comment' &&
+          node !== undefined &&
+          each.position.x === node.position.x &&
+          each.position.y + (each.height ?? 0) + 16 === node.position.y,
+      )
+    }
+
+    const alignMovesNothing = (seed: number): void => {
+      const text = generated(seed)
+      const rung = build(text)
+      const moved = alignBoxes(rung).moves.filter((move) => !headed(rung, move.id))
+      if (moved.length > 0) {
+        const all = moved.map((move) => `${move.id} ${unitPoint(move.from)} -> ${unitPoint(move.to)}`)
+        throw new Error(`seed ${seed}: align moves ${all.join('; ')} in\n${textOf(rung)}`)
+      }
+      if (!text.includes('COMMENT') && alignBoxes(rung).moves.length > 0) throw new Error(`seed ${seed}: moved`)
+    }
+
+    const alignsOnce = (seed: number): void => {
+      const next = random(seed + 9000)
+      const rung = build(generated(seed))
+      const scattered: FBDRungState = {
+        ...rung,
+        nodes: rung.nodes.map((node) =>
+          next() < 0.5
+            ? movedTo(node, {
+                x: node.position.x + Math.round(next() * 16 - 8) * 16,
+                y: node.position.y + Math.round(next() * 12 - 6) * 16,
+              })
+            : node,
+        ),
+      }
+      const first = alignBoxes(scattered)
+      const second = alignBoxes({ nodes: first.nodes, edges: scattered.edges })
+      if (second.moves.length > 0) {
+        const all = second.moves.map((move) => `${move.id} ${unitPoint(move.from)} -> ${unitPoint(move.to)}`)
+        throw new Error(`seed ${seed}: a second align moves ${all.join('; ')}`)
+      }
+      if (sinks(first.nodes) !== sinks(scattered.nodes)) throw new Error(`seed ${seed}: align changed the run order`)
+      const free = alignBoxes(scattered, undefined, false)
+      if (alignBoxes({ nodes: free.nodes, edges: scattered.edges }, undefined, false).moves.length > 0) {
+        throw new Error(`seed ${seed}: a second align that may change the run order moves a box`)
+      }
+      const before = new Set(overlapping(scattered.nodes))
+      const made = overlapping(first.nodes).filter((pair) => !before.has(pair))
+      if (made.length > 0) throw new Error(`seed ${seed}: align made ${made.join(', ')} overlap`)
+    }
+
+    it('every seed of boxes wired to boxes reads as text that, written back, changes nothing', () => {
+      everySeed((seed) => {
+        const original = build(boxDiagram(seed))
+        const text = textOf(original)
+        if (text.startsWith('(* READONLY')) throw new Error(`seed ${seed} is read-only:\n${text}`)
+        const kept = build(text, original)
+        const sorted = (rung: FBDRungState) => JSON.stringify([...rung.nodes].sort((a, b) => a.id.localeCompare(b.id)))
+        if (sorted(kept) !== sorted(original)) throw new Error(`seed ${seed}: unchanged text moved or changed nodes`)
+        if (textOf(kept) !== text) throw new Error(`seed ${seed} reads back differently:\n${text}\n${textOf(kept)}`)
+      })
+    })
+
+    it('every seed: aligning a diagram just laid out moves nothing', () => {
+      everySeed(alignMovesNothing)
+    })
+
+    it('every seed: a second align moves nothing, and align keeps the run order and makes no overlap', () => {
+      everySeed(alignsOnce)
+    })
 
     it('every seed reads back to stable text and the same ST', () => {
       everySeed(readsBackStable)
@@ -894,7 +1006,7 @@ describe('positions in the text form', () => {
     expect(out).toMatchObject({ order: 1, place: { x: 30, y: 3 } })
     expect(out.kind === 'out' && out.sources[1]).toMatchObject({ text: 'Manual', place: { x: 20, y: 9 } })
     expect(comment).toMatchObject({ text: 'see AT 3,4', place: { x: 0, y: 30 } })
-    expect(parseFbd('@o = OUT Done := Start AT 4, 5')).toEqual(parseFbd('@o = OUT Done := Start AT 4,5'))
+    expect(parseFbd('@o = OUT Done := @t.Q AT 4, 5')).toEqual(parseFbd('@o = OUT Done := @t.Q AT 4,5'))
   })
 
   it('drops the position an input box leaves behind when an element takes its place on the pin', () => {
@@ -1274,5 +1386,211 @@ describe('comments in the text form', () => {
         /^@note: no free place above @a, so the comment is at 0,\d+, below the diagram; place it with openplc pou move <pou> @note --above @id$/,
       ),
     ])
+  })
+})
+
+describe('node ids of a diagram written as text', () => {
+  const FIRST = ['@i1 = IN Start', '@b1 = AND(IN1 := @i1, IN2 := Stop)', '@o1 = OUT Motor := @b1.OUT'].join('\n')
+  const unique = (rung: FBDRungState): boolean => new Set(rung.nodes.map((node) => node.id)).size === rung.nodes.length
+
+  it.each(['@i1 = IN Other', '@i1 = OUT Lamp := @b1.OUT', '@I1 = IN Other'])(
+    'gives %j a node of its own when a live input box that prints inside a pin has that id',
+    (added) => {
+      const live = build(FIRST)
+      const text = textOf(live)
+      expect(text).not.toContain('@i1')
+      expect(text).toMatch(/IN1 := Start AT -?\d+,-?\d+/)
+      const edited = build(`${text}\n${added}`, live)
+      expect(unique(edited)).toBe(true)
+      const reread = textOf(edited)
+      expect(reread.startsWith('(* READONLY')).toBe(false)
+      expect(bare(reread)).toContain(added)
+      expect(bare(reread)).toContain('@b1 = AND(IN1 := Start, IN2 := Stop)')
+      expect(reread).toContain(/IN1 := Start AT -?\d+,-?\d+/.exec(text)?.[0])
+      expect(textOf(build(reread, edited))).toBe(reread)
+    },
+  )
+
+  it('takes the box written again under its first id as the same wire into the pin', () => {
+    const live = build(FIRST)
+    const edited = build(FIRST, live)
+    expect(unique(edited)).toBe(true)
+    expect(bareTextOf(edited)).toBe(bareTextOf(live))
+  })
+
+  it('refuses a text whose element would share its id with a node the diagram keeps', () => {
+    const drawn = build(['@b = AND(IN1 := P, IN2 := Q)', '@a1 = OUT X := @b.OUT', '@zz = OUT Y := @b.OUT'].join('\n'))
+    const live: FBDRungState = {
+      ...drawn,
+      nodes: drawn.nodes.map((node) => (node.id === 'zz' ? { ...node, id: 'A1' } : node)),
+      edges: drawn.edges.map((edge) => (edge.target === 'zz' ? { ...edge, target: 'A1' } : edge)),
+    }
+    const text = textOf(live)
+    expect(text.startsWith('(* READONLY')).toBe(false)
+    expect(idsOf(text)).not.toContain('a1')
+    const result = buildFbdFromText(parseFbd(`${text}\n@a1 = IN Fresh`), context, live)
+    expect(result.ok ? '' : result.error.message).toBe(
+      `line ${text.split('\n').length + 1}, column 1: two elements of the diagram would have the id a1: give @a1 another id`,
+    )
+  })
+})
+
+describe('overlaps a text write makes without moving an element', () => {
+  const failure = (text: string, live: FBDRungState): string => {
+    const result = buildFbdFromText(parseFbd(text), context, live)
+    return result.ok ? '' : result.error.message
+  }
+  const live = (below: string): FBDRungState => {
+    const block = build('@b1 = AND(IN1 := A, IN2 := B) AT 20,5')
+    const found = block.nodes.find((node) => node.id === 'b1')
+    const bottom = Math.ceil(((found?.position.y ?? 0) + (found?.height ?? 0)) / 16)
+    return build(`@b1 = AND(IN1 := A, IN2 := B) AT 20,5\n${below} AT 20,${bottom}`)
+  }
+
+  it.each([
+    ['@c1 = COMMENT "below"', 'IN2 := B AT', 'IN2 := B, EN := Run AT'],
+    ['@c1 = COMMENT "below"', 'IN2 := B AT', 'IN2 := B, IN3 := C, IN4 := D AT'],
+    ['@c1 = OUT Lamp := @b1.OUT', 'IN2 := B AT', 'IN2 := B, EN := Run AT'],
+  ])('refuses a block that grows over %j where it stands', (below, from, to) => {
+    const rung = live(below)
+    const text = textOf(rung)
+    expect(failure(text, rung)).toBe('')
+    const grown = text.replace(new RegExp(`${from} (\\S+)\\)`), `${to.replace(/ AT$/, '')})`)
+    expect(grown).not.toBe(text)
+    expect(failure(grown, rung)).toMatch(
+      /^line \d+, column 1: @b1 at 20,5 \(size [\d.]+ x [\d.]+\) overlaps @c1 at 20,\d+ /,
+    )
+  })
+})
+
+describe('the run order of elements a text write moves', () => {
+  const notes = (text: string, live?: FBDRungState): string[] => {
+    const result = buildFbdFromText(parseFbd(text), context, live)
+    if (!result.ok) throw result.error
+    return result.notes
+  }
+  const THREE = ['@o1 = OUT A := X', '@o2 = OUT B := Y', '@o3 = OUT C := Z']
+
+  it('says so when elements with no ORDER the diagram already had run in another order', () => {
+    const live = build(THREE.join('\n'))
+    const text = textOf(live)
+    expect(notes(THREE.join('\n'))).toEqual([])
+    expect(notes(text, live)).toEqual([])
+    const lines = text.split('\n')
+    const rewritten = [THREE[0], ...lines.slice(1)].join('\n')
+    expect(st(build(rewritten, live))).toMatch(/B := Y;[^]*C := Z;[^]*A := X;/)
+    expect(notes(rewritten, live)).toEqual([
+      'elements with no ORDER run by position, and they now run in another order: @o2, @o3, @o1 (check with openplc pou st <pou>)',
+    ])
+  })
+
+  it('says nothing for a new element, a deleted one, or an order the text sets with ORDER', () => {
+    const live = build(THREE.join('\n'))
+    const lines = textOf(live).split('\n')
+    expect(notes([...lines, '@o4 = OUT D := W'].join('\n'), live)).toEqual([])
+    expect(notes(lines.slice(1).join('\n'), live)).toEqual([])
+    expect(
+      notes(
+        lines.map((line, index) => (index === 2 ? line.replace(/ AT (\S+)$/, ' ORDER 1 AT $1') : line)).join('\n'),
+        live,
+      ),
+    ).toEqual([])
+  })
+})
+
+describe('positions the text form refuses as ambiguous', () => {
+  const failure = (text: string): string => {
+    try {
+      parseFbd(text)
+      return ''
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error)
+    }
+  }
+
+  it.each([
+    ['@o1 = OUT M1 := A AT 0,0', 19, "'@o1 = OUT M1 := A AT bx,by AT ex,ey'", "'@o1 = OUT M1 := A'"],
+    ['@o1 = INOUT M1 := 5 AT 0,0', 21, "'@o1 = INOUT M1 := 5 AT bx,by AT ex,ey'", "'@o1 = INOUT M1 := 5'"],
+    ['@k1 = CONNECTOR c := A AT 0,0', 24, "'@k1 = CONNECTOR c := A AT bx,by AT ex,ey'", "'@k1 = CONNECTOR c := A'"],
+    [
+      '@o1 = OUT M1 := @b.OUT | A AT 0,0',
+      28,
+      "'@o1 = OUT M1 := @b.OUT | A AT bx,by AT ex,ey'",
+      "'@o1 = OUT M1 := @b.OUT | A'",
+    ],
+    [
+      '@o1 = OUT M1 := A ORDER 2 AT 0,0',
+      27,
+      "'@o1 = OUT M1 := A AT bx,by ORDER 2 AT ex,ey'",
+      "'@o1 = OUT M1 := A ORDER 2'",
+    ],
+  ])('refuses the one AT of %j, and says the two ways to write it', (text, column, both, neither) => {
+    const message = failure(text)
+    expect(message).toContain(
+      `line 1, column ${column}: this AT could be the position of the element or of its input box`,
+    )
+    expect(message).toContain(`write both, the input box first, as in ${both}`)
+    expect(message).toContain(`or neither, as in ${neither}`)
+  })
+
+  it.each([
+    '@o1 = OUT M1 := A AT 0,0 AT 11,0',
+    '@o1 = OUT M1 := A',
+    '@o1 = OUT M1 := A AT 0,0 ORDER 2 AT 11,0',
+    '@o1 = INOUT M1 := A AT 0,0 AT 11,0',
+    '@k1 = CONNECTOR c := A AT 0,0 AT 11,0',
+    '@o1 = OUT M1 := @b.OUT AT 11,0',
+    '@o1 = OUT M1 := A | @b.OUT AT 11,0',
+    '@o1 = OUT M1 AT 11,0',
+    '@k1 = CONNECTOR c AT 11,0',
+  ])('reads %j', (text) => {
+    expect(failure(text)).toBe('')
+    expect(printFbd(parseFbd(text))).toBe(text)
+  })
+
+  it('prints both positions on every box and connector line of a diagram, a box wired to two pins included', () => {
+    const rung = build(['@a = AND(IN1 := X, IN2 := Y)', '@o = OUT Q1 := Z', '@k = CONNECTOR c := 1'].join('\n'))
+    const x = rung.nodes.find((node) => JSON.stringify(node.data.variable).includes('"X"'))
+    const z = rung.nodes.find((node) => JSON.stringify(node.data.variable).includes('"Z"'))
+    const fanned: FBDRungState = {
+      ...rung,
+      nodes: rung.nodes.filter((node) => node !== z),
+      edges: rung.edges.map((edge) => (edge.source === z?.id ? { ...edge, source: x?.id ?? '' } : edge)),
+    }
+    for (const each of [rung, fanned]) {
+      const text = textOf(each)
+      expect(text.startsWith('(* READONLY')).toBe(false)
+      for (const line of text.split('\n').filter((one) => / = (OUT|CONNECTOR) /.test(one))) {
+        expect(line).toMatch(/ := \w+ AT -?\d+,-?\d+ AT -?\d+,-?\d+$/)
+      }
+      expect(textOf(build(text, each))).toBe(text)
+    }
+  })
+
+  it.each([
+    [
+      '@o = OUT y := x AT 3,4 ORDER 2',
+      17,
+      "'@o = OUT y := x AT bx,by ORDER 2 AT ex,ey', or neither, as in '@o = OUT y := x ORDER 2'",
+    ],
+    ['@o = OUT y := @b.OUT AT 3,4 ORDER 2', 22, "write '@o = OUT y := @b.OUT ORDER 2 AT 3,4'"],
+    ['@o = OUT y AT 3,4 ORDER 2', 12, "write '@o = OUT y ORDER 2 AT 3,4'"],
+    ['@b = AND(IN1 := a, IN2 := c) AT 3,4 ORDER 2', 30, "write '@b = AND(IN1 := a, IN2 := c) ORDER 2 AT 3,4'"],
+    ['@i = IN x AT 3,4 ORDER 2', 11, "write '@i = IN x ORDER 2 AT 3,4'"],
+  ])('refuses the AT before ORDER of %j', (text, column, shape) => {
+    const message = failure(text)
+    expect(message).toContain(`line 1, column ${column}: AT comes after ORDER: `)
+    expect(message).toContain(shape)
+  })
+
+  it.each([
+    '@i = IN x AT 1.5,2',
+    '@i = IN x AT 4',
+    '@o = OUT y AT 1.5,2',
+    '@o = OUT y := x AT 1.5,2',
+    '@o = OUT y := @b.OUT AT 1.5,2',
+    '@n = CONTINUATION c AT 1.5,2',
+  ])('reports the position help for the malformed position of %j', (text) => {
+    expect(failure(text)).toContain('a position is written AT x,y, in whole grid units')
   })
 })

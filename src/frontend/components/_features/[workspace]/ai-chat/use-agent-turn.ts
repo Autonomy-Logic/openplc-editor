@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useSyncExternalStore } from 'react'
 import { v4 as uuidv4 } from 'uuid'
 
 import {
@@ -8,8 +8,8 @@ import {
   subscribeAgentTurnRunner,
 } from '../../../../../middleware/shared/ports/agent-turn-runner'
 import { prepareAttachments, promptWithAttachments } from '../../../../services/ai-shell/attachments'
-import { agentShellSession } from '../../../../services/ai-shell/session'
-import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../store'
+import { agentShellSession, cancelAgentCommands } from '../../../../services/ai-shell/session'
+import { type OpenPLCStore, useOpenPLCStoreApi } from '../../../../store'
 
 const STEP_PREVIEW = 120
 
@@ -50,12 +50,136 @@ export function userMessageText(text: string, files: readonly { name: string }[]
 
 const NO_USAGE: AgentTurnUsage = { costUsd: 0, tokens: 0 }
 
-export interface AgentTurn {
-  /** Whether a shell agent can be reached; chat turns then go to it. */
-  available: boolean
+/** The turns of one store's conversation, as the chat shows them. */
+export interface AgentTurnState {
+  /** Whether a turn is running; it keeps running while the chat panel is closed. */
+  running: boolean
+  /** The message the running turn writes its answer to. */
+  streamingMessageId: string | null
   /** What the turns of this conversation used so far. */
   usage: AgentTurnUsage
-  /** Sends a turn; `files` are the files the user attached to it. */
+}
+
+interface TurnEntry {
+  state: AgentTurnState
+  controller: AbortController | null
+  /** Counts the conversations: a turn adds its usage only to the conversation it began in. */
+  conversation: number
+  listeners: Set<() => void>
+}
+
+const IDLE: AgentTurnState = { running: false, streamingMessageId: null, usage: NO_USAGE }
+
+const entries = new WeakMap<OpenPLCStore, TurnEntry>()
+
+function entryOf(store: OpenPLCStore): TurnEntry {
+  let entry = entries.get(store)
+  if (!entry) {
+    entry = { state: IDLE, controller: null, conversation: 0, listeners: new Set() }
+    entries.set(store, entry)
+  }
+  return entry
+}
+
+function update(entry: TurnEntry, change: Partial<AgentTurnState>): void {
+  entry.state = { ...entry.state, ...change }
+  for (const listener of [...entry.listeners]) listener()
+}
+
+/** The turn state of `store`'s conversation; the same object until it changes. */
+export function agentTurnState(store: OpenPLCStore): AgentTurnState {
+  return entryOf(store).state
+}
+
+/** Calls `listener` whenever the turn state of `store` changes; returns how to stop. */
+export function subscribeAgentTurn(store: OpenPLCStore, listener: () => void): () => void {
+  const { listeners } = entryOf(store)
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+  }
+}
+
+/**
+ * Sends a turn to the registered runner and writes its answer, and the steps it takes, to one chat message. Does
+ * nothing where no runner is registered or while another turn of `store` runs. Resolves when the turn has ended.
+ */
+export async function sendAgentTurn(store: OpenPLCStore, typed: string, files: readonly File[] = []): Promise<void> {
+  const runner = getAgentTurnRunner()
+  const entry = entryOf(store)
+  if (!runner || entry.controller) return
+  const controller = new AbortController()
+  entry.controller = controller
+  const conversation = entry.conversation
+  const { addMessage, updateMessageContent, setAgenticLoopRunning, setAILoading, setAIError } =
+    store.getState().aiActions
+  const fresh = store.getState().ai.messages.length === 0
+  const text = typed.trim() === '' ? ATTACHMENTS_ONLY_PROMPT : typed
+  addMessage({ id: uuidv4(), role: 'user', content: userMessageText(text, files), timestamp: Date.now() })
+  const answerId = uuidv4()
+  addMessage({ id: answerId, role: 'assistant', content: '', timestamp: Date.now() })
+  update(entry, { running: true, streamingMessageId: answerId })
+  setAgenticLoopRunning(true)
+  setAILoading(true)
+  setAIError(null)
+
+  let parts: AnswerPart[] = []
+  const show = (event: AgentTurnEvent): void => {
+    parts = withEvent(parts, event)
+    updateMessageContent(answerId, renderAnswer(parts))
+  }
+  try {
+    const picked = await Promise.all(
+      files.map(async (file) => ({ name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) })),
+    )
+    const prepared = await prepareAttachments(picked)
+    if (prepared.refused.length > 0) {
+      show({ type: 'text', text: `Not attached:\n${prepared.refused.map((line) => `- ${line}`).join('\n')}` })
+    }
+    if (prepared.shellFiles.length > 0) await agentShellSession(store).shell.putFiles(prepared.shellFiles)
+    const prompt = promptWithAttachments(text, prepared.notes)
+    const options = { signal: controller.signal, fresh, attachments: prepared.modelFiles }
+    for await (const event of runner(prompt, options)) {
+      show(event)
+      if (event.type === 'done' && event.usage && entry.conversation === conversation) {
+        const before = entry.state.usage
+        const spent = event.usage
+        update(entry, { usage: { costUsd: before.costUsd + spent.costUsd, tokens: before.tokens + spent.tokens } })
+      }
+    }
+  } catch (error) {
+    if (!controller.signal.aborted) {
+      show({ type: 'error', message: error instanceof Error ? error.message : String(error) })
+    }
+  }
+  if (parts.length === 0) {
+    show({ type: 'text', text: controller.signal.aborted ? 'Stopped.' : 'The agent did not answer.' })
+  }
+  entry.controller = null
+  update(entry, { running: false, streamingMessageId: null })
+  setAgenticLoopRunning(false)
+  setAILoading(false)
+}
+
+/** Stops the running turn of `store` and the shell command it is waiting for. */
+export function cancelAgentTurn(store: OpenPLCStore): void {
+  entryOf(store).controller?.abort()
+  cancelAgentCommands(store)
+}
+
+/** Ends the running turn, starts the usage count again and empties the agent's own folders: a new conversation. */
+export function resetAgentTurns(store: OpenPLCStore): void {
+  const entry = entryOf(store)
+  cancelAgentTurn(store)
+  entry.conversation++
+  update(entry, { usage: NO_USAGE })
+  void agentShellSession(store).clearWorkFiles()
+}
+
+export interface AgentTurn extends AgentTurnState {
+  /** Whether a shell agent can be reached; chat turns then go to it. */
+  available: boolean
+  /** Sends a turn; `files` are the files the user attached to it. Ignored while a turn runs. */
   send: (prompt: string, files?: readonly File[]) => Promise<void>
   cancel: () => void
   /** Ends the running turn, starts the usage count again and empties the agent's own folders: a new conversation. */
@@ -64,84 +188,20 @@ export interface AgentTurn {
 
 /**
  * Chat turns for the shell agent: sends the prompt to the registered runner and shows its answer and the steps it
- * takes in one message. Its changes to the project show in the agent's own review, not here.
+ * takes in one message. Its changes to the project show in the agent's own review, not here. The running turn and the
+ * usage belong to the store, so they outlast the component.
  */
-export function useAgentTurn(setStreamingMessageId: (id: string | null) => void): AgentTurn {
+export function useAgentTurn(): AgentTurn {
   const store = useOpenPLCStoreApi()
-  const { addMessage, updateMessageContent, setAgenticLoopRunning, setAILoading, setAIError } = useOpenPLCStore(
-    (s) => s.aiActions,
-  )
   const available = useSyncExternalStore(subscribeAgentTurnRunner, () => getAgentTurnRunner() !== null)
-  const [usage, setUsage] = useState<AgentTurnUsage>(NO_USAGE)
-  const abortRef = useRef<AbortController | null>(null)
-
+  const subscribe = useCallback((listener: () => void) => subscribeAgentTurn(store, listener), [store])
+  const state = useSyncExternalStore(subscribe, () => agentTurnState(store))
   const send = useCallback(
-    async (typed: string, files: readonly File[] = []) => {
-      const runner = getAgentTurnRunner()
-      if (!runner) return
-      const fresh = store.getState().ai.messages.length === 0
-      const text = typed.trim() === '' ? ATTACHMENTS_ONLY_PROMPT : typed
-      addMessage({ id: uuidv4(), role: 'user', content: userMessageText(text, files), timestamp: Date.now() })
-      const answerId = uuidv4()
-      addMessage({ id: answerId, role: 'assistant', content: '', timestamp: Date.now() })
-      setStreamingMessageId(answerId)
-      setAgenticLoopRunning(true)
-      setAILoading(true)
-      setAIError(null)
-      abortRef.current?.abort()
-      const controller = new AbortController()
-      abortRef.current = controller
-
-      let parts: AnswerPart[] = []
-      const show = (event: AgentTurnEvent): void => {
-        parts = withEvent(parts, event)
-        updateMessageContent(answerId, renderAnswer(parts))
-      }
-      try {
-        const picked = await Promise.all(
-          files.map(async (file) => ({ name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) })),
-        )
-        const prepared = await prepareAttachments(picked)
-        if (prepared.refused.length > 0) {
-          show({ type: 'text', text: `Not attached:\n${prepared.refused.map((line) => `- ${line}`).join('\n')}` })
-        }
-        if (prepared.shellFiles.length > 0) await agentShellSession(store).shell.putFiles(prepared.shellFiles)
-        const prompt = promptWithAttachments(text, prepared.notes)
-        const options = { signal: controller.signal, fresh, attachments: prepared.modelFiles }
-        for await (const event of runner(prompt, options)) {
-          show(event)
-          if (event.type === 'done' && event.usage) {
-            const spent = event.usage
-            setUsage((before) => ({ costUsd: before.costUsd + spent.costUsd, tokens: before.tokens + spent.tokens }))
-          }
-        }
-      } catch (error) {
-        if (!controller.signal.aborted) {
-          show({ type: 'error', message: error instanceof Error ? error.message : String(error) })
-        }
-      }
-      if (parts.length === 0) {
-        show({ type: 'text', text: controller.signal.aborted ? 'Stopped.' : 'The agent did not answer.' })
-      }
-      if (abortRef.current === controller) {
-        abortRef.current = null
-        setStreamingMessageId(null)
-        setAgenticLoopRunning(false)
-        setAILoading(false)
-      }
-    },
-    [store, addMessage, updateMessageContent, setAgenticLoopRunning, setAILoading, setAIError, setStreamingMessageId],
+    (prompt: string, files: readonly File[] = []) => sendAgentTurn(store, prompt, files),
+    [store],
   )
+  const cancel = useCallback(() => cancelAgentTurn(store), [store])
+  const reset = useCallback(() => resetAgentTurns(store), [store])
 
-  const cancel = useCallback(() => {
-    abortRef.current?.abort()
-  }, [])
-
-  const reset = useCallback(() => {
-    abortRef.current?.abort()
-    setUsage(NO_USAGE)
-    void agentShellSession(store).clearWorkFiles()
-  }, [store])
-
-  return { available, usage, send, cancel, reset }
+  return { ...state, available, send, cancel, reset }
 }

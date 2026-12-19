@@ -90,10 +90,12 @@ export const AIChatPanel = ({ transpileProject }: AIChatPanelProps = {}) => {
   const projectPath = useOpenPLCStore((s) => s.project.meta.path)
   const projectId = isRemoteProjectPath(projectPath) ? projectPath : undefined
   const abortRef = useRef<AbortController | null>(null)
-  const [streamingMessageId, setStreamingMessageId] = useState<string | null>(null)
+  const [assistantStreamingId, setStreamingMessageId] = useState<string | null>(null)
   const [toolStatuses, setToolStatuses] = useState<ToolStatusEntry[]>([])
   // Where a shell agent can be reached, chat turns go to it and the assistant's own path is not used.
-  const agentTurn = useAgentTurn(setStreamingMessageId)
+  const agentTurn = useAgentTurn()
+  // A shell agent turn keeps running while the panel is closed; its state is not the panel's.
+  const streamingMessageId = agentTurn.streamingMessageId ?? assistantStreamingId
   // Latched once this turn produces diff hunks; reset per turn and on Keep/Undo.
   const [hadDiffsThisTurn, setHadDiffsThisTurn] = useState(false)
 
@@ -566,6 +568,8 @@ export const AIChatPanel = ({ transpileProject }: AIChatPanelProps = {}) => {
 
   const handleCancel = useCallback(() => {
     agentTurn.cancel()
+    // A stopped shell agent turn ends by itself, once it has reported what it used.
+    if (agentTurn.running) return
     abortRef.current?.abort()
     abortRef.current = null
     setStreamingMessageId(null)
@@ -635,7 +639,7 @@ export const AIChatPanel = ({ transpileProject }: AIChatPanelProps = {}) => {
           <button
             type='button'
             onClick={handleClear}
-            className='rounded px-2 py-1 text-[12px] text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-800 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-white'
+            className='cursor-pointer rounded px-2 py-1 text-[12px] text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-800 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-white'
             title={agentTurn.available ? 'Start over: the agent forgets this conversation' : 'Clear conversation'}
           >
             {agentTurn.available ? 'Clear context' : 'Clear'}

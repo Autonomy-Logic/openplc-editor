@@ -317,15 +317,114 @@ describe('openplc pou align', () => {
     )
   })
 
-  it('moves a box further out along the line of its pin when its place is taken', async () => {
+  it('puts a box below its place beside the pin it reads, and further left of the pin it feeds, when the place is taken', async () => {
     const home = place('o')
+    const [box] = (await run('openplc pou geometry Main')).stdout.match(/@i\w+(?= +IN Ready)/) ?? []
+    const boxHome = / at (-?\d+),(-?\d+) /.exec((await run(`openplc pou geometry Main ${box}`)).stdout)?.slice(1) ?? []
     await run('openplc pou move Main @o --by 20,5')
-    const written = await writeBody([...(await body()), `@c = COMMENT "here" AT ${home.x},${home.y - 1}`])
+    await run(`openplc pou move Main ${box} --by 0,20`)
+    const written = await writeBody([
+      ...(await body()),
+      `@c = COMMENT "here" AT ${home.x},${home.y - 1}`,
+      `@d = COMMENT "there" AT ${boxHome[0]},${Number(boxHome[1]) - 1}`,
+    ])
     expect(written.stderr).toBe('')
     await run('openplc pou align Main')
     await session.acceptAll()
-    expect(place('o').y).toBe(home.y)
-    expect(place('o').x).toBe(home.x + 8 + 3)
+    expect(place('o')).toEqual({ x: home.x, y: home.y + 3 })
+    expect((await run(`openplc pou geometry Main ${box}`)).stdout).toContain(
+      ` at ${Number(boxHome[0]) - 11},${boxHome[1]} `,
+    )
+    expect((await run('openplc pou align Main')).stdout).toBe('every box is already in place\n')
+  })
+
+  it('finds every box of a diagram just written in place, boxes wired to boxes included', async () => {
+    await writeBody([
+      ...BODY,
+      '@p = OUT Lamp := Start',
+      '@k = CONNECTOR c := Ready',
+      '@n = CONTINUATION c',
+      '@q = OUT Done := @n',
+      '@io = INOUT Lamp := Start',
+      '@r = OUT Done := @io',
+      '@s = OUT Lamp := @t.Q',
+    ])
+    await session.acceptAll()
+    expect((await run('openplc pou align Main')).stdout).toBe(
+      'skipped @s OUT Lamp: there it would run in another order (elements with no ORDER run by position; to put it there all the same: openplc pou align Main @s)\nevery box is already in place\n',
+    )
+    expect((await session.run('openplc pou check Main')).stdout).toContain('result: no layout problem')
+  })
+
+  it.each([
+    ['@p = OUT Lamp := Start', 'IN Start'],
+    ['@p = CONNECTOR c := Start', 'IN Start'],
+    ['@n = CONTINUATION c\n@p = OUT Lamp := @n', '@n CONTINUATION c'],
+  ])('brings the box that feeds %j beside it in one run, and moves nothing in the next', async (lines, fed) => {
+    await writeBody([...BODY, ...lines.split('\n')])
+    await session.acceptAll()
+    const before = place('p')
+    await run('openplc pou move Main @p --by 5,3')
+    await session.acceptAll()
+    const aligned = await run('openplc pou align Main')
+    expect(aligned.stdout).toContain(`${fed}: `)
+    expect(aligned.stdout).toContain('Align 1 element in FBD Main (pending review)')
+    await session.acceptAll()
+    expect(place('p')).toEqual({ x: before.x + 5, y: before.y + 3 })
+    expect((await run('openplc pou align Main')).stdout).toBe('every box is already in place\n')
+    expect((await session.run('openplc pou check Main')).stdout).toContain('boxes off the line of their pin: none')
+  })
+
+  it('places an in-out box by the pin it reads, and what reads a box 3 units right of it', async () => {
+    await writeBody([
+      ...BODY,
+      '@io = INOUT Lamp := @t.ET',
+      '@r = OUT Done := @io',
+      '@u = INOUT Ready',
+      '@v = OUT Done := @u',
+    ])
+    await session.acceptAll()
+    const io = place('io')
+    const u = place('u')
+    expect(place('r')).toEqual({ x: io.x + 8 + 3, y: io.y })
+    expect(place('v')).toEqual({ x: u.x + 8 + 3, y: u.y })
+    await run('openplc pou move Main @io --by 0,-1')
+    await run('openplc pou move Main @v --by 3,0')
+    await session.acceptAll()
+    const aligned = await run('openplc pou align Main')
+    expect(aligned.stdout).toContain(`@io INOUT Lamp: ${io.x},${io.y - 1} -> ${io.x},${io.y}`)
+    expect(aligned.stdout).toContain(`@v OUT Done: ${u.x + 14},${u.y} -> ${u.x + 11},${u.y}`)
+    expect(aligned.stdout).toContain(
+      'skipped @u INOUT Ready: it reads no pin, and what it feeds is placed by it (place it with openplc pou move Main @u ...)',
+    )
+    expect(aligned.stdout).toContain('Align 2 elements in FBD Main (pending review)')
+    await session.acceptAll()
+    expect(place('u')).toEqual(u)
+    expect(place('r')).toEqual({ x: io.x + 8 + 3, y: io.y })
+    const again = await run('openplc pou align Main')
+    expect(again.stdout).toContain('skipped @u INOUT Ready')
+    expect(again.stdout).toContain('every box is already in place\n')
+  })
+
+  it('leaves a box where aligning every box would change the run order, and moves it when it is named', async () => {
+    await writeBody([...BODY, '@p = OUT Lamp := @t.Q'])
+    await session.acceptAll()
+    const home = place('p')
+    await run('openplc pou move Main @p --to 0,-20')
+    await session.acceptAll()
+    const aligned = await run('openplc pou align Main')
+    expect(aligned.stdout).toBe(
+      'skipped @p OUT Lamp: there it would run in another order (elements with no ORDER run by position; to put it there all the same: openplc pou align Main @p)\nevery box is already in place\n',
+    )
+    expect(store.getState().aiShell.changeItems).toEqual([])
+    const named = await run('openplc pou align Main @p')
+    expect(named.stdout).toContain(`@p OUT Lamp: 0,-20 -> ${home.x},${home.y}`)
+    expect(named.stdout).toMatch(
+      /note: elements with no ORDER run by position, and they now run in another order: .*@o, @p \(/,
+    )
+    await session.acceptAll()
+    expect(place('p')).toEqual(home)
+    expect((await run('openplc pou align Main')).stdout).toBe('every box is already in place\n')
   })
 
   it('skips a box wired to several pins or to none, and says so', async () => {

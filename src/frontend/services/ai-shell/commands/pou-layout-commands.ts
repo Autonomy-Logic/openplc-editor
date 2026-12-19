@@ -47,7 +47,7 @@ import type { CommandOutput } from './test-command'
 export const POU_LAYOUT_HELP = [
   'openplc pou geometry <pou> [@id ...] (FBD: position and size of every element, in grid units; with ids, also its right edge, its bottom and where the wire of each pin attaches)',
   'openplc pou check <pou> (FBD layout report: overlapping elements, boxes just off the line of their pin, elements off the grid, comments far from the logic, and every wire with its length, longest first; exit 1 on an overlap or a box off its line)',
-  'openplc pou align <pou> [@id ...] (FBD: puts variable boxes and connectors level with the pin they are wired to, at the standard gap; every one of them when no id is given)',
+  'openplc pou align <pou> [@id ...] (FBD: puts variable boxes and connectors level with the pin they are wired to, at the standard gap; with no id, every one of them that keeps the order the elements run in)',
   'openplc pou move <pou> @id ... --to x,y | --by dx,dy | --right-of @id[.PIN] | --left-of @id[.PIN] | --below @id | --above @id (FBD, grid units: several ids move together, the first one to the place named; --above puts a comment right above the element, left edges level)',
   'openplc pou move <pou> --shift-right-of <column> --by <n> | --shift-below <row> --by <n> (FBD: makes room by moving every element at or beyond the column or row)',
 ]
@@ -436,13 +436,13 @@ function planAlign(diagram: Diagram, tokens: readonly string[]): Plan {
   }
   const result = alignBoxes(diagram.rung, tokens.length > 0 ? new Set(chosen.map((node) => node.id)) : undefined)
   const byId = new Map(diagram.rung.nodes.map((node) => [node.id, node]))
-  const notes = result.skipped.flatMap(({ id, reason }) => {
+  const notes = result.skipped.flatMap(({ id, reason, order }) => {
     const node = byId.get(id)
-    return node
-      ? [
-          `skipped ${named(diagram, node)}: ${reason} (place it with openplc pou move ${diagram.pou} ${idOf(diagram, node)} ...)`,
-        ]
-      : []
+    if (!node) return []
+    const how = order
+      ? `elements with no ORDER run by position; to put it there all the same: openplc pou align ${diagram.pou} ${idOf(diagram, node)}`
+      : `place it with openplc pou move ${diagram.pou} ${idOf(diagram, node)} ...`
+    return [`skipped ${named(diagram, node)}: ${reason} (${how})`]
   })
   return { nodes: result.nodes, moves: result.moves, notes }
 }

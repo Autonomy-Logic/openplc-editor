@@ -7,6 +7,7 @@ import {
   AGENT_REVIEW_TAB,
   agentShellSession,
   AgentShellSession,
+  cancelAgentCommands,
   endAgentShellSession,
   openAgentChange,
 } from '../session'
@@ -271,5 +272,59 @@ describe('agent shell session', () => {
     store.getState().sharedWorkspaceActions.clearStatesOnCloseProject()
     await running
     expect(review()).toMatchObject({ changeItems: [], revision: 0, running: false })
+  })
+
+  it('applies nothing more once the project closes during an accept of everything', async () => {
+    await run('openplc task add T1 --interval T#20ms')
+    await run('openplc task add T2 --interval T#20ms')
+    await run('openplc task add T3 --interval T#20ms')
+    const stop = store.subscribe(
+      (state) => state.project.data.configurations.resource.tasks.length,
+      (count) => {
+        if (count === 1) endAgentShellSession(store)
+      },
+    )
+    expect(await session.acceptAll()).toBe(false)
+    stop()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(tasks().map((task) => task.name)).toEqual(['T1'])
+    expect(review()).toMatchObject({ changeItems: [], error: null })
+  })
+
+  it('stops the running command when the chat asks, and stays usable', async () => {
+    setTimeout(() => cancelAgentCommands(store), 50)
+    const result = await session.run('sleep 3000')
+    expect(result.exitCode).toBe(124)
+    expect(result.stderr).toContain('the command was cancelled')
+    expect(review().running).toBe(false)
+    expect((await run('echo next')).stdout).toBe('next\n')
+  })
+
+  it('stops the running command when the project closes, so nothing waits behind it', async () => {
+    const started = Date.now()
+    const running = session.run('sleep 3000')
+    const accepting = session.acceptAll()
+    setTimeout(() => endAgentShellSession(store), 50)
+    expect((await running).stderr).toContain('the project was closed')
+    expect(await accepting).toBe(false)
+    expect(Date.now() - started).toBeLessThan(5000)
+  })
+
+  it('keeps an open POU showing under its new name when its rename is accepted', async () => {
+    openAgentChange(store, MAIN)
+    store.getState().tabsActions.setSelectedTab('Main')
+    await run('openplc pou rename Main Renamed')
+    expect(await session.acceptAll()).toBe(true)
+    expect(store.getState().tabs.map((tab) => tab.name)).toEqual(['Renamed'])
+    expect(store.getState().selectedTab).toBe('Renamed')
+    expect(store.getState().editor.meta.name).toBe('Renamed')
+  })
+
+  it('closes the tab of an open POU when its deletion is accepted, leaving the empty editor', async () => {
+    openAgentChange(store, MAIN)
+    await run('openplc pou delete Main')
+    expect(await session.acceptAll()).toBe(true)
+    expect(store.getState().tabs).toEqual([])
+    expect(store.getState().editor.type).toBe('available')
   })
 })

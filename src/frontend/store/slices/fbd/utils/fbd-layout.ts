@@ -1,5 +1,7 @@
 import type { Edge, Node } from '@xyflow/react'
 
+import { ldSinkOrder } from '../../../../../middleware/shared/utils/ladder-layout'
+
 /** The canvas snap grid of the FBD editor, in pixels: one grid unit. */
 export const FBD_GRID = 16
 /** The least clearance to the right of an output pin, before rounding up to the grid. */
@@ -268,19 +270,27 @@ export const isBox = (node: Node): boolean => BOX_TYPES.has(node.type ?? '')
 
 export type BoxAnchor = { ok: true; side: 'feeds' | 'reads'; wire: Wire } | { ok: false; reason: string }
 
-/** The one wire a box is placed by: the pin it feeds, or the pin it reads. */
+/**
+ * The one wire a box is placed by: the pin an input box or a continuation feeds, the pin an output box, an in-out box
+ * or a connector reads. An in-out box that reads nothing is placed by no wire: what reads it is placed by it.
+ */
 export function boxAnchor(node: Node, wires: readonly Wire[]): BoxAnchor {
-  const reads = wires.filter((wire) => wire.target.id === node.id)
-  const feeds = wires.filter((wire) => wire.source.id === node.id)
-  const readsOnly = node.type === 'output-variable' || node.type === 'connector'
   const feedsOnly = node.type === 'input-variable' || node.type === 'continuation'
-  if (!feedsOnly && reads.length === 1) return { ok: true, side: 'reads', wire: reads[0] }
-  if (!readsOnly && reads.length === 0 && feeds.length === 1) return { ok: true, side: 'feeds', wire: feeds[0] }
-  const count = feedsOnly || (!readsOnly && reads.length === 0) ? feeds.length : reads.length
-  return { ok: false, reason: count === 0 ? 'it is not wired to a pin' : `it is wired to ${count} pins` }
+  const side = feedsOnly ? 'feeds' : 'reads'
+  const own = wires.filter((wire) => (feedsOnly ? wire.source.id : wire.target.id) === node.id)
+  if (own.length === 1) return { ok: true, side, wire: own[0] }
+  if (own.length > 1) return { ok: false, reason: `it is wired to ${own.length} pins` }
+  const feeds = node.type === 'inout-variable' && wires.some((wire) => wire.source.id === node.id)
+  return {
+    ok: false,
+    reason: feeds ? 'it reads no pin, and what it feeds is placed by it' : 'it is not wired to a pin',
+  }
 }
 
-/** Where a box sits level with the pin of its anchor wire, at the standard gap beside it. */
+/**
+ * Where a box sits level with the pin of its anchor wire, at the standard gap beside it: the input gap left of the
+ * pin it feeds or right of the box it reads, the wire gap right of the block it reads.
+ */
 export function besidePin(node: Node, anchor: Extract<BoxAnchor, { ok: true }>): Point {
   const { width } = sizeOf(node)
   if (anchor.side === 'feeds') {
@@ -291,7 +301,8 @@ export function besidePin(node: Node, anchor: Extract<BoxAnchor, { ok: true }>):
     }
   }
   const own = anchor.wire.targetPin.y - node.position.y
-  return { x: snapUp(rectOf(anchor.wire.source).right + WIRE_GAP), y: snap(anchor.wire.sourcePin.y - own) }
+  const gap = isBox(anchor.wire.source) ? INPUT_GAP : WIRE_GAP
+  return { x: snapUp(rectOf(anchor.wire.source).right + gap), y: snap(anchor.wire.sourcePin.y - own) }
 }
 
 export interface NodeMove {
@@ -314,16 +325,73 @@ export function movesBetween(before: readonly Node[], after: readonly Node[]): N
 export interface AlignResult {
   nodes: Node[]
   moves: NodeMove[]
-  skipped: { id: string; reason: string }[]
+  /** `order` marks a box left where it is only to keep the run order. */
+  skipped: { id: string; reason: string; order?: true }[]
 }
 
 const ALIGN_TRIES = 40
+const ALIGN_PASSES = 20
+/** The width of a variable box with a short name. */
+export const BOX_WIDTH = 128
+
+const SINK_TYPES: ReadonlySet<string> = new Set(['output-variable', 'inout-variable', 'connector'])
+const sinkOrder = (nodes: readonly Node[]): string => ldSinkOrder([{ nodes }]).join('\u0000')
+
+/** Place number `slot` of a box: a column left along the line of the pin it feeds, a unit down from the pin it reads. */
+function slotOf(node: Node, anchor: Extract<BoxAnchor, { ok: true }>, slot: number): Point {
+  const ideal = besidePin(node, anchor)
+  const { width } = sizeOf(node)
+  return anchor.side === 'feeds'
+    ? { x: ideal.x - slot * snapUp(Math.max(BOX_WIDTH, width) + INPUT_GAP), y: ideal.y }
+    : { x: ideal.x, y: ideal.y + slot * FBD_GRID }
+}
+
+/**
+ * The boxes to place, each after the box its anchor wire ends on. Of two boxes that anchor on the wire between them
+ * the one that reads stays, and so does the box that closes a longer loop of anchors.
+ */
+function alignOrder(plans: Map<string, Extract<BoxAnchor, { ok: true }>>): string[] {
+  const anchorOf = (id: string): string | undefined => {
+    const plan = plans.get(id)
+    if (!plan) return undefined
+    const other = plan.side === 'feeds' ? plan.wire.target.id : plan.wire.source.id
+    return plans.has(other) ? other : undefined
+  }
+  for (const [id, plan] of [...plans]) {
+    if (plan.side === 'reads' && plans.get(plan.wire.source.id)?.wire === plan.wire) plans.delete(id)
+  }
+  const order: string[] = []
+  const done = new Set<string>()
+  for (const start of [...plans.keys()]) {
+    const chain: string[] = []
+    let id: string | undefined = start
+    while (id !== undefined && plans.has(id) && !done.has(id) && !chain.includes(id)) {
+      chain.push(id)
+      id = anchorOf(id)
+    }
+    if (id !== undefined && chain.includes(id)) {
+      const closing = chain.pop()
+      if (closing !== undefined) plans.delete(closing)
+    }
+    for (const each of chain.reverse()) {
+      done.add(each)
+      order.push(each)
+    }
+  }
+  return order
+}
 
 /**
  * Puts each chosen box, or every box, level with the pin it is wired to at the standard gap. A box whose place is
- * taken moves further out along the line of the pin, one box width and gap at a time.
+ * taken goes further left along the line of the pin it feeds, or below its place beside the pin it reads; a place is
+ * free when the box stays a unit clear above and below. With `keepOrder`, a box stays where a move would change the
+ * order elements with no ORDER run in. The passes repeat until nothing moves, so a second run moves nothing.
  */
-export function alignBoxes(diagram: Diagram, chosen?: ReadonlySet<string>): AlignResult {
+export function alignBoxes(
+  diagram: Diagram,
+  chosen?: ReadonlySet<string>,
+  keepOrder = chosen === undefined,
+): AlignResult {
   const nodes = snappedNodes(diagram.nodes)
   const index = new Map(nodes.map((node, at) => [node.id, at]))
   const wires = wiresOf({ nodes, edges: diagram.edges })
@@ -335,30 +403,71 @@ export function alignBoxes(diagram: Diagram, chosen?: ReadonlySet<string>): Alig
     if (anchor.ok) plans.set(node.id, anchor)
     else skipped.push({ id: node.id, reason: anchor.reason })
   }
-  const pending = new Set(plans.keys())
-  for (const [id, plan] of plans) {
-    pending.delete(id)
+  const order = alignOrder(plans)
+  const nodeOf = (id: string): Node | undefined => {
     const at = index.get(id)
-    if (at === undefined) continue
-    const node = nodes[at]
-    // The anchor element may have been aligned itself: its wire is read again from where it is now.
-    const fresh = wiresOf({ nodes, edges: [plan.wire.edge] })[0]
-    const anchor = fresh ? { ...plan, wire: fresh } : plan
-    const ideal = besidePin(node, anchor)
-    const { width, height } = sizeOf(node)
-    const step = (width + INPUT_GAP) * (anchor.side === 'feeds' ? -1 : 1)
-    const obstacles = nodes.filter((other) => other.id !== id && !pending.has(other.id)).map(rectOf)
-    let place: Point | undefined
-    for (let attempt = 0; attempt < ALIGN_TRIES && !place; attempt++) {
-      const x = ideal.x + attempt * step
-      const rect = { left: x, top: ideal.y, right: x + width, bottom: ideal.y + height }
-      if (!obstacles.some((other) => rectsOverlap(rect, other))) place = { x, y: ideal.y }
-    }
-    if (!place) {
-      skipped.push({ id, reason: 'there is no free place on the line of its pin' })
-      continue
-    }
-    nodes[at] = movedTo(node, place)
+    return at === undefined ? undefined : nodes[at]
   }
+  /** The anchor wire of a plan between its two elements where they are now. */
+  const current = (plan: Extract<BoxAnchor, { ok: true }>): Extract<BoxAnchor, { ok: true }> => {
+    const source = nodeOf(plan.wire.edge.source)
+    const target = nodeOf(plan.wire.edge.target)
+    if (!source || !target) return plan
+    const sourcePin = pinNamed(pinsOf(source).outputs, plan.wire.edge.sourceHandle)
+    const targetPin = pinNamed(pinsOf(target).inputs, plan.wire.edge.targetHandle)
+    if (!sourcePin || !targetPin) return plan
+    return { ...plan, wire: { edge: plan.wire.edge, source, sourcePin, target, targetPin } }
+  }
+
+  let failed = new Map<string, { reason: string; order?: true }>()
+  for (let pass = 0, moved = true; pass < ALIGN_PASSES && moved; pass++) {
+    moved = false
+    failed = new Map()
+    const rects = nodes.map(rectOf)
+    for (const id of order) {
+      const at = index.get(id)
+      const plan = plans.get(id)
+      if (at === undefined || !plan) continue
+      const node = nodes[at]
+      const anchor = current(plan)
+      const { width, height } = sizeOf(node)
+      const free = (place: Point): boolean => {
+        const here = place.x === node.position.x && place.y === node.position.y
+        const clearance = here ? 0 : FBD_GRID
+        const rect = {
+          left: place.x,
+          top: place.y - clearance,
+          right: place.x + width,
+          bottom: place.y + height + clearance,
+        }
+        return !rects.some((other, each) => each !== at && rectsOverlap(rect, other))
+      }
+      let place: Point | undefined
+      for (let slot = 0; slot < ALIGN_TRIES && !place; slot++) {
+        const tried = slotOf(node, anchor, slot)
+        if (free(tried)) place = tried
+      }
+      if (!place) {
+        const where = anchor.side === 'feeds' ? 'on the line of its pin' : 'level with its pin or below it'
+        failed.set(id, { reason: `there is no free place ${where}` })
+        continue
+      }
+      if (place.x === node.position.x && place.y === node.position.y) continue
+      const next = movedTo(node, place)
+      if (keepOrder && SINK_TYPES.has(node.type ?? '')) {
+        const before = sinkOrder(nodes)
+        nodes[at] = next
+        if (sinkOrder(nodes) !== before) {
+          nodes[at] = node
+          failed.set(id, { reason: 'there it would run in another order', order: true })
+          continue
+        }
+      }
+      nodes[at] = next
+      rects[at] = rectOf(next)
+      moved = true
+    }
+  }
+  for (const [id, why] of failed) skipped.push({ id, ...why })
   return { nodes, moves: movesBetween(diagram.nodes, nodes), skipped }
 }

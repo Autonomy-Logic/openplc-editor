@@ -278,7 +278,7 @@ export const createEditorSlice: StateCreator<EditorSlice, [], [], EditorSlice> =
     },
 
     setEditor: (newEditor) => {
-      if (!mayShow(store, newEditor.meta.name)) return
+      if (newEditor.type !== 'available' && !mayShow(store, newEditor.meta.name)) return
       setState(
         produce((state: EditorState) => {
           const oldEditor = state.editor

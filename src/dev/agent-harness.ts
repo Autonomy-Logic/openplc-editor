@@ -14,6 +14,8 @@ import {
 } from '../middleware/shared/ports/agent-turn-runner'
 
 const RETRY_MS = 2000
+// How long a stopped turn waits for the relay to report what it used; the relay gives the agent 5 s to stop.
+const STOP_REPORT_MS = 8000
 
 interface HarnessRequest {
   id: string
@@ -121,10 +123,19 @@ function turnRunner(socket: WebSocket, turns: Map<string, OpenTurn>): AgentTurnR
         wake?.()
       },
     })
-    const stop = (): void => {
-      if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'cancel', turn }))
+    let giveUp: ReturnType<typeof setTimeout> | undefined
+    const stopNow = (): void => {
       queue.push({ type: 'done', note: 'Stopped.' })
       wake?.()
+    }
+    // The relay ends a cancelled turn with its own `done`, which carries the usage; without a relay nothing will.
+    const stop = (): void => {
+      if (socket.readyState !== WebSocket.OPEN) {
+        stopNow()
+        return
+      }
+      socket.send(JSON.stringify({ type: 'cancel', turn }))
+      giveUp = setTimeout(stopNow, STOP_REPORT_MS)
     }
     signal.addEventListener('abort', stop, { once: true })
     socket.send(JSON.stringify({ type: 'turn', turn, prompt, fresh, attachments }))
@@ -140,6 +151,7 @@ function turnRunner(socket: WebSocket, turns: Map<string, OpenTurn>): AgentTurnR
       }
     } finally {
       signal.removeEventListener('abort', stop)
+      if (giveUp !== undefined) clearTimeout(giveUp)
       turns.delete(turn)
     }
   }

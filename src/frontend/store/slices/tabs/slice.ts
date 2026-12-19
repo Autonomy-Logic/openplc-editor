@@ -50,7 +50,7 @@ export const createTabsSlice: StateCreator<TabsSlice, [], [], TabsSlice> = (setS
     },
 
     updateTabName: (oldName, newName) => {
-      if (mayShow(store, oldName)) allowShown(store, newName)
+      if (getState().tabs.some((tab) => tab.name === oldName)) allowShown(store, newName)
       setState(
         produce((state: TabsSlice) => {
           const tabExists = state.tabs.find((tab) => tab.name === oldName)

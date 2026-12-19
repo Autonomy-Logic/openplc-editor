@@ -5,7 +5,7 @@ import { findAllReferencesToDataType } from '@root/frontend/utils/data-type-refe
 
 import { listProjectFiles } from '../../save-actions'
 import { AgentShell } from '../agent-shell'
-import { AgentOverlay } from '../overlay'
+import { AgentOverlay, type ChangeCommand } from '../overlay'
 import { copyProjectState, createShadowStore } from '../shadow-store'
 
 const MAIN = 'pous/programs/main.st'
@@ -372,5 +372,127 @@ describe('shadow store', () => {
     expect(resolve).not.toHaveBeenCalled()
     expect(store.getState().pendingDatatypeRename).not.toBeNull()
     expect((await run('ls datatypes')).stdout).toContain('Coord.dt')
+  })
+})
+
+describe('commands reviewed as one change', () => {
+  const body = (target: OpenPLCStore): string =>
+    String(target.getState().project.data.pous.find((pou) => pou.name === 'main')?.body.value ?? '')
+
+  let refusedOnLive: string[]
+
+  const step = (text: string, key: string | null = 'layout'): ChangeCommand => ({
+    id: text,
+    summary: `step ${text}`,
+    ...(key ? { group: { key, summary: (commands: number) => `${commands} steps` } } : {}),
+    apply: (target) => {
+      if (target === store && refusedOnLive.includes(text)) return { ok: false, reason: `${text} is refused` }
+      target.getState().projectActions.updatePou({
+        name: 'main',
+        content: { language: 'st', value: `${body(target)}${text};` },
+      })
+      return { ok: true }
+    },
+  })
+
+  const pending = (): { id: string; summary: string }[] =>
+    overlay.pendingCommands().map(({ id, summary }) => ({ id, summary }))
+
+  const runAll = async (...commands: ChangeCommand[]) => {
+    for (const command of commands) expect(await overlay.runCommand(command)).toEqual({ ok: true })
+  }
+
+  beforeEach(() => {
+    refusedOnLive = []
+    store.getState().projectActions.updatePou({ name: 'main', content: { language: 'st', value: '' } })
+  })
+
+  it('merges three commands of one group into one change', async () => {
+    await runAll(step('a'), step('b'), step('c'))
+    expect(pending()).toEqual([{ id: 'a', summary: '3 steps' }])
+    expect(body(await overlay.shadowStore())).toBe('a;b;c;')
+    expect(body(store)).toBe('')
+  })
+
+  it('starts a new group after a different command', async () => {
+    await runAll(step('a'), step('b'), step('x', null), step('c'), step('d', 'other'))
+    expect(pending()).toEqual([
+      { id: 'a', summary: '2 steps' },
+      { id: 'x', summary: 'step x' },
+      { id: 'c', summary: 'step c' },
+      { id: 'd', summary: 'step d' },
+    ])
+  })
+
+  it('accepts the whole group at once', async () => {
+    await runAll(step('a'), step('b'), step('c'))
+    expect(await overlay.acceptCommand('a')).toEqual({ ok: true })
+    expect(body(store)).toBe('a;b;c;')
+    expect(overlay.hasPending()).toBe(false)
+  })
+
+  it('rejects the whole group at once', async () => {
+    await runAll(step('a'), step('b'), step('c'))
+    await overlay.rejectCommand('a')
+    expect(overlay.hasPending()).toBe(false)
+    expect(body(store)).toBe('')
+    expect(body(await overlay.shadowStore())).toBe('')
+  })
+
+  it('keeps what was applied and leaves the rest pending when a later command of the group fails', async () => {
+    await runAll(step('a'), step('b'), step('c'))
+    refusedOnLive = ['b']
+    const result = await overlay.acceptCommand('a')
+    expect(result).toMatchObject({ ok: false })
+    expect(result.ok ? '' : result.reason).toContain('1 of its 3 steps were applied')
+    expect(result.ok ? '' : result.reason).toContain('b is refused')
+    expect(body(store)).toBe('a;')
+    expect(pending()).toEqual([{ id: 'a', summary: '2 steps' }])
+    expect(body(await overlay.shadowStore())).toBe('a;b;c;')
+
+    refusedOnLive = []
+    expect(await overlay.acceptAll()).toEqual({ ok: true })
+    expect(body(store)).toBe('a;b;c;')
+    expect(overlay.hasPending()).toBe(false)
+  })
+
+  it('applies nothing when the first command of the group fails', async () => {
+    await runAll(step('a'), step('b'))
+    refusedOnLive = ['a']
+    expect(await overlay.acceptCommand('a')).toEqual({ ok: false, reason: 'a is refused' })
+    expect(body(store)).toBe('')
+    expect(pending()).toEqual([{ id: 'a', summary: '2 steps' }])
+  })
+
+  it('applies nothing more to the project once it is disposed during an accept of everything', async () => {
+    const closing: ChangeCommand = {
+      ...step('a', null),
+      apply: (target) => {
+        const result = step('a', null).apply(target)
+        if (target === store) overlay.dispose()
+        return result
+      },
+    }
+    await runAll(closing, step('b', null), step('c', null))
+    expect(await overlay.acceptAll()).toEqual({ ok: false, reason: 'the project was closed' })
+    expect(body(store)).toBe('a;')
+    expect(overlay.hasPending()).toBe(false)
+    expect(await overlay.acceptAll()).toEqual({ ok: false, reason: 'the project was closed' })
+    expect(await overlay.runCommand(step('d'))).toEqual({ ok: false, reason: 'the project was closed' })
+    expect(body(store)).toBe('a;')
+  })
+
+  it('stops a grouped accept between its commands once it is disposed', async () => {
+    const closing: ChangeCommand = {
+      ...step('a'),
+      apply: (target) => {
+        const result = step('a').apply(target)
+        if (target === store) overlay.dispose()
+        return result
+      },
+    }
+    await runAll(closing, step('b'), step('c'))
+    expect(await overlay.acceptCommand('a')).toEqual({ ok: false, reason: 'the project was closed' })
+    expect(body(store)).toBe('a;')
   })
 })

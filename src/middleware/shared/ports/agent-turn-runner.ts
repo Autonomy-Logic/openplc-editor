@@ -29,6 +29,10 @@ export interface AgentAttachment {
 }
 
 export interface AgentTurnOptions {
+  /**
+   * Aborted to stop the turn. The runner then still ends with a `done` event, which carries the usage of the stopped
+   * turn when the agent reported it.
+   */
   signal: AbortSignal
   /** True when the turn opens a new conversation: the agent starts without the earlier ones. */
   fresh: boolean

@@ -1,7 +1,24 @@
 // @vitest-environment node
-import type { AgentTurnEvent } from '@root/middleware/shared/ports/agent-turn-runner'
+import { agentShellSession, endAgentShellSession } from '@root/frontend/services/ai-shell/session'
+import type { OpenPLCStore } from '@root/frontend/store'
+import { createTestStore } from '@root/frontend/store/testing'
+import {
+  type AgentTurnEvent,
+  type AgentTurnRunner,
+  setAgentTurnRunner,
+} from '@root/middleware/shared/ports/agent-turn-runner'
 
-import { type AnswerPart, renderAnswer, userMessageText, withEvent } from '../use-agent-turn'
+import {
+  agentTurnState,
+  type AnswerPart,
+  cancelAgentTurn,
+  renderAnswer,
+  resetAgentTurns,
+  sendAgentTurn,
+  subscribeAgentTurn,
+  userMessageText,
+  withEvent,
+} from '../use-agent-turn'
 
 const answer = (events: AgentTurnEvent[]): string =>
   renderAnswer(events.reduce<AnswerPart[]>((parts, event) => withEvent(parts, event), []))
@@ -63,5 +80,134 @@ describe('the shell agent answer in the chat', () => {
     expect(userMessageText('Map these tags', [{ name: 'io.xlsx' }, { name: 'panel.png' }])).toBe(
       'Map these tags\n\nAttached: io.xlsx, panel.png',
     )
+  })
+})
+
+describe('a turn of the shell agent', () => {
+  let store: OpenPLCStore
+  let prompts: string[]
+  let finish: (event: AgentTurnEvent) => void
+
+  /** Answers when the test says so, or with the usage of the stopped turn once the turn is aborted. */
+  const runner: AgentTurnRunner = async function* (prompt, { signal }) {
+    prompts.push(prompt)
+    yield { type: 'text', text: `Working on ${prompt}` }
+    yield await new Promise<AgentTurnEvent>((resolve) => {
+      finish = resolve
+      signal.addEventListener('abort', () =>
+        resolve({ type: 'done', note: 'Stopped.', usage: { costUsd: 0.25, tokens: 100 } }),
+      )
+    })
+  }
+
+  const messages = () => store.getState().ai.messages
+  const settled = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
+
+  beforeEach(() => {
+    store = createTestStore()
+    prompts = []
+    setAgentTurnRunner(runner)
+  })
+
+  afterEach(() => {
+    setAgentTurnRunner(null)
+    endAgentShellSession(store)
+  })
+
+  it('keeps the running turn with the store, where a reopened chat finds it', async () => {
+    const changes: boolean[] = []
+    const stop = subscribeAgentTurn(store, () => changes.push(agentTurnState(store).running))
+    const turn = sendAgentTurn(store, 'first')
+    await settled()
+    expect(agentTurnState(store)).toEqual({
+      running: true,
+      streamingMessageId: messages()[1].id,
+      usage: { costUsd: 0, tokens: 0 },
+    })
+    expect(store.getState().ai.isAgenticLoopRunning).toBe(true)
+
+    finish({ type: 'done', usage: { costUsd: 1, tokens: 10 } })
+    await turn
+    stop()
+    expect(agentTurnState(store)).toEqual({
+      running: false,
+      streamingMessageId: null,
+      usage: { costUsd: 1, tokens: 10 },
+    })
+    expect(store.getState().ai.isAgenticLoopRunning).toBe(false)
+    expect(changes).toEqual([true, true, false])
+  })
+
+  it('starts no second turn while one runs', async () => {
+    const turn = sendAgentTurn(store, 'first')
+    await settled()
+    await sendAgentTurn(store, 'second')
+    expect(prompts).toEqual(['first'])
+    expect(messages()).toHaveLength(2)
+    finish({ type: 'done' })
+    await turn
+    const next = sendAgentTurn(store, 'third')
+    await settled()
+    expect(prompts).toEqual(['first', 'third'])
+    finish({ type: 'done' })
+    await next
+  })
+
+  it('stops the running turn and counts what the stopped turn used', async () => {
+    const first = sendAgentTurn(store, 'first')
+    await settled()
+    finish({ type: 'done', usage: { costUsd: 1, tokens: 10 } })
+    await first
+
+    const second = sendAgentTurn(store, 'second')
+    await settled()
+    cancelAgentTurn(store)
+    await second
+    expect(agentTurnState(store)).toEqual({
+      running: false,
+      streamingMessageId: null,
+      usage: { costUsd: 1.25, tokens: 110 },
+    })
+    expect(messages()[3].content).toBe('Working on second\n\n_Stopped._')
+  })
+
+  it('starts the usage count again on a new conversation, leaving out the turn it ended', async () => {
+    const first = sendAgentTurn(store, 'first')
+    await settled()
+    finish({ type: 'done', usage: { costUsd: 1, tokens: 10 } })
+    await first
+    const second = sendAgentTurn(store, 'second')
+    await settled()
+    resetAgentTurns(store)
+    expect(agentTurnState(store).usage).toEqual({ costUsd: 0, tokens: 0 })
+    await second
+    expect(agentTurnState(store)).toEqual({
+      running: false,
+      streamingMessageId: null,
+      usage: { costUsd: 0, tokens: 0 },
+    })
+  })
+
+  it('stops the shell command the agent is waiting for', async () => {
+    const command = agentShellSession(store).run('sleep 3000')
+    setTimeout(() => cancelAgentTurn(store), 50)
+    const result = await command
+    expect(result.exitCode).toBe(124)
+    expect(result.stderr).toContain('the command was cancelled')
+  })
+
+  it('shows what went wrong when the runner fails', async () => {
+    setAgentTurnRunner(() => {
+      throw new Error('no relay')
+    })
+    await sendAgentTurn(store, 'first')
+    expect(messages()[1].content).toBe('Error: no relay')
+    expect(agentTurnState(store).running).toBe(false)
+  })
+
+  it('does nothing where no agent can be reached', async () => {
+    setAgentTurnRunner(null)
+    await sendAgentTurn(store, 'first')
+    expect(messages()).toEqual([])
   })
 })
