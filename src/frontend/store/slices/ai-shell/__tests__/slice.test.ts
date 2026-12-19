@@ -28,6 +28,7 @@ describe('aiShell slice', () => {
     actions.reset()
     expect(store.getState().aiShell).toEqual({
       running: false,
+      reviewing: null,
       textChanges: [],
       changeItems: [],
       failures: [],

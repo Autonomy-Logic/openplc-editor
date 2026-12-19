@@ -106,7 +106,7 @@ describe('device commands', () => {
 
   it('mounts the vendor package and libraries read-only', async () => {
     expect((await run('ls /packages/com.vendor.a/screens')).stdout).toContain('Serial.json')
-    expect((await run('cat /libraries/README')).stdout).toContain('Enabled:')
+    expect((await run('cat /libraries/README')).stdout).toContain('Added to this project:')
     const write = await shell.run('echo x > /packages/com.vendor.a/package.json')
     expect(write.exitCode).not.toBe(0)
     expect(write.stderr).toContain('read-only')

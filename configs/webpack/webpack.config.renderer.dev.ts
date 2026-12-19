@@ -179,6 +179,8 @@ const configuration: webpack.Configuration = {
       // falls back to the host in system-adapter.ts, e.g. OPENPLC_EDGE_WEB_URL=http://localhost:5173.
       OPENPLC_EDGE_WEB_URL: '',
       OPENPLC_E2E_DEBUG_SEAM: '',
+      // Development only: ws://127.0.0.1:8791 connects the AI panel to a local agent harness relay.
+      OPENPLC_AGENT_HARNESS_URL: '',
     }),
 
     new webpack.DefinePlugin({

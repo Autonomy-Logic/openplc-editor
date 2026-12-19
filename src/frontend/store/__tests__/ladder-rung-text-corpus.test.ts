@@ -37,9 +37,11 @@ const st = (rung: RungLadderState): string => {
 }
 
 /** The rungs each corpus project is expected to show read-only, as `<pou>#<rung number>`; a project not listed has none. */
-const READONLY_RUNGS: Record<string, readonly string[]> = {
-  // Its CTU has the expression NOT(man_mode) on pin R, which is neither a variable nor a literal.
-  'ld-corpus-imported': ['main_ld#3'],
+const READONLY_RUNGS: Record<string, readonly string[]> = {}
+
+/** Rungs that hold text the grammar carries between back-ticks, as `<pou>#<rung number>`, with that text. */
+const RAW_OPERANDS: Record<string, Record<string, string>> = {
+  'ld-corpus-imported': { 'main_ld#3': 'R := `NOT(man_mode)`' },
 }
 
 describe('Ladder text form over the corpus', () => {
@@ -65,6 +67,9 @@ describe('Ladder text form over the corpus', () => {
           const printed = printRung(text)
           const [reparsed] = parseRungs(printed)
           expect(printRung(reparsed)).toBe(printed)
+          const raw = RAW_OPERANDS[projectName]?.[key]
+          if (raw === undefined) expect(printed).not.toContain('`')
+          else expect(printed).toContain(raw)
           expect(`${key} ${text.kind}`).toBe(`${key} ${expectedReadonly.includes(key) ? 'readonly' : 'rung'}`)
           if (reparsed.kind !== 'rung') return
           const rebuilt = buildWrittenRung(reparsed, context)

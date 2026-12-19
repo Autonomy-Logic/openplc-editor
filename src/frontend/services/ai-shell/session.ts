@@ -56,7 +56,8 @@ export class AgentShellSession {
     const actions = this.store.getState().aiShellActions
     actions.setRunning(true)
     try {
-      return await this.shell.run(command)
+      const result = await this.shell.run(command)
+      return this.disposed ? CLOSED : result
     } finally {
       if (!this.disposed) {
         actions.setRunning(false)
@@ -93,6 +94,18 @@ export class AgentShellSession {
     })
   }
 
+  /** Empties the agent's own folders (tests, scratchpad, attachments, /tmp), as a new conversation starts. */
+  clearWorkFiles(): Promise<void> {
+    return this.shell.enqueue(async () => {
+      if (!this.disposed) await this.shell.fs.clearWorkFiles()
+    })
+  }
+
+  /** Stops the shell command that is running and those waiting behind it; review actions already asked for still run. */
+  cancelCommands(): void {
+    this.shell.cancel()
+  }
+
   /** Runs a review action after the shell commands already queued, then publishes what is left to review. */
   private review(task: () => Promise<ApplyResult | void>): Promise<boolean> {
     return this.shell.enqueue(async () => {
@@ -102,12 +115,11 @@ export class AgentShellSession {
       try {
         const result = await task()
         if (result && !result.ok) {
-          actions.setError(result.reason)
+          if (!this.disposed) actions.setError(result.reason)
           return false
         }
         return true
       } finally {
-        if (!this.overlay.hasPending()) await this.shell.fs.clearTests()
         await this.publish()
       }
     })
@@ -248,6 +260,8 @@ export class AgentShellSession {
     this.disposed = true
     if (this.timer !== undefined) clearTimeout(this.timer)
     this.unsubscribe()
+    this.overlay.dispose()
+    this.shell.cancel()
     this.store.getState().aiShellActions.reset()
   }
 }
@@ -263,6 +277,11 @@ export function agentShellSession(store: OpenPLCStore): AgentShellSession {
     setAgentSessionEnder(store, () => endAgentShellSession(store))
   }
   return session
+}
+
+/** Stops what the agent's shell is running for `store`; does nothing where no session was started. */
+export function cancelAgentCommands(store: OpenPLCStore): void {
+  sessions.get(store)?.cancelCommands()
 }
 
 /**

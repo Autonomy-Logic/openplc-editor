@@ -6,7 +6,7 @@
  * toolchain builds without C++ exceptions, so the runner's try/catch blocks are taken out of its header first
  * (`withoutExceptions`): a test that would throw ends the run instead of failing one case.
  */
-import type { PouType } from '@root/middleware/shared/ports/types'
+import type { PLCProjectData, PouType } from '@root/middleware/shared/ports/types'
 import { PLC_PROVIDED_HEADERS } from '@root/middleware/shared/utils/hmi/widget-libraries'
 import {
   analyzeTestFile,
@@ -56,12 +56,7 @@ function describe(errors: readonly CompileError[], sources: readonly UnitTestSou
  * Compiles `programSt` as a test build against `libraries` and generates the C++ runner for `tests`. `pous` names the
  * project's POUs, so program errors say which POU they are in. Errors come back as text, with the stage they belong to.
  */
-export function prepareUnitTests(
-  programSt: string,
-  pous: KnownPou[],
-  tests: readonly UnitTestSource[],
-  libraries: readonly unknown[],
-): UnitTestPreparation {
+function compileProgram(programSt: string, pous: KnownPou[], libraries: readonly unknown[]) {
   const split = pous.length > 0 ? splitProgramSt(programSt, pous) : null
   const sources = split
     ? [...split.files.entries()].map(([fileName, source]) => ({ fileName, source }))
@@ -75,15 +70,35 @@ export function prepareUnitTests(
     providedHeaders: [...PLC_PROVIDED_HEADERS],
     ...(additional.length > 0 ? { additionalSources: additional } : {}),
   })
-  if (!program.success) {
-    const sourceMap = buildSourceMap(sources)
-    const output = program.errors
-      .map((error) =>
-        formatErrorWithPouContext(enrichErrorWithPouContext(error, pous, split?.files), formatDiagnostic, sourceMap),
-      )
-      .join('\n')
-    return { ok: false, stage: 'program', output }
-  }
+  if (program.success) return { ok: true as const, program }
+  const sourceMap = buildSourceMap(sources)
+  const output = program.errors
+    .map((error) =>
+      formatErrorWithPouContext(enrichErrorWithPouContext(error, pous, split?.files), formatDiagnostic, sourceMap),
+    )
+    .join('\n')
+  return { ok: false as const, output }
+}
+
+/** Compiles `programSt` as the test build does, without tests: the compiler's errors as text, or none. */
+export function checkProgramSt(
+  programSt: string,
+  pous: KnownPou[],
+  libraries: readonly unknown[],
+): { ok: true } | { ok: false; output: string } {
+  const compiled = compileProgram(programSt, pous, libraries)
+  return compiled.ok ? { ok: true } : { ok: false, output: compiled.output }
+}
+
+export function prepareUnitTests(
+  programSt: string,
+  pous: KnownPou[],
+  tests: readonly UnitTestSource[],
+  libraries: readonly unknown[],
+): UnitTestPreparation {
+  const compiled = compileProgram(programSt, pous, libraries)
+  if (!compiled.ok) return { ok: false, stage: 'program', output: compiled.output }
+  const { program } = compiled
   const parsed = []
   for (const test of tests) {
     const result = parseTestFile(test.source, test.fileName)
@@ -396,16 +411,17 @@ export function runWasiCommand(wasm: Uint8Array, onOutput?: (fd: 1 | 2, bytes: U
 }
 
 /**
- * Why a project cannot be unit tested, or null when it can: C/C++ and Python POUs, the project's own or grafted from
- * its libraries, have no test build.
+ * The project with every C/C++ and Python POU given an empty Structured Text body, and the names of those POUs. A
+ * test build has no native toolchain, so such a block keeps its interface and its outputs keep their initial values.
  */
-export function unitTestUnsupportedReason(
-  pous: readonly { name: string; body: { language: string } }[],
-): string | null {
-  const native = pous.filter((pou) => pou.body.language === 'cpp' || pou.body.language === 'python')
-  if (native.length === 0) return null
-  const names = native.map((pou) => pou.name).join(', ')
-  return `unit tests cannot build C/C++ or Python POUs yet (${names})`
+export function withNativeStandIns(projectData: PLCProjectData): { projectData: PLCProjectData; standIns: string[] } {
+  const standIns: string[] = []
+  const pous = projectData.pous.map((pou) => {
+    if (pou.body.language !== 'cpp' && pou.body.language !== 'python') return pou
+    standIns.push(pou.name)
+    return { ...pou, body: { language: 'st' as const, value: '' } }
+  })
+  return standIns.length === 0 ? { projectData, standIns } : { projectData: { ...projectData, pous }, standIns }
 }
 
 /** The project's POUs as the ST splitter knows them, so program errors name their POU. */

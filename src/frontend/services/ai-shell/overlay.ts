@@ -1,4 +1,5 @@
 import type { OpenPLCStore } from '../../store'
+import { withoutOpeningEditors } from '../../store/quiet-open'
 import { applyPouText } from '../save-actions'
 import { applyCodeText, type ApplyResult } from './apply-code-text'
 import { isTextEditable, type ProjectFile, type ProjectFileKind, snapshotProject } from './project-files'
@@ -11,6 +12,11 @@ export interface ChangeCommand {
   /** One line for the review list, written by the editor from the command's effect. */
   summary: string
   apply: (store: OpenPLCStore) => ApplyResult | Promise<ApplyResult>
+  /**
+   * Commands run one after another with the same key are reviewed as one change: `summary` names it from how many
+   * commands it holds.
+   */
+  group?: { key: string; summary: (commands: number) => string }
 }
 
 type TextOp = {
@@ -20,11 +26,15 @@ type TextOp = {
   /** The live file's content when the agent wrote; accepting is refused once the user changes it. */
   baseLive: string | undefined
 }
+/** One command of a change, with the paths whose content it changed on the shadow project when it ran. */
+type CommandPart = { command: ChangeCommand; touched: ReadonlySet<string> }
 type CommandOp = {
   type: 'command'
   command: ChangeCommand
   /** Paths whose content the command changed on the shadow project when it ran. */
   touched: ReadonlySet<string>
+  /** The commands of one group, in the order they ran; absent for a single command. */
+  parts?: readonly CommandPart[]
 }
 export type OverlayOp = TextOp | CommandOp
 
@@ -54,6 +64,32 @@ const withPath = (path: string, reason: string): string => (reason.startsWith(pa
 
 const refuse = (reason: string): ApplyResult => ({ ok: false, reason })
 
+const CLOSED = 'the project was closed'
+
+/** The commands of one group as one change: applying it runs each in order and stops at the first that fails. */
+function groupOp(id: string, group: NonNullable<ChangeCommand['group']>, parts: readonly CommandPart[]): CommandOp {
+  return {
+    type: 'command',
+    command: {
+      id,
+      summary: group.summary(parts.length),
+      group,
+      apply: async (store) => {
+        for (const part of parts) {
+          const result = await part.command.apply(store)
+          if (!result.ok) return result
+        }
+        return { ok: true }
+      },
+    },
+    touched: new Set(parts.flatMap((part) => [...part.touched])),
+    parts,
+  }
+}
+
+/** The names the project has files for; an element the store creates is registered here before its tab opens. */
+const fileNames = (store: OpenPLCStore): Set<string> => new Set(Object.keys(store.getState().files))
+
 /**
  * Agent changes kept apart from the live project. The project the agent sees is the live project with
  * every pending operation replayed on a shadow store, so user edits to other files show through.
@@ -66,6 +102,7 @@ export class AgentOverlay {
   private readonly readBase = new Map<string, string | undefined>()
   private failed = new Map<number, string>()
   private lock: Promise<unknown> = Promise.resolve()
+  private disposed = false
 
   constructor(private readonly live: OpenPLCStore) {
     this.shadow = createShadowStore(live)
@@ -107,6 +144,21 @@ export class AgentOverlay {
     return snapshotProject(this.live).get(path)?.content
   }
 
+  /**
+   * Ends the overlay: the pending changes are dropped and nothing more is applied to the live store, an accept that
+   * is running included.
+   */
+  dispose(): void {
+    this.disposed = true
+    this.ops = []
+    this.failed = new Map()
+  }
+
+  /** The store of the project the user sees, without the pending changes. */
+  liveStore(): OpenPLCStore {
+    return this.live
+  }
+
   /** The shadow store with every pending change applied; read it, never write to it. */
   shadowStore(): Promise<OpenPLCStore> {
     return this.exclusive(() => this.current())
@@ -135,6 +187,7 @@ export class AgentOverlay {
   /** Validates and records an agent write to a code file. */
   writeText(path: string, content: string): Promise<ApplyResult> {
     return this.exclusive(async () => {
+      if (this.disposed) return refuse(CLOSED)
       const shadow = await this.current()
       const file = snapshotProject(shadow).get(path)
       if (!file) return refuse(`${path} is not a project file; create elements with openplc commands`)
@@ -174,6 +227,7 @@ export class AgentOverlay {
   /** Runs an openplc command on the shadow project and records it for review. */
   runCommand(command: ChangeCommand): Promise<ApplyResult> {
     return this.exclusive(async () => {
+      if (this.disposed) return refuse(CLOSED)
       const shadow = await this.current()
       const before = snapshotProject(shadow)
       const result = await command.apply(shadow)
@@ -181,7 +235,16 @@ export class AgentOverlay {
         await this.rebuild()
         return result
       }
-      this.ops.push({ type: 'command', command, touched: new Set(changedPaths(before, snapshotProject(shadow))) })
+      if (this.disposed) return refuse(CLOSED)
+      const touched = new Set(changedPaths(before, snapshotProject(shadow)))
+      const last = this.ops[this.ops.length - 1]
+      const group = command.group
+      if (group && last?.type === 'command' && last.command.group?.key === group.key) {
+        const earlier = last.parts ?? [{ command: last.command, touched: last.touched }]
+        this.ops[this.ops.length - 1] = groupOp(last.command.id, group, [...earlier, { command, touched }])
+      } else {
+        this.ops.push({ type: 'command', command, touched })
+      }
       this.builtFrom = this.live.getState()
       return { ok: true }
     })
@@ -289,6 +352,7 @@ export class AgentOverlay {
 
   private async acceptTextNow(path: string, content: string): Promise<ApplyResult> {
     const shadowFile = snapshotProject(await this.current()).get(path)
+    if (this.disposed) return refuse(CLOSED)
     const liveFile = snapshotProject(this.live).get(path)
     if (!shadowFile || shadowFile.content === liveFile?.content) return refuse(`${path} has no pending change`)
     const op = this.lastTextOp(path)?.op
@@ -341,12 +405,56 @@ export class AgentOverlay {
     }
   }
 
+  /**
+   * Runs `task` on the live project without opening an editor for what it creates: accepting a change changes the
+   * project and leaves the open tabs as they are. A tab for anything that existed before the task still opens.
+   */
+  private withTabsKept<T>(task: () => T | Promise<T>): Promise<T> {
+    const before = fileNames(this.live)
+    const created = (name: string): boolean => !before.has(name) && this.live.getState().files[name] !== undefined
+    return withoutOpeningEditors(this.live, created, task)
+  }
+
+  /**
+   * Applies the parts of a grouped change to the live project in order. When a part after the first fails, the parts
+   * before it stay applied and the rest stays pending as a change of its own, under the same id.
+   */
+  private async acceptPartsAt(index: number, op: CommandOp, parts: readonly CommandPart[]): Promise<ApplyResult> {
+    const before = snapshotProject(this.live)
+    let applied = 0
+    let failure: string | undefined
+    for (const part of parts) {
+      const result = await this.withTabsKept(() => part.command.apply(this.live))
+      if (this.disposed) return refuse(CLOSED)
+      if (!result.ok) {
+        failure = result.reason
+        break
+      }
+      applied++
+    }
+    if (applied === 0) return refuse(failure ?? 'the change is empty')
+    const group = op.command.group
+    const rest = parts.slice(applied)
+    if (rest.length > 0 && group) this.ops[index] = groupOp(op.command.id, group, rest)
+    else this.ops.splice(index, 1)
+    this.rebase(before, snapshotProject(this.live))
+    await this.rebuild()
+    if (failure === undefined) return { ok: true }
+    return refuse(
+      `${applied} of its ${parts.length} steps were applied and stay in the project; step ${applied + 1} failed ` +
+        `(${failure}). The other ${rest.length} stay pending: reject them or ask the agent to redo them`,
+    )
+  }
+
   /** Applies the command at `index` to the live project and drops it from the pending changes. */
   private async acceptCommandAt(index: number): Promise<ApplyResult> {
+    if (this.disposed) return refuse(CLOSED)
     const op = this.ops[index]
     if (!op || op.type !== 'command') return refuse('the change is not pending')
+    if (op.parts) return this.acceptPartsAt(index, op, op.parts)
     const before = snapshotProject(this.live)
-    const result = await op.command.apply(this.live)
+    const result = await this.withTabsKept(() => op.command.apply(this.live))
+    if (this.disposed) return refuse(CLOSED)
     if (!result.ok) return result
     this.ops.splice(index, 1)
     this.rebase(before, snapshotProject(this.live))
@@ -356,6 +464,7 @@ export class AgentOverlay {
 
   /** Applies the agent write at `index` alone, as it was written; later changes to the file stay pending. */
   private async acceptTextOpAt(index: number): Promise<ApplyResult> {
+    if (this.disposed) return refuse(CLOSED)
     const op = this.ops[index]
     if (!op || op.type !== 'text') return refuse('the change is not pending')
     const failure = this.failed.get(index)
@@ -387,6 +496,7 @@ export class AgentOverlay {
   acceptCommand(id: string): Promise<ApplyResult> {
     return this.exclusive(async () => {
       await this.dropSettledText()
+      if (this.disposed) return refuse(CLOSED)
       const index = this.ops.findIndex((op) => op.type === 'command' && op.command.id === id)
       const op = this.ops[index]
       if (!op || op.type !== 'command') return refuse(`change ${id} is not pending`)
@@ -409,12 +519,14 @@ export class AgentOverlay {
   /** Accepts the first pending change, as the agent made it. */
   private async acceptFirst(): Promise<ApplyResult> {
     const [op] = this.ops
+    if (this.disposed || !op) return refuse(CLOSED)
     if (op.type === 'command') {
       const result = await this.acceptCommandAt(0)
-      return result.ok ? result : refuse(`${op.command.summary}: ${result.reason}`)
+      return result.ok || this.disposed ? result : refuse(`${op.command.summary}: ${result.reason}`)
     }
     if (this.failed.has(0) || this.ops.some((later) => later.type === 'command')) return this.acceptTextOpAt(0)
     const shadowFile = snapshotProject(await this.current()).get(op.path)
+    if (this.disposed) return refuse(CLOSED)
     if (!shadowFile) return refuse(`${op.path} no longer exists`)
     if (shadowFile.content === this.liveContent(op.path)) {
       this.dropTextOps(op.path)
@@ -422,18 +534,20 @@ export class AgentOverlay {
       return { ok: true }
     }
     const result = await this.acceptTextNow(op.path, shadowFile.content)
-    return result.ok ? result : refuse(withPath(op.path, result.reason))
+    return result.ok || this.disposed ? result : refuse(withPath(op.path, result.reason))
   }
 
   /** Accepts every pending change in the order the agent made them; stops at the first that does not apply. */
   acceptAll(): Promise<ApplyResult> {
     return this.exclusive(async () => {
       await this.dropSettledText()
-      while (this.ops.length > 0) {
+      while (!this.disposed && this.ops.length > 0) {
         const result = await this.acceptFirst()
         if (!result.ok) return result
+        // Lets the page draw between changes: a long list would otherwise freeze it until the last one.
+        await new Promise<void>((resolve) => setTimeout(resolve, 0))
       }
-      return { ok: true }
+      return this.disposed ? refuse(CLOSED) : { ok: true }
     })
   }
 

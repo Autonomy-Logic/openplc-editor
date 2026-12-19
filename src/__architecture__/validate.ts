@@ -469,6 +469,9 @@ const KNOWN_EXCEPTIONS: Record<string, LayerName[]> = {
   // Agent shell Ladder files — a rung the text form cannot express is shown read-only with the ST the compiler's
   // own LD walker emits for it (`emitLdBody`), so the agent reads what the build would produce.
   'frontend/services/ai-shell/ladder-file.ts': ['backend-shared'],
+  // Agent shell EtherCAT commands — add a slave the way the bus screen does (`enrichDeviceData`, the default slave
+  // configuration) and check the result against the project file's own schema, so both produce the same project.
+  'frontend/services/ai-shell/commands/ethercat-commands.ts': ['backend-shared'],
   // A read-only FBD body shows the ST the FBD walker emits for it (`emitFbdBody`).
   'frontend/services/ai-shell/fbd-file.ts': ['backend-shared'],
   // I/O image diagnostics — reads the compile pipeline's own sizer and the two

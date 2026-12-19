@@ -1,10 +1,14 @@
 import type { SystemLibrary, SystemLibraryPou } from '../../../middleware/shared/ports/library-types'
 import type { OpenPLCStore } from '../../store'
+import { libraryStatus } from './commands/library-commands'
+import { SKILLS_ROOT } from './skills'
 
 /** Read-only folders: library signatures and the current board's vendor package definitions. */
 export const LIBRARIES_ROOT = '/libraries'
 export const PACKAGES_ROOT = '/packages'
-export const READ_ONLY_ROOTS = [LIBRARIES_ROOT, PACKAGES_ROOT] as const
+/** Read-only folder of facts about this editor build: commands, text forms, schemas. */
+export const REFERENCE_ROOT = '/reference'
+export const READ_ONLY_ROOTS = [LIBRARIES_ROOT, PACKAGES_ROOT, REFERENCE_ROOT, SKILLS_ROOT] as const
 
 const KEYWORDS: Record<string, [string, string]> = {
   function: ['FUNCTION', 'END_FUNCTION'],
@@ -39,35 +43,63 @@ export function librarySignature(pou: SystemLibraryPou): string {
   return lines.join('\n')
 }
 
-const isEnabled = (library: SystemLibrary, store: OpenPLCStore): boolean => {
-  const state = store.getState()
-  return (
-    state.bundledLibraryNames.includes(library.name) ||
-    (state.project.data.libraries ?? []).some((ref) => ref.name === library.name)
-  )
-}
-
 const json = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`
+
+const isSafeName = (name: string): boolean => name !== '' && !/[\\/]|^\.\.?$/.test(name)
+
+/** The structures and enumerations a library declares, as IEC type declarations. */
+export function libraryTypesText(library: SystemLibrary): string {
+  const blocks: string[] = []
+  for (const struct of library.structs ?? []) {
+    blocks.push(
+      [
+        `TYPE ${struct.name} :`,
+        '  STRUCT',
+        ...struct.fields.map((field) => `    ${field.name} : ${field.type.value};`),
+        '  END_STRUCT',
+        'END_TYPE',
+      ].join('\n'),
+    )
+  }
+  for (const enumeration of library.enums ?? []) {
+    const members = enumeration.members.map((member) => `${member.name} := ${member.value}`).join(', ')
+    blocks.push(`TYPE ${enumeration.name} : (${members});\nEND_TYPE`)
+  }
+  return blocks.length === 0 ? '' : `${blocks.join('\n\n')}\n`
+}
 
 /** Absolute path → content of every read-only reference file for the project in `store`. */
 export function referenceFiles(store: OpenPLCStore): Map<string, string> {
   const files = new Map<string, string>()
   const state = store.getState()
-  const enabled: string[] = []
-  for (const library of state.libraries.system) {
-    if (!isEnabled(library, store)) continue
-    enabled.push(library.name)
-    for (const pou of library.pous) files.set(`${LIBRARIES_ROOT}/${library.name}/${pou.name}.st`, librarySignature(pou))
+  const status = libraryStatus(store)
+  const usable = [...status.bundled, ...status.added]
+  const withSource: string[] = []
+  for (const library of usable) {
+    const root = `${LIBRARIES_ROOT}/${library.name}`
+    for (const pou of library.pous) files.set(`${root}/${pou.name}.st`, librarySignature(pou))
+    const types = libraryTypesText(library)
+    if (types !== '') files.set(`${root}/TYPES.st`, types)
+    const sources = (state.librarySources[library.name] ?? []).filter((file) => isSafeName(file.fileName))
+    if (sources.length > 0) withSource.push(library.name)
+    for (const file of sources) files.set(`${root}/src/${file.fileName}`, file.source)
   }
-  const missing = (state.project.data.libraries ?? [])
-    .filter((ref) => !state.libraries.system.some((library) => library.name === ref.name))
-    .map((ref) => ref.name)
+  const names = (libraries: readonly SystemLibrary[]): string => libraries.map((l) => l.name).join(', ') || 'none'
   files.set(
     `${LIBRARIES_ROOT}/README`,
     [
-      'Libraries the project can use (read-only signatures).',
-      `Enabled: ${enabled.join(', ') || 'none'}`,
-      `Referenced but not installed: ${missing.join(', ') || 'none'}`,
+      'Libraries the project can use (read-only).',
+      '',
+      '<library>/<Block>.st   the declaration of a block: its pins and their types',
+      '<library>/TYPES.st     the structures and enumerations the library declares',
+      '<library>/src/         the source the library was built from, when it ships it; one file may hold many blocks,',
+      '                       so find a block with: grep -rn "FUNCTION_BLOCK <name>" /libraries',
+      '',
+      `Always on: ${names(status.bundled)}`,
+      `Added to this project: ${names(status.added)}`,
+      `Installed, not added (openplc library add <name>): ${names(status.available)}`,
+      `Listed by the project but not installed: ${status.missing.join(', ') || 'none'}`,
+      `With source: ${withSource.join(', ') || 'none'}`,
       '',
     ].join('\n'),
   )

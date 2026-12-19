@@ -189,7 +189,7 @@ describe('Ladder POUs in the agent shell', () => {
       expect(branches).toEqual(['CD:input', 'CU:input', 'QD:output', 'QU:output'])
     })
 
-    it('shows a rung whose text would not parse as read-only, and still writes the others', async () => {
+    it('shows a rung with an element wired to nothing as read-only, with the reason, and still writes the others', async () => {
       const live = listProjectFiles(store).find((spec) => spec.path === MAIN)?.content ?? ''
       const body = readGraphicalPouSections(live, 'program').body
       const drawn = ladderRungsOf(JSON.parse(body)).map((rung) =>
@@ -197,14 +197,16 @@ describe('Ladder POUs in the agent shell', () => {
           ? rung
           : {
               ...rung,
-              nodes: rung.nodes.map((node) =>
-                node.type === 'contact' ? { ...node, data: { ...node.data, variable: { name: 'Lamp Test' } } } : node,
+              nodes: rung.nodes.flatMap((node) =>
+                node.type === 'contact' ? [node, { ...node, id: `${node.id}_stray` }] : [node],
               ),
             },
       )
       const broken = live.replace(body, JSON.stringify({ name: 'Main', rungs: drawn }, null, 2))
       const shown = ladderFileText(store, 'Main', 'program', broken)
-      expect(shown).toContain('RUNG lamp READONLY')
+      expect(shown).toMatch(
+        /RUNG lamp READONLY\n {2}\(\* READONLY: a contact \(\w+\) is not wired in series between the power rails \*\)/,
+      )
       expect(shown).toContain('RUNG motor "start and stop"\n  (Start | Motor) & !Stop -> Motor;')
 
       const written = ladderFileFromText(
@@ -241,6 +243,34 @@ describe('Ladder POUs in the agent shell', () => {
       )
       if (!redrawn.ok) throw new Error(redrawn.reason)
       expect(ladderFileText(store, 'Main', 'program', redrawn.content)).toContain('RUNG lamp\n  Done -> Clear;')
+    })
+
+    it('shows a contact named with a space between back-ticks, and writes an edit of its rung', async () => {
+      const live = listProjectFiles(store).find((spec) => spec.path === MAIN)?.content ?? ''
+      const body = readGraphicalPouSections(live, 'program').body
+      const drawn = ladderRungsOf(JSON.parse(body)).map((rung) =>
+        rung.id !== 'lamp'
+          ? rung
+          : {
+              ...rung,
+              nodes: rung.nodes.map((node) =>
+                node.type === 'contact' ? { ...node, data: { ...node.data, variable: { name: 'Lamp Test' } } } : node,
+              ),
+            },
+      )
+      const typed = live.replace(body, JSON.stringify({ name: 'Main', rungs: drawn }, null, 2))
+      const shown = ladderFileText(store, 'Main', 'program', typed)
+      expect(shown).not.toContain('READONLY')
+      expect(shown).toContain('`Lamp Test`')
+      const written = ladderFileFromText(
+        store,
+        'Main',
+        'program',
+        shown.replace('`Lamp Test`', '`Lamp Test` & !Reset'),
+        typed,
+      )
+      if (!written.ok) throw new Error(written.reason)
+      expect(ladderFileText(store, 'Main', 'program', written.content)).toContain('`Lamp Test` & !Reset')
     })
 
     it('rejects a rung edit and the diagram stays as it was', async () => {
