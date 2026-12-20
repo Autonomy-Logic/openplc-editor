@@ -102,7 +102,7 @@ const reasonOf = (error: unknown): string => (error instanceof Error ? error.mes
 
 const ignore = (): void => undefined
 
-/** Compile jobs from which one build may use more than one worker although the toolchain is not held. */
+/** Job count from which one build may use several workers without the hold. */
 export const LARGE_BUILD_JOBS = 8
 
 /** How long a worker limit read from the platform's free memory is reused before it is read again. */
@@ -210,10 +210,7 @@ export class ClangWorkerPool implements WasmClangRunner {
     await Promise.all([...this.stops])
   }
 
-  /**
-   * Workers allowed now: 1 unless held or in a large build, else the limit from the platform's free memory, read at
-   * most once a second.
-   */
+  /** Allowed workers: 1 unless held or in a large build, else the free-memory limit (read at most once a second). */
   private limit(): number {
     if ((!this.held && !this.largeBuild) || this.growthFailed) return 1
     const now = Date.now()

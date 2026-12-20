@@ -388,7 +388,7 @@ function parsePouFile(
     try {
       return parseSfcPouFromString(file.content, pouType)
     } catch (err) {
-      // Never opened with a substitute chart: the next save would write it over the file.
+      // No substitute chart: a save must not overwrite the file.
       fatalErrors.push(unreadableFileMessage(file.relativePath, err))
       return null
     }

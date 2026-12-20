@@ -1,9 +1,6 @@
 /**
- * SFC editor proof of concept: creates an SFC program and builds a chart with the wire handle, the radial menu,
- * a placement shortcut and a toolbox drag, checks that a misplaced element is refused, and that the view zooms and pans.
- *
- * Needs a production build plus the preload copy; see "Electron e2e" in CLAUDE.md.
- * `SFC_SHOTS=<folder>` also writes screenshots of each stage.
+ * SFC editor: placement, blocks, dialogs, view, save format, external edits, renames.
+ * Needs a production build and the preload copy (CLAUDE.md, "Electron e2e"). `SFC_SHOTS=<dir>` writes screenshots.
  */
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -57,7 +54,7 @@ test('an SFC chart is built with every placement path and refuses misplaced elem
   await expect(chart.locator('[data-sfc-element="jump"]')).toHaveCount(1)
   await shot(page, '01-new-chart')
 
-  // A transition block from the POU's own menu, an action block from the + menu with the POU picked in a dropdown.
+  // Transition block from the POU menu; action block from the + menu.
   const tree = page.locator('#project-tree-container')
   const pouLeaf = tree.locator('li').filter({ hasText: 'Sequence' }).last()
   await pouLeaf.hover()
@@ -70,7 +67,7 @@ test('an SFC chart is built with every placement path and refuses misplaced elem
   await shot(page, '01b-block-dialog')
   await blockDialog.getByRole('button', { name: 'Create' }).click()
   await expect(tree.getByTestId('project-tree-sfc-transition-block')).toContainText('TankIsFull')
-  // The new block opens in the regular editor of its language.
+  // Block opens in its language editor.
   await expect(page.locator('.monaco-editor:visible').first()).toBeVisible()
   await shot(page, '01b2-transition-block-editor')
 
@@ -86,20 +83,20 @@ test('an SFC chart is built with every placement path and refuses misplaced elem
   await expect(tree.getByTestId('project-tree-sfc-action-block')).toContainText('FillTank')
   await shot(page, '01d-tree')
 
-  // A variable added in a block's table is declared on the chart, and every block of the chart shows it.
+  // Variable added in a block is declared on the chart.
   const rows = page.locator('table:visible tbody tr')
   const rowsBefore = await rows.count()
   await page.getByText('+ Add variable').locator('visible=true').click()
   await expect(rows).toHaveCount(rowsBefore + 1)
   await shot(page, '01d2-action-block-editor')
-  // Back to the chart, then to a block and back again from the tree.
+  // Tree navigation: chart, block, chart.
   await pouLeaf.click()
   await expect(chart).toBeVisible()
   await expect(rows).toHaveCount(rowsBefore + 1)
   await tree.getByTestId('project-tree-sfc-transition-block').click()
   await expect(page.locator('.monaco-editor:visible').first()).toBeVisible()
   await expect(rows).toHaveCount(rowsBefore + 1)
-  // A transition returns like a BOOL function: by assigning to its own name.
+  // Transition returns by assigning its own name.
   await expect(page.getByTestId('sfc-block-breadcrumbs')).toContainText('Transition Block')
   const code = page.locator('.monaco-editor:visible').first()
   const problems = code.locator('.squiggly-error')
@@ -113,26 +110,26 @@ test('an SFC chart is built with every placement path and refuses misplaced elem
   await pouLeaf.click()
   await expect(chart).toBeVisible()
 
-  // The SFC POU hides and shows its blocks.
+  // Collapse and expand the POU's blocks.
   await tree.getByTestId('project-tree-leaf-arrow').click()
   await expect(tree.getByTestId('project-tree-sfc-action-block')).toHaveCount(0)
   await tree.getByTestId('project-tree-leaf-arrow').click()
   await expect(tree.getByTestId('project-tree-sfc-action-block')).toHaveCount(1)
 
-  // Wire handle: a step and its transition.
+  // Wire handle: step and transition.
   await chart.locator('[data-sfc-handle="insert"]').last().click({ force: true })
   await page.keyboard.type('Filling')
   await page.keyboard.press('Enter')
   await expect(steps).toHaveCount(2)
   await expect(transitions).toHaveCount(2)
 
-  // Enter on the selected step adds the next one.
+  // Enter: next step.
   await page.keyboard.press('Enter')
   await page.keyboard.type('Mixing')
   await page.keyboard.press('Enter')
   await expect(steps).toHaveCount(3)
 
-  // Radial menu: an action on a step.
+  // Radial menu: step action.
   const filling = chart.locator('[data-sfc-name="Filling"] rect').first()
   const pane = page.locator('[data-testid="sfc-editor"]:visible .react-flow__pane')
   const paneBox = await pane.boundingBox()
@@ -145,7 +142,7 @@ test('an SFC chart is built with every placement path and refuses misplaced elem
   await page.mouse.move(empty.x - 40, empty.y - 40)
   await shot(page, '03-action-targets')
 
-  // A click away from every target is refused and adds nothing.
+  // Click off target: refused.
   await page.mouse.click(empty.x, empty.y)
   await expect(page.getByText('An action cannot go here', { exact: true })).toBeVisible()
   await expect(chart.locator('[data-sfc-element="action"]')).toHaveCount(0)
@@ -158,10 +155,10 @@ test('an SFC chart is built with every placement path and refuses misplaced elem
   const action = chart.locator('[data-sfc-element="action"]')
   await expect(action).toHaveCount(1)
   await expect(action).toHaveAttribute('data-sfc-action-type', 'variable')
-  // The name did not exist: typing it created the variable.
+  // Unknown name creates the variable.
   await expect(page.locator('table:visible').getByText('InletValve', { exact: true })).toBeVisible()
 
-  // The qualifier list, then the action dialog on a double click: an inline action grows with its code.
+  // Qualifier list; action dialog; inline action width.
   await action.locator('rect').first().click()
   await expect(page.getByTestId('sfc-option-menu')).toBeVisible()
   await shot(page, '03b-qualifier-menu')
@@ -173,7 +170,7 @@ test('an SFC chart is built with every placement path and refuses misplaced elem
   await actionDialog.getByTestId('sfc-variable-picker').locator('button').click()
   await expect(page.getByRole('option', { name: 'InletValve' })).toBeVisible()
   await shot(page, '03c-variable-picker')
-  // The list takes the keyboard a moment after it shows; Escape is pressed until it has closed.
+  // Escape until the list closes.
   await expect(async () => {
     await page.keyboard.press('Escape')
     await expect(page.getByRole('option', { name: 'InletValve' })).toHaveCount(0, { timeout: 1000 })
@@ -188,7 +185,7 @@ test('an SFC chart is built with every placement path and refuses misplaced elem
   const fitView = page.locator('[data-testid="sfc-editor"]:visible .react-flow__controls-fitview')
   await fitView.click()
 
-  // Shortcut: an alternative branch on a transition.
+  // Shortcut: alternative branch.
   await page.keyboard.press(`${MOD}+Digit4`)
   const secondTransition = await centre(transitions.nth(1).locator('rect'))
   await page.mouse.move(secondTransition.x, secondTransition.y)
@@ -201,7 +198,7 @@ test('an SFC chart is built with every placement path and refuses misplaced elem
   await expect(chart.locator('[data-sfc-name="AbortRequest"]')).toHaveCount(1)
   await fitView.click()
 
-  // Toolbox drag: a parallel branch on a step; the initial step refuses it.
+  // Toolbox drag: parallel branch; refused on the initial step.
   const parallelTool = page.getByLabel('Parallel Branch')
   const mixing = chart.locator('[data-sfc-name="Mixing"] rect').first()
   await parallelTool.locator('[draggable="true"]').dragTo(mixing, { targetPosition: { x: 8, y: 8 } })
@@ -211,7 +208,7 @@ test('an SFC chart is built with every placement path and refuses misplaced elem
   await page.keyboard.press('Enter')
   await expect(steps).toHaveCount(4)
 
-  // A double click on a branch sets how many branches it has; one on a transition sets its type.
+  // Dialogs: branch line count, transition type.
   await chart
     .locator('[data-sfc-rail="top"]')
     .last()
@@ -242,7 +239,7 @@ test('an SFC chart is built with every placement path and refuses misplaced elem
   await fitView.click()
   await shot(page, '05-chart')
 
-  // The view zooms and pans freely.
+  // Zoom and pan.
   const viewport = page.locator('[data-testid="sfc-editor"]:visible .react-flow__viewport')
   const before = await viewport.getAttribute('style')
   await page.mouse.move(empty.x, empty.y)
@@ -253,7 +250,7 @@ test('an SFC chart is built with every placement path and refuses misplaced elem
   await expect.poll(() => viewport.getAttribute('style')).not.toBe(before)
   await shot(page, '06-zoomed-and-panned')
 
-  // Saved, the SFC POU is a folder: its chart as text, and one file per block with no declarations.
+  // Saved layout: chart file and one file per block.
   const folder = join(project.path, 'pous', 'programs', 'Sequence')
   const chartFile = join(folder, 'Sequence.sfc')
   await saveProject(editor.app)
@@ -271,7 +268,7 @@ test('an SFC chart is built with every placement path and refuses misplaced elem
   expect(existsSync(join(project.path, 'pous', 'function-blocks', 'FillTank.ld'))).toBe(false)
   if (SHOTS) writeFileSync(join(SHOTS, 'Sequence.sfc'), saved)
 
-  // The chart file is edited outside the editor, and the project opened again from the disk.
+  // External chart edit, then reopen from disk.
   const edited = saved.replace('STEP Filling', 'STEP Loading\n  N InletValve\n  P { Count := Count + 1; }')
   expect(edited).not.toBe(saved)
   writeFileSync(chartFile, edited)
@@ -293,7 +290,7 @@ test('an SFC chart is built with every placement path and refuses misplaced elem
   await tree.getByTestId('project-tree-sfc-transition-block').click()
   await expect(page.locator('.monaco-editor:visible .view-lines:visible').first()).toContainText('TankIsFull := TRUE;')
 
-  // Saved again, the blocks come back byte for byte and the chart's step variables follow its steps.
+  // Second save: blocks unchanged, step variables follow the steps.
   rmSync(folder, { recursive: true })
   await saveProject(editor.app)
   await expect.poll(() => existsSync(chartFile), { timeout: 20_000 }).toBe(true)
@@ -307,13 +304,13 @@ test('an SFC chart is built with every placement path and refuses misplaced elem
     "{attribute 'sfc_parent' := 'Sequence'}\nTRANSITION TankIsFull\n\nTankIsFull := TRUE;\n\nEND_TRANSITION",
   )
 
-  // A block file changed outside the editor shows in its open tab.
+  // External block edit reaches its open tab.
   const blockCode = page.locator('.monaco-editor:visible .view-lines:visible').first()
   await expect(blockCode).toContainText('TankIsFull := TRUE;')
   writeFileSync(join(folder, 'TankIsFull.st'), 'TRANSITION TankIsFull\n\nTankIsFull := Level > 90;\n\nEND_TRANSITION')
   await expect(blockCode).toContainText('TankIsFull := Level > 90;', { timeout: 30_000 })
 
-  // Renamed in the tree, a block keeps its place in the chart.
+  // Block rename updates its chart reference.
   const blockLeaf = tree.getByTestId('project-tree-sfc-transition-block')
   await blockLeaf.hover()
   await blockLeaf.locator('button').click()
@@ -329,14 +326,14 @@ test('an SFC chart is built with every placement path and refuses misplaced elem
   expect(existsSync(join(folder, 'TankIsFull.st'))).toBe(false)
   expect(readFileSync(chartFile, 'utf8')).toContain('\nTRANSITION LevelReached()\n')
 
-  // The chart file changed outside the editor is drawn again, with the chart open.
+  // External chart edit redraws the open chart.
   await expect(chart.locator('[data-sfc-name="Loading"]')).toHaveCount(1)
   writeFileSync(chartFile, readFileSync(chartFile, 'utf8').replace('STEP Loading', 'STEP Charging'))
   await expect(chart.locator('[data-sfc-name="Charging"]')).toHaveCount(1, { timeout: 30_000 })
   await expect(chart.locator('[data-sfc-name="Loading"]')).toHaveCount(0)
   await expect(tree.getByTestId('project-tree-sfc-transition-block')).toContainText('LevelReached')
 
-  // Renamed, the POU moves to a folder of its new name and the old one is gone.
+  // POU rename moves its folder.
   const sequenceLeaf = tree.locator('li').filter({ hasText: 'Sequence' }).last()
   await sequenceLeaf.hover()
   await sequenceLeaf.locator('button').first().click()

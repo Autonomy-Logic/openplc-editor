@@ -1,7 +1,4 @@
-/**
- * SFC editor proof of concept: the user interface only. The chart lives in this component's state;
- * nothing is saved or compiled. Elements are placed by the layout; the view pans and zooms freely.
- */
+/** SFC chart editor: elements placed by the layout; free pan and zoom. */
 
 import type { Node, ReactFlowInstance } from '@xyflow/react'
 import {
@@ -123,7 +120,7 @@ export default function SfcEditor() {
   const { toast } = useToast()
   const readOnly = isDebuggerVisible
 
-  // The chart is the body of the POU in the project, so saving the project writes it.
+  // The chart is the POU body; a project save writes it.
   const storedChart = useOpenPLCStore(
     (state) => state.project.data.pous.find((pou) => pou.name === pouName)?.body.value,
   )
@@ -148,7 +145,7 @@ export default function SfcEditor() {
   const [flow, setFlow] = useState<ReactFlowInstance | null>(null)
   const [reveal, setReveal] = useState<{ id: string; tick: number } | null>(null)
 
-  // The chart file is text a person can edit, so a change made outside the app is read back while nothing is unsaved.
+  // Reloads an external chart file change while nothing is unsaved.
   const store = useOpenPLCStoreApi()
   const projectPort = useProject()
   const { hasFileWatcher } = useCapabilities()
@@ -284,7 +281,7 @@ export default function SfcEditor() {
     if (!tool) setHoveredTarget(null)
   }, [tool])
 
-  // Keeps what was just added in view: the chart grows and the action panel takes room from the canvas.
+  // Scrolls a new placement into view.
   useEffect(() => {
     const canvas = canvasRef.current
     const node = reveal ? layout.nodes.find((candidate) => candidate.element.id === reveal.id) : undefined
@@ -301,7 +298,7 @@ export default function SfcEditor() {
       if (!inView) void flow.setCenter(node.x, node.y + node.h / 2, { zoom: flow.getZoom(), duration: 200 })
     })
     return () => window.cancelAnimationFrame(frame)
-    // Only a new placement moves the view, never a later layout change.
+    // New placements only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reveal])
 
@@ -467,7 +464,7 @@ export default function SfcEditor() {
   }
 
   const openOptions = (event: ReactMouseEvent, label: string, options: SfcOption[]) => {
-    // Beside the clicked element, so the second click of a double click never lands on a choice.
+    // Beside the element, clear of a double click's second click.
     const box = event.currentTarget.getBoundingClientRect()
     setOptionMenu({ anchor: { left: box.left, top: box.top, bottom: box.bottom }, label, options })
   }
@@ -611,7 +608,7 @@ export default function SfcEditor() {
       placement.cancel()
       return
     }
-    // A refused click keeps the element armed, so the next click can land on a target.
+    // A refused click keeps the element armed.
     if (placeAt(armedTool, event.clientX, event.clientY)) placement.consume()
   }
 
@@ -637,7 +634,7 @@ export default function SfcEditor() {
     if (!dragged || readOnly) return
     event.preventDefault()
     const { clientX, clientY } = event
-    // After the drag has ended: a text field focused during the drop loses focus at once.
+    // After drag end; focus set during the drop is lost.
     window.setTimeout(() => placeAt(dragged, clientX, clientY), 50)
   }
 

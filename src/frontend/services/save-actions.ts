@@ -1008,10 +1008,7 @@ export type ExternalSfcReloadOutcome =
   | { kind: 'read-failed' }
   | { kind: 'parse-failed'; filePath: string; message: string }
 
-/**
- * Brings the file of an SFC POU that changed outside the app into the store: declarations and chart.
- * A file equal to what a save would write is left alone, so the editor's own save reloads nothing.
- */
+/** Loads an SFC POU file changed outside the app (declarations, chart); skipped when equal to the saved text. */
 export async function reloadSfcPouFromExternalChange(
   store: OpenPLCStore,
   projectPort: ProjectPort,

@@ -1,8 +1,4 @@
-/**
- * What a chart does at run time, read off its tree: the steps, the transitions with the steps they leave and enter,
- * and how each action is driven. The Structured Text transpiler emits a plan; the editor reads from it the
- * variables a chart needs.
- */
+/** Run-time plan of a chart: steps, transitions with source and target steps, action drive modes. */
 
 import {
   SFC_TIMED_QUALIFIERS,
@@ -17,7 +13,7 @@ import {
 export const SFC_STEP_TYPE = 'SFC_STEP'
 export const SFC_ACTION_TYPE = 'SFC_ACTION'
 
-/** Initial value of the variable of the initial step: active from the first cycle on. */
+/** Initial value of the initial step variable. */
 export const SFC_INITIAL_STEP_VALUE = '(_X := TRUE)'
 
 export type SfcPlanError = { message: string; elementId?: string }
@@ -49,9 +45,8 @@ export type SfcStepAction = {
 export type SfcActionUse = { actionId: string; step: string; qualifier: SfcIecQualifier; time: string }
 
 /**
- * A variable or action block driven by qualifiers, possibly from several steps. `direct`: the variable is the OR of
- * its steps. `latch`: the variable itself holds the stored state. `control`: the state is kept in the SFC_ACTION
- * variable `control`.
+ * Qualifier-driven variable or block. `direct`: OR of its steps; `latch`: state in the variable; `control`: state in
+ * SFC_ACTION `control`.
  */
 export type SfcNamedAction = {
   kind: 'variable' | 'block'
@@ -190,7 +185,7 @@ class Planner {
     const found: string[] = []
     for (const line of branch.lines) {
       const last = line[line.length - 1]
-      // A line that ends in a jump leaves the branch on its own and takes no part in closing it.
+      // A line ending in a jump is not part of the convergence.
       if (last?.kind === 'jump') continue
       if (last?.kind === 'step') {
         found.push(last.name.trim())
@@ -206,10 +201,7 @@ class Planner {
     return found
   }
 
-  /**
-   * The steps entered after element `index` of `sequence`; `exit` applies when the sequence ends there. A missing
-   * step or jump is reported on element `reportTo`, or not at all when it is null.
-   */
+  /** Steps entered after `sequence[index]`; `exit` at its end. A missing step or jump is reported on `reportTo`. */
   private successors(
     sequence: SfcSequence,
     index: number,
@@ -230,10 +222,7 @@ class Planner {
     return { targets: first, jump: false }
   }
 
-  /**
-   * Plans `sequence`. `entry` are the steps active right before it (the steps before an alternative branch, for one
-   * of its lines); `exit` is what follows it when it ends on a transition.
-   */
+  /** Plans `sequence`. `entry`: steps active before it; `exit`: what follows a trailing transition. */
   sequence(sequence: SfcSequence, entry: string[] | null, exit: { targets: string[]; jump: boolean } | null): void {
     let previous = entry
     sequence.forEach((element, index) => {
@@ -278,7 +267,7 @@ class Planner {
             previous = this.lastSteps(element)
             return
           }
-          // A line reports a missing step or jump itself, and only when it ends on a transition.
+          // Reported by the line, only when it ends on a transition.
           const after = this.successors(sequence, index, exit, null)
           for (const line of element.lines) this.sequence(line, previous, after)
           previous = null
@@ -307,7 +296,7 @@ class Planner {
       }
       if (action.mode === 'control') action.control = sfcActionControlName(action.target)
     }
-    // Named actions run in alphabetical order, as CODESYS runs them.
+    // Alphabetical order (CODESYS).
     return actions.sort((a, b) => a.target.toUpperCase().localeCompare(b.target.toUpperCase()))
   }
 
@@ -360,10 +349,7 @@ export function planSfc(chart: SfcChart): SfcPlan {
   return planner.finish()
 }
 
-/**
- * The variables a chart needs in its POU: one SFC_STEP per step and one SFC_ACTION per action block of the POU and
- * per variable whose qualifiers need memory. `actionBlocks` are the action blocks the POU owns, used or not.
- */
+/** Variables a chart needs: SFC_STEP per step; SFC_ACTION per owned action block and stateful variable action. */
 export function sfcRuntimeVariables(plan: SfcPlan, actionBlocks: readonly string[]): SfcRuntimeVariable[] {
   const variables: SfcRuntimeVariable[] = plan.steps.map((step) => ({
     name: step.name,
@@ -393,9 +379,8 @@ export type SfcVariableAccess<V> = {
 }
 
 /**
- * `variables` with the chart's runtime variables in place: the ones still needed keep their position, with the
- * initial value the chart gives them; the ones no longer needed are dropped; missing ones are added at the end.
- * `conflicts` names the runtime variables that could not be added because another variable has the name.
+ * Merges the chart's runtime variables into `variables`: kept ones keep position and take the chart's initial value,
+ * unneeded ones are dropped, missing ones appended. `conflicts`: names taken by other variables.
  */
 export function mergeSfcRuntimeVariables<V>(
   variables: readonly V[],

@@ -17,9 +17,8 @@ function sfcTypeOf(variable: PLCVariable): string | undefined {
 }
 
 /**
- * The variables of an SFC POU with the ones its chart needs in place: an SFC_STEP per step, an SFC_ACTION per action
- * block of the POU and per variable whose qualifiers need memory. Returns `variables` itself when nothing changes. A
- * needed name already taken by another variable is left as it is; the build reports it.
+ * POU variables with an SFC_STEP per step and an SFC_ACTION per action block and stateful variable action.
+ * Returns `variables` when unchanged. A taken name is kept; the build reports it.
  */
 export function withSfcRuntimeVariables(
   variables: PLCVariable[],

@@ -91,7 +91,7 @@ function setChart(store: OpenPLCStore, name: string, text: string) {
   store.getState().projectActions.updatePou({ name, content: { language: 'sfc', value: parseSfcChart(text) } })
 }
 
-/** What the block dialog does when the user confirms it. */
+/** Block dialog confirm. */
 function createBlock(store: OpenPLCStore, block: SfcBlock, body?: string) {
   const state = store.getState()
   const type = block.kind === 'action' ? 'function-block' : 'function'
@@ -214,7 +214,7 @@ describe('saving and opening projects with SFC POUs', () => {
       body: { language: 'st', value: 'TempReached := Temperature >= 80.0;' },
     })
     expect(state.project.data.pous.find((pou) => pou.name === 'Mixer')?.interface?.variables).toHaveLength(11)
-    // A block is not offered to other POUs; an ordinary function block is.
+    // Blocks not offered to other POUs; plain FBs are.
     expect(state.libraries.user.map((library) => library.name)).toEqual(['Lift'])
     expect(state.ladderFlows.map((flow) => flow.name)).toEqual(['Jammed'])
 

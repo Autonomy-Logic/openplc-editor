@@ -135,7 +135,7 @@ export function applyCloudProjectSave(files: WriteProjectFiles): Promise<void> {
     lastApplied.set(files.projectPath, ++sequence)
     await writeAll(writes)
     for (const target of deletions) await fs.rm(target, { force: true })
-    // rmdir removes a folder only when it is empty; one that still holds a file stays.
+    // rmdir: empty folders only.
     for (const target of emptied) await fs.rmdir(target).catch(() => undefined)
   })
 }

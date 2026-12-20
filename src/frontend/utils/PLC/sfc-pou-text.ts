@@ -9,23 +9,20 @@ import { parseSfcChart } from '../../../middleware/shared/utils/sfc-layout/text'
 import { getExtensionFromLanguage, getFolderFromPouType } from './pou-file-extensions'
 import { extractDocumentation, isGraphicalBodyShape, parseTextualPouFromString } from './pou-text-parser'
 
-/** The attribute of a block file that names its SFC POU, for whatever reads the file without its folder. */
+/** Block file attribute naming its SFC POU. */
 export const SFC_PARENT_ATTRIBUTE = 'sfc_parent'
 const PARENT_PRAGMA = /^\s*\{\s*attribute\s+'sfc_parent'\s*:=\s*'([^']*)'\s*\}/i
 
 const BLOCK_KEYWORD: Record<SfcBlockKind, string> = { action: 'ACTION', transition: 'TRANSITION' }
 
-/** An SFC POU file: the declarations of any POU, then the chart as text. */
+/** SFC POU file: declarations, then chart text. */
 export function parseSfcPouFromString(content: string, pouType: string): PLCPou {
   const pou = parseTextualPouFromString(content, 'st', pouType)
   const text = typeof pou.body.value === 'string' ? pou.body.value : ''
   return { ...pou, body: { language: 'sfc', value: parseSfcChart(text) } }
 }
 
-/**
- * A block file: `ACTION name ... END_ACTION` or `TRANSITION name ... END_TRANSITION` around the body of its
- * language, with no declarations. The attribute before it names the SFC POU whose variables the block uses.
- */
+/** Block file: `sfc_parent` attribute, then ACTION/TRANSITION around the language body; no declarations. */
 export function serializeSfcBlockToString(pou: PLCPou, kind: SfcBlockKind, parent: string): string {
   const documentation = pou.documentation?.trim() ? `(* ${pou.documentation.trim()} *)\n\n` : ''
   const body = typeof pou.body.value === 'string' ? pou.body.value : JSON.stringify(pou.body.value, null, 2)
@@ -70,10 +67,7 @@ export function parseSfcBlockFromString(
 
 type NamedPou = Pick<PLCPou, 'name' | 'pouType'>
 
-/**
- * Where a POU is saved, relative to the project. An SFC POU is a folder holding `<name>.sfc` and the files of its
- * action and transition blocks; every other POU is one file in the folder of its type.
- */
+/** POU save path relative to the project. SFC POU: folder with `<name>.sfc` and its block files. */
 export function pouRelativePath(
   pou: NamedPou & { body: Pick<PLCPou['body'], 'language'> },
   pous: readonly NamedPou[],
@@ -89,10 +83,7 @@ export function pouRelativePath(
     : `pous/${folder}/${pou.name}${extension}`
 }
 
-/**
- * The SFC POU folders a save leaves without files: those whose chart file is deleted and that no written file is in.
- * Compared without case, like the deletions of a save.
- */
+/** SFC POU folders a save leaves empty: chart deleted, no written file inside. Case-insensitive. */
 export function emptiedSfcFolders(deletions: readonly string[], writtenPaths: readonly string[]): string[] {
   const written = writtenPaths.map((path) => path.toLowerCase())
   const folders = new Set<string>()

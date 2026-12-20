@@ -1,7 +1,7 @@
 export type SfcBlockKind = 'action' | 'transition'
 export type SfcBlockLanguage = 'st' | 'il' | 'ld' | 'fbd'
 
-/** An action block or a transition block of one SFC POU. Its file is saved in the folder of that POU. */
+/** Action or transition block of one SFC POU, saved in that POU's folder. */
 export type SfcBlock = {
   kind: SfcBlockKind
   name: string

@@ -266,7 +266,7 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
           (n) => getState().projectActions.deletePou(n),
           (n) => getState().libraryActions.removeUserLibrary(n),
         )
-      // The blocks of an SFC POU go with it, while the POU still tells where their files are.
+      // Delete the blocks first: the POU locates their files.
       const blocks = getState().sfcBlocks ?? []
       for (const block of blocks.filter((candidate) => candidate.pou === name)) remove(block.name)
       const result = remove(name)
@@ -292,7 +292,7 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
           const block = state.sfcBlocks?.find((candidate) => candidate.name === o)
           state.sfcBlockActions?.renamePou(o, n)
           state.libraryActions.updateLibraryName(o, n)
-          // The chart of the owning POU names its blocks, so it follows the rename.
+          // Rename the block in its chart.
           const owner = block ? getState().project.data.pous.find((pou) => pou.name === block.pou) : undefined
           if (!block || !owner || !isSfcChart(owner.body.value)) return
           const chart = renameBlockReferences(owner.body.value, block.kind, o, n)
@@ -1192,7 +1192,7 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
         })
       }
 
-      // An action or transition block belongs to its chart: no other POU can call it.
+      // SFC blocks: not callable from other POUs.
       const sfcBlockNames = new Set((data.sfcBlocks ?? []).map((block) => block.name))
       pous.forEach((pou) => {
         if (pou.pouType !== 'program' && !sfcBlockNames.has(pou.name)) {

@@ -97,7 +97,7 @@ export const SFC_PLACEMENT_ELEMENTS: readonly { id: SfcPlacementElement; shortcu
 
 const SFC_DRAG_TYPE_PREFIX = 'application/openplc-sfc-'
 
-/** Drag type of an SFC toolbox element; it names the element so a drag-over can read it. */
+/** Drag type of an SFC toolbox element, carrying the element name. */
 export const sfcDragType = (id: SfcPlacementElement): string => `${SFC_DRAG_TYPE_PREFIX}${id}`
 
 /** The SFC element a drag carries, from its types. */

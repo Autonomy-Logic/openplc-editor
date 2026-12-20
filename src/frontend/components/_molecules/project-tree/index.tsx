@@ -502,7 +502,7 @@ type IProjectTreeLeafProps = ComponentPropsWithoutRef<'li'> & {
   atRootLevel?: boolean
   /** Entries shown above Rename in the leaf's menu. */
   extraOptions?: readonly { name: string; onClick: () => void; icon: ReactNode }[]
-  /** Leaves nested under this one; the leaf then gets an arrow that shows and hides them. */
+  /** Nested leaves, toggled by an arrow. */
   children?: ReactNode
 }
 

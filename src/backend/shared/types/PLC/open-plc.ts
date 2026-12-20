@@ -996,7 +996,7 @@ const PLCProjectDataSchema = z.object({
   dataTypes: z.array(PLCDataTypeSchema).default([]),
   globalVariableLists: z.array(PLCGlobalVariableListSchema).optional(),
   pous: z.array(PLCPouSchema).default([]),
-  /** Which POUs are SFC action or transition blocks, and of which SFC POU. Set on the data a build compiles. */
+  /** SFC blocks and their owning POU. Set on build input. */
   sfcBlocks: z
     .array(
       z.object({

@@ -12,7 +12,7 @@ export type SfcOption = {
 } | null
 
 type SfcOptionMenuProps = {
-  /** Viewport box of the element the menu belongs to: the menu opens below it, or above when there is no room. */
+  /** Anchor box in the viewport: opens below, or above when there is no room. */
   anchor: { left: number; top: number; bottom: number }
   label: string
   options: readonly SfcOption[]
@@ -22,7 +22,7 @@ type SfcOptionMenuProps = {
 const MENU_MARGIN = 8
 const ANCHOR_GAP = 6
 
-/** A list of choices in the style of the create-element menu, kept inside the window; closes on a choice, Escape or a click outside. */
+/** Choice menu (create-element style), kept in the window; closes on choice, Escape or outside click. */
 export const SfcOptionMenu = ({ anchor, label, options, onClose }: SfcOptionMenuProps) => {
   const ref = useRef<HTMLDivElement | null>(null)
   const [place, setPlace] = useState({ x: anchor.left, y: anchor.bottom + ANCHOR_GAP })

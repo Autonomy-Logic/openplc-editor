@@ -46,7 +46,7 @@ export type SharedRootState = AISlice &
   HistorySlice &
   VersionControlSlice &
   RuntimeProvisioningSlice &
-  // Optional: the shared slice also runs in stores built without the SFC slice.
+  // Optional: stores without the SFC slice.
   Partial<SfcBlocksSlice> &
   SharedSlice
 

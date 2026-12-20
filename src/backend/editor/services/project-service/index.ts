@@ -574,7 +574,7 @@ class ProjectService {
         }
       }
 
-      // rmdir removes a folder only when it is empty; one that still holds a file stays.
+      // rmdir: empty folders only.
       for (const relativePath of files.emptiedFolders ?? []) {
         await promises.rmdir(join(dir, relativePath)).catch(() => undefined)
       }

@@ -15,9 +15,8 @@
  *       JUMP Idle
  *   END_ALTERNATIVE
  *
- * An action target is a variable (bare name), an action block (`Name()`) or inline code (`{ ... }`). A transition
- * is inline (`:= expression;`) or a transition block (`Name()`). Text that cannot be written bare goes between
- * back-ticks and is carried as it is.
+ * Action target: variable (bare name), action block (`Name()`) or inline code (`{ ... }`). Transition: inline
+ * (`:= expression;`) or block (`Name()`). Text not writable bare is back-ticked.
  */
 import {
   newSfcId,
@@ -78,10 +77,7 @@ function readQuoted(source: string, start: number): { text: string; end: number 
   return undefined
 }
 
-/**
- * The index of the first `stop` character from `start` that is outside Structured Text strings and comments.
- * Looking for `}`, nested braces are skipped as pairs.
- */
+/** Index of the first `stop` from `start` outside ST strings and comments; nested braces skipped for `}`. */
 function findOutsideSt(source: string, start: number, stop: ';' | '}'): number {
   let depth = 0
   for (let index = start; index < source.length; index++) {

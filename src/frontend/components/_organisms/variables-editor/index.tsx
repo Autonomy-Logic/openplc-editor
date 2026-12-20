@@ -73,7 +73,7 @@ interface VariablesEditorProps {
    * visible.
    */
   name?: string
-  /** The POU whose declarations are shown and edited, when it is not the editor's own: the chart of an SFC block. */
+  /** POU whose declarations are edited instead of the editor's own (the chart of an SFC block). */
   pou?: string
   /**
    * Whether this instance corresponds to the currently active tab.
@@ -159,7 +159,7 @@ const VariablesEditor = ({
   // preference + hidden-snapshot fallback can't drift between the
   // textual and graphical multi-mount paths.
   const editor = useOpenPLCStore((s) => selectEditorForPou(s, propName))
-  // The POU whose declarations are shown: the editor's own, or the chart that owns an SFC block.
+  // Editor's POU, or the chart owning an SFC block.
   const pouName = declaringPou ?? editor.meta.name
   const isEditingLocked = useIsEditingLocked()
   const {

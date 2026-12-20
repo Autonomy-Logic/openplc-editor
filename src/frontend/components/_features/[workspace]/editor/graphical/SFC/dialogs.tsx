@@ -123,7 +123,7 @@ type NamePickerProps = {
   onChange: (value: string) => void
 }
 
-/** A dropdown with a filter field, as on the Location cell of a variable; a name that is not listed can be typed in. */
+/** Filterable dropdown (as the variable Location cell); accepts unlisted names. */
 const NamePicker = ({
   testId,
   value,

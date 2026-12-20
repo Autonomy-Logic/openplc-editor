@@ -72,7 +72,7 @@ describe('SFC POU emission', () => {
     const st = result.programSt ?? ''
 
     expect(st).toContain('    Idle : SFC_STEP := (_X := TRUE);\n    Filling : SFC_STEP;')
-    // An action block always has its SFC_ACTION; a variable gets one only when its qualifiers need memory.
+    // SFC_ACTION: always for an action block, for a variable only with stateful qualifiers.
     expect(st).toContain('    _RunLoop : SFC_ACTION;\n    _Pulse : SFC_ACTION;')
     expect(st).not.toContain('_Heater')
 
@@ -89,7 +89,7 @@ describe('SFC POU emission', () => {
     expect(st).toContain('  _Pulse._X := Heating._FIRST;')
     expect(st).toContain('  IF _RunLoop.X THEN\n    RunLoop();\n  END_IF;')
 
-    // Divergence enters every line; the convergence needs both last steps and tries the lines left to right.
+    // Parallel divergence activates every line; convergence needs every last step.
     expect(st).toContain(
       '    IF (Full) THEN\n      Filling._X := FALSE;\n      Mixing._X := TRUE;\n      Heating._X := TRUE;',
     )
@@ -109,7 +109,7 @@ describe('SFC POU emission', () => {
       ].join('\n'),
     )
 
-    // Blocks follow their POU under the attribute naming it, and are not emitted as POUs of their own.
+    // Blocks follow their POU under sfc_parent, not as separate POUs.
     expect(st).toContain("{attribute 'sfc_parent' := 'Mixer'}\nACTION RunLoop\n  Valve := NOT Valve;\nEND_ACTION")
     expect(st).toContain(
       "{attribute 'sfc_parent' := 'Mixer'}\nTRANSITION Ready\n  Ready := Mixing.T >= T#1s;\nEND_TRANSITION",

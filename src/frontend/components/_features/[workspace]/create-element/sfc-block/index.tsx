@@ -19,7 +19,7 @@ export const SFC_BLOCK_LABEL: Record<SfcBlockKind, string> = { action: 'Action B
 
 const BLOCK_ICON = { action: SfcActionBlockIcon, transition: SfcTransitionBlockIcon }
 
-// Every IEC language but SFC: a block of a chart is not itself a chart.
+// IEC languages except SFC.
 const LANGUAGES: readonly { value: SfcBlockLanguage; label: string; Icon: typeof STIcon }[] = [
   { value: 'ld', label: 'Ladder Diagram', Icon: LDIcon },
   { value: 'st', label: 'Structured Text', Icon: STIcon },
@@ -74,14 +74,14 @@ export const SfcBlockForm = ({ kind, pou, onCancel, onCreated }: SfcBlockFormPro
     const chosen = LANGUAGES.find((candidate) => candidate.value === language)
     if (!chosen) return setError('Select a language')
     if (!owner) return setError('Select the SFC POU this block belongs to')
-    // The body of a block is edited like a function block's (action) or a BOOL function's (transition).
+    // Body edited as an FB body (action) or a BOOL function body (transition).
     const created = createPou({
       type: kind === 'action' ? 'function-block' : 'function',
       name: trimmed,
       language: chosen.value,
     })
     if (!created.ok) return setError(created.message ?? `The ${label.toLowerCase()} could not be created.`)
-    // A block belongs to its chart: it is not offered as a block to call from other POUs.
+    // Not callable from other POUs.
     removeUserLibrary(trimmed)
     register({ kind, name: trimmed, language: chosen.value, pou: owner })
     toast({ title: `${label} created`, description: `${trimmed} was added to ${owner}`, variant: 'default' })

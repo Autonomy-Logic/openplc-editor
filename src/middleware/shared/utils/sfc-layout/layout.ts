@@ -1,7 +1,4 @@
-/**
- * Layout of an SFC chart: a pure function from the chart tree to positions. Every coordinate the
- * editor draws is output of this function; the user never positions an element.
- */
+/** SFC chart layout: pure function from the chart tree to positions. */
 
 import {
   SFC_TIMED_QUALIFIERS,
@@ -190,7 +187,7 @@ export function layoutChart(chart: SfcChart): SfcLayout {
     const lineTop = y + rail + S.stub
     const bottomRail = lineTop + inner + S.stub
 
-    // The lines are centred on the branch's axis, so the wire in and the wire out meet the middle of the rails.
+    // Lines centred on the branch axis.
     const firstAxis = axis - branchSpan(lines) / 2
     let lineAxis = firstAxis
     let lastAxis = firstAxis

@@ -1,7 +1,4 @@
-/**
- * Chart model of the SFC editor proof of concept: a tree of sequences and branches, and the edits
- * that keep the step and transition alternation valid.
- */
+/** SFC chart model: tree of sequences and branches; edits keep step/transition alternation. */
 
 export const SFC_STEP_QUALIFIERS = ['entry', 'active', 'exit'] as const
 export const SFC_IEC_QUALIFIERS = ['N', 'R', 'S', 'L', 'D', 'P', 'SD', 'DS', 'SL'] as const
@@ -9,7 +6,7 @@ export const SFC_TIMED_QUALIFIERS: readonly string[] = ['L', 'D', 'SD', 'DS', 'S
 
 export type SfcQualifier = (typeof SFC_STEP_QUALIFIERS)[number] | (typeof SFC_IEC_QUALIFIERS)[number]
 
-/** What an action runs: a Boolean variable, a Structured Text snippet written in place, or an action block. */
+/** Action target: BOOL variable, inline ST or action block. */
 export const SFC_ACTION_TYPES = ['variable', 'inline', 'block'] as const
 export type SfcActionType = (typeof SFC_ACTION_TYPES)[number]
 
@@ -58,7 +55,7 @@ type SlotKind = 'step' | 'transition'
 let idCounter = 0
 const newId = (prefix: string): string => `${prefix}-${Date.now().toString(36)}-${(idCounter++).toString(36)}`
 
-/** An id for an element built outside the edits of this module, such as one read from a file. */
+/** Id for an element created outside these edits (e.g. parsed). */
 export const newSfcId = newId
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
@@ -84,7 +81,7 @@ function isSfcSequence(value: unknown): value is SfcSequence {
   )
 }
 
-/** Whether `value` has the shape of a chart; a POU body read from the store is checked with it. */
+/** Chart shape guard. */
 export function isSfcChart(value: unknown): value is SfcChart {
   return isRecord(value) && isSfcSequence(value.sequence)
 }
@@ -191,7 +188,7 @@ const newTransition = (): SfcTransition => ({
   condition: 'TRUE',
 })
 
-/** Every place `tool` may go. A drop anywhere else is refused. */
+/** Valid places for `tool`; other drops are refused. */
 export function placementsFor(chart: SfcChart, tool: SfcTool): SfcPlacement[] {
   const placements: SfcPlacement[] = []
 
@@ -506,7 +503,7 @@ export function setBranchLineCount(source: SfcChart, branchId: string, count: nu
   return { ok: true, chart }
 }
 
-/** The structure problems of a sequence, empty when the alternation holds. Used by tests. */
+/** Structure problems of a sequence; empty when valid. */
 export function structureProblems(chart: SfcChart): string[] {
   const problems: string[] = []
   const check = (sequence: SfcSequence, first: SlotKind, where: string) => {

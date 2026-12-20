@@ -9,9 +9,9 @@ export type SfcBlocksState = {
 export type SfcBlocksActions = {
   create: (block: SfcBlock) => { ok: boolean; message?: string }
   remove: (pou: string, name: string) => void
-  /** Replaces every block: the ones a project was opened with, or none when it closes. */
+  /** Replaces all blocks (project open; empty on close). */
   set: (blocks: SfcBlock[]) => void
-  /** Follows the rename of a POU: the SFC POU its blocks belong to, or a block itself. */
+  /** Follows a POU rename: the owning SFC POU or the block itself. */
   renamePou: (pou: string, newPou: string) => void
 }
 

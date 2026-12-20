@@ -968,7 +968,7 @@ const ElementCard = (props: ElementCardProps): ReactNode => {
                                 side='bottom'
                               >
                                 {PouLanguageSources.filter((lang) => {
-                                  // A function keeps no state between calls, so it cannot be a chart.
+                                  // No SFC for functions (stateless).
                                   if (target === 'function' && lang.value === 'Sequential Functional Chart')
                                     return false
                                   if (target === 'function-block') return true

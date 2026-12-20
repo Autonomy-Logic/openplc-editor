@@ -48,7 +48,7 @@ export type SfcChartViewValue = {
   onStartEdit: (editing: SfcEditing) => void
   /** The POU whose variables the name of a variable action is completed from. */
   pouName: string
-  /** `createVariable`: the user asked for a variable that does not exist yet. */
+  /** `createVariable`: requested variable does not exist. */
   onCommitEdit: (value: string, createVariable: boolean) => void
   onCancelEdit: () => void
   onHandleClick: (placement: SfcPlacement) => void
@@ -56,7 +56,7 @@ export type SfcChartViewValue = {
   onBranchMenu: (event: ReactMouseEvent, branchId: string) => void
   onQualifierClick: (event: ReactMouseEvent, stepId: string, actionId: string) => void
   onJumpClick: (event: ReactMouseEvent, jumpId: string) => void
-  /** A double click: opens the configuration dialog of an element, an action row or a branch. */
+  /** Double click: dialog of an element, action row or branch. */
   onOpenDialog: (target: SfcSelection) => void
 }
 
@@ -74,7 +74,7 @@ type InlineInputProps = {
   initial: string
   centred?: boolean
   palette: LadderPalette
-  /** Set for the name of a variable action: completes BOOL variables of this POU and offers to add one. */
+  /** Variable action name: completes BOOL variables of the POU, offers to create one. */
   variablesOf?: string
   onCommit: (value: string, createVariable: boolean) => void
   onCancel: () => void
@@ -91,7 +91,7 @@ type VariableSuggestionsProps = {
   onPick: (name: string, createVariable: boolean) => void
 }
 
-/** The variable list of the LD and FBD name fields, under the field being typed in. */
+/** Variable list of the LD/FBD name fields. */
 const VariableSuggestions = ({ pouName, value, keyPressed, handle, onPick }: VariableSuggestionsProps) => {
   const store = useOpenPLCStoreApi()
   const [candidates, setCandidates] = useState<ScopeCompletion[]>([])
@@ -186,7 +186,7 @@ const InlineInput = ({
           }
           if (event.key === 'Enter' || event.key === 'Tab') {
             event.preventDefault()
-            // An empty name clears the action; anything else is resolved by the list: a match, or a new variable.
+            // Empty name clears the action; else the list resolves a match or a new variable.
             if (value.trim() === '' || !suggestions.current?.triggerSubmit) settle(true)
             else suggestions.current.triggerSubmit()
           }
@@ -216,7 +216,7 @@ const bodyWidth = (node: SfcNodeLayout): number => (node.element.kind === 'step'
 
 const actionListX = (node: SfcNodeLayout): number => node.x + bodyWidth(node) / 2 + S.actionGap
 
-/** The whole chart: one SVG drawn from the layout, with a text field over the label being edited. */
+/** Chart: one SVG from the layout, text field over the edited label. */
 export const SfcChartView = () => {
   const view = useContext(SfcChartViewContext)
   if (!view) return null

@@ -18,7 +18,7 @@ const LABELS: Record<SfcTool, string> = {
 
 export const SFCToolbox = () => {
   const handleDragStart = (event: DragEvent<HTMLDivElement>, tool: SfcTool) => {
-    // The element is part of the type: a drag-over handler can read types but not data.
+    // Element in the drag type: drag-over reads types, not data.
     event.dataTransfer.setData(sfcDragType(tool), tool)
     event.dataTransfer.setData('text/plain', tool)
     event.dataTransfer.effectAllowed = 'move'

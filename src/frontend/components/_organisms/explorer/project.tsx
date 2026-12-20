@@ -125,10 +125,10 @@ const Project = () => {
   const deletePouRequest = useOpenPLCStore((s) => s.pouActions.deleteRequest)
   const renamePou = useOpenPLCStore((s) => s.pouActions.rename)
   const [sfcBlockDialog, setSfcBlockDialog] = useState<{ kind: SfcBlockKind; pou: string } | null>(null)
-  // A block is stored as a POU; these names are listed under their chart instead of among the POUs.
+  // Block POUs: listed under their chart, not among the POUs.
   const sfcBlockNames = new Set(sfcBlocks.map((block) => block.name))
 
-  // Forgets a block whose POU, or whose chart, was deleted.
+  // Drops blocks whose POU or chart was deleted.
   useEffect(() => {
     const names = new Set(pous.map((pou) => pou.name))
     for (const block of sfcBlocks) {
@@ -136,7 +136,7 @@ const Project = () => {
     }
   }, [pous, sfcBlocks, removeSfcBlock])
 
-  /** The menu entries and the nested leaves an SFC POU adds to its leaf; nothing for any other POU. */
+  /** Menu entries and nested leaves of an SFC POU leaf. */
   const sfcLeafProps = (pou: { name: string; body: { language: string } }) => {
     if (pou.body.language !== 'sfc') return {}
     const blocks = sfcBlocks

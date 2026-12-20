@@ -1,8 +1,6 @@
 /**
- * SFC POU emitter. The chart becomes the POU's Structured Text body: the steps are SFC_STEP variables whose `X` is
- * the chart's state, and one cycle runs exit actions, step update, entry actions, active actions, the actions driven
- * by qualifiers, then the transitions, which set `_X` for the next cycle. The POU's action and transition blocks
- * follow it as ACTION and TRANSITION declarations naming it as their parent.
+ * SFC POU emitter. State: SFC_STEP variables (`X`). Cycle: exit, step update, entry, active, qualifier actions,
+ * transitions (set `_X`). Blocks follow as ACTION/TRANSITION under `sfc_parent`.
  */
 
 import {
@@ -29,7 +27,7 @@ function sfcTypeOf(variable: TranspileVariable): string | undefined {
   return SFC_TYPES.includes(name) ? name : undefined
 }
 
-/** `text` as statements: a missing final semicolon is added. */
+/** Appends a missing final semicolon. */
 function statements(text: string): string[] {
   const trimmed = text.trim()
   if (trimmed === '') return []
@@ -49,7 +47,7 @@ function stepsWith(uses: SfcActionUse[], qualifier: SfcActionUse['qualifier']): 
   return uses.filter((use) => use.qualifier === qualifier)
 }
 
-/** The statements of a variable whose qualifiers are all N, L or D: the OR of its steps. */
+/** Variable with N, L, D only: OR of its steps. */
 function directVariable(action: SfcNamedAction): string[] {
   const terms = action.uses.map((use) => {
     if (use.qualifier === 'L') return `(${use.step}.X AND ${use.step}.T < ${use.time})`
@@ -59,7 +57,7 @@ function directVariable(action: SfcNamedAction): string[] {
   return [`${action.target} := ${anyOf(terms)};`]
 }
 
-/** The statements of a variable whose qualifiers are all S, DS or R: the variable itself is the latch. */
+/** Variable with S, DS, R only: latched on itself. */
 function latchedVariable(action: SfcNamedAction): string[] {
   const lines: string[] = []
   const sets = [
@@ -72,10 +70,7 @@ function latchedVariable(action: SfcNamedAction): string[] {
   return lines
 }
 
-/**
- * The statements of an action whose state is kept in the SFC_ACTION variable `control`: `_X` is whether the action
- * is active, `X` whether it runs in this cycle, which includes one more cycle after it stops being active.
- */
+/** Action with SFC_ACTION `control`: `_X` active, `X` runs this cycle (one extra cycle after deactivation). */
 function controlledAction(action: SfcNamedAction, control: string): string[] {
   const { uses } = action
   const lines: string[] = [`${control}.X := ${control}._X;`]
@@ -207,10 +202,10 @@ function blockText(block: TranspilePou, parent: TranspilePou, project: Transpile
   const kind = block.sfcBlock?.kind === 'transition' ? 'TRANSITION' : 'ACTION'
   let body: string
   if (block.body.language === 'st' || block.body.language === 'il') {
-    // Text goes to the compiler as written; it converts IL itself, as for any POU.
+    // ST and IL passed as is.
     body = block.body.value.trim() === '' ? '' : reIndentText(block.body.value, 2)
   } else if (block.body.language === 'ld' || block.body.language === 'fbd') {
-    // The diagram is read with the parent's variables; what it adds of its own is declared in the parent.
+    // LD/FBD: walked with the parent's variables; synthesised variables declared on the parent.
     const emitted = emitGraphicalBody(
       {
         ...block,
@@ -241,10 +236,7 @@ function blockText(block: TranspilePou, parent: TranspilePou, project: Transpile
   return `{attribute 'sfc_parent' := '${parent.name}'}\n${kind} ${block.name}\n${text}END_${kind}\n\n`
 }
 
-/**
- * Emit an SFC POU and its blocks. Throws with every problem of the chart when it cannot run, or when one of the
- * variables it needs has the name of another variable of the POU.
- */
+/** Emits an SFC POU and its blocks. Throws on chart errors and on needed variable names already taken. */
 export function generateSfcPou(pou: TranspilePou, project: TranspileProject): ProgramChunk[] {
   if (pou.body.language !== 'sfc') {
     throw new Error(`generateSfcPou called with non-SFC body "${pou.body.language}"`)

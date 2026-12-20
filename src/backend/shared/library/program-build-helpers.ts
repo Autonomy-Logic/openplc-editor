@@ -103,7 +103,7 @@ export function enrichErrorWithPouContext(
   const pou = pous.find((p) => p.name.toLowerCase() === baseName.toLowerCase())
   if (!pou) return err
 
-  // STruC++ compiles an SFC block as a function, the kind its diagnostics know.
+  // STruC++ reports SFC blocks as functions.
   const pouKind = pou.kind === 'ACTION' || pou.kind === 'TRANSITION' ? 'FUNCTION' : pou.kind
   const enriched: StrucppCompileError = { ...err, pouName: pou.name, pouKind }
 

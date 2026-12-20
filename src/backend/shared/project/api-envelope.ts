@@ -20,7 +20,7 @@ export interface ApiProjectFiles {
     remote?: Record<string, string>
     servers?: Record<string, string>
   }
-  /** By POU type folder, then file name. An SFC POU is a folder of its own there, holding its files. */
+  /** By POU type folder, then file name; an SFC POU is a nested folder. */
   pous: Record<string, Record<string, string | Record<string, string>>>
   datatypes?: Record<string, string>
   hmi?: ApiHmiFiles

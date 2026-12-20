@@ -490,7 +490,7 @@ export interface PLCProjectData {
   /** Optional on the wire so projects saved before GVLs existed still parse; absent reads as `[]`. */
   globalVariableLists?: PLCGlobalVariableList[]
   pous: PLCPou[]
-  /** Which POUs are SFC action or transition blocks, and of which SFC POU. Set on the data a build compiles. */
+  /** SFC blocks and their owning POU. Set on build input. */
   sfcBlocks?: SfcBlock[]
   configurations: {
     resource: {

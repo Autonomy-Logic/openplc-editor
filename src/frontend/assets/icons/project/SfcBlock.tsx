@@ -17,7 +17,7 @@ const SHEET =
   'M3.49992 21.0003V7.00022C3.49992 4.4229 5.58925 2.33356 8.16658 2.33356H15.1666L24.4999 11.6669V21.0003C24.4999 23.5775 22.4106 25.6669 19.8332 25.6669H8.16658C5.58925 25.6669 3.49992 23.5775 3.49992 21.0003Z'
 const FOLD = 'M15.1661 7.00022V2.33356L24.4994 11.6669H19.8328C17.2554 11.6669 15.1661 9.57755 15.1661 7.00022Z'
 
-// A sheet with a folded corner, as the language icons of a POU: a block is a file of its chart, not a container.
+// Folded-corner sheet, as the POU language icons.
 const icon = (title: string, glyph: ReactNode) => {
   const Icon = ({ className, size = 'sm', ...rest }: SfcBlockIconProps) => (
     <svg

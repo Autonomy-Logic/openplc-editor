@@ -4,7 +4,7 @@ import { StateCreator } from 'zustand'
 import type { ProjectSlice } from '../project/types'
 import type { SfcBlocksSlice } from './types'
 
-/** The part of the store the block registry reaches into: a change of blocks changes the variables of their POU. */
+/** Store parts the block registry uses: block changes resync their POU's variables. */
 type SfcBlocksRootState = SfcBlocksSlice & Partial<Pick<ProjectSlice, 'project' | 'projectActions'>>
 
 const sameName = (a: string, b: string): boolean => a.toUpperCase() === b.toUpperCase()

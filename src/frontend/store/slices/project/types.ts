@@ -514,7 +514,7 @@ import type { SfcBlocksSlice } from '../sfc/types'
 import type { WorkspaceSlice } from '../workspace/types'
 
 export type ProjectSliceRoot = ProjectSlice &
-  // Optional: the project slice also runs in stores built without the SFC slice.
+  // Optional: stores without the SFC slice.
   Partial<SfcBlocksSlice> &
   DeviceSlice &
   ConsoleSlice &

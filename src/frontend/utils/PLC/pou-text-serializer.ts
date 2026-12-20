@@ -70,7 +70,7 @@ export const serializeGraphicalPouToString = (pou: SerializablePou): string => {
   return result
 }
 
-/** An SFC POU: the declarations of any POU, then its chart as text. */
+/** SFC POU: declarations, then chart text. */
 export const serializeSfcPouToString = (pou: SerializablePou): string => {
   const chart = isSfcChart(pou.body.value) ? pou.body.value : createInitialChart()
 
