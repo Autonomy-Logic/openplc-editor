@@ -1,6 +1,7 @@
 import type { OpenPLCStore } from '../../store'
+import { libraryStatus } from './commands/library-catalog'
 import { ATTACHMENTS_ROOT, PROJECT_ROOT, SCRATCH_ROOT, TESTS_ROOT } from './project-fs'
-import { LIBRARIES_ROOT, PACKAGES_ROOT, REFERENCE_ROOT } from './reference-files'
+import { PACKAGES_ROOT, REFERENCE_ROOT } from './reference-files'
 import { type SkillBundle, skillIndex, SKILLS_ROOT } from './skills'
 
 const SHELL = [
@@ -15,7 +16,10 @@ const SHELL = [
   '  globals/ (.var, .gvl).',
   '- Configuration files (project.json, devices/**, hmi/settings.json) are read-only. Change them with `openplc`',
   '  commands. Creating, deleting and renaming anything in the project is also done with `openplc` commands.',
-  `- \`${LIBRARIES_ROOT}\`: the libraries the project can use. \`${PACKAGES_ROOT}\`: the selected board's vendor package.`,
+  '- Libraries are not files. Reach their blocks with `openplc library`: `search <words>` finds blocks by what they',
+  '  do, `blocks <library>` lists a library by category, `show <Block>` gives the description and pins of a block,',
+  '  `source <Block>` its source.',
+  `- \`${PACKAGES_ROOT}\`: the selected board's vendor package.`,
   `- \`${REFERENCE_ROOT}\`: facts about this editor build (commands, text forms, schemas). \`${SKILLS_ROOT}\`: how to do`,
   '  each kind of work well.',
   `- \`${TESTS_ROOT}\`: your unit tests. They never enter the project.`,
@@ -39,8 +43,13 @@ const RULES = [
   '# How to work',
   '',
   '- Read before you write. Read a file before changing it, and read the skill for the area before working in it.',
-  '- Do not guess a command, a syntax or a block name. Look it up: `openplc help`, the reference files, the library',
-  '  signatures. A guess that happens to be accepted can still be wrong.',
+  '- Do not guess a command, a syntax or a block name. Look it up: `openplc help`, the reference files,',
+  '  `openplc library show`. A guess that happens to be accepted can still be wrong.',
+  '- Before writing a function or function block that does a general-purpose job (signal processing, control, timing,',
+  '  date and time, conversion, math, strings, edge and flip-flop logic), search the libraries for a block that already',
+  '  does it: `openplc library search <words>`. Read the candidates with `openplc library show` and use one when it',
+  '  fits. Say in your report which library blocks you used.',
+  '- Never call a library block from memory: read its pins with `openplc library show` first.',
   '- A refused write or command tells you why on stderr. Fix the cause; do not work around it.',
   '- A write is checked when the command ends. Read the file back in a separate command. A refused write is undone:',
   '  the file holds its previous content again, so write the whole corrected text again.',
@@ -106,10 +115,14 @@ const listed = (names: string[]): string =>
     ? names.join(', ')
     : `${names.slice(0, MAX_LISTED).join(', ')} and ${names.length - MAX_LISTED} more`
 
+const counted = (libraries: ReadonlyArray<{ name: string; pous: readonly unknown[] }>): string =>
+  listed(libraries.map((library) => `${library.name} (${library.pous.length})`)) || 'none'
+
 /** A short description of the open project, so the agent starts oriented without listing every folder. */
 export function projectSummary(store: OpenPLCStore): string {
   const state = store.getState()
   const data = state.project.data
+  const libraries = libraryStatus(store)
   const pous = data.pous.map((pou) => `${pou.name} (${pou.pouType}, ${pou.body.language})`)
   const lines = [
     '# The open project',
@@ -121,7 +134,7 @@ export function projectSummary(store: OpenPLCStore): string {
     `- Tasks: ${listed(data.configurations.resource.tasks.map((task) => task.name)) || 'none'}`,
     `- Servers: ${listed((data.servers ?? []).map((server) => `${server.name} (${server.protocol})`)) || 'none'}`,
     `- Remote devices: ${listed((data.remoteDevices ?? []).map((device) => `${device.name} (${device.protocol})`)) || 'none'}`,
-    `- Libraries: ${listed((data.libraries ?? []).map((library) => library.name)) || 'none added'}`,
+    `- Libraries always on: ${counted(libraries.bundled)}; added: ${counted(libraries.added)}`,
     `- ${count(data.configurations.resource.globalVariables, 'resource global variable', 'resource global variables')}`,
   ]
   return lines.join('\n')

@@ -38,6 +38,11 @@ describe('the skills this editor ships with', () => {
     expect(missing).toEqual([])
   })
 
+  it('name no file under /libraries, which the shell does not have', () => {
+    const naming = texts.filter(([, text]) => /(?<![\w.-])\/libraries(?![\w-])/.test(text)).map(([path]) => path)
+    expect(naming).toEqual([])
+  })
+
   it('name only openplc commands that this editor has', async () => {
     const shell = new AgentShell(new AgentOverlay(createTestStore()))
     const help = (await shell.run('openplc help')).stdout

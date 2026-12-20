@@ -136,6 +136,37 @@ describe('agent prompt', () => {
     expect(prompt).toContain('- POUs: main (program, st)')
   })
 
+  it('sends the agent to the library commands, and lists the always-on and added libraries with their sizes', () => {
+    const { store } = shellWith(TWO)
+    const pou = (name: string) => ({
+      name,
+      type: 'function-block' as const,
+      language: 'st' as const,
+      body: '',
+      documentation: '',
+      variables: [],
+    })
+    const library = (name: string, blocks: string[]) => ({
+      name,
+      author: '',
+      version: '1.0.0',
+      stPath: '',
+      cPath: '',
+      pous: blocks.map(pou),
+    })
+    const actions = store.getState().libraryActions
+    actions.setSystemLibraries([library('standard', ['TON', 'TOF']), library('extra', ['A']), library('idle', ['B'])])
+    actions.setBundledLibraryNames(['standard'])
+    expect(buildAgentPrompt(store, TWO)).toContain('- Libraries always on: standard (2); added: none')
+    actions.setProjectLibraries([{ name: 'extra', version: '1.0.0' }])
+    const prompt = buildAgentPrompt(store, TWO)
+    expect(prompt).toContain('- Libraries always on: standard (2); added: extra (1)')
+    expect(prompt).not.toContain('/libraries')
+    expect(prompt).toContain('Reach their blocks with `openplc library`')
+    expect(prompt).toContain('search the libraries for a block that already')
+    expect(prompt).toContain('Never call a library block from memory')
+  })
+
   it('has no skills section when no skill is installed', () => {
     const { store } = shellWith(TWO)
     expect(buildAgentPrompt(store, bundle({}))).not.toContain('# Skills')

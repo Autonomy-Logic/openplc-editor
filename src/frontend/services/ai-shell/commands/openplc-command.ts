@@ -11,7 +11,8 @@ import { buildElementCommand, ELEMENT_HELP } from './element-commands'
 import { ETHERCAT_HELP, ethercatCommand } from './ethercat-commands'
 import { HMI_CHECK_HELP, runHmiCheckCommand } from './hmi-check-command'
 import { buildIoCommand, buildPinCommand, describeIo, describePins, IO_HELP, PIN_HELP } from './io-commands'
-import { buildLibraryCommand, describeLibraries, LIBRARY_HELP } from './library-commands'
+import { LIBRARY_QUERY_VERBS, runLibraryQuery } from './library-catalog'
+import { buildLibraryCommand, LIBRARY_HELP } from './library-commands'
 import { buildOpcUaCommand, describeOpcUa, OPCUA_HELP } from './opcua-commands'
 import { POU_LAYOUT_HELP, POU_LAYOUT_VERBS, runPouLayoutCommand } from './pou-layout-commands'
 import { POU_ST_HELP, runPouStCommand } from './pou-st-command'
@@ -65,7 +66,6 @@ type Reader = (store: OpenPLCStore, verb: string, args: ParsedArgs) => string | 
 
 const READERS: Record<string, Reader | undefined> = {
   device: describeDevice,
-  library: describeLibraries,
   pin: describePins,
   io: describeIo,
   server: describeOpcUa,
@@ -134,6 +134,11 @@ export function createOpenplcCommand(overlay: AgentOverlay, tree: ProjectTree): 
     if (noun === 'test') {
       await tree.reconcile()
       return runTestCommand(overlay, ctx.fs, ctx.cwd, argv.slice(1))
+    }
+    if (noun === 'library' && verb !== undefined && LIBRARY_QUERY_VERBS.includes(verb)) {
+      await tree.reconcile()
+      const answer = runLibraryQuery(await overlay.shadowStore(), verb, rest)
+      if (answer !== undefined) return answer
     }
     const args = parseArgs(rest)
     const describe = READERS[noun]
