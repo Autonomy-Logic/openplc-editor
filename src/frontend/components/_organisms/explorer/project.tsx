@@ -4,10 +4,12 @@ import { projectCapabilities } from '../../../../middleware/shared/ports/types'
 import { useCapabilities, useProject } from '../../../../middleware/shared/providers'
 import { canHostModbusMaster } from '../../../../middleware/shared/utils/modbus-master-profile'
 import { FolderIcon } from '../../../assets/icons/interface/Folder'
+import { SfcActionBlockIcon, SfcTransitionBlockIcon } from '../../../assets/icons/project/SfcBlock'
 import { useIsEditingLocked } from '../../../hooks/use-editing-lock'
 import { useModbusMasterProfile } from '../../../hooks/use-modbus-master-profile'
 import { useTargetCapabilities } from '../../../hooks/use-target-capabilities'
 import { useOpenPLCStore } from '../../../store'
+import type { SfcBlockKind } from '../../../store/slices/sfc'
 import type { TabsProps } from '../../../store/slices/tabs'
 import {
   CreateEditorObjectFromTab,
@@ -19,12 +21,14 @@ import { isNativeScreenAvailable } from '../../../utils/native-screens'
 import { targetScreenFor } from '../../../utils/target-screen'
 import { useToast } from '../../_features/[app]/toast/use-toast'
 import { CreatePLCElement } from '../../_features/[workspace]/create-element'
+import { SfcBlockDialog } from '../../_features/[workspace]/create-element/sfc-block'
 import { useMonitoringPlacement } from '../../_features/[workspace]/editor/monitoring/use-monitoring-placement'
 import {
   ProjectTreeBranch,
   ProjectTreeExpandableLeaf,
   ProjectTreeLeaf,
   ProjectTreeRoot,
+  ProjectTreeSfcBlockLeaf,
 } from '../../_molecules/project-tree'
 
 type PouLeafLang = 'il' | 'st' | 'ld' | 'sfc' | 'fbd' | 'python' | 'cpp'
@@ -115,6 +119,64 @@ const Project = () => {
     targetCaps.nativeRetainStore && isNativeScreenAvailable(currentBoardInfo, 'persistent-storage')
 
   const { open: openMonitoring } = useMonitoringPlacement()
+
+  const sfcBlocks = useOpenPLCStore((s) => s.sfcBlocks)
+  const removeSfcBlock = useOpenPLCStore((s) => s.sfcBlockActions.remove)
+  const deletePouRequest = useOpenPLCStore((s) => s.pouActions.deleteRequest)
+  const renamePou = useOpenPLCStore((s) => s.pouActions.rename)
+  const [sfcBlockDialog, setSfcBlockDialog] = useState<{ kind: SfcBlockKind; pou: string } | null>(null)
+  // A block is stored as a POU; these names are listed under their chart instead of among the POUs.
+  const sfcBlockNames = new Set(sfcBlocks.map((block) => block.name))
+
+  // Forgets a block whose POU, or whose chart, was deleted.
+  useEffect(() => {
+    const names = new Set(pous.map((pou) => pou.name))
+    for (const block of sfcBlocks) {
+      if (!names.has(block.name) || !names.has(block.pou)) removeSfcBlock(block.pou, block.name)
+    }
+  }, [pous, sfcBlocks, removeSfcBlock])
+
+  /** The menu entries and the nested leaves an SFC POU adds to its leaf; nothing for any other POU. */
+  const sfcLeafProps = (pou: { name: string; body: { language: string } }) => {
+    if (pou.body.language !== 'sfc') return {}
+    const blocks = sfcBlocks
+      .filter((block) => block.pou === pou.name && pous.some((candidate) => candidate.name === block.name))
+      .sort((a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name))
+    return {
+      extraOptions: [
+        {
+          name: 'Add Action Block',
+          onClick: () => setSfcBlockDialog({ kind: 'action', pou: pou.name }),
+          icon: <SfcActionBlockIcon className='h-4 w-4' />,
+        },
+        {
+          name: 'Add Transition Block',
+          onClick: () => setSfcBlockDialog({ kind: 'transition', pou: pou.name }),
+          icon: <SfcTransitionBlockIcon className='h-4 w-4' />,
+        },
+      ],
+      children:
+        blocks.length > 0
+          ? blocks.map((block) => (
+              <ProjectTreeSfcBlockLeaf
+                key={block.name}
+                kind={block.kind}
+                label={block.name}
+                onOpen={() => {
+                  const type = block.kind === 'action' ? 'function-block' : 'function'
+                  handleCreateTab({
+                    name: block.name,
+                    path: `/data/pous/${type}/${block.name}`,
+                    elementType: { type, language: block.language },
+                  })
+                }}
+                onRename={(name) => renamePou(block.name, name)}
+                onDelete={() => deletePouRequest(block.name)}
+              />
+            ))
+          : undefined,
+    }
+  }
 
   const handleCreateTab = ({ elementType, name, path, configuration: tabConfig }: TabsProps) => {
     const tabToBeCreated = { name, path, elementType, configuration: tabConfig }
@@ -224,6 +286,9 @@ const Project = () => {
 
       {/* Data display */}
       <div id='project-tree-container' className='mb-1 flex h-full w-full flex-col overflow-auto'>
+        {sfcBlockDialog && (
+          <SfcBlockDialog kind={sfcBlockDialog.kind} pou={sfcBlockDialog.pou} onClose={() => setSfcBlockDialog(null)} />
+        )}
         <ProjectTreeRoot label={name}>
           {/* Library Project manifest leaf — single fixed entry at
               the top of the tree, opens `library.json` in a Monaco
@@ -248,7 +313,7 @@ const Project = () => {
           {/* Project Functions tree branch */}
           <ProjectTreeBranch branchTarget='function'>
             {pous
-              ?.filter((pou) => pou.pouType === 'function')
+              ?.filter((pou) => pou.pouType === 'function' && !sfcBlockNames.has(pou.name))
               .sort((a, b) => a.name.localeCompare(b.name))
               .map((pou) => (
                 <ProjectTreeLeaf
@@ -271,7 +336,7 @@ const Project = () => {
           {/* Project Function Blocks tree branch */}
           <ProjectTreeBranch branchTarget='function-block'>
             {pous
-              ?.filter((pou) => pou.pouType === 'function-block')
+              ?.filter((pou) => pou.pouType === 'function-block' && !sfcBlockNames.has(pou.name))
               .sort((a, b) => a.name.localeCompare(b.name))
               .map((pou) => (
                 <ProjectTreeLeaf
@@ -280,6 +345,7 @@ const Project = () => {
                   leafType='function-block'
                   label={pou.name}
                   highlightQuery={searchQuery}
+                  {...sfcLeafProps(pou)}
                   onClick={() =>
                     handleCreateTab({
                       name: pou.name,
@@ -305,6 +371,7 @@ const Project = () => {
                     leafType='program'
                     label={pou.name}
                     highlightQuery={searchQuery}
+                    {...sfcLeafProps(pou)}
                     onClick={() =>
                       handleCreateTab({
                         name: pou.name,

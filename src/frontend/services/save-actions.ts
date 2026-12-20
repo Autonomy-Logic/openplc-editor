@@ -25,9 +25,15 @@ import { librariesUsedByProject } from '../utils/library-usage'
 import { notifyNoWritePermission } from '../utils/notify-no-write-permission'
 import { parseDataTypeFromText } from '../utils/PLC/data-type-declarations'
 import { serializeDataTypeToText } from '../utils/PLC/data-type-serializer'
-import { getExtensionFromLanguage, getFolderFromPouType } from '../utils/PLC/pou-file-extensions'
 import { parseGraphicalPouFromString, parseTextualPouFromString } from '../utils/PLC/pou-text-parser'
 import { serializePouToText } from '../utils/PLC/pou-text-serializer'
+import {
+  emptiedSfcFolders,
+  parseSfcBlockFromString,
+  parseSfcPouFromString,
+  pouRelativePath,
+  serializeSfcBlockToString,
+} from '../utils/PLC/sfc-pou-text'
 import { carryEditorMetadata } from '../utils/PLC/variable-metadata'
 import { collectDebugVariables, sanitizePou } from '../utils/save-project'
 import { toast } from '../utils/toast'
@@ -114,17 +120,16 @@ function buildProjectJsonContent(state: StoreState): string {
 }
 
 function buildPouSpec(pou: PLCPou, state: StoreState): ProjectFileSpec {
-  const folder = getFolderFromPouType(pou.pouType)
-  const ext = getExtensionFromLanguage(pou.body.language)
   const editorModel = state.editorActions.getEditorFromEditors(pou.name)
   const sanitized = sanitizePou(
     pou,
     editorModel ?? undefined,
     buildTypeContext(state.project.data.pous, state.project.data.dataTypes, state.libraries),
   )
+  const block = state.sfcBlocks.find((candidate) => candidate.name === pou.name)
   return {
-    path: `pous/${folder}/${pou.name}${ext}`,
-    content: serializePouToText(sanitized),
+    path: pouRelativePath(pou, state.project.data.pous, state.sfcBlocks),
+    content: block ? serializeSfcBlockToString(sanitized, block.kind, block.pou) : serializePouToText(sanitized),
     category: 'pou',
   }
 }
@@ -476,6 +481,7 @@ export async function executeSaveProject(
       ),
     )
     const deletionsBeforeSave = [...new Set(pendingDeletions)].filter((path) => !writtenPaths.has(path.toLowerCase()))
+    const emptiedFolders = emptiedSfcFolders(deletionsBeforeSave, [...writtenPaths])
 
     const files: WriteProjectFiles = {
       projectPath: project.meta.path,
@@ -489,6 +495,7 @@ export async function executeSaveProject(
       dataTypeFiles,
       hmiFiles,
       deletions: deletionsBeforeSave,
+      ...(emptiedFolders.length > 0 ? { emptiedFolders } : {}),
     }
 
     const movedBeforeWrite = state.movedAddressFiles
@@ -814,9 +821,7 @@ export async function executeSaveFile(
       if (!spec) return fail(`POU "${fileName}" not found.`)
       const pou = project.data.pous.find((p) => p.name === fileName)
       if (!pou) return fail(`POU "${fileName}" not found.`)
-      const folder = getFolderFromPouType(pou.pouType)
-      const ext = getExtensionFromLanguage(pou.body.language)
-      const res = await projectPort.saveFile(joinPath(projectPath, 'pous', folder, `${fileName}${ext}`), spec.content)
+      const res = await projectPort.saveFile(joinPath(projectPath, spec.path), spec.content)
       if (!res.success) return failedWrite(res)
     } else if (file.type === 'device') {
       const config = specs.find((s) => s.category === 'device-config')
@@ -997,6 +1002,40 @@ export async function executeSaveActiveFile(
   return executeSaveFile(store, editor.meta.name, projectPort, capabilities)
 }
 
+export type ExternalSfcReloadOutcome =
+  | { kind: 'applied' }
+  | { kind: 'unchanged' }
+  | { kind: 'read-failed' }
+  | { kind: 'parse-failed'; filePath: string; message: string }
+
+/**
+ * Brings the file of an SFC POU that changed outside the app into the store: declarations and chart.
+ * A file equal to what a save would write is left alone, so the editor's own save reloads nothing.
+ */
+export async function reloadSfcPouFromExternalChange(
+  store: OpenPLCStore,
+  projectPort: ProjectPort,
+  pouName: string,
+): Promise<ExternalSfcReloadOutcome> {
+  const state = store.getState()
+  const pou = state.project.data.pous.find((candidate) => candidate.name === pouName)
+  if (!pou || pou.body.language !== 'sfc') return { kind: 'read-failed' }
+
+  const spec = buildPouSpec(pou, state)
+  const filePath = joinPath(state.project.meta.path, spec.path)
+  const result = await projectPort.readFileContent(filePath)
+  if (!result.success || !result.content) return { kind: 'read-failed' }
+  if (result.content === spec.content) return { kind: 'unchanged' }
+
+  try {
+    parseSfcPouFromString(result.content, pou.pouType)
+  } catch (error) {
+    return { kind: 'parse-failed', filePath, message: error instanceof Error ? error.message : String(error) }
+  }
+  const reloaded = await reloadPouFromDisk(store, pouName, projectPort)
+  return reloaded.success ? { kind: 'applied' } : { kind: 'read-failed' }
+}
+
 export async function reloadPouFromDisk(
   store: OpenPLCStore,
   pouName: string,
@@ -1008,17 +1047,20 @@ export async function reloadPouFromDisk(
 
   try {
     const language = pou.body.language
-    const ext = getExtensionFromLanguage(language)
-    const folder = getFolderFromPouType(pou.pouType)
-    const fullPath = joinPath(state.project.meta.path, 'pous', folder, `${pouName}${ext}`)
+    const fullPath = joinPath(state.project.meta.path, pouRelativePath(pou, state.project.data.pous, state.sfcBlocks))
 
     const result = await projectPort.readFileContent(fullPath)
     if (!result.success || !result.content) return { success: false }
 
     const isGraphical = language === 'ld' || language === 'fbd'
-    const parsed: PLCPou = isGraphical
-      ? parseGraphicalPouFromString(result.content, language, pou.pouType)
-      : parseTextualPouFromString(result.content, language, pou.pouType)
+    const block = state.sfcBlocks.find((candidate) => candidate.name === pouName)
+    const parsed: PLCPou = block
+      ? parseSfcBlockFromString(result.content, block.language).pou
+      : language === 'sfc'
+        ? parseSfcPouFromString(result.content, pou.pouType)
+        : isGraphical
+          ? parseGraphicalPouFromString(result.content, language, pou.pouType)
+          : parseTextualPouFromString(result.content, language, pou.pouType)
 
     // The file's own declaration text comes first, because it is the thing that
     // just changed. `applyPouSnapshot` patches whatever text the POU already

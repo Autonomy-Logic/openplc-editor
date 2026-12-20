@@ -46,6 +46,7 @@ import {
   resolveBoardModbusMasterProfile,
   resolveRtuServerUart,
 } from '../../../../middleware/shared/utils/modbus-master-profile'
+import { isSfcChart } from '../../../../middleware/shared/utils/sfc-layout/model'
 import {
   type AddressProducerCapabilities,
   resolveAddressProducerCapabilities,
@@ -60,7 +61,8 @@ import { serializeDataTypeToText } from '../../../utils/PLC/data-type-serializer
 import { renameGlobalVariableListInPou } from '../../../utils/PLC/global-variable-list-references'
 import { serializeGlobalVariableListToText } from '../../../utils/PLC/global-variable-list-serializer'
 import { parseGlobalVariableListFromText } from '../../../utils/PLC/global-variable-list-text-parser'
-import { getExtensionFromLanguage, getFolderFromPouType } from '../../../utils/PLC/pou-file-extensions'
+import { pouRelativePath } from '../../../utils/PLC/sfc-pou-text'
+import { withSfcRuntimeVariables } from '../../../utils/PLC/sfc-variables'
 import { parseVariableDeclarations } from '../../../utils/PLC/variable-declarations'
 import { applyVariablesToText } from '../../../utils/variable-text-edits'
 import {
@@ -1192,16 +1194,33 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
           if (pou) pou.body = content
         }),
       )
+      if (content.language === 'sfc') getState().projectActions.syncSfcVariables(name)
     },
-    deletePou: (name) => {
+    syncSfcVariables: (name) => {
+      const actionBlocks = (getState().sfcBlocks ?? [])
+        .filter((block) => block.pou === name && block.kind === 'action')
+        .map((block) => block.name)
+      let changed = false
       setState(
         produce((slice: ProjectSlice) => {
           const pou = slice.project.data.pous.find((p) => p.name === name)
-          if (pou) {
-            const folder = getFolderFromPouType(pou.pouType)
-            const ext = getExtensionFromLanguage(pou.body.language)
-            slice.pendingDeletions.push(`pous/${folder}/${name}${ext}`)
-          }
+          if (!pou || pou.body.language !== 'sfc' || !isSfcChart(pou.body.value)) return
+          const current = pou.interface?.variables ?? []
+          const next = withSfcRuntimeVariables(current, pou.body.value, actionBlocks)
+          if (next === current) return
+          pou.interface = { ...pou.interface, variables: next }
+          changed = true
+        }),
+      )
+      // The declarations are saved from their text, which has to follow the variables.
+      if (changed) regenerateVariablesText(name, getState)
+    },
+    deletePou: (name) => {
+      const sfcBlocks = getState().sfcBlocks ?? []
+      setState(
+        produce((slice: ProjectSlice) => {
+          const pou = slice.project.data.pous.find((p) => p.name === name)
+          if (pou) slice.pendingDeletions.push(pouRelativePath(pou, slice.project.data.pous, sfcBlocks))
           slice.project.data.pous = slice.project.data.pous.filter((p) => p.name !== name)
         }),
       )
@@ -1248,6 +1267,7 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
       )
     },
     updatePouName: (oldName, newName) => {
+      const sfcBlocks = getState().sfcBlocks ?? []
       setState(
         produce((slice: ProjectSlice) => {
           const pou = slice.project.data.pous.find((p) => p.name === oldName)
@@ -1256,9 +1276,13 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
             // POU under its new path; without this, the old file lingers in
             // S3 (orphan-cleanup catches it) but the version-control badge
             // wouldn't see the deletion event and would over-count by 1.
-            const folder = getFolderFromPouType(pou.pouType)
-            const ext = getExtensionFromLanguage(pou.body.language)
-            slice.pendingDeletions.push(`pous/${folder}/${oldName}${ext}`)
+            const pous = slice.project.data.pous
+            slice.pendingDeletions.push(pouRelativePath(pou, pous, sfcBlocks))
+            // The block files of an SFC POU are in its folder, which is named after it.
+            for (const block of sfcBlocks) {
+              const blockPou = block.pou === oldName ? pous.find((p) => p.name === block.name) : undefined
+              if (blockPou) slice.pendingDeletions.push(pouRelativePath(blockPou, pous, sfcBlocks))
+            }
             pou.name = newName
 
             // Graphical bodies (LD / FBD) carry a `name` field inside
@@ -2879,7 +2903,9 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
       // project data with the memoized alias index — so a project compiled
       // from the terminal resolves identically to one compiled from the GUI.
       const live = getState()
-      return resolveProjectAliases(live.project.data, getMemoizedAliasIndex(live))
+      const resolved = resolveProjectAliases(live.project.data, getMemoizedAliasIndex(live))
+      const sfcBlocks = live.sfcBlocks ?? []
+      return sfcBlocks.length > 0 ? { ...resolved, sfcBlocks } : resolved
     },
     getAliasIndex: () => getMemoizedAliasIndex(getState()),
     addIOGroup: (deviceName, group) => {

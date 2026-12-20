@@ -16,6 +16,7 @@ import {
   globalVariableListTypeName,
   referenceSearchText,
 } from '../../../../frontend/utils/PLC/global-variable-list-serializer'
+import { isSfcChart } from '../../../../middleware/shared/utils/sfc-layout/model'
 import type {
   TranspileBody,
   TranspileDataType,
@@ -39,7 +40,7 @@ export function fromSchemaShape(data: SchemaPLCProjectData): TranspileProject {
   const usableLists = (data.globalVariableLists ?? []).filter((list) => list.variables.length > 0)
 
   return {
-    pous: data.pous.map((pou) => withGlobalListExternals(projectPou(pou), usableLists)),
+    pous: data.pous.map((pou) => withGlobalListExternals(withSfcBlock(projectPou(pou), data.sfcBlocks), usableLists)),
     dataTypes: [...(data.dataTypes ?? []).map(projectDataType), ...usableLists.map(globalListStruct)],
     configuration: {
       tasks: (data.configuration?.resource?.tasks ?? []).map(projectTask),
@@ -122,6 +123,12 @@ function withGlobalListExternals(pou: TranspilePou, lists: SchemaGlobalVariableL
   return { ...pou, interface: { ...pou.interface, variables: [...pou.interface.variables, ...externals] } }
 }
 
+/** Marks the POU that the project lists as an SFC action or transition block. */
+function withSfcBlock(pou: TranspilePou, blocks: SchemaPLCProjectData['sfcBlocks']): TranspilePou {
+  const block = blocks?.find((candidate) => candidate.name === pou.name)
+  return block === undefined ? pou : { ...pou, sfcBlock: { kind: block.kind, parent: block.pou } }
+}
+
 type SchemaPou = SchemaPLCProjectData['pous'][number]
 type SchemaVariable = NonNullable<SchemaPou['data']['variables']>[number]
 type SchemaDataType = NonNullable<SchemaPLCProjectData['dataTypes']>[number]
@@ -156,7 +163,8 @@ function projectBody(body: SchemaBody): TranspileBody {
     case 'fbd':
       return { language: 'fbd', value: projectFbdBody(body.value.rung) }
     case 'sfc':
-      throw new Error('SFC support is under development')
+      if (!isSfcChart(body.value)) throw new Error('The SFC chart could not be read')
+      return { language: 'sfc', value: body.value }
     default: {
       const unreachable: never = body
       throw new Error(`Unknown body language: ${JSON.stringify(unreachable)}`)

@@ -18,7 +18,7 @@ import { applyAcceptedHunks, computeHunks } from '../../../../../utils/ai-diff-r
 import { memberChainBefore } from '../../../../../utils/cpp/member-chain'
 import { findDebugInlinePositions } from '../../../../../utils/debug-inline-positions'
 import { pouDebugExpressions, pouExternalNames } from '../../../../../utils/debug-pou-key'
-import { getExtensionFromLanguage, getFolderFromPouType } from '../../../../../utils/PLC/pou-file-extensions'
+import { pouRelativePath } from '../../../../../utils/PLC/sfc-pou-text'
 import { Modal, ModalContent, ModalTitle } from '../../../../_molecules/modal'
 import { toast } from '../../../[app]/toast/use-toast'
 import { renderDiffReview } from './ai-diff-review'
@@ -284,10 +284,8 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
     if (!currentProjectPath || !pou) return
 
     if (!projectPort.watchFile || !projectPort.onFileExternalChange) return
-
-    const actualExtension = getExtensionFromLanguage(language)
-    const pouFolder = getFolderFromPouType(pou.pouType)
-    const fullPath = `${currentProjectPath}/pous/${pouFolder}/${name}${actualExtension}`
+    const { project, sfcBlocks } = store.getState()
+    const fullPath = `${currentProjectPath}/${pouRelativePath(pou, project.data.pous, sfcBlocks)}`
     watchedFilePathRef.current = fullPath
 
     void projectPort.watchFile(fullPath)
@@ -803,7 +801,6 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
       void (async () => {
         const isSaved = store.getState().fileActions.getSavedState({ name })
         if (!isSaved) return
-
         const currentPou = store.getState().project.data.pous.find((p) => p.name === name)
         if (!currentPou) return
 
@@ -811,9 +808,8 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
         if (!currentProjectPath) return
 
         try {
-          const actualExtension = getExtensionFromLanguage(language)
-          const pouFolder = getFolderFromPouType(currentPou.pouType)
-          const fullPath = `${currentProjectPath}/pous/${pouFolder}/${name}${actualExtension}`
+          const { project, sfcBlocks } = store.getState()
+          const fullPath = `${currentProjectPath}/${pouRelativePath(currentPou, project.data.pous, sfcBlocks)}`
 
           const outcome = await resolveExternalBodyReload(store, projectPort, {
             pouName: name,

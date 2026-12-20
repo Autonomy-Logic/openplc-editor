@@ -73,6 +73,8 @@ interface VariablesEditorProps {
    * visible.
    */
   name?: string
+  /** The POU whose declarations are shown and edited, when it is not the editor's own: the chart of an SFC block. */
+  pou?: string
   /**
    * Whether this instance corresponds to the currently active tab.
    * Currently unused — every effect in this component is naturally
@@ -143,7 +145,11 @@ const POU_TYPE_LABEL: Record<string, string> = {
   'function-block': 'Function block',
 }
 
-const VariablesEditor = ({ name: propName, isActive: _isActive = true }: VariablesEditorProps = {}) => {
+const VariablesEditor = ({
+  name: propName,
+  pou: declaringPou,
+  isActive: _isActive = true,
+}: VariablesEditorProps = {}) => {
   const store = useOpenPLCStoreApi()
   const ROWS_NOT_SELECTED = -1
   // Multi-mount support: every open POU's VariablesEditor reads ITS
@@ -153,6 +159,8 @@ const VariablesEditor = ({ name: propName, isActive: _isActive = true }: Variabl
   // preference + hidden-snapshot fallback can't drift between the
   // textual and graphical multi-mount paths.
   const editor = useOpenPLCStore((s) => selectEditorForPou(s, propName))
+  // The POU whose declarations are shown: the editor's own, or the chart that owns an SFC block.
+  const pouName = declaringPou ?? editor.meta.name
   const isEditingLocked = useIsEditingLocked()
   const {
     ladderFlows,
@@ -218,7 +226,7 @@ const VariablesEditor = ({ name: propName, isActive: _isActive = true }: Variabl
       return editor.variable.code
     }
     return declarationTextFor(
-      pous.find((candidate) => candidate.name === editor.meta.name),
+      pous.find((candidate) => candidate.name === pouName),
       tableData,
     )
   })
@@ -260,7 +268,7 @@ const VariablesEditor = ({ name: propName, isActive: _isActive = true }: Variabl
     }
   })
 
-  const pou = pous.find((p) => p.name === editor.meta.name)
+  const pou = pous.find((p) => p.name === pouName)
   const isFunction = pou?.pouType === 'function'
   const [filtersOn, setFiltersOn] = useState(false)
   const [rowMenu, setRowMenu] = useState<{ x: number; y: number; row: number } | null>(null)
@@ -304,18 +312,18 @@ const VariablesEditor = ({ name: propName, isActive: _isActive = true }: Variabl
       // carry.
       setEditorCode(
         declarationTextFor(
-          pous.find((candidate) => candidate.name === editor.meta.name),
+          pous.find((candidate) => candidate.name === pouName),
           tableData,
         ),
       )
     }
-  }, [tableData, editorVariables.display, editor.meta.name, pous])
+  }, [tableData, editorVariables.display, pouName, pous])
 
   // Sync local view state from this instance's own model when the
   // POU is renamed or its display mode toggles (table ↔ code).  Each
   // VariablesEditor is bound to a specific POU via `propName`, so this
   // effect only re-derives for changes to THIS POU's model, not
-  // whichever happens to be active.  Driven off `editor.meta.name` so
+  // whichever happens to be active.  Driven off `pouName` so
   // unrelated mutations (cursorPosition, variable list edits) don't
   // re-fire it.
   const editorVariableState = editor.type === 'plc-textual' || editor.type === 'plc-graphical' ? editor.variable : null
@@ -326,7 +334,7 @@ const VariablesEditor = ({ name: propName, isActive: _isActive = true }: Variabl
     if (editorVariableState.display === 'code') {
       setEditorVariables({ display: 'code' })
       const code = editorVariableState.code
-      const targetPou = pous.find((p) => p.name === editor.meta.name)
+      const targetPou = pous.find((p) => p.name === pouName)
       // Prefer the model's own stored code; fall back to a fresh
       // generation from the new POU's variables so the panel shows
       // *its* declarations, not whatever the previous POU last had.
@@ -344,12 +352,12 @@ const VariablesEditor = ({ name: propName, isActive: _isActive = true }: Variabl
       })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editor.meta.name, editorVariableDisplay])
+  }, [pouName, editorVariableDisplay])
 
   const containerRef = useRef<HTMLDivElement>(null)
   const latestCodeRef = useRef(editorCode)
   const latestDisplayRef = useRef(editorVariables.display)
-  const latestEditorNameRef = useRef(editor.meta.name)
+  const latestEditorNameRef = useRef(pouName)
   const lastParsedCodeRef = useRef(editorCode)
   const isParsingRef = useRef(false)
   const commitCodeRef = useRef<() => Promise<boolean>>(() => Promise.resolve(false))
@@ -357,13 +365,13 @@ const VariablesEditor = ({ name: propName, isActive: _isActive = true }: Variabl
   useEffect(() => {
     latestCodeRef.current = editorCode
     latestDisplayRef.current = editorVariables.display
-    latestEditorNameRef.current = editor.meta.name
-  }, [editorCode, editorVariables.display, editor.meta.name])
+    latestEditorNameRef.current = pouName
+  }, [editorCode, editorVariables.display, pouName])
 
   useEffect(() => {
     lastParsedCodeRef.current = editorCode
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editor.meta.name])
+  }, [pouName])
 
   useEffect(() => {
     if (editorVariables.display === 'code') {
@@ -452,7 +460,7 @@ const VariablesEditor = ({ name: propName, isActive: _isActive = true }: Variabl
         })
         if (typeof code === 'string') {
           setEditorCode(code)
-          // lastParsedCodeRef is only reset when POU changes (via [editor.meta.name] effect)
+          // lastParsedCodeRef is only reset when POU changes (via [pouName] effect)
         }
       }
   }, [editor])
@@ -472,12 +480,12 @@ const VariablesEditor = ({ name: propName, isActive: _isActive = true }: Variabl
   const handleRearrangeVariables = (index: number, row?: number) => {
     if (editorVariables.display === 'code') return
 
-    pushToHistory(editor.meta.name)
+    pushToHistory(pouName)
 
     const currentIndex = row ?? parseInt(editorVariables.selectedRow)
     rearrangeVariables({
       scope: 'local',
-      associatedPou: editor.meta.name,
+      associatedPou: pouName,
       rowId: currentIndex,
       newIndex: currentIndex + index,
     })
@@ -491,9 +499,9 @@ const VariablesEditor = ({ name: propName, isActive: _isActive = true }: Variabl
   const handleCreateVariable = ({ position = 'below' }: { position?: 'above' | 'below' | 'end' } = {}) => {
     if (editorVariables.display === 'code') return
 
-    pushToHistory(editor.meta.name)
+    pushToHistory(pouName)
 
-    const matchedPou = pous.find((p) => p.name === editor.meta.name)
+    const matchedPou = pous.find((p) => p.name === pouName)
     const variables = matchedPou?.interface?.variables ?? []
     const selectedRow = position === 'end' ? ROWS_NOT_SELECTED : parseInt(editorVariables.selectedRow)
 
@@ -503,7 +511,7 @@ const VariablesEditor = ({ name: propName, isActive: _isActive = true }: Variabl
     if (variables.length === 0) {
       createVariable({
         scope: 'local',
-        associatedPou: editor.meta.name,
+        associatedPou: pouName,
         data: {
           name: 'LocalVar',
           class: defaultClass,
@@ -517,7 +525,7 @@ const VariablesEditor = ({ name: propName, isActive: _isActive = true }: Variabl
         display: 'table',
         selectedRow: 0,
       })
-      handleFileAndWorkspaceSavedState(editor.meta.name)
+      handleFileAndWorkspaceSavedState(pouName)
       return
     }
 
@@ -543,19 +551,19 @@ const VariablesEditor = ({ name: propName, isActive: _isActive = true }: Variabl
     if (selectedRow === ROWS_NOT_SELECTED) {
       createVariable({
         scope: 'local',
-        associatedPou: editor.meta.name,
+        associatedPou: pouName,
         data: newVarData,
       })
       updateModelVariables({
         display: 'table',
         selectedRow: variables.length,
       })
-      handleFileAndWorkspaceSavedState(editor.meta.name)
+      handleFileAndWorkspaceSavedState(pouName)
       return
     }
     createVariable({
       scope: 'local',
-      associatedPou: editor.meta.name,
+      associatedPou: pouName,
       data: newVarData,
       rowToInsert: position === 'above' ? selectedRow : selectedRow + 1,
     })
@@ -563,25 +571,25 @@ const VariablesEditor = ({ name: propName, isActive: _isActive = true }: Variabl
       display: 'table',
       selectedRow: position === 'above' ? selectedRow : selectedRow + 1,
     })
-    handleFileAndWorkspaceSavedState(editor.meta.name)
+    handleFileAndWorkspaceSavedState(pouName)
   }
 
   const handleRemoveVariable = () => {
     if (editorVariables.display === 'code') return
 
-    pushToHistory(editor.meta.name)
+    pushToHistory(pouName)
 
     const selectedRow = parseInt(editorVariables.selectedRow)
-    const deletePou = pous.find((p) => p.name === editor.meta.name)
+    const deletePou = pous.find((p) => p.name === pouName)
     const variables = deletePou?.interface?.variables ?? []
     const variableToDelete = variables[selectedRow]
 
     if (variableToDelete) {
-      const compositeKey = `${editor.meta.name}:${variableToDelete.name}`
+      const compositeKey = `${pouName}:${variableToDelete.name}`
       removeDebugVariable(compositeKey)
     }
 
-    deleteVariable({ scope: 'local', associatedPou: editor.meta.name, rowId: selectedRow })
+    deleteVariable({ scope: 'local', associatedPou: pouName, rowId: selectedRow })
 
     if (selectedRow === variables.length - 1) {
       updateModelVariables({
@@ -589,7 +597,7 @@ const VariablesEditor = ({ name: propName, isActive: _isActive = true }: Variabl
         selectedRow: selectedRow - 1,
       })
     }
-    handleFileAndWorkspaceSavedState(editor.meta.name)
+    handleFileAndWorkspaceSavedState(pouName)
   }
 
   const handleFilterChange = (value: FilterOptionsType) => {
@@ -612,8 +620,8 @@ const VariablesEditor = ({ name: propName, isActive: _isActive = true }: Variabl
   }
 
   const handleReturnTypeChange = (value: string) => {
-    updatePouReturnType(editor.meta.name, value)
-    handleFileAndWorkspaceSavedState(editor.meta.name)
+    updatePouReturnType(pouName, value)
+    handleFileAndWorkspaceSavedState(pouName)
   }
 
   // const forbiddenVariableToBeRemoved =
@@ -624,8 +632,8 @@ const VariablesEditor = ({ name: propName, isActive: _isActive = true }: Variabl
   /** Commits the POU description from the properties popover; leaving it unchanged is not an edit. */
   const commitDescription = (value: string) => {
     if (isEditingLocked || value === (pou?.documentation ?? '')) return
-    updatePouDocumentation(editor.meta.name, value)
-    handleFileAndWorkspaceSavedState(editor.meta.name)
+    updatePouDocumentation(pouName, value)
+    handleFileAndWorkspaceSavedState(pouName)
   }
 
   const toggleColumnFilters = () => {
@@ -885,7 +893,7 @@ const VariablesEditor = ({ name: propName, isActive: _isActive = true }: Variabl
         })
       })
     })
-    handleFileAndWorkspaceSavedState(editor.meta.name)
+    handleFileAndWorkspaceSavedState(pouName)
   }
 
   const _syncNodesWithVariablesFBD = (
@@ -943,12 +951,12 @@ const VariablesEditor = ({ name: propName, isActive: _isActive = true }: Variabl
         applyVariableToNodeFBD(selectedVariable, node.id, flow.name, fbdFlows, updateNode)
       })
     })
-    handleFileAndWorkspaceSavedState(editor.meta.name)
+    handleFileAndWorkspaceSavedState(pouName)
   }
 
   const commitCode = async (): Promise<boolean> => {
     try {
-      pushToHistory(editor.meta.name)
+      pushToHistory(pouName)
 
       let language: string | undefined
       if (editor.type === 'plc-graphical') {
@@ -1027,7 +1035,7 @@ const VariablesEditor = ({ name: propName, isActive: _isActive = true }: Variabl
         const impact = findAllReferencesToVariable(
           pair.oldName,
           pair.oldVariable.type,
-          editor.meta.name,
+          pouName,
           pous,
           ladderFlows,
           fbdFlows,
@@ -1119,7 +1127,7 @@ const VariablesEditor = ({ name: propName, isActive: _isActive = true }: Variabl
         fbdFlows: freshFBDFlows,
       } = store.getState()
 
-      const freshPou = freshPous.find((p) => p.name === editor.meta.name)
+      const freshPou = freshPous.find((p) => p.name === pouName)
       const freshVariables = freshPou?.interface?.variables ?? []
 
       if (language === 'ld') {
@@ -1134,7 +1142,7 @@ const VariablesEditor = ({ name: propName, isActive: _isActive = true }: Variabl
         const impact = findAllReferencesToVariable(
           pair.oldName,
           pair.oldVariable.type,
-          editor.meta.name,
+          pouName,
           freshPous,
           freshLadderFlows,
           freshFBDFlows,
@@ -1158,7 +1166,7 @@ const VariablesEditor = ({ name: propName, isActive: _isActive = true }: Variabl
       }
 
       setParseError(null)
-      handleFileAndWorkspaceSavedState(editor.meta.name)
+      handleFileAndWorkspaceSavedState(pouName)
 
       // The text the user wrote IS the declaration (DOPE-650) — record it as
       // the POU's, rather than clearing it and letting a serialisation of the
@@ -1188,7 +1196,7 @@ const VariablesEditor = ({ name: propName, isActive: _isActive = true }: Variabl
         buildTypeContext(pous, dataTypes, libraries),
       )
       if (committedText !== editorCode) setEditorCode(committedText)
-      setPouVariablesText(editor.meta.name, committedText)
+      setPouVariablesText(pouName, committedText)
       lastParsedCodeRef.current = committedText
 
       return true
@@ -1319,7 +1327,7 @@ const VariablesEditor = ({ name: propName, isActive: _isActive = true }: Variabl
                     className='z-50 flex w-80 flex-col gap-2 rounded-lg border border-neutral-200 bg-white p-3 text-xs shadow-lg dark:border-neutral-800 dark:bg-neutral-950'
                   >
                     <p className='font-semibold text-neutral-850 dark:text-neutral-300'>
-                      {editor.meta.name}{' '}
+                      {pouName}{' '}
                       <span className='font-normal text-neutral-500'>· {POU_TYPE_LABEL[pou?.pouType ?? ''] ?? ''}</span>
                     </p>
                     <textarea
@@ -1360,7 +1368,7 @@ const VariablesEditor = ({ name: propName, isActive: _isActive = true }: Variabl
               returnRow={
                 isFunction
                   ? {
-                      name: editor.meta.name,
+                      name: pouName,
                       type: returnType,
                       options: returnTypeOptions,
                       disabled: isEditingLocked,
@@ -1387,7 +1395,7 @@ const VariablesEditor = ({ name: propName, isActive: _isActive = true }: Variabl
               onCodeChange={setEditorCode}
               shouldUseDarkMode={shouldUseDarkMode}
               cursorPosition={codeEditorCursorPosition}
-              pouName={editor.meta.name}
+              pouName={pouName}
             />
 
             {parseError && <p className='mt-2 text-xs text-red-500'>Error: {parseError}</p>}

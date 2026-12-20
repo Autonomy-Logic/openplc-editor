@@ -130,10 +130,13 @@ export function applyCloudProjectSave(files: WriteProjectFiles): Promise<void> {
     const dir = workingCopyDir(files.projectPath)
     const writes = plannedWrites(dir, files)
     const deletions = files.deletions.filter((path) => path.length > 0).map((path) => insidePath(dir, path))
+    const emptied = (files.emptiedFolders ?? []).map((path) => insidePath(dir, path))
 
     lastApplied.set(files.projectPath, ++sequence)
     await writeAll(writes)
     for (const target of deletions) await fs.rm(target, { force: true })
+    // rmdir removes a folder only when it is empty; one that still holds a file stays.
+    for (const target of emptied) await fs.rmdir(target).catch(() => undefined)
   })
 }
 

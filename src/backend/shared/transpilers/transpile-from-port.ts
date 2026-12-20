@@ -18,6 +18,7 @@ import type {
   PLCVariableType,
   VariableClass,
 } from '../../../middleware/shared/ports/types'
+import { isSfcChart } from '../../../middleware/shared/utils/sfc-layout/model'
 import type {
   TranspileBody,
   TranspileBodyLanguage,
@@ -40,7 +41,7 @@ export function fromPortShape(data: PLCProjectData): TranspileProject {
   const lists = (data.globalVariableLists ?? []).filter((list) => list.variables.length > 0)
 
   return {
-    pous: data.pous.map((pou) => withGlobalListExternals(projectPou(pou), lists)),
+    pous: data.pous.map((pou) => withGlobalListExternals(withSfcBlock(projectPou(pou), data.sfcBlocks), lists)),
     dataTypes: [...(data.dataTypes ?? []).map(projectDataType), ...lists.map(globalListStruct)],
     configuration: {
       tasks: (resource?.tasks ?? []).map(projectTask),
@@ -90,6 +91,12 @@ function withGlobalListExternals(pou: TranspilePou, lists: PLCGlobalVariableList
   return { ...pou, interface: { ...pou.interface, variables: [...pou.interface.variables, ...externals] } }
 }
 
+/** Marks the POU that the project lists as an SFC action or transition block. */
+function withSfcBlock(pou: TranspilePou, blocks: PLCProjectData['sfcBlocks']): TranspilePou {
+  const block = blocks?.find((candidate) => candidate.name === pou.name)
+  return block === undefined ? pou : { ...pou, sfcBlock: { kind: block.kind, parent: block.pou } }
+}
+
 function projectPou(pou: PLCPou): TranspilePou {
   const variables = (pou.interface?.variables ?? []).map(projectVariable)
   return {
@@ -117,8 +124,8 @@ function projectBody(body: PLCBody): TranspileBody {
     case 'fbd':
       return { language: 'fbd', value: projectFbdBody(body.value) }
     case 'sfc':
-      // SFC is not ported yet: ST passthrough so legacy fixtures do not crash the transpiler.
-      return { language: 'st', value: String(body.value ?? '') }
+      if (!isSfcChart(body.value)) throw new Error('The SFC chart could not be read')
+      return { language: 'sfc', value: body.value }
   }
 }
 

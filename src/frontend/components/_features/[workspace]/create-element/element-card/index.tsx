@@ -96,8 +96,7 @@ const getBlockedLanguageStyle = (isBlocked: boolean) =>
   isBlocked ? 'hover:bg-white dark:hover:bg-neutral-950 cursor-not-allowed pointer-events-none opacity-30' : ''
 
 const BlockedLanguagesStyles = {
-  'Sequential Functional Chart':
-    'hover:bg-white dark:hover:bg-neutral-950 cursor-not-allowed pointer-events-none opacity-30',
+  'Sequential Functional Chart': '',
   'Functional Block Diagram': '',
   'Ladder Diagram': '',
   'Structured Text': '',
@@ -969,6 +968,9 @@ const ElementCard = (props: ElementCardProps): ReactNode => {
                                 side='bottom'
                               >
                                 {PouLanguageSources.filter((lang) => {
+                                  // A function keeps no state between calls, so it cannot be a chart.
+                                  if (target === 'function' && lang.value === 'Sequential Functional Chart')
+                                    return false
                                   if (target === 'function-block') return true
                                   return lang.value !== 'Python' && lang.value !== 'C/C++'
                                 }).map((lang) => {

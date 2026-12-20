@@ -9,6 +9,7 @@ import { useTargetCapabilities } from '../../../../hooks/use-target-capabilities
 import { useOpenPLCStore } from '../../../../store'
 import { cn } from '../../../../utils/cn'
 import { ElementCard } from './element-card'
+import { SfcBlockCard } from './sfc-block'
 
 type CreatePLCElementType =
   | 'function'
@@ -20,6 +21,8 @@ type CreatePLCElementType =
   | 'remote-device'
   | 'hmi-screen'
   | 'hmi-widget'
+  | 'sfc-action-block'
+  | 'sfc-transition-block'
 
 const CreatePLCElement = () => {
   const {
@@ -44,6 +47,8 @@ const CreatePLCElement = () => {
       'function',
       'function-block',
       'program',
+      'sfc-action-block',
+      'sfc-transition-block',
       'data-type',
       'global-variable-list',
       'server',
@@ -91,9 +96,17 @@ const CreatePLCElement = () => {
              line beside its icon and arrow. */
           className='box flex h-fit w-[222px] flex-col gap-2 rounded-lg bg-white p-2 dark:bg-neutral-950'
         >
-          {CreatePLCElementTypes.map((target) => (
-            <ElementCard key={`unique ${target}`} target={target} closeContainer={setIsContainerOpen} />
-          ))}
+          {CreatePLCElementTypes.map((target) =>
+            target === 'sfc-action-block' || target === 'sfc-transition-block' ? (
+              <SfcBlockCard
+                key={target}
+                kind={target === 'sfc-action-block' ? 'action' : 'transition'}
+                closeContainer={setIsContainerOpen}
+              />
+            ) : (
+              <ElementCard key={`unique ${target}`} target={target} closeContainer={setIsContainerOpen} />
+            ),
+          )}
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>

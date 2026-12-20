@@ -5,9 +5,9 @@
  *   - Data types, configuration, textual POUs (ST / IL / Python / C++)
  *     emit directly from the IR via `./emit/*`.
  *   - Graphical POUs (LD / FBD) emit via the React Flow walker
- *     (`./walker/`), wrapped by `./emit/pou-graphical.ts`.  SFC is
- *     currently unsupported — `from-schema.ts` throws at projection
- *     time.
+ *     (`./walker/`), wrapped by `./emit/pou-graphical.ts`.
+ *   - SFC POUs emit via `./emit/pou-sfc.ts`, together with their
+ *     action and transition blocks.
  *
  * Callers project their own project shape into `TranspileProject`
  * via `fromSchemaShape` (defined here, against the schema-shape
@@ -17,6 +17,7 @@
 import { generateConfigurations } from './emit/configuration'
 import { generateDataTypes } from './emit/data-types'
 import { generateGraphicalPou } from './emit/pou-graphical'
+import { generateSfcPou } from './emit/pou-sfc'
 import { generateTextualPou } from './emit/pou-textual'
 import { buildPouEmissionOrder } from './pou-emission-order'
 import type { TranspileProject } from './types'
@@ -83,8 +84,22 @@ export function transpileToSt(project: TranspileProject): TranspileResult {
   const orderedPous = buildPouEmissionOrder(project.pous)
   for (const pou of orderedPous) {
     try {
+      if (pou.sfcBlock !== undefined) {
+        // Emitted with its parent, over the parent's variables.
+        const parent = project.pous.find((candidate) => candidate.name === pou.sfcBlock?.parent)
+        if (parent === undefined || parent.body.language !== 'sfc') {
+          errors.push(`Block "${pou.name}": its SFC POU "${pou.sfcBlock.parent}" is not in the project`)
+        }
+        continue
+      }
       if (TEXTUAL_LANGUAGES.has(pou.body.language)) {
         const chunks = generateTextualPou(pou, project)
+        pieces.push(chunks.map((c) => c[0]).join(''))
+        pouNames.push(pou.name)
+        continue
+      }
+      if (pou.body.language === 'sfc') {
+        const chunks = generateSfcPou(pou, project)
         pieces.push(chunks.map((c) => c[0]).join(''))
         pouNames.push(pou.name)
         continue

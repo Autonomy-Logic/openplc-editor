@@ -107,6 +107,7 @@ const WorkspaceScreen = () => {
   const editor = useOpenPLCStore(useCallback((s) => s.editor, []))
   // Multi-mounted with CSS-toggled visibility to keep Monaco / ReactFlow instances alive across tab switches.
   const editors = useOpenPLCStore(useCallback((s) => s.editors, []))
+  const sfcBlocks = useOpenPLCStore((s) => s.sfcBlocks)
   const searchResults = useOpenPLCStore(useCallback((s) => s.searchResults, []))
   const projectPous = useOpenPLCStore(useCallback((s) => s.project.data.pous, []))
   // The library-debug harness POU is added to the list, not substituted, so a mid-session debug-flag change still applies.
@@ -849,7 +850,11 @@ const WorkspaceScreen = () => {
                                     const isActive = editor.meta.name === model.meta.name
                                     return (
                                       <div key={model.meta.name} className={cn('h-full w-full', !isActive && 'hidden')}>
-                                        <VariablesEditor name={model.meta.name} isActive={isActive} />
+                                        <VariablesEditor
+                                          name={model.meta.name}
+                                          pou={sfcBlocks.find((block) => block.name === model.meta.name)?.pou}
+                                          isActive={isActive}
+                                        />
                                       </div>
                                     )
                                   })}

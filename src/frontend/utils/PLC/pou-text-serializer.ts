@@ -1,4 +1,6 @@
 import type { PLCPou } from '../../../middleware/shared/ports/types'
+import { createInitialChart, isSfcChart } from '../../../middleware/shared/utils/sfc-layout/model'
+import { printSfcChart } from '../../../middleware/shared/utils/sfc-layout/text'
 import { generateIecVariablesToString } from '../generate-iec-variables-to-string'
 import { getEndKeyword, getStartKeyword } from './pou-file-extensions'
 
@@ -68,6 +70,19 @@ export const serializeGraphicalPouToString = (pou: SerializablePou): string => {
   return result
 }
 
+/** An SFC POU: the declarations of any POU, then its chart as text. */
+export const serializeSfcPouToString = (pou: SerializablePou): string => {
+  const chart = isSfcChart(pou.body.value) ? pou.body.value : createInitialChart()
+
+  let result = formatDocumentation(pou.documentation)
+  result += buildDeclaration(pou)
+  result += buildVariables(pou) + '\n\n'
+  result += printSfcChart(chart) + '\n\n'
+  result += getEndKeyword(pou.pouType)
+
+  return result
+}
+
 export const serializePouToText = (pou: SerializablePou): string => {
   const language = pou.body.language
 
@@ -77,6 +92,8 @@ export const serializePouToText = (pou: SerializablePou): string => {
     return serializeHybridPouToString(pou)
   } else if (language === 'ld' || language === 'fbd') {
     return serializeGraphicalPouToString(pou)
+  } else if (language === 'sfc') {
+    return serializeSfcPouToString(pou)
   } else {
     throw new Error(`Unsupported language: ${language}`)
   }

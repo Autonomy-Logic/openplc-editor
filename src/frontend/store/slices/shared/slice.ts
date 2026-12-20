@@ -11,6 +11,7 @@ import {
 } from '../../../../middleware/shared/utils/hmi/references'
 import { describeAliasRename } from '../../../../middleware/shared/utils/iec-address/normalize-aliases'
 import { migrateLadderRungs, pouLabelSource } from '../../../../middleware/shared/utils/ladder-layout'
+import { isSfcChart, renameBlockReferences } from '../../../../middleware/shared/utils/sfc-layout/model'
 import { findAllReferencesToDataType } from '../../../utils/data-type-references'
 import type { DataTypeReferenceImpactAnalysis } from '../../../utils/data-type-references/types'
 import { buildTypeContext, parseIecStringToVariables } from '../../../utils/generate-iec-string-to-variables'
@@ -257,13 +258,21 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
       getState().modalActions.openModal('confirm-delete-element', { name, elementType: 'pou' })
     },
 
-    delete: (name) =>
-      deleteElement(
-        getState(),
-        name,
-        (n) => getState().projectActions.deletePou(n),
-        (n) => getState().libraryActions.removeUserLibrary(n),
-      ),
+    delete: (name) => {
+      const remove = (pouName: string) =>
+        deleteElement(
+          getState(),
+          pouName,
+          (n) => getState().projectActions.deletePou(n),
+          (n) => getState().libraryActions.removeUserLibrary(n),
+        )
+      // The blocks of an SFC POU go with it, while the POU still tells where their files are.
+      const blocks = getState().sfcBlocks ?? []
+      for (const block of blocks.filter((candidate) => candidate.pou === name)) remove(block.name)
+      const result = remove(name)
+      getState().sfcBlockActions?.set(blocks.filter((candidate) => candidate.pou !== name && candidate.name !== name))
+      return result
+    },
 
     rename: (oldName, newName) => {
       const state = getState()
@@ -279,7 +288,18 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
         (o, n) => {
           state.projectActions.updatePouName(o, n)
         },
-        (o, n) => state.libraryActions.updateLibraryName(o, n),
+        (o, n) => {
+          const block = state.sfcBlocks?.find((candidate) => candidate.name === o)
+          state.sfcBlockActions?.renamePou(o, n)
+          state.libraryActions.updateLibraryName(o, n)
+          // The chart of the owning POU names its blocks, so it follows the rename.
+          const owner = block ? getState().project.data.pous.find((pou) => pou.name === block.pou) : undefined
+          if (!block || !owner || !isSfcChart(owner.body.value)) return
+          const chart = renameBlockReferences(owner.body.value, block.kind, o, n)
+          if (chart === owner.body.value) return
+          state.projectActions.updatePou({ name: owner.name, content: { language: 'sfc', value: chart } })
+          state.sharedWorkspaceActions.handleFileAndWorkspaceSavedState(owner.name)
+        },
       )
     },
 
@@ -1021,6 +1041,7 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
       getState().libraryActions.clearUserLibraries()
       getState().fbdFlowActions.clearFBDFlows()
       getState().ladderFlowActions.clearLadderFlows()
+      getState().sfcBlockActions?.set([])
       getState().projectActions.clearProjects()
       getState().deviceActions.clearDeviceDefinitions()
       getState().workspaceActions.clearWorkspace()
@@ -1082,6 +1103,7 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
         meta: data.meta,
         data: data.projectData,
       })
+      getState().sfcBlockActions?.set(data.sfcBlocks ?? [])
       getState().projectActions.setUnparsedDataTypeFiles(data.unparsedDataTypeFiles ?? [])
       getState().versionControlActions.setRawLoadedContent(data.rawLoadedFiles ?? {})
       getState().projectActions.setDataTypesNeedMigration(data.dataTypesNeedMigration ?? false)
@@ -1170,8 +1192,10 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
         })
       }
 
+      // An action or transition block belongs to its chart: no other POU can call it.
+      const sfcBlockNames = new Set((data.sfcBlocks ?? []).map((block) => block.name))
       pous.forEach((pou) => {
-        if (pou.pouType !== 'program') {
+        if (pou.pouType !== 'program' && !sfcBlockNames.has(pou.name)) {
           getState().libraryActions.addLibrary(pou.name, pou.pouType)
         }
       })

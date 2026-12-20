@@ -104,12 +104,11 @@ describe('GraphicalPlacementProvider', () => {
     ['the debugger is visible', { debugger: true }],
     ['the editor is read-only', { readOnly: true }],
     ['the editor is not the active tab', { isActive: false }],
-    ['the language has no elements', { language: 'sfc' as const }],
   ])('does nothing when %s', (_, flags) => {
     const { store } = setup({
       readOnly: 'readOnly' in flags,
       isActive: !('isActive' in flags),
-      language: 'language' in flags ? flags.language : 'ld',
+      language: 'ld',
     })
     if ('debugger' in flags) act(() => store.getState().workspaceActions.setDebuggerVisible(true))
     openMenuAt()

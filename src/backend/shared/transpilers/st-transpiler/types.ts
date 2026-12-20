@@ -28,6 +28,8 @@ export interface TranspilePou {
   /** Empty for POUs with no parameters / locals. */
   interface: TranspilePouInterface
   body: TranspileBody
+  /** Set on an SFC action or transition block: it is emitted with its parent POU, over the parent's variables. */
+  sfcBlock?: { kind: 'action' | 'transition'; parent: string }
 }
 
 export interface TranspilePouInterface {
@@ -52,6 +54,10 @@ export type TranspileBody =
   | {
       language: 'fbd'
       value: import('./walker/fbd').RFFbdBody
+    }
+  | {
+      language: 'sfc'
+      value: import('../../../../middleware/shared/utils/sfc-layout/model').SfcChart
     }
 
 /* ──────────────────────────── variable ──────────────────────────────────── */

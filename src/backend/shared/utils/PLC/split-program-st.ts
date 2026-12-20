@@ -24,7 +24,8 @@ export interface KnownPou {
   /** POU name as the user knows it.  Strucpp uppercases internally; we
    *  match case-insensitively against the transpiler output. */
   name: string
-  kind: 'PROGRAM' | 'FUNCTION' | 'FUNCTION_BLOCK'
+  /** ACTION and TRANSITION are the blocks of an SFC POU, emitted under an `sfc_parent` attribute line. */
+  kind: 'PROGRAM' | 'FUNCTION' | 'FUNCTION_BLOCK' | 'ACTION' | 'TRANSITION'
   /**
    * Source language for the POU.  Used to pick the right file
    *  extension when emitting per-POU files: `.il` for Instruction
@@ -88,7 +89,7 @@ function findPouEnd(lines: string[], headerLine: number, kind: KnownPou['kind'])
   const endRe = new RegExp(`^END_${kind}\\b`, 'i')
   // Bail out if a new top-level keyword appears before the closing
   // keyword — implies a malformed file or a POU we didn't expect.
-  const otherStartRe = /^(PROGRAM|FUNCTION|FUNCTION_BLOCK|TYPE|CONFIGURATION|VAR_GLOBAL)\b/i
+  const otherStartRe = /^(PROGRAM|FUNCTION|FUNCTION_BLOCK|ACTION|TRANSITION|TYPE|CONFIGURATION|VAR_GLOBAL)\b/i
   for (let i = headerLine + 1; i < lines.length; i++) {
     if (endRe.test(lines[i])) return i
     if (otherStartRe.test(lines[i])) return -1
@@ -160,10 +161,13 @@ export function splitProgramSt(source: string, knownPous: KnownPou[]): SplitProg
     }
     const endIdx = findPouEnd(lines, headerIdx, pou.kind)
     if (endIdx === -1) return null
+    // A block's attribute line names its parent POU and belongs to its file.
+    const isBlock = pou.kind === 'ACTION' || pou.kind === 'TRANSITION'
+    const attributeLines = isBlock && headerIdx > 0 && /^\{attribute\b/i.test(lines[headerIdx - 1]) ? 1 : 0
     pouRanges.push({
       name: pou.name,
       kind: pou.kind,
-      startLine: headerIdx + 1,
+      startLine: headerIdx + 1 - attributeLines,
       endLine: endIdx + 1,
       ...(pou.language ? { language: pou.language } : {}),
     })

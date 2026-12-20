@@ -138,7 +138,7 @@ function fullProject(): PLCProjectData {
       pou({ name: 'Script', body: { language: 'python', value: 'pass' } }),
       pou({ name: 'Native', body: { language: 'cpp', value: '// c++' } }),
       // Not ported yet: falls back to ST passthrough rather than crashing a fixture.
-      pou({ name: 'Steps', body: { language: 'sfc', value: 'flag := TRUE;' } }),
+      pou({ name: 'Steps', body: { language: 'sfc', value: { sequence: [] } } }),
     ],
     configurations: {
       resource: {
@@ -167,7 +167,7 @@ describe('projecting the store shape into the transpiler IR', () => {
       'Compute:il',
       'Script:python',
       'Native:cpp',
-      'Steps:st',
+      'Steps:sfc',
     ])
     expect(ir.pous[0].documentation).toBe('main program')
     expect(ir.pous[3].interface.returnType).toBe('INT')
@@ -307,12 +307,12 @@ describe('projecting the store shape into the transpiler IR', () => {
         pou({ name: 'B', body: { language: 'IL', value: 'LD x' } }),
         pou({ name: 'C', body: { language: 'LD', value: { rungs: [] } } }),
         pou({ name: 'D', body: { language: 'FBD', value: { rung: {} } } }),
-        pou({ name: 'E', body: { language: 'SFC', value: 'y;' } }),
+        pou({ name: 'E', body: { language: 'SFC', value: { sequence: [] } } }),
       ],
       configurations: EMPTY_RESOURCE,
     })
 
-    expect(ir.pous.map((p) => p.body.language)).toEqual(['st', 'il', 'ld', 'fbd', 'st'])
+    expect(ir.pous.map((p) => p.body.language)).toEqual(['st', 'il', 'ld', 'fbd', 'sfc'])
   })
 
   it('projects data types into the scalar shapes the schema side uses', () => {

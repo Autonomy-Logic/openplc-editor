@@ -102,12 +102,16 @@ const reasonOf = (error: unknown): string => (error instanceof Error ? error.mes
 
 const ignore = (): void => undefined
 
+/** Compile jobs from which one build may use more than one worker although the toolchain is not held. */
+export const LARGE_BUILD_JOBS = 8
+
 /** How long a worker limit read from the platform's free memory is reused before it is read again. */
 const LIMIT_TTL_MS = 1000
 
 /**
  * Runs clang jobs on one worker, one job at a time each; jobs wait in a queue. A worker starts with the first job and
- * workers end on `release()`. While held (`setHeld`), the pool grows to more workers, each started when every worker
+ * workers end on `release()`. While held (`setHeld`), or from a build of LARGE_BUILD_JOBS jobs or more until the next
+ * `release()` (`concurrencyFor`), the pool grows to more workers, each started when every worker
  * is busy and jobs wait, as many as `clangWorkerLimit` allows from the platform's free memory at that moment, one
  * loading at a time. A worker counts from its spawn until its termination has settled, and no worker starts while one
  * is stopping. A worker that fails or runs a job past its deadline is terminated and its job fails. When the only
@@ -126,6 +130,7 @@ export class ClangWorkerPool implements WasmClangRunner {
   private discarding: Promise<void> | null = null
   private nextId = 1
   private held = false
+  private largeBuild = false
   private growthFailed = false
   private limitCache: { at: number; value: number } | null = null
 
@@ -137,8 +142,17 @@ export class ClangWorkerPool implements WasmClangRunner {
     this.jobDeadlineMs = options.jobDeadlineMs ?? JOB_DEADLINE_MS
   }
 
-  /** Jobs that may run at once: the worker limit while held, else 1. */
+  /** Jobs that may run at once: the worker limit while held or in a large build, else 1. */
   get concurrency(): number {
+    return this.limit()
+  }
+
+  /** Jobs a build with `jobs` compile jobs may run at once; a large build may grow the pool until `release()`. */
+  concurrencyFor(jobs: number): number {
+    if (jobs >= LARGE_BUILD_JOBS && !this.largeBuild) {
+      this.largeBuild = true
+      this.limitCache = null
+    }
     return this.limit()
   }
 
@@ -187,6 +201,8 @@ export class ClangWorkerPool implements WasmClangRunner {
     if (this.queue.length > 0 || this.workers.some((w) => w.state.kind === 'busy')) return
     this.loadFailure = null
     this.growthFailed = false
+    this.largeBuild = false
+    this.limitCache = null
     for (const worker of this.workers.splice(0)) {
       if (worker.state.kind === 'loading') clearTimeout(worker.state.loadTimer)
       this.stop(worker.handle)
@@ -194,9 +210,12 @@ export class ClangWorkerPool implements WasmClangRunner {
     await Promise.all([...this.stops])
   }
 
-  /** Workers allowed now: 1 unless held, else the limit from the platform's free memory, read at most once a second. */
+  /**
+   * Workers allowed now: 1 unless held or in a large build, else the limit from the platform's free memory, read at
+   * most once a second.
+   */
   private limit(): number {
-    if (!this.held || this.growthFailed) return 1
+    if ((!this.held && !this.largeBuild) || this.growthFailed) return 1
     const now = Date.now()
     if (!this.limitCache || now - this.limitCache.at > LIMIT_TTL_MS) {
       this.limitCache = {

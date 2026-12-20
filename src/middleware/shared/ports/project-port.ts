@@ -1,6 +1,7 @@
 import type * as PdfJsLib from 'pdfjs-dist'
 import { z } from 'zod'
 
+import type { SfcBlock } from '../utils/sfc-layout/blocks'
 import type { PrintRequest } from './print-types'
 import type { DeviceConfiguration, DevicePin, PLCProjectData, ProjectMeta, RecentProject, Unsubscribe } from './types'
 
@@ -24,6 +25,8 @@ export interface ProjectResponse {
     warnings?: string[]
     /** Non-empty forces the project open empty and read-only, so a save can't overwrite the real content. */
     fatalErrors?: string[]
+    /** The action and transition blocks of the SFC POUs; each one is also a POU of `projectData`. */
+    sfcBlocks?: SfcBlock[]
     /** Kept raw so the save flow echoes unparseable `.dt` files back verbatim. */
     unparsedDataTypeFiles?: RawProjectFile[]
     /** Captured pre-parse, so the save flow can re-upload unedited files byte-identical. */
@@ -69,6 +72,8 @@ export interface WriteProjectFiles {
   hmiFiles: RawProjectFile[]
   /** Relative paths to delete from disk (e.g. 'pous/programs/OldPou.st') */
   deletions: string[]
+  /** Relative folders to remove when no file is left in them (e.g. 'pous/programs/OldChart'). */
+  emptiedFolders?: string[]
 }
 
 const RawProjectFileSchema = z.object({
@@ -89,6 +94,7 @@ export const WriteProjectFilesSchema = z.object({
   dataTypeFiles: z.array(RawProjectFileSchema),
   hmiFiles: z.array(RawProjectFileSchema),
   deletions: z.array(z.string()),
+  emptiedFolders: z.array(z.string()).optional(),
 }) satisfies z.ZodType<WriteProjectFiles>
 
 /** `signed-out` is 401/403/no session; `unreachable` is no answer or a 5xx. Absent when the cause is unknown. */

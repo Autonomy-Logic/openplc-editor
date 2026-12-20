@@ -24,6 +24,7 @@ import type { ModalSlice } from '../modal'
 import type { ProjectSlice } from '../project'
 import type { RuntimeProvisioningSlice } from '../runtime-provisioning'
 import type { SearchSlice } from '../search'
+import type { SfcBlock, SfcBlocksSlice } from '../sfc'
 import type { TabsSlice } from '../tabs'
 import type { VersionControlSlice } from '../version-control'
 import type { WorkspaceSlice } from '../workspace'
@@ -45,6 +46,8 @@ export type SharedRootState = AISlice &
   HistorySlice &
   VersionControlSlice &
   RuntimeProvisioningSlice &
+  // Optional: the shared slice also runs in stores built without the SFC slice.
+  Partial<SfcBlocksSlice> &
   SharedSlice
 
 export type SharedResponse = {
@@ -213,6 +216,8 @@ export type OpenProjectResponseData = {
   warnings?: string[]
   /** Non-empty opens the project empty and read-only. */
   fatalErrors?: string[]
+  /** The action and transition blocks of the SFC POUs; each one is also a POU of `projectData`. */
+  sfcBlocks?: SfcBlock[]
   /** `datatypes/*.dt` files that failed to parse on load, preserved
    *  raw so the save flow echoes them back verbatim. */
   unparsedDataTypeFiles?: RawProjectFile[]
