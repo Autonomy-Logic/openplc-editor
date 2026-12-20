@@ -48,7 +48,7 @@ export type AIShellActions = {
   setError: (error: string | null) => void
   selectPath: (path: string | null) => void
   reset: () => void
-  /** Ends the agent session of this store's project, dropping its pending changes. */
+  /** Ends the agent session of this store's project, dropping its pending changes, and tells `onAgentSessionEnd`. */
   endSession: () => void
 }
 

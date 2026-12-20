@@ -196,6 +196,68 @@ describe('a turn of the shell agent', () => {
     expect(result.stderr).toContain('the command was cancelled')
   })
 
+  it('ends the running turn when the project closes, and drops what that turn reports afterwards', async () => {
+    const first = sendAgentTurn(store, 'first')
+    await settled()
+    finish({ type: 'done', usage: { costUsd: 1, tokens: 10 } })
+    await first
+
+    let late: (event: AgentTurnEvent) => void = () => undefined
+    let oldSignal: AbortSignal | undefined
+    setAgentTurnRunner(async function* (prompt, { signal }) {
+      prompts.push(prompt)
+      oldSignal = signal
+      yield { type: 'text', text: `Working on ${prompt}` }
+      yield await new Promise<AgentTurnEvent>((resolve) => (late = resolve))
+    })
+    const stale = sendAgentTurn(store, 'old project')
+    await settled()
+    expect(agentTurnState(store).running).toBe(true)
+
+    store.getState().sharedWorkspaceActions.clearStatesOnCloseProject()
+
+    expect(oldSignal?.aborted).toBe(true)
+    expect(agentTurnState(store)).toEqual({
+      running: false,
+      streamingMessageId: null,
+      usage: { costUsd: 0, tokens: 0 },
+    })
+    expect(store.getState().ai.isAgenticLoopRunning).toBe(false)
+    expect(store.getState().ai.isLoading).toBe(false)
+
+    setAgentTurnRunner(runner)
+    const next = sendAgentTurn(store, 'new project')
+    await settled()
+    expect(prompts).toEqual(['first', 'old project', 'new project'])
+    const nextAnswer = messages()[1].id
+
+    late({ type: 'done', usage: { costUsd: 5, tokens: 50 } })
+    await stale
+    expect(agentTurnState(store)).toEqual({
+      running: true,
+      streamingMessageId: nextAnswer,
+      usage: { costUsd: 0, tokens: 0 },
+    })
+    expect(store.getState().ai.isAgenticLoopRunning).toBe(true)
+    expect(messages().map((message) => message.content)).toEqual(['new project', 'Working on new project'])
+
+    finish({ type: 'done', usage: { costUsd: 2, tokens: 20 } })
+    await next
+    expect(agentTurnState(store)).toEqual({
+      running: false,
+      streamingMessageId: null,
+      usage: { costUsd: 2, tokens: 20 },
+    })
+  })
+
+  it('does not reach the next project from a turn whose project closed while its files were read', async () => {
+    const stale = sendAgentTurn(store, 'old project', [new File(['tag,address\n'], 'tags.csv')])
+    store.getState().sharedWorkspaceActions.clearStatesOnCloseProject()
+    await stale
+    expect(prompts).toEqual([])
+    expect((await agentShellSession(store).run('ls /attachments')).stdout).toBe('')
+  })
+
   it('shows what went wrong when the runner fails', async () => {
     setAgentTurnRunner(() => {
       throw new Error('no relay')

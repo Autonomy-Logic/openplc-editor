@@ -64,6 +64,8 @@ const launchOf = (ref: { current: Promise<boolean> | null }): Promise<boolean> |
 
 const withErrors = (reason: string, errors: string): string => (errors === '' ? reason : `${reason}\n${errors}`)
 
+const CANCELLED = 'the request was cancelled; no debug session was left open'
+
 function waitUntil(done: () => boolean, timeoutMs: number): Promise<boolean> {
   return new Promise((resolve) => {
     const started = Date.now()
@@ -107,8 +109,9 @@ export function useAgentDebugger(args: UseAgentDebuggerArgs): void {
 
     const isOpen = (): boolean => store.getState().workspace.isDebuggerVisible
 
-    const open = async (): Promise<AgentDebugOutcome> => {
+    const open = async (signal?: AbortSignal): Promise<AgentDebugOutcome> => {
       const { build, startDeviceSession, isBusy, simulatorRun, agentDrivenRef } = argsRef.current
+      if (signal?.aborted) return fail(CANCELLED)
       if (isOpen()) return OK
       const refusal = engineeringActionRefusal(store.getState().runtimeConnection.accountRole, 'debugger')
       if (refusal !== null) return fail(refusal)
@@ -120,12 +123,17 @@ export function useAgentDebugger(args: UseAgentDebuggerArgs): void {
         if (target().simulator) {
           const { pendingSimulatorDebugRef, simulatorLaunchRef } = argsRef.current
           if (simulator.isRunning()) await simulatorRun.stop()
+          if (signal?.aborted) return fail(CANCELLED)
           pendingSimulatorDebugRef.current = true
           simulatorLaunchRef.current = null
           const built = await build()
           pendingSimulatorDebugRef.current = false
           if (!built) return fail(withErrors('the project was not built for the simulator', errorsSince(store, seen)))
           const launched = await (launchOf(simulatorLaunchRef) ?? Promise.resolve(false))
+          if (signal?.aborted) {
+            if (isOpen() || simulator.isRunning()) await simulatorRun.stop()
+            return fail(CANCELLED)
+          }
           if (!launched || !isOpen()) {
             return fail(withErrors('the simulator did not start with a debug session', errorsSince(store, seen)))
           }
@@ -134,6 +142,10 @@ export function useAgentDebugger(args: UseAgentDebuggerArgs): void {
 
         await startDeviceSession()
         const settled = await waitUntil(() => isOpen() || !argsRef.current.isBusy(), AGENT_DEBUG_OPEN_TIMEOUT_MS)
+        if (signal?.aborted) {
+          if (isOpen()) await argsRef.current.debugSession.stopSession()
+          return fail(CANCELLED)
+        }
         if (isOpen()) return OK
         return fail(
           withErrors(

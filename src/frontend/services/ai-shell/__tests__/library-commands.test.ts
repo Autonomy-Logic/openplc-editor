@@ -604,7 +604,7 @@ describe('openplc library source', () => {
     )
   })
 
-  it('reads a function to its END_FUNCTION, a definition in other casing, and every definition when there are several', async () => {
+  it('reads a block to its own END_ keyword past a commented-out header, in other casing, and every definition', async () => {
     store.getState().libraryActions.setLibrarySources({
       'oscat-basic': [
         {
@@ -618,7 +618,11 @@ describe('openplc library source', () => {
           source:
             'FUNCTION_BLOCK FT_PID\n  (* second *)\nEND_FUNCTION_BLOCK\nFUNCTION_BLOCK ft_pid\nEND_FUNCTION_BLOCK\n',
         },
-        { fileName: 'd.st', source: 'FUNCTION_BLOCK GEN_RMP\n  X := 1;\nFUNCTION_BLOCK OTHER\nEND_FUNCTION_BLOCK\n' },
+        {
+          fileName: 'd.st',
+          source:
+            'FUNCTION_BLOCK GEN_RMP\n  X := 1;\n  (*\nFUNCTION_BLOCK OTHER\n  *)\n  X := 2;\nEND_FUNCTION_BLOCK\n',
+        },
       ],
     })
     expect(await run('openplc library source DT_TO_SDT')).toBe(
@@ -638,6 +642,17 @@ describe('openplc library source', () => {
         '',
       ].join('\n'),
     )
+    expect(await run('openplc library source GEN_RMP')).toBe(
+      'Library oscat-basic, file d.st:\nFUNCTION_BLOCK GEN_RMP\n  X := 1;\n  (*\nFUNCTION_BLOCK OTHER\n  *)\n  X := 2;\nEND_FUNCTION_BLOCK\n',
+    )
+  })
+
+  it('ends a definition that lacks its END_ keyword before the next header in code', async () => {
+    store.getState().libraryActions.setLibrarySources({
+      'oscat-basic': [
+        { fileName: 'd.st', source: 'FUNCTION_BLOCK GEN_RMP\n  X := 1;\n\nFUNCTION_BLOCK OTHER\nEND_FUNCTION_BLOCK\n' },
+      ],
+    })
     expect(await run('openplc library source GEN_RMP')).toBe(
       'Library oscat-basic, file d.st:\nFUNCTION_BLOCK GEN_RMP\n  X := 1;\n',
     )
@@ -667,6 +682,276 @@ describe('openplc library source', () => {
     expect((await shell.run('openplc library source')).exitCode).toBe(2)
     expect((await shell.run('openplc library source TON FT_PID')).stderr).toContain(
       'usage: openplc library source <Block>',
+    )
+  })
+})
+
+// Lines copied from the shipped oscat-basic GEN_RDT.st and PERIOD.st.
+const GEN_RDT_SOURCE = [
+  'FUNCTION_BLOCK GEN_RDT',
+  '',
+  'VAR_INPUT',
+  '\tEnable\t\t : BOOL := TRUE ;',
+  '\tTP_Q\t\t : TIME := t#100ms ; (* Zeit Ausgang auf TRUE *)',
+  'END_VAR',
+  'VAR_OUTPUT',
+  '\txQ\t\t : BOOL ;',
+  'END_VAR',
+  '',
+  '(*',
+  'version 1.1\t16 mar. 2008',
+  'programmer \tJ. Schohaus',
+  '*)',
+  '',
+  '',
+  '(*',
+  'FUNCTION_BLOCK RDMTimer',
+  '###############################################################################',
+  '\t\t Verwendete Bibliotheken\t\t ( * werden im Baustein nicht benötigt )',
+  'Beschreibung:',
+  '*)',
+  '',
+  'tonRDMTimer ( IN:= Enable , PT:= tRDMTime );',
+  'tof_xQ ( IN:= tonRDMTimer.Q , PT:= TP_Q );',
+  '',
+  '(* revision history',
+  'J. Schohaus\t19. nov 2007\trev 1.0',
+  '\torigial version',
+  '*)',
+  '',
+  'END_FUNCTION_BLOCK',
+  '',
+].join('\n')
+
+const PERIOD_SOURCE = [
+  '﻿FUNCTION PERIOD : BOOL',
+  'VAR_INPUT',
+  '\td1 : DATE;',
+  'END_VAR',
+  '',
+  'IF day2 < day1 THEN',
+  '\t(* the period spans over the new year *)',
+  '\tPERIOD := dayx <= day2 OR dayx >= day1;',
+  'END_IF;',
+  '',
+  '(* revision history',
+  '',
+  'hm\t\t22. mar. 2008\trev 1.3',
+  '\tfunction would deliver wrong results when d1, d2 or dx are a leap_year',
+  '',
+  '*)',
+  '',
+  'END_FUNCTION',
+  '',
+].join('\n')
+
+describe('openplc library source on shipped library text', () => {
+  const sourceOnly = (sources: Record<string, Array<{ fileName: string; source: string }>>): void => {
+    store.getState().libraryActions.setLibrarySources(sources)
+  }
+
+  it('reads past comment lines that look like headers, to the END_ keyword of the block', async () => {
+    store
+      .getState()
+      .libraryActions.setSystemLibraries([
+        library('oscat-basic', [block('GEN_RDT'), block('PERIOD', { type: 'function' })]),
+      ])
+    sourceOnly({
+      'oscat-basic': [
+        { fileName: 'GEN_RDT.st', source: GEN_RDT_SOURCE },
+        { fileName: 'PERIOD.st', source: PERIOD_SOURCE },
+      ],
+    })
+    expect(await run('openplc library source GEN_RDT')).toBe(
+      `Library oscat-basic, file GEN_RDT.st:\n${GEN_RDT_SOURCE.trimEnd()}\n`,
+    )
+    expect(await run('openplc library source PERIOD')).toBe(
+      `Library oscat-basic, file PERIOD.st:\n${PERIOD_SOURCE.replace('﻿', '').trimEnd()}\n`,
+    )
+    const commented = await shell.run('openplc library source RDMTimer')
+    expect(commented.exitCode).toBe(1)
+    expect(commented.stdout).toBe('')
+    expect(commented.stderr).toContain("no library block named 'RDMTimer'")
+  })
+
+  // Lines copied from the shipped standard-widgets element.st, containers.st, display.st and primitives.st.
+  const WIDGETS_SOURCE = [
+    '(* What screen code may ask any element: where layout put it and how big it wants to be. *)',
+    'INTERFACE IHmiElement',
+    '  METHOD Right : DINT',
+    '  END_METHOD',
+    'END_INTERFACE',
+    '',
+    '(* Base of every element that holds others; only containers may sit directly on a screen. Containers fill',
+    '   the room their parent gives them unless AutoSize is turned off. *)',
+    "{attribute 'hmi_default' := 'AutoSize := TRUE'}",
+    'FUNCTION_BLOCK ABSTRACT HmiContainer EXTENDS HmiElement',
+    '  VAR_INPUT',
+    "    {attribute 'hmi_color'}",
+    '    Fill : UDINT := COLOR.Transparent;',
+    '  END_VAR',
+    'END_FUNCTION_BLOCK',
+    '',
+    '(* 270-degree arc gauge; the arc eases toward the value. *)',
+    "{attribute 'hmi_palette' := 'Display'}",
+    "{attribute 'hmi_default' := 'AutoSize := TRUE'}",
+    'FUNCTION_BLOCK HmiGauge EXTENDS HmiElement',
+    '  VAR_INPUT',
+    "    Caption : STRING(64) := 'Gauge (* END_FUNCTION_BLOCK';",
+    '  END_VAR',
+    'END_FUNCTION_BLOCK',
+    '',
+    'FUNCTION HMI_Clear : BOOL',
+    '  VAR_INPUT Color : UDINT; END_VAR',
+    '  {external hmi_clear((uint32_t)COLOR.get()); }',
+    '  HMI_Clear := TRUE;',
+    'END_FUNCTION',
+    '',
+  ]
+
+  beforeEach(() => {
+    const actions = store.getState().libraryActions
+    actions.setSystemLibraries([
+      library('extras', [block('AIN'), block('RAMP')]),
+      library('standard-widgets', [block('HMI_Clear', { type: 'function' }), block('HMICONTAINER')]),
+    ])
+    actions.setBundledLibraryNames(['extras'])
+    actions.setProjectLibraries([{ name: 'standard-widgets', version: '1.0.0' }])
+    sourceOnly({ 'standard-widgets': [{ fileName: 'widgets.st', source: WIDGETS_SOURCE.join('\n') }] })
+  })
+
+  it('reads a header with modifiers and an interface, with the comments and pragmas above them', async () => {
+    expect(await run('openplc library source HMICONTAINER')).toBe(
+      `Library standard-widgets, file widgets.st:\n${WIDGETS_SOURCE.slice(6, 15).join('\n')}\n`,
+    )
+    expect(await run('openplc library source IHmiElement')).toBe(
+      `Library standard-widgets, file widgets.st:\n${WIDGETS_SOURCE.slice(0, 5).join('\n')}\n`,
+    )
+    expect(await run('openplc library source HmiGauge')).toBe(
+      `Library standard-widgets, file widgets.st:\n${WIDGETS_SOURCE.slice(16, 24).join('\n')}\n`,
+    )
+    expect(await run('openplc library source HMI_Clear')).toBe(
+      `Library standard-widgets, file widgets.st:\n${WIDGETS_SOURCE.slice(25, 30).join('\n')}\n`,
+    )
+  })
+
+  it('points a name the library does not list, but its source defines, to the source command', async () => {
+    const result = await shell.run('openplc library show HmiGauge RAMP')
+    expect(result.exitCode).toBe(1)
+    expect(result.stdout).toContain('RAMP (function block)\nLibrary: extras\n')
+    expect(result.stderr).toBe(
+      "openplc: no library lists a block named 'HmiGauge', but the source of library standard-widgets defines it; read it: openplc library source HmiGauge\n",
+    )
+  })
+
+  it('suggests a contained name only when it is at least half as long as the typed name', async () => {
+    const long = await shell.run('openplc library show HmiPanelAINX')
+    expect(long.stderr).toBe(
+      "openplc: no library block named 'HmiPanelAINX'; find a block by what it does: openplc library search <words>\n",
+    )
+    expect((await shell.run('openplc library show XX_RAMP')).stderr).toContain('close names: RAMP (extras);')
+  })
+})
+
+describe('a block name in two libraries', () => {
+  beforeEach(() => {
+    const actions = store.getState().libraryActions
+    const real = (name: string) => ({ definition: 'base-type' as const, value: name })
+    actions.setSystemLibraries([
+      library('iec-std-functions', [
+        block('ROUND', {
+          type: 'function',
+          category: 'Numerical',
+          variables: [
+            { name: 'IN', class: 'input', type: real('ANY_REAL') },
+            { name: 'OUT', class: 'output', type: real('ANY_REAL') },
+          ],
+        }),
+      ]),
+      library('oscat-basic', [
+        block('ROUND', {
+          type: 'function',
+          category: 'Mathematical',
+          documentation: 'this function rounds a real down to n digits behind the comma.',
+          variables: [
+            { name: 'IN', class: 'input', type: real('REAL') },
+            { name: 'N', class: 'input', type: real('INT') },
+            { name: 'OUT', class: 'output', type: real('REAL') },
+          ],
+        }),
+      ]),
+    ])
+    actions.setBundledLibraryNames(['iec-std-functions', 'oscat-basic'])
+    actions.setLibrarySources({
+      'oscat-basic': [
+        {
+          fileName: 'ROUND.st',
+          source: 'FUNCTION ROUND : REAL\nVAR_INPUT\n\tin : REAL;\n\tN : INT;\nEND_VAR\nEND_FUNCTION\n',
+        },
+      ],
+    })
+  })
+
+  it('shows every block of that name, each under its library, with a note that the name is in both', async () => {
+    const out = await run('openplc library show round')
+    expect(out).toBe(
+      [
+        'ROUND is in 2 libraries (iec-std-functions, oscat-basic); each follows under its library.',
+        'From library iec-std-functions:',
+        'ROUND (function)',
+        'Library: iec-std-functions',
+        'Category: Numerical',
+        'Description: none',
+        'Declaration:',
+        'FUNCTION ROUND : ANY_REAL',
+        '  VAR_INPUT',
+        '    IN : ANY_REAL;',
+        '  END_VAR',
+        'END_FUNCTION',
+        '',
+        'From library oscat-basic:',
+        'ROUND (function)',
+        'Library: oscat-basic',
+        'Category: Mathematical',
+        'Description:',
+        'this function rounds a real down to n digits behind the comma.',
+        'Declaration:',
+        'FUNCTION ROUND : REAL',
+        '  VAR_INPUT',
+        '    IN : REAL;',
+        '    N : INT;',
+        '  END_VAR',
+        'END_FUNCTION',
+        '',
+      ].join('\n'),
+    )
+  })
+
+  it('prints the source of every library that ships one, and says which one does not', async () => {
+    expect(await run('openplc library source ROUND')).toBe(
+      [
+        'ROUND is in 2 libraries (iec-std-functions, oscat-basic); each follows under its library.',
+        'library iec-std-functions ships no source; the pins and description of ROUND: openplc library show ROUND',
+        '',
+        'Library oscat-basic, file ROUND.st:',
+        'FUNCTION ROUND : REAL',
+        'VAR_INPUT',
+        '\tin : REAL;',
+        '\tN : INT;',
+        'END_VAR',
+        'END_FUNCTION',
+        '',
+      ].join('\n'),
+    )
+    store.getState().libraryActions.setLibrarySources({})
+    const none = await shell.run('openplc library source ROUND')
+    expect(none.exitCode).toBe(1)
+    expect(none.stderr).toBe(
+      [
+        'openplc: library iec-std-functions ships no source; the pins and description of ROUND: openplc library show ROUND',
+        'openplc: library oscat-basic ships no source; the pins and description of ROUND: openplc library show ROUND',
+        '',
+      ].join('\n'),
     )
   })
 })

@@ -42,9 +42,20 @@ function parseRequest(data: unknown): HarnessRequest | null {
   return typeof command === 'string' ? { id, op, command, web } : { id, op, web }
 }
 
-async function answer(request: HarnessRequest): Promise<object> {
+const STOPPED_TURN_EXEC = {
+  stdout: '',
+  stderr: 'openplc: the turn was stopped; the command did not run\n',
+  exitCode: 124,
+}
+
+/** True while every open turn is stopping: a command arriving then comes from a stopped turn. */
+const onlyStoppedTurns = (turns: Map<string, OpenTurn>): boolean =>
+  turns.size > 0 && [...turns.values()].every((turn) => turn.stopping)
+
+async function answer(request: HarnessRequest, turns: Map<string, OpenTurn>): Promise<object> {
   switch (request.op) {
     case 'exec':
+      if (onlyStoppedTurns(turns)) return STOPPED_TURN_EXEC
       return agentShellSession(appStore).run(request.command ?? '')
     case 'prompt': {
       const session = agentShellSession(appStore)
@@ -63,6 +74,8 @@ async function answer(request: HarnessRequest): Promise<object> {
 
 interface OpenTurn {
   push: (event: AgentTurnEvent) => void
+  /** Set once the turn's signal aborts; its shell commands are no longer run. */
+  stopping: boolean
 }
 
 function parseTurnEvent(value: unknown): AgentTurnEvent | null {
@@ -117,12 +130,14 @@ function turnRunner(socket: WebSocket, turns: Map<string, OpenTurn>): AgentTurnR
     const turn = newUuid()
     const queue: AgentTurnEvent[] = []
     let wake: (() => void) | undefined
-    turns.set(turn, {
+    const open: OpenTurn = {
       push: (event) => {
         queue.push(event)
         wake?.()
       },
-    })
+      stopping: false,
+    }
+    turns.set(turn, open)
     let giveUp: ReturnType<typeof setTimeout> | undefined
     const stopNow = (): void => {
       queue.push({ type: 'done', note: 'Stopped.' })
@@ -130,6 +145,7 @@ function turnRunner(socket: WebSocket, turns: Map<string, OpenTurn>): AgentTurnR
     }
     // The relay ends a cancelled turn with its own `done`, which carries the usage; without a relay nothing will.
     const stop = (): void => {
+      open.stopping = true
       if (socket.readyState !== WebSocket.OPEN) {
         stopNow()
         return
@@ -184,7 +200,7 @@ export function startAgentHarness(url: string): void {
       }
       const request = parseRequest(data)
       if (!request) return
-      answer(request).then(
+      answer(request, turns).then(
         (reply) => socket.send(JSON.stringify({ id: request.id, ...reply })),
         (error: unknown) =>
           socket.send(

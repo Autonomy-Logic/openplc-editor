@@ -7,9 +7,11 @@ export interface AgentConsentRequest {
   message: string
   /** The label of the button that allows the action. */
   confirmLabel: string
+  /** Once aborted, the dialog closes if it is still open and the request resolves false. */
+  signal?: AbortSignal
 }
 
-/** Resolves true only when the user allowed the action. */
+/** Resolves true only when the user allowed the action, and false once the request's signal aborts. */
 export type AgentConsent = (request: AgentConsentRequest) => Promise<boolean>
 
 let consent: AgentConsent | null = null

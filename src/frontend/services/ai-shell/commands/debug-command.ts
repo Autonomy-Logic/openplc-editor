@@ -14,6 +14,7 @@ import { parseDurationLiteral } from '../../../utils/iec-duration'
 import { encodeForceValue, isForcedValueHigh } from '../../../utils/variable-sizes'
 import type { AgentOverlay } from '../overlay'
 import { parseArgs, type ParsedArgs } from './args'
+import { cancellableSleep, checkCancelled, isCancelled, unlessCancelled } from './cancel'
 import type { CommandOutput } from './test-command'
 
 export const DEBUG_HELP = [
@@ -59,14 +60,13 @@ const usageOf = (verb: string): string =>
 const usage = (verb: string, problem?: string): CommandOutput =>
   failure(`${problem === undefined ? '' : `${problem}\n`}usage: ${usageOf(verb)}`, 2)
 
-const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
-
 /** How long each control may take before the command gives up on it. */
 export const DEBUG_TIMEOUTS_MS = { open: 11 * 60_000, close: 60_000, setPlcState: 60_000, io: 15_000 }
 
-function within<T>(what: string, ms: number, task: Promise<T>): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
+function within<T>(what: string, ms: number, task: Promise<T>, signal?: AbortSignal): Promise<T> {
+  const limited = new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(`${what} did not answer within ${ms / 1000} s`)), ms)
+    signal?.addEventListener('abort', () => clearTimeout(timer), { once: true })
     task.then(
       (value) => {
         clearTimeout(timer)
@@ -78,18 +78,29 @@ function within<T>(what: string, ms: number, task: Promise<T>): Promise<T> {
       },
     )
   })
+  return unlessCancelled(signal, limited)
 }
 
-/** The controls with a time limit on each, so a target that stops answering cannot hold the shell. */
-const guarded = (controls: AgentDebugger): AgentDebugger => ({
-  target: () => controls.target(),
-  open: () => within('the debugger', DEBUG_TIMEOUTS_MS.open, controls.open()),
-  close: () => within('the debugger', DEBUG_TIMEOUTS_MS.close, controls.close()),
-  setPlcState: (state) => within('the target', DEBUG_TIMEOUTS_MS.setPlcState, controls.setPlcState(state)),
-  readVariables: (indexes) => within('the target', DEBUG_TIMEOUTS_MS.io, controls.readVariables(indexes)),
-  force: (variable, value, high) => within('the target', DEBUG_TIMEOUTS_MS.io, controls.force(variable, value, high)),
-  release: (variable) => within('the target', DEBUG_TIMEOUTS_MS.io, controls.release(variable)),
-})
+/**
+ * The controls with a time limit on each, so a target that stops answering cannot hold the shell. Once `signal` aborts,
+ * no control starts and the answer of one already asked is discarded.
+ */
+function guarded(controls: AgentDebugger, signal: AbortSignal | undefined): AgentDebugger {
+  const call = <T>(what: string, ms: number, start: () => Promise<T>): Promise<T> => {
+    checkCancelled(signal)
+    return within(what, ms, start(), signal)
+  }
+  return {
+    target: () => controls.target(),
+    open: () => call('the debugger', DEBUG_TIMEOUTS_MS.open, () => controls.open(signal)),
+    close: () => call('the debugger', DEBUG_TIMEOUTS_MS.close, () => controls.close()),
+    setPlcState: (state) => call('the target', DEBUG_TIMEOUTS_MS.setPlcState, () => controls.setPlcState(state)),
+    readVariables: (indexes) => call('the target', DEBUG_TIMEOUTS_MS.io, () => controls.readVariables(indexes)),
+    force: (variable, value, high) =>
+      call('the target', DEBUG_TIMEOUTS_MS.io, () => controls.force(variable, value, high)),
+    release: (variable) => call('the target', DEBUG_TIMEOUTS_MS.io, () => controls.release(variable)),
+  }
+}
 
 /** One variable the session can read. */
 export interface DebugVariable {
@@ -364,23 +375,30 @@ function unknownFlag(args: ParsedArgs, allowed: readonly string[]): string | und
   return flag === undefined ? undefined : `unknown option --${flag}`
 }
 
-/** Asks the user to allow an action on a real device; the reason it may not go ahead, or undefined when it may. */
+/**
+ * Asks the user to allow an action on a real device; the reason it may not go ahead, or undefined when it may. A
+ * cancel closes the dialog still open and throws, whatever the user answers later.
+ */
 async function consentRefusal(
+  signal: AbortSignal | undefined,
   action: string,
   title: string,
   message: string,
   label: string,
 ): Promise<string | undefined> {
+  checkCancelled(signal)
   const consent = getAgentConsent()
   if (!consent) {
     return `refused: ${action} on a real device needs the user's confirmation, and this editor cannot ask for it here`
   }
   let allowed: boolean
   try {
-    allowed = await consent({ title, message, confirmLabel: label })
-  } catch {
+    allowed = await unlessCancelled(signal, consent({ title, message, confirmLabel: label, signal }))
+  } catch (error) {
+    if (isCancelled(error)) throw error
     allowed = false
   }
+  checkCancelled(signal)
   return allowed
     ? undefined
     : `the user declined: ${action} was not done. Do not try again; tell the user what you wanted to do and why.`
@@ -401,7 +419,12 @@ const PENDING_REFUSAL =
   'would not run them. Ask the user to keep or undo them, then run openplc debug open again. Until then verify ' +
   'logic with openplc test and openplc scratch test.'
 
-async function open(overlay: AgentOverlay, controls: AgentDebugger, verb: string): Promise<CommandOutput> {
+async function open(
+  overlay: AgentOverlay,
+  controls: AgentDebugger,
+  verb: string,
+  signal: AbortSignal | undefined,
+): Promise<CommandOutput> {
   const store = overlay.liveStore()
   const target = controls.target()
   if (debugSessionOf(store)) {
@@ -413,6 +436,7 @@ async function open(overlay: AgentOverlay, controls: AgentDebugger, verb: string
   if (pendingChanges(overlay)) return failure(PENDING_REFUSAL)
   if (!target.simulator) {
     const refusal = await consentRefusal(
+      signal,
       'starting a debug session',
       'AI assistant: debug a real device',
       `The AI assistant wants to start a debug session on ${target.board || 'the selected device'}.\n\n` +
@@ -551,6 +575,7 @@ async function trace(
   session: Session,
   paths: string[],
   plan: TracePlan,
+  signal: AbortSignal | undefined,
 ): Promise<CommandOutput> {
   const resolved = resolveAll(session, paths, MAX_TRACE_VARIABLES)
   if (!resolved.ok) return failure(resolved.message)
@@ -564,7 +589,7 @@ async function trace(
   for (let sample = 0; sample < plan.samples; sample++) {
     const due = started + sample * plan.everyMs
     const wait = due - Date.now()
-    if (wait > 0) await sleep(wait)
+    if (wait > 0) await cancellableSleep(wait, signal)
     const at = Date.now() - started
     const values = await readValues(controls, session, variables)
     if (!values.ok) {
@@ -587,7 +612,13 @@ async function trace(
   )
 }
 
-async function force(controls: AgentDebugger, session: Session, path: string, value: string): Promise<CommandOutput> {
+async function force(
+  controls: AgentDebugger,
+  session: Session,
+  path: string,
+  value: string,
+  signal: AbortSignal | undefined,
+): Promise<CommandOutput> {
   const resolved = resolveDebugPath(session, path)
   if (!resolved.ok) return failure(resolved.message)
   if (resolved.variables.length !== 1) {
@@ -604,6 +635,7 @@ async function force(controls: AgentDebugger, session: Session, path: string, va
   const target = controls.target()
   if (!target.simulator) {
     const refusal = await consentRefusal(
+      signal,
       `forcing ${variable.name}`,
       'AI assistant: force a variable',
       `The AI assistant wants to force ${variable.name} (${variable.type}) to ${value} on ` +
@@ -664,11 +696,16 @@ async function release(
   return ok(`Released ${resolved.variables.map((variable) => variable.name).join(', ')}.\n`)
 }
 
-async function setPlcState(controls: AgentDebugger, wanted: 'RUNNING' | 'STOPPED'): Promise<CommandOutput> {
+async function setPlcState(
+  controls: AgentDebugger,
+  wanted: 'RUNNING' | 'STOPPED',
+  signal: AbortSignal | undefined,
+): Promise<CommandOutput> {
   const target = controls.target()
   const verb = wanted === 'RUNNING' ? 'start' : 'stop'
   if (!target.plcStateControl) return failure(`${target.board || 'this target'} has no start and stop from the editor`)
   const refusal = await consentRefusal(
+    signal,
     wanted === 'RUNNING' ? 'starting the PLC' : 'stopping the PLC',
     `AI assistant: ${verb} the PLC`,
     `The AI assistant wants to ${verb} the PLC program on ${target.board || 'the connected device'}.\n\n` +
@@ -683,18 +720,18 @@ async function setPlcState(controls: AgentDebugger, wanted: 'RUNNING' | 'STOPPED
   return ok(`The PLC program is ${wanted === 'RUNNING' ? 'running' : 'stopped'}.\n`)
 }
 
-async function wait(args: string[]): Promise<CommandOutput> {
+async function wait(args: string[], signal: AbortSignal | undefined): Promise<CommandOutput> {
   if (args.length !== 1) return usage('wait')
   const ms = milliseconds('the duration', args[0], 1, MAX_DURATION_MS)
   if (typeof ms === 'string') return usage('wait', ms)
-  await sleep(ms)
+  await cancellableSleep(ms, signal)
   return ok(`Waited ${ms} ms.\n`)
 }
 
-async function run(overlay: AgentOverlay, argv: string[]): Promise<CommandOutput> {
+async function run(overlay: AgentOverlay, argv: string[], signal: AbortSignal | undefined): Promise<CommandOutput> {
   const [verb, ...rest] = argv
   if (verb === undefined) return failure(`usage:\n  ${DEBUG_HELP.map((line) => `openplc ${line}`).join('\n  ')}`, 2)
-  if (verb === 'wait') return wait(rest)
+  if (verb === 'wait') return wait(rest, signal)
   const known = ['open', 'close', 'status', 'list', 'read', 'trace', 'force', 'release', 'start', 'stop']
   if (!known.includes(verb)) {
     return failure(`no command 'debug ${verb}'\n  ${DEBUG_HELP.map((line) => `openplc ${line}`).join('\n  ')}`, 2)
@@ -713,35 +750,41 @@ async function run(overlay: AgentOverlay, argv: string[]): Promise<CommandOutput
 
   const found = getAgentDebugger()
   if (!found) return failure(UNAVAILABLE)
-  const controls = guarded(found)
+  const controls = guarded(found, signal)
   const store = overlay.liveStore()
 
   if (sessionless) {
     if (verb === 'status') return status(overlay, controls)
     const simulator = controls.target().simulator
-    if (verb === 'open' || (verb === 'start' && simulator)) return open(overlay, controls, verb)
+    if (verb === 'open' || (verb === 'start' && simulator)) return open(overlay, controls, verb, signal)
     if (verb === 'close' || (verb === 'stop' && simulator)) return close(overlay, controls)
-    return setPlcState(controls, verb === 'start' ? 'RUNNING' : 'STOPPED')
+    return setPlcState(controls, verb === 'start' ? 'RUNNING' : 'STOPPED', signal)
   }
 
   const session = debugSessionOf(store)
   if (!session) return failure(NO_SESSION)
   if (verb === 'list') return list(session, rest)
   if (verb === 'read') return read(controls, session, rest)
-  if (tracing !== undefined) return trace(controls, session, traced.positional, tracing)
-  if (verb === 'force') return force(controls, session, rest[0], rest[1])
+  if (tracing !== undefined) return trace(controls, session, traced.positional, tracing, signal)
+  if (verb === 'force') return force(controls, session, rest[0], rest[1], signal)
   if (typeof releasing === 'object') return release(store, controls, session, releasing)
   return usage(verb)
 }
 
 /**
  * Runs `openplc debug`: drives the debug session the user sees, on the project as the user has it. Reads go straight
- * to the target; forces are marked in the session, so the debugger shows them.
+ * to the target; forces are marked in the session, so the debugger shows them. Once `signal` aborts it does nothing
+ * further and throws `CommandCancelled`.
  */
-export async function runDebugCommand(overlay: AgentOverlay, argv: string[]): Promise<CommandOutput> {
+export async function runDebugCommand(
+  overlay: AgentOverlay,
+  argv: string[],
+  signal?: AbortSignal,
+): Promise<CommandOutput> {
   try {
-    return await run(overlay, argv)
+    return await run(overlay, argv, signal)
   } catch (error) {
+    if (isCancelled(error)) throw error
     return failure(`failed: ${error instanceof Error ? error.message : String(error)}`)
   }
 }

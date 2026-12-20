@@ -18,8 +18,9 @@
  * `AT x,y` is the top-left corner of an element in whole grid units (one unit is 16 px; negative values are legal).
  * It comes last on the line, after `ORDER n`; the last `AT` of a line is always the element's own. A variable or
  * literal source may carry the position of its input box right after it. An element or box without `AT` is placed by
- * the layout. An input box wired to several pins carries its position where it is first named. A position after an
- * `@id` source is read and dropped: a wire has no box.
+ * the layout. An input box wired to several pins prints its position wherever it is named: one text at one position is
+ * one box, at another position it is another box. A position after an `@id` source is read and dropped: a wire has no
+ * box.
  *
  * An OUT, INOUT or CONNECTOR line whose last source is a variable or literal takes both positions or none:
  * `@o1 = OUT Motor := Start AT 0,3 AT 11,3` (the input box, then the element) or `@o1 = OUT Motor := Start`. One `AT`

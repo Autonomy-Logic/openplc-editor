@@ -444,7 +444,7 @@ function nearNames(blocks: readonly CatalogBlock[], name: string): string[] {
     const candidate = block.pou.name.toLowerCase()
     const distance = editDistance(wanted, candidate)
     const contains = wanted.length >= 3 && (candidate.includes(wanted) || candidate.includes(wanted.replace(/_/g, '')))
-    const contained = candidate.length >= 3 && wanted.includes(candidate)
+    const contained = candidate.length >= 3 && candidate.length * 2 >= wanted.length && wanted.includes(candidate)
     if (distance > Math.max(1, Math.floor(wanted.length / 3)) && !contains && !contained) continue
     scored.push({ label: `${block.pou.name} (${block.library.name})`, score: distance })
   }
@@ -454,7 +454,26 @@ function nearNames(blocks: readonly CatalogBlock[], name: string): string[] {
     .map((each) => each.label)
 }
 
-function unknownBlock(blocks: readonly CatalogBlock[], name: string): string {
+/** The library and name of every unlisted definition of `name` in the sources of the installed libraries. */
+function unlistedDefinitions(store: OpenPLCStore, name: string): SourceDefinition[] {
+  const sources = store.getState().librarySources
+  return catalogLibraries(store).flatMap((entry) =>
+    (sources[entry.library.name] ?? []).flatMap((file) =>
+      definitionsIn(entry.library.name, file.fileName, file.source, name),
+    ),
+  )
+}
+
+function unknownBlock(
+  blocks: readonly CatalogBlock[],
+  name: string,
+  defined: readonly SourceDefinition[] = [],
+): string {
+  const libraries = [...new Set(defined.map((definition) => definition.library))]
+  if (libraries.length > 0) {
+    const shown = defined[0].name
+    return `no library lists a block named '${shown}', but the source of ${libraries.length === 1 ? 'library' : 'libraries'} ${libraries.join(', ')} defines it; read it: openplc library source ${shown}`
+  }
   const near = nearNames(blocks, name)
   const hint = 'find a block by what it does: openplc library search <words>'
   return near.length === 0
@@ -462,8 +481,12 @@ function unknownBlock(blocks: readonly CatalogBlock[], name: string): string {
     : `no library block named '${name}'; close names: ${near.join(', ')}; ${hint}`
 }
 
-const findBlock = (blocks: readonly CatalogBlock[], name: string): CatalogBlock | undefined =>
-  blocks.find((block) => block.pou.name === name) ?? blocks.find((block) => same(block.pou.name, name))
+/** Every listed block called `name`, whatever its casing, in catalog order. */
+const findBlocks = (blocks: readonly CatalogBlock[], name: string): CatalogBlock[] =>
+  blocks.filter((block) => same(block.pou.name, name))
+
+const sameNameNote = (matches: readonly CatalogBlock[]): string =>
+  `${matches[0].pou.name} is in ${matches.length} libraries (${matches.map((block) => block.library.name).join(', ')}); each follows under its library.`
 
 function describeBlock(block: CatalogBlock): string {
   const { pou, library } = block
@@ -487,9 +510,17 @@ function showBlocks(store: OpenPLCStore, args: readonly string[]): CommandOutput
   const shown: string[] = []
   const problems: string[] = []
   for (const name of args) {
-    const block = findBlock(blocks, name)
-    if (block) shown.push(describeBlock(block))
-    else problems.push(unknownBlock(blocks, name))
+    const matches = findBlocks(blocks, name)
+    if (matches.length === 0) problems.push(unknownBlock(blocks, name, unlistedDefinitions(store, name)))
+    else if (matches.length === 1) shown.push(describeBlock(matches[0]))
+    else {
+      shown.push(
+        [
+          sameNameNote(matches),
+          ...matches.map((block) => `From library ${block.library.name}:\n${describeBlock(block)}`),
+        ].join('\n'),
+      )
+    }
   }
   return {
     stdout: shown.join('\n'),
@@ -506,44 +537,129 @@ interface SourceDefinition {
   text: string
 }
 
-const isCommentEnd = (line: string): boolean => line.trim().endsWith('*)')
+/** The end of the C string or comment of an external pragma that starts at `at`; `at` when none does. */
+function pragmaSkip(text: string, at: number): number {
+  const char = text[at]
+  if (char === '"' || char === "'") {
+    let index = at + 1
+    while (index < text.length && text[index] !== char) index += text[index] === '\\' ? 2 : 1
+    return Math.min(index + 1, text.length)
+  }
+  if (text.startsWith('//', at)) {
+    const newline = text.indexOf('\n', at)
+    return newline < 0 ? text.length : newline
+  }
+  if (text.startsWith('/*', at)) {
+    const close = text.indexOf('*/', at + 2)
+    return close < 0 ? text.length : close + 2
+  }
+  return at
+}
 
-/** The first line of the comment block that ends directly above line `header`, or `header` when there is none. */
-function commentStart(lines: readonly string[], header: number): number {
-  let start = header
-  while (start > 0) {
-    const above = lines[start - 1].trim()
-    if (above.startsWith('//')) {
-      start--
+/** The end of the comment, pragma or string literal that starts at `at`; `at` when none does. `(* *)` comments nest. */
+function nonCodeEnd(text: string, at: number): number {
+  if (text.startsWith('//', at)) {
+    let index = at
+    while (index < text.length && text[index] !== '\n' && text[index] !== '\r') index++
+    return index
+  }
+  if (text.startsWith('(*', at)) {
+    let depth = 0
+    let index = at
+    while (index < text.length) {
+      if (text.startsWith('(*', index)) {
+        depth++
+        index += 2
+      } else if (text.startsWith('*)', index)) {
+        index += 2
+        if (--depth === 0) return index
+      } else index++
+    }
+    return text.length
+  }
+  const char = text[at]
+  if (char === "'" || char === '"') {
+    let index = at + 1
+    while (index < text.length && text[index] !== char && text[index] !== '\n') index += text[index] === '$' ? 2 : 1
+    return text[index] === char ? index + 1 : Math.min(index, text.length)
+  }
+  if (char === '{') {
+    let depth = 0
+    let index = at
+    while (index < text.length) {
+      const skipped = pragmaSkip(text, index)
+      if (skipped > index) {
+        index = skipped
+        continue
+      }
+      if (text[index] === '{') depth++
+      else if (text[index] === '}' && --depth === 0) return index + 1
+      index++
+    }
+    return text.length
+  }
+  return at
+}
+
+/** `source` with every comment, pragma and string literal blanked to spaces; line breaks stay, so lines match. */
+export function codeOnly(source: string): string {
+  const parts: string[] = []
+  let copied = 0
+  let index = 0
+  while (index < source.length) {
+    const end = nonCodeEnd(source, index)
+    if (end === index) {
+      index++
       continue
     }
-    if (!isCommentEnd(above)) break
-    let opening = start - 1
-    while (opening >= 0 && !lines[opening].includes('(*')) opening--
-    if (opening < 0 || !lines[opening].trim().startsWith('(*')) break
-    start = opening
+    parts.push(source.slice(copied, index), source.slice(index, end).replace(/[^\r\n]/g, ' '))
+    copied = end
+    index = end
+  }
+  parts.push(source.slice(copied))
+  return parts.join('')
+}
+
+const HEADER_MODIFIERS = '(?:\\s+(?:ABSTRACT|FINAL|PUBLIC|INTERNAL))*'
+const ANY_HEADER = /^\s*(FUNCTION_BLOCK|FUNCTION|INTERFACE|PROGRAM|TYPE|CLASS|CONFIGURATION)(?![A-Za-z0-9_])/i
+
+/**
+ * The first line of the comments and pragmas directly above line `header`. Blank lines are crossed only when a comment
+ * or pragma lies above them, and never code; the result starts at a comment or pragma line, or at `header`.
+ */
+function leadingStart(lines: readonly string[], code: readonly string[], header: number): number {
+  let start = header
+  for (let above = header - 1; above >= 0 && code[above].trim() === ''; above--) {
+    if (lines[above].trim() !== '') start = above
   }
   return start
 }
 
-/** Every definition of a block or function called `name`, whatever its casing, in one source file. */
+/**
+ * Every definition of a block, function or interface called `name`, whatever its casing, in one source file: from the
+ * comments and pragmas above its header to its own END_ keyword. Headers, END_ keywords and text inside comments,
+ * pragmas and strings do not count. Without its END_ keyword a definition ends before the next header.
+ */
 function definitionsIn(library: string, fileName: string, source: string, name: string): SourceDefinition[] {
-  const lines = source.split(/\r?\n/)
-  const header = new RegExp(`^\\s*(FUNCTION_BLOCK|FUNCTION)\\s+(${escapeRegExp(name)})(?![A-Za-z0-9_])`, 'i')
-  const nextHeader = /^\s*(FUNCTION_BLOCK|FUNCTION|PROGRAM|TYPE)\s/i
+  if (!source.toLowerCase().includes(name.toLowerCase())) return []
+  const text = source.replace(/^\uFEFF/, '')
+  const lines = text.split(/\r?\n/)
+  const code = codeOnly(text).split(/\r?\n/)
+  const header = new RegExp(
+    `^\\s*(FUNCTION_BLOCK|FUNCTION|INTERFACE)${HEADER_MODIFIERS}\\s+(${escapeRegExp(name)})(?![A-Za-z0-9_])`,
+    'i',
+  )
   const found: SourceDefinition[] = []
-  for (let index = 0; index < lines.length; index++) {
-    const match = header.exec(lines[index])
+  for (let index = 0; index < code.length; index++) {
+    const match = header.exec(code[index])
     if (!match) continue
     const keyword = match[1].toUpperCase()
     const closing = new RegExp(`(^|[^A-Za-z0-9_])END_${keyword}(?![A-Za-z0-9_])`, 'i')
     let end = index
-    while (end < lines.length - 1 && !closing.test(lines[end])) {
-      if (nextHeader.test(lines[end + 1]) && !closing.test(lines[end + 1])) break
-      end++
-    }
-    const text = lines.slice(commentStart(lines, index), end + 1).join('\n')
-    found.push({ library, fileName, keyword, name: match[2], text: text.trimEnd() })
+    while (end < code.length - 1 && !closing.test(code[end]) && !ANY_HEADER.test(code[end + 1])) end++
+    while (end > index && lines[end].trim() === '') end--
+    const definition = lines.slice(leadingStart(lines, code, index), end + 1).join('\n')
+    found.push({ library, fileName, keyword, name: match[2], text: definition.trimEnd() })
     index = end
   }
   return found
@@ -557,47 +673,53 @@ function preferred(definitions: SourceDefinition[], name: string, keyword?: stri
   return exact.length > 0 ? exact : candidates
 }
 
-const printDefinitions = (definitions: readonly SourceDefinition[]): CommandOutput =>
-  ok(
-    definitions
-      .map((definition, index) => {
-        const position = definitions.length > 1 ? ` (definition ${index + 1} of ${definitions.length})` : ''
-        return `Library ${definition.library}, file ${definition.fileName}${position}:\n${definition.text}\n`
-      })
-      .join('\n'),
+const definitionsText = (definitions: readonly SourceDefinition[]): string =>
+  definitions
+    .map((definition, index) => {
+      const position = definitions.length > 1 ? ` (definition ${index + 1} of ${definitions.length})` : ''
+      return `Library ${definition.library}, file ${definition.fileName}${position}:\n${definition.text}\n`
+    })
+    .join('\n')
+
+/** The definitions of a listed block in its own library's sources, or why there are none. */
+function blockSource(store: OpenPLCStore, block: CatalogBlock): { text: string } | { problem: string } {
+  const library = block.library.name
+  const files = store.getState().librarySources[library] ?? []
+  if (files.length === 0) {
+    return {
+      problem: `library ${library} ships no source; the pins and description of ${block.pou.name}: openplc library show ${block.pou.name}`,
+    }
+  }
+  const keyword = block.pou.type === 'function' ? 'FUNCTION' : 'FUNCTION_BLOCK'
+  const definitions = preferred(
+    files.flatMap((file) => definitionsIn(library, file.fileName, file.source, block.pou.name)),
+    block.pou.name,
+    keyword,
   )
+  if (definitions.length === 0) {
+    return {
+      problem: `the ${plural(files.length, 'source file', 'source files')} of library ${library} do not define ${block.pou.name} as a FUNCTION or FUNCTION_BLOCK`,
+    }
+  }
+  return { text: definitionsText(definitions) }
+}
 
 function showSource(store: OpenPLCStore, args: readonly string[]): CommandOutput {
   const [name] = args
   if (name === undefined || args.length !== 1 || name.startsWith('--')) return usageError(LIBRARY_QUERY_HELP.source)
-  const sources = store.getState().librarySources
-  const definitionsOf = (library: string, wanted: string): SourceDefinition[] =>
-    (sources[library] ?? []).flatMap((file) => definitionsIn(library, file.fileName, file.source, wanted))
-  const libraries = catalogLibraries(store)
-  const blocks = libraries.flatMap(blocksOf)
-  const block = findBlock(blocks, name)
-  if (!block) {
-    const unlisted = preferred(
-      libraries.flatMap((entry) => definitionsOf(entry.library.name, name)),
-      name,
-    )
-    return unlisted.length > 0 ? printDefinitions(unlisted) : refusal(unknownBlock(blocks, name))
+  const blocks = catalogBlocks(store)
+  const matches = findBlocks(blocks, name)
+  if (matches.length === 0) {
+    const unlisted = preferred(unlistedDefinitions(store, name), name)
+    return unlisted.length > 0 ? ok(definitionsText(unlisted)) : refusal(unknownBlock(blocks, name))
   }
-  const library = block.library.name
-  const files = sources[library] ?? []
-  if (files.length === 0) {
-    return refusal(
-      `library ${library} ships no source; the pins and description of ${block.pou.name}: openplc library show ${block.pou.name}`,
-    )
-  }
-  const keyword = block.pou.type === 'function' ? 'FUNCTION' : 'FUNCTION_BLOCK'
-  const definitions = preferred(definitionsOf(library, block.pou.name), block.pou.name, keyword)
-  if (definitions.length === 0) {
-    return refusal(
-      `the ${plural(files.length, 'source file', 'source files')} of library ${library} do not define ${block.pou.name} as a FUNCTION or FUNCTION_BLOCK`,
-    )
-  }
-  return printDefinitions(definitions)
+  const sections = matches.map((block) => blockSource(store, block))
+  const texts = sections.flatMap((section) => ('text' in section ? [section.text] : []))
+  const problems = sections.flatMap((section) => ('problem' in section ? [section.problem] : []))
+  if (texts.length === 0) return refusal(problems.join('\nopenplc: '))
+  if (matches.length === 1) return ok(texts[0])
+  const parts = sections.map((section) => ('text' in section ? section.text : `${section.problem}\n`))
+  return ok([sameNameNote(matches), ...parts].join('\n'))
 }
 
 function showTypes(store: OpenPLCStore, args: readonly string[]): CommandOutput {

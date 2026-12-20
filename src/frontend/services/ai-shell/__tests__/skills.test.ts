@@ -160,7 +160,15 @@ describe('agent prompt', () => {
     expect(buildAgentPrompt(store, TWO)).toContain('- Libraries always on: standard (2); added: none')
     actions.setProjectLibraries([{ name: 'extra', version: '1.0.0' }])
     const prompt = buildAgentPrompt(store, TWO)
-    expect(prompt).toContain('- Libraries always on: standard (2); added: extra (1)')
+    expect(prompt).toContain('- Libraries always on: standard (2); added: extra (1)\n')
+    expect(prompt).not.toContain('not installed')
+    actions.setProjectLibraries([
+      { name: 'extra', version: '1.0.0' },
+      { name: 'gone', version: '2.0.0' },
+    ])
+    expect(buildAgentPrompt(store, TWO)).toContain(
+      '- Libraries always on: standard (2); added: extra (1); not installed: gone\n',
+    )
     expect(prompt).not.toContain('/libraries')
     expect(prompt).toContain('Reach their blocks with `openplc library`')
     expect(prompt).toContain('search the libraries for a block that already')

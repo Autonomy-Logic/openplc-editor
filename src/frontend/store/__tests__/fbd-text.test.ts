@@ -829,6 +829,54 @@ describe('FBD text form', () => {
       })
     })
 
+    /** The diagram of `seed` with some input boxes of one variable merged into one box that feeds all their pins. */
+    const fannedOut = (seed: number): FBDRungState => {
+      const next = random(seed + 13000)
+      const rung = build(generated(seed))
+      const into = new Map<string, string>()
+      const merged = new Map<string, string>()
+      for (const node of rung.nodes) {
+        if (node.type !== 'input-variable' || !rung.edges.some((edge) => edge.source === node.id)) continue
+        const name = JSON.stringify(node.data.variable)
+        const kept = into.get(name)
+        if (kept === undefined) into.set(name, node.id)
+        else if (next() < 0.7) merged.set(node.id, kept)
+      }
+      return {
+        ...rung,
+        nodes: rung.nodes.filter((node) => !merged.has(node.id)),
+        edges: rung.edges.map((edge) => ({ ...edge, source: merged.get(edge.source) ?? edge.source })),
+      }
+    }
+
+    it('every seed with input boxes fanned out reads back the same, with and without the live diagram', () => {
+      let shared = 0
+      everySeed((seed) => {
+        const original = fannedOut(seed)
+        const text = textOf(original)
+        if (text.startsWith('(* READONLY')) throw new Error(`seed ${seed} is read-only:\n${text}`)
+        const sorted = (rung: FBDRungState) => JSON.stringify([...rung.nodes].sort((a, b) => a.id.localeCompare(b.id)))
+        const kept = build(text, original)
+        if (sorted(kept) !== sorted(original)) throw new Error(`seed ${seed}: unchanged text moved or changed nodes`)
+        const fresh = build(text)
+        if (textOf(fresh) !== text) throw new Error(`seed ${seed} reads back differently:\n${text}\n${textOf(fresh)}`)
+        if (fresh.nodes.length !== original.nodes.length) throw new Error(`seed ${seed}: ${text}\ndraws other boxes`)
+        const kinds = new Map(original.nodes.map((node) => [node.id, node.type ?? '']))
+        const onBoxLine = original.nodes.some((node) => {
+          const wires = original.edges.filter((edge) => edge.source === node.id)
+          return (
+            node.type === 'input-variable' &&
+            wires.length > 1 &&
+            wires.some((edge) =>
+              ['output-variable', 'inout-variable', 'connector'].includes(kinds.get(edge.target) ?? ''),
+            )
+          )
+        })
+        if (onBoxLine) shared++
+      })
+      expect(shared).toBeGreaterThan(20)
+    })
+
     it('every seed: aligning a diagram just laid out moves nothing', () => {
       everySeed(alignMovesNothing)
     })
@@ -1173,7 +1221,7 @@ describe('positions in the text form', () => {
     expect(failure(onto, drawn)).toContain('@t at')
   })
 
-  it('carries the position of an input box wired to several pins where it is first named', () => {
+  it('prints the position of an input box wired to several pins wherever it is named', () => {
     const rung = build('@a = AND(IN1 := X, IN2 := Y)\n@o = OUT Q1 := @a.OUT')
     const [first, second] = rung.edges.filter((edge) => edge.target === 'a')
     const shared: FBDRungState = {
@@ -1182,15 +1230,92 @@ describe('positions in the text form', () => {
       edges: rung.edges.map((edge) => (edge === second ? { ...edge, source: first.source } : edge)),
     }
     const text = textOf(shared)
-    expect(text).toMatch(/@a = AND\(IN1 := X AT \d+,\d+, IN2 := X\) AT/)
+    const place = /IN1 := X (AT -?\d+,-?\d+),/.exec(text)?.[1] ?? ''
+    expect(text).toContain(`@a = AND(IN1 := X ${place}, IN2 := X ${place}) AT`)
     const sorted = (state: FBDRungState) => JSON.stringify([...state.nodes].sort((a, b) => a.id.localeCompare(b.id)))
     expect(sorted(build(text, shared))).toBe(sorted(shared))
-    const moved = build(text.replace(/IN1 := X AT \S+,/, 'IN1 := X AT -20,-9,'), shared)
+    const fresh = build(text)
+    expect(fresh.nodes.filter((each) => each.type === 'input-variable')).toHaveLength(1)
+    expect(textOf(fresh)).toBe(text)
+    const moved = build(text.replaceAll(`X ${place}`, 'X AT -20,-9'), shared)
     expect(moved.nodes.filter((each) => each.type === 'input-variable')).toHaveLength(1)
     expect(boxOf(moved, 'X').position).toEqual({ x: -320, y: -144 })
-    expect(failure(text.replace('IN2 := X)', 'IN2 := X AT 0,30)'), shared)).toContain(
-      'X is the input box already named on line 1: give its position there',
+    expect(failure(text.replace(`IN2 := X ${place}`, 'IN2 := X AT 0,30'), shared)).toContain(
+      `X is the input box also named on line 1 ${place}: give it the same position wherever it is named`,
     )
+  })
+
+  describe('an input box named on several lines', () => {
+    const sorted = (state: FBDRungState) => JSON.stringify([...state.nodes].sort((a, b) => a.id.localeCompare(b.id)))
+    const boxesOf = (rung: FBDRungState) => rung.nodes.filter((each) => each.type === 'input-variable')
+    const wiresFrom = (rung: FBDRungState, name: string) =>
+      rung.edges.filter((edge) => edge.source === boxOf(rung, name).id)
+    /** `rung` with the boxes of `others` deleted and their wires starting at the box of `name`. */
+    const fannedOut = (rung: FBDRungState, name: string, others: readonly string[]): FBDRungState => {
+      const into = boxOf(rung, name).id
+      const gone = new Set(others.map((other) => boxOf(rung, other).id))
+      return {
+        ...rung,
+        nodes: rung.nodes.filter((each) => !gone.has(each.id)),
+        edges: rung.edges.map((edge) => (gone.has(edge.source) ? { ...edge, source: into } : edge)),
+      }
+    }
+    const FAN = '@b1 = AND(IN1 := X, IN2 := Y)\n@o1 = OUT A := Z\n@k1 = CONNECTOR c := W\n@n1 = CONTINUATION c'
+
+    it('reads a box shared by a block pin, an OUT and a CONNECTOR as one box, with and without the diagram', () => {
+      const shared = fannedOut(build(FAN), 'X', ['Z', 'W'])
+      const text = textOf(shared)
+      expect(text.startsWith('(* READONLY')).toBe(false)
+      const place = /IN1 := X (AT -?\d+,-?\d+),/.exec(text)?.[1] ?? ''
+      expect(text).toMatch(new RegExp(`@o1 = OUT A := X ${place} AT -?\\d+,-?\\d+`))
+      expect(text).toMatch(new RegExp(`@k1 = CONNECTOR c := X ${place} AT -?\\d+,-?\\d+`))
+      const fresh = build(text)
+      expect(boxesOf(fresh)).toHaveLength(2)
+      expect(wiresFrom(fresh, 'X')).toHaveLength(3)
+      expect(textOf(fresh)).toBe(text)
+      expect(fresh.nodes).toHaveLength(shared.nodes.length)
+      expect(sorted(build(text, shared))).toBe(sorted(shared))
+      expect(textOf(build(text, shared))).toBe(text)
+    })
+
+    it('writes the printed text of a fan-out into a POU that has no diagram yet', () => {
+      const text = '@b1 = AND(IN1 := X AT 0,2, IN2 := Y AT 0,5) AT 11,0\n@o1 = OUT A := X AT 0,2 AT 11,14'
+      expect(failure(text)).toBe('')
+      const rung = build(text)
+      expect(boxesOf(rung)).toHaveLength(2)
+      expect(wiresFrom(rung, 'X')).toHaveLength(2)
+      expect(boxOf(rung, 'X').position).toEqual({ x: 0, y: 32 })
+      expect(textOf(rung)).toBe(text)
+    })
+
+    it('keeps the shared box when a line that names it is renamed', () => {
+      const shared = fannedOut(build(`${FAN}\n@o2 = OUT B := V`), 'X', ['Z', 'W', 'V'])
+      const text = textOf(shared)
+      const renamed = build(text.replace('@o2 =', '@o3 ='), shared)
+      expect(boxesOf(renamed)).toHaveLength(2)
+      expect(boxOf(renamed, 'X')).toEqual(boxOf(shared, 'X'))
+      expect(wiresFrom(renamed, 'X')).toHaveLength(4)
+      expect(renamed.edges.some((edge) => edge.target === 'o3' && edge.source === boxOf(shared, 'X').id)).toBe(true)
+    })
+
+    it('refuses another variable placed on the shared box, and says how to have it placed', () => {
+      const shared = fannedOut(build(FAN), 'X', ['Z', 'W'])
+      const text = textOf(shared)
+      const place = /IN1 := X AT (-?\d+,-?\d+),/.exec(text)?.[1] ?? ''
+      const message = failure(text.replace('A := X', 'A := X2'), shared)
+      expect(message).toContain(`the input box X2 of @o1 at ${place} (size 8 x 2) overlaps the input box X of @b1`)
+      expect(message).toContain('fed by a variable or literal takes both ATs or neither, so on @o1 and @k1 remove both')
+      expect(failure(text.replace(/A := X AT \S+ AT \S+/, 'A := X2'), shared)).toBe('')
+      expect(failure(text.replace(/A := X AT \S+/, 'A := X2 AT -30,40'), shared)).toBe('')
+    })
+
+    it('draws two boxes for the same variable at two positions', () => {
+      const outs = build('@o1 = OUT A := X AT 0,0 AT 11,0\n@o2 = OUT B := X AT 0,4 AT 11,4')
+      expect(boxesOf(outs)).toHaveLength(2)
+      const pins = build('@b1 = AND(IN1 := X AT 0,2, IN2 := X AT 0,5) AT 11,0')
+      expect(boxesOf(pins)).toHaveLength(2)
+      expect(textOf(pins)).toBe('@b1 = AND(IN1 := X AT 0,2, IN2 := X AT 0,5) AT 11,0')
+    })
   })
 })
 

@@ -15,11 +15,33 @@ const initialState = (): AIShellSlice['aiShell'] => ({
 })
 
 const sessionEnders = new WeakMap<object, () => void>()
+const sessionEndListeners = new WeakMap<object, Set<() => void>>()
 
 /** Sets what `aiShellActions.endSession` of `store` runs; undefined clears it. */
 export function setAgentSessionEnder(store: object, end: (() => void) | undefined): void {
   if (end) sessionEnders.set(store, end)
   else sessionEnders.delete(store)
+}
+
+/**
+ * Calls `listener` each time `aiShellActions.endSession` of `store` runs, whether or not a session was started, before
+ * the session ends. Returns how to stop.
+ */
+export function onAgentSessionEnd(store: object, listener: () => void): () => void {
+  let listeners = sessionEndListeners.get(store)
+  if (!listeners) {
+    listeners = new Set()
+    sessionEndListeners.set(store, listeners)
+  }
+  listeners.add(listener)
+  return () => {
+    sessionEndListeners.get(store)?.delete(listener)
+  }
+}
+
+function endAgentSession(store: object): void {
+  for (const listener of [...(sessionEndListeners.get(store) ?? [])]) listener()
+  sessionEnders.get(store)?.()
 }
 
 const createAIShellSlice: StateCreator<AIShellSlice, [], [], AIShellSlice> = (setState, _getState, store) => ({
@@ -59,7 +81,7 @@ const createAIShellSlice: StateCreator<AIShellSlice, [], [], AIShellSlice> = (se
         }),
       ),
     reset: () => setState({ aiShell: initialState() }),
-    endSession: () => sessionEnders.get(store)?.(),
+    endSession: () => endAgentSession(store),
   },
 })
 

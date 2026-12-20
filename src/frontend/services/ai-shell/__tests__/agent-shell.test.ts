@@ -5,6 +5,7 @@ import { createTestStore } from '@root/frontend/store/testing'
 import { defineCommand } from '@root/frontend/vendor/just-bash/browser'
 
 import { AgentShell, STOPPED_EXIT_CODE } from '../agent-shell'
+import { createOpenplcCommand } from '../commands/openplc-command'
 import { AgentOverlay } from '../overlay'
 
 const MAIN = 'pous/programs/main.st'
@@ -218,5 +219,30 @@ describe('a command that is stopped', () => {
     expect(result.stdout).toBe('')
     release()
     expect((await custom.run('echo next')).stdout).toBe('next\n')
+  })
+
+  it('hands the cancel to an openplc command, which records no change once it resumes', async () => {
+    let release: () => void = () => undefined
+    const held = new Promise<void>((resolve) => (release = resolve))
+    const cancellable = new AgentOverlay(store)
+    const tree = { reconcile: () => held, sync: () => Promise.resolve() }
+    const custom = new AgentShell(cancellable, { customCommands: [createOpenplcCommand(cancellable, tree)] })
+    soon(() => custom.cancel())
+    const result = await custom.run('openplc pou create Extra --type function-block --language st')
+    expect(result.exitCode).toBe(STOPPED_EXIT_CODE)
+    expect(result.stderr).toContain('the command was cancelled')
+    release()
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(cancellable.hasPending()).toBe(false)
+    expect((await cancellable.shadowStore()).getState().project.data.pous.map((pou) => pou.name)).toEqual(['main'])
+  })
+
+  it('records the change of an openplc command that is not cancelled', async () => {
+    const plain = new AgentOverlay(store)
+    const tree = { reconcile: () => Promise.resolve(), sync: () => Promise.resolve() }
+    const custom = new AgentShell(plain, { customCommands: [createOpenplcCommand(plain, tree)] })
+    const result = await custom.run('openplc pou create Extra --type function-block --language st')
+    expect(result.exitCode).toBe(0)
+    expect(plain.hasPending()).toBe(true)
   })
 })

@@ -124,6 +124,7 @@ export function projectSummary(store: OpenPLCStore): string {
   const data = state.project.data
   const libraries = libraryStatus(store)
   const pous = data.pous.map((pou) => `${pou.name} (${pou.pouType}, ${pou.body.language})`)
+  const missing = libraries.missing.length > 0 ? `; not installed: ${listed(libraries.missing)}` : ''
   const lines = [
     '# The open project',
     '',
@@ -134,7 +135,7 @@ export function projectSummary(store: OpenPLCStore): string {
     `- Tasks: ${listed(data.configurations.resource.tasks.map((task) => task.name)) || 'none'}`,
     `- Servers: ${listed((data.servers ?? []).map((server) => `${server.name} (${server.protocol})`)) || 'none'}`,
     `- Remote devices: ${listed((data.remoteDevices ?? []).map((device) => `${device.name} (${device.protocol})`)) || 'none'}`,
-    `- Libraries always on: ${counted(libraries.bundled)}; added: ${counted(libraries.added)}`,
+    `- Libraries always on: ${counted(libraries.bundled)}; added: ${counted(libraries.added)}${missing}`,
     `- ${count(data.configurations.resource.globalVariables, 'resource global variable', 'resource global variables')}`,
   ]
   return lines.join('\n')

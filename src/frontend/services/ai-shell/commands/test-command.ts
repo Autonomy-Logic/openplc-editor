@@ -4,6 +4,7 @@ import { getUnitTestRunner } from '../../../../middleware/shared/ports/unit-test
 import type { IFileSystem } from '../../../vendor/just-bash/browser'
 import type { AgentOverlay } from '../overlay'
 import { normalizePath, PROJECT_ROOT, TESTS_ROOT } from '../project-fs'
+import { isCancelled, unlessCancelled } from './cancel'
 
 export const BUILD_HELP = [
   'build --check               compile the project with the pending changes, without building for a device (HMI: openplc hmi check)',
@@ -102,16 +103,19 @@ export async function runTestCommand(
   fs: IFileSystem,
   cwd: string,
   args: string[],
+  signal?: AbortSignal,
 ): Promise<CommandOutput> {
   const runner = getUnitTestRunner()
   if (!runner) return failure('unavailable: this editor cannot build unit tests yet; no tests ran')
-  const tests = await testFiles(fs, cwd, args)
+  const tests = await unlessCancelled(signal, testFiles(fs, cwd, args))
   if (typeof tests === 'string') return failure(tests, 2)
-  const projectData = (await overlay.shadowStore()).getState().projectActions.getCompileReadyProjectData()
+  const shadow = await unlessCancelled(signal, overlay.shadowStore())
+  const projectData = shadow.getState().projectActions.getCompileReadyProjectData()
   let run: UnitTestRun
   try {
-    run = await runner({ projectData, tests })
+    run = await unlessCancelled(signal, runner({ projectData, tests }))
   } catch (error) {
+    if (isCancelled(error)) throw error
     return failure(`the test build failed: ${error instanceof Error ? error.message : String(error)}; no tests ran`)
   }
   if (!run.ok) {
@@ -131,7 +135,11 @@ const standInNote = (standIns: string[] | undefined): string =>
  * Runs `openplc build --check`: compiles the project as the overlay has it, pending changes included, and reports
  * the compiler's errors. Nothing is built for a device and nothing is uploaded.
  */
-export async function runBuildCommand(overlay: AgentOverlay, args: string[]): Promise<CommandOutput> {
+export async function runBuildCommand(
+  overlay: AgentOverlay,
+  args: string[],
+  signal?: AbortSignal,
+): Promise<CommandOutput> {
   const fail = (message: string, exitCode: number): CommandOutput => ({
     stdout: '',
     stderr: `openplc build: ${message}\n`,
@@ -142,11 +150,13 @@ export async function runBuildCommand(overlay: AgentOverlay, args: string[]): Pr
   }
   const checker = getProgramChecker()
   if (!checker) return fail('unavailable: this editor cannot compile the project here', 1)
-  const projectData = (await overlay.shadowStore()).getState().projectActions.getCompileReadyProjectData()
+  const shadow = await unlessCancelled(signal, overlay.shadowStore())
+  const projectData = shadow.getState().projectActions.getCompileReadyProjectData()
   let check: ProgramCheck
   try {
-    check = await checker({ projectData })
+    check = await unlessCancelled(signal, checker({ projectData }))
   } catch (error) {
+    if (isCancelled(error)) throw error
     return fail(`the check failed: ${error instanceof Error ? error.message : String(error)}`, 1)
   }
   if (!check.ok) {

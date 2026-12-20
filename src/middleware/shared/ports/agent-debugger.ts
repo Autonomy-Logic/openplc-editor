@@ -20,8 +20,11 @@ export interface AgentDebugTarget {
 
 export interface AgentDebugger {
   target: () => AgentDebugTarget
-  /** Builds, connects and starts the debug session, as the editor's own buttons do; resolves once it is up or failed. */
-  open: () => Promise<AgentDebugOutcome>
+  /**
+   * Builds, connects and starts the debug session, as the editor's own buttons do; resolves once it is up or failed.
+   * Once `signal` aborts it starts nothing further, and a session it brought up afterwards is closed again.
+   */
+  open: (signal?: AbortSignal) => Promise<AgentDebugOutcome>
   /** Ends the debug session; on the simulator, stops the simulator too. */
   close: () => Promise<AgentDebugOutcome>
   /** Runs or stops the PLC program on a target with run and stop control. */

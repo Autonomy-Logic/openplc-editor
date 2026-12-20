@@ -12,7 +12,7 @@ import {
 } from '@root/middleware/shared/ports/agent-debugger'
 import type { DebugTreeNode, DebugVariableResult } from '@root/middleware/shared/ports/types'
 
-import { AgentShell } from '../agent-shell'
+import { AgentShell, STOPPED_EXIT_CODE } from '../agent-shell'
 import { MAX_TRACE_SAMPLES, MAX_TRACE_VARIABLES } from '../commands/debug-command'
 import { AgentOverlay } from '../overlay'
 
@@ -697,5 +697,95 @@ describe('openplc debug start and stop', () => {
     rig.target = DEVICE
     setAgentDebugger({ ...controls(), setPlcState: () => Promise.resolve({ ok: false, reason: 'switch in STOP' }) })
     expect((await run('openplc debug start')).stderr).toBe('openplc debug: start failed: switch in STOP\n')
+  })
+})
+
+describe('a cancelled openplc debug command', () => {
+  const soon = (task: () => void, ms = 50): void => void setTimeout(task, ms)
+  const settle = (ms = 150): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+  it('forces nothing when it is cancelled while the user is asked, and closes the question', async () => {
+    rig.target = DEVICE
+    openSession(rig.store)
+    let answer: (allowed: boolean) => void = () => undefined
+    setAgentConsent((request) => {
+      rig.asked.push(request)
+      return new Promise<boolean>((resolve) => (answer = resolve))
+    })
+    soon(() => rig.shell.cancel())
+    const result = await run('openplc debug force Start TRUE')
+    expect(result.exitCode).toBe(STOPPED_EXIT_CODE)
+    expect(result.stderr).toContain('the command was cancelled')
+    expect(rig.asked).toHaveLength(1)
+    expect(rig.asked[0].signal?.aborted).toBe(true)
+    answer(true)
+    await settle()
+    expect(rig.calls).toEqual([])
+    expect(forcedKeys()).toEqual([])
+  })
+
+  it('stops polling when a trace is cancelled', async () => {
+    openSession(rig.store)
+    let reads = 0
+    rig.reading = (indexes) => {
+      reads += 1
+      return Promise.resolve(readMemory(indexes))
+    }
+    const started = Date.now()
+    soon(() => rig.shell.cancel(), 120)
+    const result = await run('openplc debug trace Start --samples 100 --every T#50ms')
+    expect(result.exitCode).toBe(STOPPED_EXIT_CODE)
+    expect(Date.now() - started).toBeLessThan(2000)
+    const afterCancel = reads
+    expect(afterCancel).toBeGreaterThan(0)
+    await settle(300)
+    expect(reads).toBe(afterCancel)
+  })
+
+  it('ends a wait at once when it is cancelled', async () => {
+    const started = Date.now()
+    soon(() => rig.shell.cancel())
+    const result = await run('openplc debug wait T#30s')
+    expect(result.exitCode).toBe(STOPPED_EXIT_CODE)
+    expect(Date.now() - started).toBeLessThan(2000)
+  })
+
+  it('does nothing further with a session that comes up after the open was cancelled', async () => {
+    let finish: () => void = () => undefined
+    let signal: AbortSignal | undefined
+    setAgentDebugger({
+      ...controls(),
+      open: (given) => {
+        rig.calls.push('open')
+        signal = given
+        return new Promise<AgentDebugOutcome>((resolve) => (finish = () => resolve({ ok: true })))
+      },
+    })
+    soon(() => rig.shell.cancel())
+    const result = await run('openplc debug open')
+    expect(result.exitCode).toBe(STOPPED_EXIT_CODE)
+    expect(signal?.aborted).toBe(true)
+    finish()
+    await settle()
+    expect(rig.calls).toEqual(['open'])
+    expect((await run('echo next')).stdout).toBe('next\n')
+  })
+
+  it('leaves the PLC alone when a stop is cancelled while the user is asked, whatever the user answers later', async () => {
+    openSession(rig.store)
+    await run('openplc debug force Start TRUE')
+    rig.target = DEVICE
+    let answer: (allowed: boolean) => void = () => undefined
+    setAgentConsent((request) => {
+      rig.asked.push(request)
+      return new Promise<boolean>((resolve) => (answer = resolve))
+    })
+    soon(() => rig.shell.cancel())
+    const result = await run('openplc debug stop')
+    expect(result.exitCode).toBe(STOPPED_EXIT_CODE)
+    answer(true)
+    await settle()
+    expect(rig.calls).toEqual(['force main:Start'])
+    expect(rig.target.plcState).toBe('RUNNING')
   })
 })

@@ -240,9 +240,10 @@ function readDiagram(rung: FBDRungState): FbdText {
     outgoing.add(edge.source)
   }
 
-  /** The input boxes whose position a block line already printed: one wired to several block pins carries it once. */
-  const located = new Set<string>()
-  /** One source per wire into `handle` of a block, or into a box or connector, in the order the diagram holds them. */
+  /**
+   * One source per wire into `handle` of a block, or into a box or connector, in the order the diagram holds them. An
+   * input box prints its position wherever it is named: the same name and position on several lines is one box.
+   */
   const sourcesOf = (node: Node, handle: string | undefined): FbdSource[] => {
     const edges = incoming.get(handle !== undefined ? `${node.id}\u0000${handle}` : node.id) ?? []
     const at = { line: 0, column: 0 }
@@ -250,9 +251,6 @@ function readDiagram(rung: FBDRungState): FbdText {
       const source = byId.get(edge.source)
       if (!source) return []
       if (kindOf(source) === 'in' && variableName(source) !== '') {
-        // A box or connector line always carries it: one AT after a variable there would not read back.
-        if (located.has(source.id) && handle !== undefined) return [{ kind: 'expr', text: variableName(source), at }]
-        located.add(source.id)
         return [{ kind: 'expr', text: variableName(source), at, place: toGrid(source.position) }]
       }
       const id = ids.get(source.id) ?? source.id
@@ -1165,9 +1163,26 @@ class FbdBuilder {
       const { width, height } = sizeOf(node)
       return `${describe(node).name} at ${unitPoint(node.position)} (size ${units(width)} x ${units(height)})`
     }
+    /** The OUT, INOUT and CONNECTOR lines with both ATs that `node` is on, as their element or their last source. */
+    const bothOrNone = (node: Node): string[] => {
+      const box = boxes.find((each) => each.node.id === node.id)
+      const boxPlace = box?.source.place
+      return placed.flatMap(({ element, node: own }) => {
+        if (element.kind !== 'out' && element.kind !== 'inout' && element.kind !== 'connector') return []
+        const last = element.sources[element.sources.length - 1]
+        if (last?.kind !== 'expr' || last.place === undefined || element.place === undefined) return []
+        const named = boxPlace !== undefined && last.text === box?.source.text && samePlace(last.place, boxPlace)
+        return own.id === node.id || named ? [`@${element.id}`] : []
+      })
+    }
+    const lines = [...new Set([first, second].flatMap(bothOrNone))]
+    const both =
+      lines.length > 0
+        ? `; an OUT, INOUT or CONNECTOR line fed by a variable or literal takes both ATs or neither, so on ${lines.join(' and ')} remove both`
+        : ''
     throw new FbdTextError(
       describe(first).at,
-      `${where(first)} overlaps ${where(second)}: give one of them another position, or no AT to have it placed`,
+      `${where(first)} overlaps ${where(second)}: give one of them another position, or no AT to have it placed${both}`,
     )
   }
 
@@ -1216,9 +1231,29 @@ class FbdBuilder {
     /** A box named again takes no second position. */
     const sameBox = (box: InputBox, source: Extract<FbdSource, { kind: 'expr' }>): void => {
       if (source.place === undefined || (box.source.place && samePlace(box.source.place, source.place))) return
+      const was = box.source.place ? ` AT ${box.source.place.x},${box.source.place.y}` : ' with no position'
       throw new FbdTextError(
         source.at,
-        `${source.text} is the input box already named on line ${box.source.at.line}: give its position there`,
+        `${source.text} is the input box also named on line ${box.source.at.line}${was}: give it the same position wherever it is named`,
+      )
+    }
+
+    /** The boxes this write draws at a written position, by text and position: a source written the same is that box. */
+    const placed = new Map<string, InputBox>()
+    const placeKey = (source: Extract<FbdSource, { kind: 'expr' }>): string | undefined =>
+      source.place ? `${source.text}\u0000${source.place.x},${source.place.y}` : undefined
+    const outputOf = (node: Node): string => handleIds(node, 'outputHandles')[0] ?? 'output-variable'
+    /** A live input box printed inside a pin with this text and position that no source took yet. */
+    const spareBox = (source: Extract<FbdSource, { kind: 'expr' }>): Node | undefined => {
+      const { place } = source
+      if (!place) return undefined
+      return this.liveNodes.find(
+        (node) =>
+          this.inlineBoxes.has(node.id) &&
+          !reused.has(node.id) &&
+          !elementIds.has(node.id.toLowerCase()) &&
+          variableName(node) === source.text &&
+          samePlace(toGrid(node.position), place),
       )
     }
 
@@ -1234,6 +1269,11 @@ class FbdBuilder {
           handle: targetHandle,
           column,
         })
+        const at = placeKey(source)
+        const keep = (made: InputBox): void => {
+          boxes.push(made)
+          if (at !== undefined && !placed.has(at)) placed.set(at, made)
+        }
         const live = liveInput(source.text, target, targetHandle)
         // A live box whose id an element of the text now has is drawn anew, under an id of its own.
         if (live && !elementIds.has(live.node.id.toLowerCase())) {
@@ -1243,15 +1283,30 @@ class FbdBuilder {
           if (again) return sameBox(again, source)
           const kept = box(withoutUiState(live.node))
           reused.set(live.node.id, kept)
-          boxes.push(kept)
+          keep(kept)
           return
         }
         // The same text again on one pin is a second wire from the same new box.
         const key = `${target.id}\u0000${targetHandle}\u0000${source.text}`
+        const there = at !== undefined ? placed.get(at) : undefined
+        if (there) {
+          if (!drawn.has(key)) drawn.set(key, there)
+          connect(there.node, outputOf(there.node), target, targetHandle)
+          return
+        }
+        const spare = spareBox(source)
+        if (spare) {
+          const kept = box(withoutUiState(spare))
+          reused.set(spare.id, kept)
+          keep(kept)
+          drawn.set(key, kept)
+          connect(kept.node, outputOf(kept.node), target, targetHandle)
+          return
+        }
         const again = drawn.get(key)
         if (again) {
           sameBox(again, source)
-          connect(again.node, handleIds(again.node, 'outputHandles')[0] ?? 'output-variable', target, targetHandle)
+          connect(again.node, outputOf(again.node), target, targetHandle)
           return
         }
         const node = buildVariableNode({
@@ -1265,9 +1320,9 @@ class FbdBuilder {
             data: { ...node.data, variable: this.reference(source.text), numericId: this.nextNumericId() },
           }),
         )
-        boxes.push(made)
+        keep(made)
         drawn.set(key, made)
-        connect(made.node, handleIds(made.node, 'outputHandles')[0] ?? 'output-variable', target, targetHandle)
+        connect(made.node, outputOf(made.node), target, targetHandle)
         return
       }
       const from = nodeOf.get(source.id.toLowerCase())

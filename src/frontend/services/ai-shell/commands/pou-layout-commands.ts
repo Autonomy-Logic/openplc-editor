@@ -41,6 +41,7 @@ import type { ApplyResult } from '../apply-code-text'
 import { fbdFileWithRung, fbdRungOf } from '../fbd-file'
 import type { AgentOverlay } from '../overlay'
 import { parseArgs } from './args'
+import { checkCancelled, isCancelled, refusedOnceCancelled, STOPPED_OUTPUT } from './cancel'
 import { built, refuse } from './command-kit'
 import type { CommandOutput } from './test-command'
 
@@ -483,11 +484,14 @@ export async function runPouLayoutCommand(
   sync: () => Promise<void>,
   verb: string,
   argv: readonly string[],
+  signal?: AbortSignal,
 ): Promise<CommandOutput> {
   try {
     const [name, ...rest] = argv
     if (name === undefined || name.startsWith('--')) throw wrongUse(verb)
-    const diagram = openDiagram(await overlay.shadowStore(), name)
+    const shadow = await overlay.shadowStore()
+    checkCancelled(signal)
+    const diagram = openDiagram(shadow, name)
     if (verb === 'geometry') return output(geometry(diagram, rest))
     if (verb === 'check') {
       if (rest.length > 0) throw wrongUse(verb)
@@ -527,11 +531,12 @@ export async function runPouLayoutCommand(
       key: `fbd-layout:${diagram.pou.toLowerCase()}`,
       summary: (commands: number) => `Change the layout of FBD ${diagram.pou} (${commands} steps)`,
     }
-    const applied = await overlay.runCommand({ ...command.command, group })
+    const applied = await overlay.runCommand(refusedOnceCancelled({ ...command.command, group }, signal))
     if (!applied.ok) throw new Refusal(applied.reason)
     await sync()
     return output([...lines, `${summary} (pending review)`].join('\n'))
   } catch (error) {
+    if (isCancelled(error)) return STOPPED_OUTPUT
     if (error instanceof Refusal) {
       return { stdout: '', stderr: `openplc pou ${verb}: ${error.message}\n`, exitCode: error.exitCode }
     }

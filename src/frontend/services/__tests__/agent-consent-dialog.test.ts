@@ -51,6 +51,39 @@ describe('agentConsentDialog', () => {
     expect(await declined).toBe(false)
   })
 
+  it('closes the dialog and declines when the request is cancelled; a later confirm does nothing', async () => {
+    const store = createTestStore()
+    const controller = new AbortController()
+    const answer = agentConsentDialog(store)({ ...REQUEST, signal: controller.signal })
+    const dialog = dialogOf(store)
+    controller.abort()
+    expect(await answer).toBe(false)
+    expect(store.getState().modals['debugger-message']?.open).toBe(false)
+    dialog.onResponse(1)
+    expect(await answer).toBe(false)
+  })
+
+  it('drops a dialog still waiting behind another when the request is cancelled', async () => {
+    const store = createTestStore()
+    const other = { type: 'info', title: 'Other', message: '', buttons: ['OK'], onResponse: () => undefined }
+    store.getState().modalActions.openModal('debugger-message', other)
+    const controller = new AbortController()
+    const answer = agentConsentDialog(store)({ ...REQUEST, signal: controller.signal })
+    controller.abort()
+    expect(await answer).toBe(false)
+    expect(store.getState().modals['debugger-message']?.data).toBe(other)
+    store.getState().modalActions.closeModal()
+    expect(store.getState().modals['debugger-message']?.open).toBe(false)
+  })
+
+  it('declines at once a request cancelled before it is asked', async () => {
+    const store = createTestStore()
+    const controller = new AbortController()
+    controller.abort()
+    expect(await agentConsentDialog(store)({ ...REQUEST, signal: controller.signal })).toBe(false)
+    expect(store.getState().modals['debugger-message']?.open).toBe(false)
+  })
+
   it('registers the dialog as the way the shell asks', () => {
     expect(getAgentConsent()).toBeNull()
     registerAgentConsentDialog(createTestStore())

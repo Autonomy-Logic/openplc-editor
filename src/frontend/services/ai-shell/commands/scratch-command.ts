@@ -7,6 +7,7 @@ import { applyCodeText } from '../apply-code-text'
 import type { AgentOverlay } from '../overlay'
 import { normalizePath, PROJECT_ROOT, SCRATCH_ROOT } from '../project-fs'
 import { createShadowStore } from '../shadow-store'
+import { isCancelled, unlessCancelled } from './cancel'
 import { fromResponse } from './command-kit'
 import { type CommandOutput, testBuildNotes } from './test-command'
 
@@ -136,12 +137,13 @@ export async function runScratchCommand(
   fs: IFileSystem,
   cwd: string,
   args: string[],
+  signal?: AbortSignal,
 ): Promise<CommandOutput> {
   const [verb, ...rest] = args
   if (verb !== 'test') return failure(`usage: ${SCRATCH_HELP[0]}`, 2)
-  const files = await scratchFiles(fs, cwd, rest)
+  const files = await unlessCancelled(signal, scratchFiles(fs, cwd, rest))
   if (typeof files === 'string') return failure(files, 2)
-  const store = createShadowStore(await overlay.shadowStore())
+  const store = createShadowStore(await unlessCancelled(signal, overlay.shadowStore()))
   const refused = addPous(store, files.pous)
   if (refused !== undefined) return failure(refused)
   const projectData = store.getState().projectActions.getCompileReadyProjectData()
@@ -152,8 +154,9 @@ export async function runScratchCommand(
     if (!checker) return failure('unavailable: this editor cannot compile here')
     let check: ProgramCheck
     try {
-      check = await checker({ projectData })
+      check = await unlessCancelled(signal, checker({ projectData }))
     } catch (error) {
+      if (isCancelled(error)) throw error
       return failure(`the check failed: ${errorText(error)}`)
     }
     if (!check.ok) return failure(`the scratch POUs do not compile with the project\n${check.output.trimEnd()}`)
@@ -164,8 +167,9 @@ export async function runScratchCommand(
   if (!runner) return failure('unavailable: this editor cannot build unit tests yet; no tests ran')
   let run: UnitTestRun
   try {
-    run = await runner({ projectData, tests: files.tests })
+    run = await unlessCancelled(signal, runner({ projectData, tests: files.tests }))
   } catch (error) {
+    if (isCancelled(error)) throw error
     return failure(`the test build failed: ${errorText(error)}; no tests ran`)
   }
   if (!run.ok) {

@@ -10,6 +10,7 @@ import { projectLibraryNames } from '../../../../middleware/shared/utils/library
 import type { OpenPLCStore } from '../../../store'
 import { hmiPlcDeclarations } from '../../../utils/PLC/hmi-plc-declarations'
 import { loadHmiPlcLibraries } from '../../hmi-code/plc-libraries'
+import { isCancelled, unlessCancelled } from './cancel'
 
 export const HMI_CHECK_HELP = [
   'openplc hmi check <screen|widget> (builds that one preview with the pending changes and reports what does not compile)',
@@ -32,7 +33,7 @@ const same = (a: string, b: string): boolean => a.toUpperCase() === b.toUpperCas
  * Builds the preview of one screen or one widget of `store`, pending changes included, and reports its diagnostics.
  * The other screens go in as empty stand-ins, so their names still resolve and their code is not compiled.
  */
-export async function checkHmi(store: OpenPLCStore, name: string): Promise<HmiCheck> {
+export async function checkHmi(store: OpenPLCStore, name: string, signal?: AbortSignal): Promise<HmiCheck> {
   const state = store.getState()
   const project = state.projectActions.getCompileReadyProjectData()
   const hmi = project.hmi
@@ -45,7 +46,7 @@ export async function checkHmi(store: OpenPLCStore, name: string): Promise<HmiCh
   if (!checker) return { kind: 'unavailable' }
 
   const libraries = projectLibraryNames(state.bundledLibraryNames, state.enabledLibraries)
-  const archives = (await loadHmiPlcLibraries(checker.stlibSource)).filter((archive) =>
+  const archives = (await unlessCancelled(signal, loadHmiPlcLibraries(checker.stlibSource))).filter((archive) =>
     libraries.includes(archive.name),
   )
   const request: HmiPreviewRequest = {
@@ -62,8 +63,9 @@ export async function checkHmi(store: OpenPLCStore, name: string): Promise<HmiCh
   }
   let build: HmiPreviewBuild
   try {
-    build = await checker.build(request)
+    build = await unlessCancelled(signal, checker.build(request))
   } catch (error) {
+    if (isCancelled(error)) throw error
     const message = error instanceof Error ? error.message : String(error)
     return { kind: 'failed', errors: [`HMI: the build failed: ${message}`], warnings: [] }
   }
@@ -82,7 +84,11 @@ interface CommandOutput {
 const warningText = (warnings: string[]): string => warnings.map((warning) => `warning: ${warning}\n`).join('')
 
 /** Runs `openplc hmi check <name>`. */
-export async function runHmiCheckCommand(store: OpenPLCStore, args: string[]): Promise<CommandOutput> {
+export async function runHmiCheckCommand(
+  store: OpenPLCStore,
+  args: string[],
+  signal?: AbortSignal,
+): Promise<CommandOutput> {
   const fail = (message: string, exitCode: number): CommandOutput => ({
     stdout: '',
     stderr: `openplc hmi: ${message}\n`,
@@ -90,7 +96,7 @@ export async function runHmiCheckCommand(store: OpenPLCStore, args: string[]): P
   })
   const [name] = args
   if (args.length !== 1 || name.startsWith('-')) return fail('usage: openplc hmi check <screen|widget>', 2)
-  const check = await checkHmi(store, name)
+  const check = await checkHmi(store, name, signal)
   switch (check.kind) {
     case 'unknown':
       return fail(

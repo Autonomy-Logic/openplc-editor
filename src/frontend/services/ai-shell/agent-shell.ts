@@ -1,4 +1,5 @@
 import { Bash, type CustomCommand } from '../../vendor/just-bash/browser'
+import { CANCELLED_MESSAGE, STOPPED_EXIT_CODE } from './commands/cancel'
 import { createOpenplcCommand } from './commands/openplc-command'
 import type { AgentOverlay } from './overlay'
 import { PROJECT_ROOT, ProjectFs } from './project-fs'
@@ -27,8 +28,7 @@ export interface AgentShellOptions {
  */
 export const COMMAND_TIME_LIMIT_MS = 15 * 60_000
 
-/** The exit code of a command that was cancelled or ran out of time, as `timeout` gives it. */
-export const STOPPED_EXIT_CODE = 124
+export { STOPPED_EXIT_CODE }
 
 const CWD_MARKER = '__OPENPLC_CWD__'
 const DEFAULT_MAX_OUTPUT = 30_000
@@ -38,7 +38,6 @@ const cut = (text: string, max: number): string =>
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
-const CANCELLED = 'openplc: the command was cancelled before it ended; what it had already changed stays\n'
 const NOT_STARTED = 'openplc: the command was cancelled before it started\n'
 
 function duration(ms: number): string {
@@ -137,7 +136,7 @@ export class AgentShell {
       this.running = undefined
     }
     if (controller.signal.aborted) {
-      stderr = CANCELLED
+      stderr = CANCELLED_MESSAGE
       exitCode = STOPPED_EXIT_CODE
     } else if (exitCode === STOPPED_EXIT_CODE && Date.now() - started >= this.timeLimitMs) {
       stderr = `openplc: the command ran longer than ${duration(this.timeLimitMs)} and was stopped; what it had already changed stays\n`

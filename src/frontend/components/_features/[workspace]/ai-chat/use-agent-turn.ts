@@ -10,6 +10,7 @@ import {
 import { prepareAttachments, promptWithAttachments } from '../../../../services/ai-shell/attachments'
 import { agentShellSession, cancelAgentCommands } from '../../../../services/ai-shell/session'
 import { type OpenPLCStore, useOpenPLCStoreApi } from '../../../../store'
+import { onAgentSessionEnd } from '../../../../store/slices/ai-shell'
 
 const STEP_PREVIEW = 120
 
@@ -75,8 +76,10 @@ const entries = new WeakMap<OpenPLCStore, TurnEntry>()
 function entryOf(store: OpenPLCStore): TurnEntry {
   let entry = entries.get(store)
   if (!entry) {
-    entry = { state: IDLE, controller: null, conversation: 0, listeners: new Set() }
-    entries.set(store, entry)
+    const created: TurnEntry = { state: IDLE, controller: null, conversation: 0, listeners: new Set() }
+    entries.set(store, created)
+    onAgentSessionEnd(store, () => endTurnWithSession(store, created))
+    entry = created
   }
   return entry
 }
@@ -84,6 +87,23 @@ function entryOf(store: OpenPLCStore): TurnEntry {
 function update(entry: TurnEntry, change: Partial<AgentTurnState>): void {
   entry.state = { ...entry.state, ...change }
   for (const listener of [...entry.listeners]) listener()
+}
+
+/**
+ * The project's agent session ended (the project closed, or another opened): stops the running turn and starts a new
+ * conversation. What the stopped turn reports afterwards, its usage included, is dropped.
+ */
+function endTurnWithSession(store: OpenPLCStore, entry: TurnEntry): void {
+  const running = entry.controller !== null
+  entry.controller?.abort()
+  entry.controller = null
+  entry.conversation++
+  update(entry, { running: false, streamingMessageId: null, usage: NO_USAGE })
+  if (running) {
+    const { setAgenticLoopRunning, setAILoading } = store.getState().aiActions
+    setAgenticLoopRunning(false)
+    setAILoading(false)
+  }
 }
 
 /** The turn state of `store`'s conversation; the same object until it changes. */
@@ -123,8 +143,11 @@ export async function sendAgentTurn(store: OpenPLCStore, typed: string, files: r
   setAILoading(true)
   setAIError(null)
 
+  // False once the project's session ended under this turn: it then writes nothing more to the chat.
+  const current = (): boolean => entry.controller === controller
   let parts: AnswerPart[] = []
   const show = (event: AgentTurnEvent): void => {
+    if (!current()) return
     parts = withEvent(parts, event)
     updateMessageContent(answerId, renderAnswer(parts))
   }
@@ -133,10 +156,12 @@ export async function sendAgentTurn(store: OpenPLCStore, typed: string, files: r
       files.map(async (file) => ({ name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) })),
     )
     const prepared = await prepareAttachments(picked)
+    if (controller.signal.aborted) throw new Error('stopped')
     if (prepared.refused.length > 0) {
       show({ type: 'text', text: `Not attached:\n${prepared.refused.map((line) => `- ${line}`).join('\n')}` })
     }
     if (prepared.shellFiles.length > 0) await agentShellSession(store).shell.putFiles(prepared.shellFiles)
+    if (controller.signal.aborted) throw new Error('stopped')
     const prompt = promptWithAttachments(text, prepared.notes)
     const options = { signal: controller.signal, fresh, attachments: prepared.modelFiles }
     for await (const event of runner(prompt, options)) {
@@ -152,6 +177,7 @@ export async function sendAgentTurn(store: OpenPLCStore, typed: string, files: r
       show({ type: 'error', message: error instanceof Error ? error.message : String(error) })
     }
   }
+  if (!current()) return
   if (parts.length === 0) {
     show({ type: 'text', text: controller.signal.aborted ? 'Stopped.' : 'The agent did not answer.' })
   }

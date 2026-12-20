@@ -210,6 +210,35 @@ describe('useAgentDebugger', () => {
     })
   })
 
+  it('closes again a simulator session that comes up after the open was cancelled', async () => {
+    const rig = setUp('Sim')
+    const controller = new AbortController()
+    const opening = rig.controls.open(controller.signal)
+    controller.abort()
+    expect(await opening).toMatchObject({ ok: false, reason: expect.stringContaining('cancelled') })
+    expect(rig.events).toEqual(['build agent=true attach=true', 'stop simulator'])
+    expect(isOpen(rig)).toBe(false)
+    expect(rig.simulatorRunning).toBe(false)
+  })
+
+  it('closes again a device session that comes up after the open was cancelled', async () => {
+    const rig = setUp('Runtime')
+    const controller = new AbortController()
+    const opening = rig.controls.open(controller.signal)
+    controller.abort()
+    expect(await opening).toMatchObject({ ok: false, reason: expect.stringContaining('cancelled') })
+    expect(rig.events).toEqual(['debugger button agent=true', 'stop session'])
+    expect(isOpen(rig)).toBe(false)
+  })
+
+  it('starts nothing when the open is cancelled before it begins', async () => {
+    const rig = setUp('Sim')
+    const controller = new AbortController()
+    controller.abort()
+    expect(await rig.controls.open(controller.signal)).toMatchObject({ ok: false })
+    expect(rig.events).toEqual([])
+  })
+
   it('closes the simulator with its session, and a device session alone', async () => {
     const simulator = setUp('Sim')
     await simulator.controls.open()

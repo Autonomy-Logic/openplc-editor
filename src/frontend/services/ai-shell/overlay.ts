@@ -169,7 +169,7 @@ export class AgentOverlay {
     return this.exclusive(async () => snapshotProject(await this.current()))
   }
 
-  /** The read-only reference files (library signatures, vendor package definitions). */
+  /** The read-only reference files (the vendor package definitions of the current board). */
   references(): Promise<Map<string, string>> {
     return this.exclusive(async () => referenceFiles(await this.current()))
   }
