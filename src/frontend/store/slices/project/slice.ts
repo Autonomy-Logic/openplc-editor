@@ -1185,6 +1185,7 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
           })
         }),
       )
+      if (dto.data.body.language === 'sfc') getState().projectActions.syncSfcVariables(dto.data.name)
       return ok()
     },
     updatePou: ({ name, content }) => {

@@ -166,6 +166,13 @@ describe('saving and opening projects with SFC POUs', () => {
         '    InletValve : BOOL;',
         '    LevelHigh : BOOL;',
         '    Heater : BOOL;',
+        '    Idle : SFC_STEP := (_X := TRUE);',
+        '    Filling : SFC_STEP;',
+        '    Mixing : SFC_STEP;',
+        '    Heating : SFC_STEP;',
+        '    Alarm : SFC_STEP;',
+        '    Draining : SFC_STEP;',
+        '    _StartAgitator : SFC_ACTION;',
         '  END_VAR',
         '',
         MIXER_CHART,
@@ -183,7 +190,7 @@ describe('saving and opening projects with SFC POUs', () => {
       /^\{attribute 'sfc_parent' := 'Mixer'\}\nTRANSITION Jammed\n\n\{[\s\S]*"rungs"[\s\S]*\}\n\nEND_TRANSITION$/,
     )
     expect(files.get('pous/programs/Untouched/Untouched.sfc')).toContain(
-      'INITIAL_STEP Init\nTRANSITION := TRUE;\nJUMP Init',
+      '  VAR\n    Init : SFC_STEP := (_X := TRUE);\n  END_VAR\n\nINITIAL_STEP Init\nTRANSITION := TRUE;\nJUMP Init',
     )
   })
 
@@ -206,7 +213,7 @@ describe('saving and opening projects with SFC POUs', () => {
       interface: { returnType: 'BOOL', variables: [] },
       body: { language: 'st', value: 'TempReached := Temperature >= 80.0;' },
     })
-    expect(state.project.data.pous.find((pou) => pou.name === 'Mixer')?.interface?.variables).toHaveLength(4)
+    expect(state.project.data.pous.find((pou) => pou.name === 'Mixer')?.interface?.variables).toHaveLength(11)
     // A block is not offered to other POUs; an ordinary function block is.
     expect(state.libraries.user.map((library) => library.name)).toEqual(['Lift'])
     expect(state.ladderFlows.map((flow) => flow.name)).toEqual(['Jammed'])
