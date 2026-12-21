@@ -996,6 +996,17 @@ const PLCProjectDataSchema = z.object({
   dataTypes: z.array(PLCDataTypeSchema).default([]),
   globalVariableLists: z.array(PLCGlobalVariableListSchema).optional(),
   pous: z.array(PLCPouSchema).default([]),
+  /** SFC blocks and their owning POU. Set on build input. */
+  sfcBlocks: z
+    .array(
+      z.object({
+        kind: z.enum(['action', 'transition']),
+        name: z.string(),
+        language: z.enum(['st', 'il', 'ld', 'fbd']),
+        pou: z.string(),
+      }),
+    )
+    .optional(),
   configuration: PLCConfigurationSchema,
   servers: z.array(PLCServerSchema).optional(),
   remoteDevices: z.array(PLCRemoteDeviceSchema).optional(),

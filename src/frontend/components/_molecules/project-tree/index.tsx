@@ -32,6 +32,7 @@ import { RemoteDeviceIcon } from '../../../assets/icons/project/RemoteDevice'
 import { ResourceIcon } from '../../../assets/icons/project/Resource'
 import { ServerIcon } from '../../../assets/icons/project/Server'
 import { SFCIcon } from '../../../assets/icons/project/SFC'
+import { SfcActionBlockIcon, SfcTransitionBlockIcon } from '../../../assets/icons/project/SfcBlock'
 import { STIcon } from '../../../assets/icons/project/ST'
 import { StructureIcon } from '../../../assets/icons/project/Structure'
 import { UsersIcon } from '../../../assets/icons/project/Users'
@@ -499,6 +500,10 @@ type IProjectTreeLeafProps = ComponentPropsWithoutRef<'li'> & {
   moduleId?: string
   /** A leaf that sits beside the branches instead of inside one, so it carries their indentation. */
   atRootLevel?: boolean
+  /** Entries shown above Rename in the leaf's menu. */
+  extraOptions?: readonly { name: string; onClick: () => void; icon: ReactNode }[]
+  /** Nested leaves, toggled by an arrow. */
+  children?: ReactNode
 }
 
 const LeafSources = {
@@ -545,10 +550,14 @@ const ProjectTreeLeaf = ({
   deviceId,
   moduleId,
   atRootLevel,
+  extraOptions,
+  children,
   onClick: handleLeafClick,
   ...res
 }: IProjectTreeLeafProps) => {
   const store = useOpenPLCStoreApi()
+  const [isExpanded, setIsExpanded] = useState(true)
+  const isExpandable = children !== undefined && children !== null && children !== false
   const {
     editor: {
       meta: { name },
@@ -868,6 +877,7 @@ const ProjectTreeLeaf = ({
   const handleLabel = useCallback((label: string | undefined) => unsavedLabel(label, associatedFile), [associatedFile])
   const popoverOptions = useMemo(() => {
     return [
+      ...(extraOptions ?? []),
       {
         name: 'Rename',
         onClick: () => {
@@ -890,7 +900,7 @@ const ProjectTreeLeaf = ({
         icon: <CloseIcon className='h-4 w-4 stroke-brand dark:stroke-brand-light' />,
       },
     ]
-  }, [handleDeleteFile, handleDuplicateFile, setIsEditing])
+  }, [handleDeleteFile, handleDuplicateFile, setIsEditing, extraOptions])
 
   useEffect(() => {
     if (isEditing && inputNameRef.current) {
@@ -899,11 +909,11 @@ const ProjectTreeLeaf = ({
     }
   }, [inputNameRef, isEditing])
 
-  return (
+  const row = (
     <li
       className={cn(
         'group flex cursor-pointer flex-row items-center py-1 hover:bg-slate-50 dark:hover:bg-neutral-900',
-        atRootLevel ? 'pl-[44px]' : 'pl-[58px]',
+        isExpandable ? 'pl-[36px]' : atRootLevel ? 'pl-[44px]' : 'pl-[58px]',
         name === label && 'bg-neutral-100 dark:bg-neutral-900',
       )}
       onClick={(e) => {
@@ -913,6 +923,20 @@ const ProjectTreeLeaf = ({
       }}
       {...res}
     >
+      {isExpandable && (
+        <ArrowIcon
+          direction='right'
+          data-testid='project-tree-leaf-arrow'
+          className={cn(
+            'mr-[6px] h-4 w-4 flex-shrink-0 cursor-pointer stroke-brand-light transition-all',
+            isExpanded && 'rotate-270 stroke-brand',
+          )}
+          onClick={(e) => {
+            e.stopPropagation()
+            setIsExpanded(!isExpanded)
+          }}
+        />
+      )}
       <LeafIcon className='flex-shrink-0' />
 
       {isEditing ? (
@@ -1003,6 +1027,137 @@ const ProjectTreeLeaf = ({
       )}
     </li>
   )
+
+  if (!isExpandable) return row
+  return (
+    <>
+      {row}
+      {isExpanded && (
+        <li className='cursor-default'>
+          <ul className='list-none p-0 pl-4'>{children}</ul>
+        </li>
+      )}
+    </>
+  )
 }
 
-export { ProjectTreeBranch, ProjectTreeExpandableLeaf, ProjectTreeLeaf, ProjectTreeNestedBranch, ProjectTreeRoot }
+type ProjectTreeSfcBlockLeafProps = {
+  kind: 'action' | 'transition'
+  label: string
+  onOpen: () => void
+  onRename: (name: string) => { ok: boolean; message?: string }
+  onDelete: () => void
+}
+
+/** An action block or a transition block, nested under its SFC POU. */
+const ProjectTreeSfcBlockLeaf = ({ kind, label, onOpen, onRename, onDelete }: ProjectTreeSfcBlockLeafProps) => {
+  const [isEditing, setIsEditing] = useState(false)
+  const [newLabel, setNewLabel] = useState(label)
+  const rename = () => {
+    setIsEditing(false)
+    const renamed = newLabel.trim()
+    if (!renamed || renamed === label) return setNewLabel(label)
+    const result = onRename(renamed)
+    if (result.ok) return
+    setNewLabel(label)
+    toast({
+      title: 'Rename failed',
+      description: result.message ?? `"${label}" could not be renamed.`,
+      variant: 'fail',
+    })
+  }
+  const isDebuggerVisible = useOpenPLCStore((state) => state.workspace.isDebuggerVisible)
+  const isOpen = useOpenPLCStore((state) => state.editor.meta.name === label)
+  const [isPopoverOpen, setPopoverOpen] = useState(false)
+  const Icon = kind === 'action' ? SfcActionBlockIcon : SfcTransitionBlockIcon
+  return (
+    <li
+      className={cn(
+        'group flex cursor-pointer flex-row items-center py-1 pl-[58px] hover:bg-slate-50 dark:hover:bg-neutral-900',
+        isOpen && 'bg-neutral-100 dark:bg-neutral-900',
+      )}
+      data-testid={`project-tree-sfc-${kind}-block`}
+      onClick={() => !isOpen && !isEditing && onOpen()}
+    >
+      <Icon className='flex-shrink-0' />
+      {isEditing ? (
+        <input
+          autoFocus
+          value={newLabel}
+          onFocus={(event) => event.target.select()}
+          onChange={(event) => setNewLabel(event.target.value)}
+          onClick={(event) => event.stopPropagation()}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') rename()
+            if (event.key === 'Escape') {
+              setNewLabel(label)
+              setIsEditing(false)
+            }
+          }}
+          onBlur={rename}
+          className='w-full border-0 bg-transparent px-1 text-xs text-neutral-850 focus:outline-none dark:text-neutral-300'
+        />
+      ) : (
+        <span
+          className={cn(
+            'ml-1 w-[90%] overflow-hidden text-ellipsis whitespace-nowrap font-caption text-xs font-normal text-neutral-850 dark:text-neutral-300',
+            isOpen && 'font-medium text-neutral-1000 dark:text-white',
+          )}
+        >
+          {label}
+        </span>
+      )}
+      <Popover.Root open={isPopoverOpen && !isDebuggerVisible} onOpenChange={setPopoverOpen}>
+        <Popover.Trigger
+          disabled={isDebuggerVisible}
+          className={cn(
+            'mr-2 flex h-5 w-5 items-center justify-center rounded-md opacity-0 hover:bg-neutral-200 group-hover:opacity-100 dark:hover:bg-neutral-850',
+            { 'bg-neutral-200 opacity-100 dark:bg-neutral-850': isPopoverOpen },
+          )}
+          onClick={(event) => event.stopPropagation()}
+        >
+          <MoreOptionsIcon className='h-4 w-4' />
+        </Popover.Trigger>
+        <Popover.Portal>
+          <Popover.Content
+            align='start'
+            side='right'
+            sideOffset={2}
+            className='box z-[100] flex h-fit w-fit min-w-32 flex-col rounded-lg bg-white text-xs text-neutral-1000 focus:outline-none dark:bg-neutral-950 dark:text-neutral-300'
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div
+              className='flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1 hover:bg-neutral-100 dark:hover:bg-neutral-900'
+              onClick={() => {
+                setIsEditing(true)
+                setPopoverOpen(false)
+              }}
+            >
+              <PencilIcon className='h-4 w-4 stroke-brand dark:stroke-brand-light' />
+              <p>Rename</p>
+            </div>
+            <div
+              className='flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1 hover:bg-neutral-100 dark:hover:bg-neutral-900'
+              onClick={() => {
+                onDelete()
+                setPopoverOpen(false)
+              }}
+            >
+              <CloseIcon className='h-4 w-4 stroke-brand dark:stroke-brand-light' />
+              <p>Delete</p>
+            </div>
+          </Popover.Content>
+        </Popover.Portal>
+      </Popover.Root>
+    </li>
+  )
+}
+
+export {
+  ProjectTreeBranch,
+  ProjectTreeExpandableLeaf,
+  ProjectTreeLeaf,
+  ProjectTreeNestedBranch,
+  ProjectTreeRoot,
+  ProjectTreeSfcBlockLeaf,
+}

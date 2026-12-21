@@ -2,6 +2,7 @@ import type { ProjectPort } from '../../middleware/shared/ports/project-port'
 import type { PouType } from '../../middleware/shared/ports/types'
 import type { OpenPLCStore } from '../store'
 import { parseHybridPouFromString, parseTextualPouFromString } from '../utils/PLC/pou-text-parser'
+import { parseSfcBlockFromString } from '../utils/PLC/sfc-pou-text'
 import { hasUnappliedVariablesText } from '../utils/save-project'
 
 /** What asked for the reload: a watcher that saw the file change, or an editor mounting. */
@@ -37,8 +38,10 @@ export async function resolveExternalBodyReload(
 
   let parsed
   try {
-    parsed =
-      args.language === 'st' || args.language === 'il'
+    const block = state.sfcBlocks.find((candidate) => candidate.name === args.pouName)
+    parsed = block
+      ? parseSfcBlockFromString(result.content, block.language).pou
+      : args.language === 'st' || args.language === 'il'
         ? parseTextualPouFromString(result.content, args.language, args.pouType)
         : parseHybridPouFromString(result.content, args.language, args.pouType)
   } catch (error) {

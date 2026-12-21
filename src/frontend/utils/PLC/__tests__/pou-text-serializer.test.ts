@@ -273,7 +273,7 @@ describe('serializePouToText', () => {
   })
 
   it('throws for unsupported language', () => {
-    const pou = makeStPou({ body: { language: 'sfc' as 'st', value: '' } })
+    const pou = makeStPou({ body: { language: 'pascal' as 'st', value: '' } })
     expect(() => serializePouToText(pou)).toThrow('Unsupported language')
   })
 })

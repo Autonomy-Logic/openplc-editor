@@ -9,7 +9,8 @@
   "placement": {
     "title": {
       "ld": "Ladder",
-      "fbd": "FBD"
+      "fbd": "FBD",
+      "sfc": "SFC"
     },
     "elements": {
       "contact": "Contact",
@@ -24,7 +25,13 @@
       "output-variable": "Output Variable",
       "connector": "Connector",
       "continuation": "Continuation",
-      "comment": "Comment"
+      "comment": "Comment",
+      "step": "Step",
+      "transition": "Transition",
+      "action": "Action",
+      "alternative": "Alternative Branch",
+      "parallel": "Parallel Branch",
+      "jump": "Jump"
     }
   }
 }

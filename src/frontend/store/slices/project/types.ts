@@ -133,6 +133,8 @@ export type ProjectActions = {
   // POU
   createPou: (dto: PouDTO) => ProjectResponse
   updatePou: (args: { name: string; content: PLCBody }) => void
+  /** Brings the variables of SFC POU `name` in line with its chart and its action blocks. */
+  syncSfcVariables: (name: string) => void
   deletePou: (name: string) => void
   updatePouDocumentation: (name: string, documentation: string) => void
   updatePouReturnType: (name: string, returnType: string) => void
@@ -508,9 +510,12 @@ import type { DeviceSlice } from '../device'
 import type { EditorSlice } from '../editor/types'
 import type { FileSlice } from '../file/types'
 import type { LibrarySlice } from '../library/types'
+import type { SfcBlocksSlice } from '../sfc/types'
 import type { WorkspaceSlice } from '../workspace/types'
 
 export type ProjectSliceRoot = ProjectSlice &
+  // Optional: stores without the SFC slice.
+  Partial<SfcBlocksSlice> &
   DeviceSlice &
   ConsoleSlice &
   EditorSlice &

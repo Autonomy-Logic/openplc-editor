@@ -233,7 +233,7 @@ class ProjectService {
     }
     error?: { title: string; description: string }
   }> {
-    const VALID_POU_EXTENSIONS = ['.st', '.il', '.ld', '.fbd', '.py', '.cpp', '.json']
+    const VALID_POU_EXTENSIONS = ['.st', '.il', '.ld', '.fbd', '.sfc', '.py', '.cpp', '.json']
 
     try {
       await promises.access(projectPath)
@@ -572,6 +572,11 @@ class ProjectService {
         } catch (deleteError) {
           console.error(`Error deleting file ${filePath}:`, deleteError)
         }
+      }
+
+      // rmdir: empty folders only.
+      for (const relativePath of files.emptiedFolders ?? []) {
+        await promises.rmdir(join(dir, relativePath)).catch(() => undefined)
       }
 
       return { success: true, message: 'Your project was saved successfully' }

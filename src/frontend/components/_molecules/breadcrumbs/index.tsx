@@ -22,6 +22,7 @@ import { OrchestratorIcon } from '../../../assets/icons/project/Orchestrator'
 import { PLCIcon } from '../../../assets/icons/project/PLC'
 import { RemoteDeviceIcon } from '../../../assets/icons/project/RemoteDevice'
 import { ServerIcon } from '../../../assets/icons/project/Server'
+import { SfcActionBlockIcon, SfcTransitionBlockIcon } from '../../../assets/icons/project/SfcBlock'
 import { StructureIcon } from '../../../assets/icons/project/Structure'
 import { UsersIcon } from '../../../assets/icons/project/Users'
 import { LanguageIcon, LanguageIconType } from '../../../data/constants/language-icons'
@@ -44,13 +45,15 @@ const Breadcrumbs = () => {
     editor,
     project: {
       meta: { name },
-      data: { dataTypes, globalVariableLists },
+      data: { dataTypes, globalVariableLists, pous },
     },
+    sfcBlocks,
     workspace: { isDebuggerVisible, fbDebugInstances, fbSelectedInstance },
     workspaceActions: { setFbSelectedInstance },
   } = useOpenPLCStore()
 
   const { meta } = editor
+  const sfcBlock = sfcBlocks.find((block) => block.name === meta.name)
 
   // Data-type derivations only. `configuration` used to live here for the
   // `meta.name === 'Configuration'` branch that the device trail replaced, and
@@ -124,6 +127,34 @@ const Breadcrumbs = () => {
 
   // Determine if we should show the instance dropdown
   const showInstanceDropdown = isFunctionBlock && isDebuggerVisible && fbInstances.length > 0
+
+  // SFC block: chart, then block.
+  if (sfcBlock) {
+    const chartType = pous.find((pou) => pou.name === sfcBlock.pou)?.pouType ?? 'program'
+    return (
+      <ol className='flex h-1/2 cursor-default select-none items-center p-2' data-testid='sfc-block-breadcrumbs'>
+        <li>
+          <BreadcrumbItem Icon={PLCIcon} text={name} isLast={false} />
+        </li>
+        <li>
+          <BreadcrumbItem Icon={PouIcon[chartType]} text={startCase(chartType)} isLast={false} />
+        </li>
+        <li>
+          <BreadcrumbItem Icon={LanguageIcon.sfc} text={sfcBlock.pou} isLast={false} />
+        </li>
+        <li>
+          <BreadcrumbItem
+            Icon={sfcBlock.kind === 'action' ? SfcActionBlockIcon : SfcTransitionBlockIcon}
+            text={sfcBlock.kind === 'action' ? 'Action Block' : 'Transition Block'}
+            isLast={false}
+          />
+        </li>
+        <li>
+          <BreadcrumbItem Icon={LanguageIcon[sfcBlock.language]} text={sfcBlock.name} isLast />
+        </li>
+      </ol>
+    )
+  }
 
   // Remote device and server breadcrumbs
   if (editor.type === 'plc-remote-device' || editor.type === 'plc-server') {

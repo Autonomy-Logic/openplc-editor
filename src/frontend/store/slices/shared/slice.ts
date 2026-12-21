@@ -11,6 +11,7 @@ import {
 } from '../../../../middleware/shared/utils/hmi/references'
 import { describeAliasRename } from '../../../../middleware/shared/utils/iec-address/normalize-aliases'
 import { migrateLadderRungs, pouLabelSource } from '../../../../middleware/shared/utils/ladder-layout'
+import { isSfcChart, renameBlockReferences } from '../../../../middleware/shared/utils/sfc-layout/model'
 import { findAllReferencesToDataType } from '../../../utils/data-type-references'
 import type { DataTypeReferenceImpactAnalysis } from '../../../utils/data-type-references/types'
 import { buildTypeContext, parseIecStringToVariables } from '../../../utils/generate-iec-string-to-variables'
@@ -206,6 +207,14 @@ function renameElement(
   return { ok: true as const }
 }
 
+/** `<name>_copy`, then `_copy_2`, `_copy_3`: the first free POU name. */
+function freeCopyName(state: SharedRootState, name: string): string {
+  const first = `${name}_copy`
+  let candidate = first
+  for (let n = 2; elementNameCollision(state, candidate, 'pou') !== null; n++) candidate = `${first}_${n}`
+  return candidate
+}
+
 const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (setState, getState) => ({
   undoRedo: {},
   pendingDatatypeRename: null,
@@ -257,13 +266,21 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
       getState().modalActions.openModal('confirm-delete-element', { name, elementType: 'pou' })
     },
 
-    delete: (name) =>
-      deleteElement(
-        getState(),
-        name,
-        (n) => getState().projectActions.deletePou(n),
-        (n) => getState().libraryActions.removeUserLibrary(n),
-      ),
+    delete: (name) => {
+      const remove = (pouName: string) =>
+        deleteElement(
+          getState(),
+          pouName,
+          (n) => getState().projectActions.deletePou(n),
+          (n) => getState().libraryActions.removeUserLibrary(n),
+        )
+      // Delete the blocks first: the POU locates their files.
+      const blocks = getState().sfcBlocks ?? []
+      for (const block of blocks.filter((candidate) => candidate.pou === name)) remove(block.name)
+      const result = remove(name)
+      getState().sfcBlockActions?.set(blocks.filter((candidate) => candidate.pou !== name && candidate.name !== name))
+      return result
+    },
 
     rename: (oldName, newName) => {
       const state = getState()
@@ -279,7 +296,18 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
         (o, n) => {
           state.projectActions.updatePouName(o, n)
         },
-        (o, n) => state.libraryActions.updateLibraryName(o, n),
+        (o, n) => {
+          const block = state.sfcBlocks?.find((candidate) => candidate.name === o)
+          state.sfcBlockActions?.renamePou(o, n)
+          state.libraryActions.updateLibraryName(o, n)
+          // Rename the block in its chart.
+          const owner = block ? getState().project.data.pous.find((pou) => pou.name === block.pou) : undefined
+          if (!block || !owner || !isSfcChart(owner.body.value)) return
+          const chart = renameBlockReferences(owner.body.value, block.kind, o, n)
+          if (chart === owner.body.value) return
+          state.projectActions.updatePou({ name: owner.name, content: { language: 'sfc', value: chart } })
+          state.sharedWorkspaceActions.handleFileAndWorkspaceSavedState(owner.name)
+        },
       )
     },
 
@@ -324,11 +352,34 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
       state.editorActions.addModel(editorModel)
       state.fileActions.addFile({ name: newName, type: sourcePou.pouType, filePath: newName, isNew: true })
 
-      if (sourcePou.pouType !== 'program') {
+      const blocks = state.sfcBlocks ?? []
+      const sourceBlock = blocks.find((block) => block.name === sourceName)
+      if (sourceBlock) {
+        // A copied block belongs to the same chart and, like every block, is not offered as a library POU.
+        state.sfcBlockActions?.create({ ...sourceBlock, name: newName })
+      } else if (sourcePou.pouType !== 'program') {
         state.libraryActions.addLibrary(newName, sourcePou.pouType)
       }
 
       state.sharedWorkspaceActions.handleFileAndWorkspaceSavedState(newName)
+
+      if (language === 'sfc') {
+        for (const block of blocks.filter((candidate) => candidate.pou === sourceName)) {
+          const copy = freeCopyName(getState(), block.name)
+          const copied = getState().pouActions.duplicate(block.name, copy)
+          if (!copied.ok) return copied
+          const current = getState().sfcBlocks ?? []
+          state.sfcBlockActions?.set(
+            current.map((candidate) => (candidate.name === copy ? { ...candidate, pou: newName } : candidate)),
+          )
+          const chart = getState().project.data.pous.find((pou) => pou.name === newName)?.body.value
+          if (!isSfcChart(chart)) continue
+          const renamed = renameBlockReferences(chart, block.kind, block.name, copy)
+          if (renamed !== chart) {
+            state.projectActions.updatePou({ name: newName, content: { language: 'sfc', value: renamed } })
+          }
+        }
+      }
 
       return { ok: true }
     },
@@ -1024,6 +1075,7 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
       getState().fbdFlowActions.clearFBDFlows()
       getState().ladderFlowActions.clearLadderFlows()
       getState().aiShellActions.endSession()
+      getState().sfcBlockActions?.set([])
       getState().projectActions.clearProjects()
       getState().deviceActions.clearDeviceDefinitions()
       getState().workspaceActions.clearWorkspace()
@@ -1085,6 +1137,7 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
         meta: data.meta,
         data: data.projectData,
       })
+      getState().sfcBlockActions?.set(data.sfcBlocks ?? [])
       getState().projectActions.setUnparsedDataTypeFiles(data.unparsedDataTypeFiles ?? [])
       getState().versionControlActions.setRawLoadedContent(data.rawLoadedFiles ?? {})
       getState().projectActions.setDataTypesNeedMigration(data.dataTypesNeedMigration ?? false)
@@ -1173,8 +1226,10 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
         })
       }
 
+      // SFC blocks: not callable from other POUs.
+      const sfcBlockNames = new Set((data.sfcBlocks ?? []).map((block) => block.name))
       pous.forEach((pou) => {
-        if (pou.pouType !== 'program') {
+        if (pou.pouType !== 'program' && !sfcBlockNames.has(pou.name)) {
           getState().libraryActions.addLibrary(pou.name, pou.pouType)
         }
       })

@@ -350,6 +350,32 @@ describe('prepareXmlForLibraryBuild', () => {
     expect(byName).toEqual({ Add2: 'FUNCTION', Tank: 'FUNCTION_BLOCK', main: 'PROGRAM' })
   })
 
+  it('maps the blocks of an SFC POU to ACTION and TRANSITION, as the program build does', () => {
+    const block = (name: string, type: 'function' | 'function-block') =>
+      ({
+        type,
+        data: {
+          name,
+          language: 'st',
+          ...(type === 'function' ? { returnType: 'BOOL' } : {}),
+          variables: [],
+          body: { language: 'st', value: '' },
+          documentation: '',
+        },
+      }) as PLCProject['data']['pous'][number]
+    const project = makeLibraryProject({
+      pous: [block('Fill', 'function-block'), block('Full', 'function')],
+      sfcBlocks: [
+        { kind: 'action', name: 'Fill', language: 'st', pou: 'Tank' },
+        { kind: 'transition', name: 'Full', language: 'st', pou: 'Tank' },
+      ],
+    })
+    const result = prepareXmlForLibraryBuild(project, VALID_MANIFEST_JSON)
+    if ('error' in result) throw new Error('expected success')
+    const byName = Object.fromEntries(result.knownPous.map((p) => [p.name, p.kind]))
+    expect(byName).toEqual({ Fill: 'ACTION', Full: 'TRANSITION', main: 'PROGRAM' })
+  })
+
   it('declares the resource globals, then every GVL that has at least one variable', () => {
     const global = (name: string) => ({
       name,

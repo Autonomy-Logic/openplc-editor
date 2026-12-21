@@ -16,6 +16,7 @@ import { EdgeSignInModal } from '../edge-sign-in-modal'
 import { DefaultWorkspaceActivityBar } from './default'
 import { FBDToolbox } from './fbd-toolbox'
 import { LadderToolbox } from './ladder-toolbox'
+import { SFCToolbox } from './sfc-toolbox'
 
 type ActivityBarProps = {
   defaultActivityBar?: {
@@ -55,6 +56,7 @@ export const WorkspaceActivityBar = ({ defaultActivityBar, explorer, sourceContr
 
   const isFBDEditor = editor?.type === 'plc-graphical' && editor?.meta.language === 'fbd'
   const isLadderEditor = editor?.type === 'plc-graphical' && editor?.meta.language === 'ld'
+  const isSfcEditor = editor?.type === 'plc-graphical' && editor?.meta.language === 'sfc'
   const isNineties = useIsNinetiesTheme()
 
   const handleExitApplication = () => {
@@ -122,6 +124,14 @@ export const WorkspaceActivityBar = ({ defaultActivityBar, explorer, sourceContr
             <DividerActivityBar />
             <div className='flex w-full flex-col items-center gap-5'>
               <LadderToolbox />
+            </div>
+          </>
+        )}
+        {isSfcEditor && (
+          <>
+            <DividerActivityBar />
+            <div className='flex w-full flex-col items-center gap-5'>
+              <SFCToolbox />
             </div>
           </>
         )}

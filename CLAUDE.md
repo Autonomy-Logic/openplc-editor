@@ -649,7 +649,8 @@ that cross a boundary. `compileStrucppToWasm` lays out STruC++ output with its r
   running or queued, whatever the last build's outcome, so the simulator runs with no clang worker; builds that overlap
   share it. While an HMI tab is open (screen, widget block or HMI Settings), the workspace holds the toolchain
   (`useHoldHmiToolchain` -> `HmiPreviewPort.holdToolchain` -> `WasmCompileService.setHeld`): the workers stay loaded
-  between builds, and the pool grows, one loading at a time while jobs wait, to `clangWorkerLimit`
+  between builds. While held, or during a build of `LARGE_BUILD_JOBS` (8) compile jobs or more (`concurrencyFor`, until
+  the pool's next release), the pool grows, one loading at a time while jobs wait, to `clangWorkerLimit`
   (`worker-limit.ts`): one more per 640 MB of available memory beyond a 1 GB reserve, at most four and one less than
   the processors, and one when the platform cannot tell its memory. Available memory is `vm_stat` on macOS,
   `MemAvailable` on Linux, `os.freemem()` on Windows and a quarter of `navigator.deviceMemory` on the web (none on

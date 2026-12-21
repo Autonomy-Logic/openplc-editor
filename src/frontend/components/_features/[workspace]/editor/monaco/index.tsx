@@ -18,7 +18,7 @@ import { applyAcceptedHunks, computeHunks } from '../../../../../utils/ai-diff-r
 import { memberChainBefore } from '../../../../../utils/cpp/member-chain'
 import { findDebugInlinePositions } from '../../../../../utils/debug-inline-positions'
 import { pouDebugExpressions, pouExternalNames } from '../../../../../utils/debug-pou-key'
-import { getExtensionFromLanguage, getFolderFromPouType } from '../../../../../utils/PLC/pou-file-extensions'
+import { pouRelativePath } from '../../../../../utils/PLC/sfc-pou-text'
 import { Modal, ModalContent, ModalTitle } from '../../../../_molecules/modal'
 import { toast } from '../../../[app]/toast/use-toast'
 import { usePouDiff } from '../pou-diff/context'
@@ -81,6 +81,8 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
   const edgeAccount = useEdgeAccountPort()
   const projectPort = useProject()
   const store = useOpenPLCStoreApi()
+  // A block's file lives in its chart's folder: renaming the chart moves it.
+  const blockChart = useOpenPLCStore((state) => state.sfcBlocks?.find((block) => block.name === name)?.pou)
 
   const {
     editor,
@@ -161,6 +163,8 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
   const [templatesInjected, setTemplatesInjected] = useState<Set<string>>(new Set())
 
   const pou = pous.find((p) => p.name === name)
+  // An SFC block declares nothing: the debugger reads it under the POU that owns its chart.
+  const debugPou = blockChart === undefined ? pou : pous.find((p) => p.name === blockChart)
   const pouVariables = pou?.interface?.variables ?? []
 
   // Sync local text when POU identity changes
@@ -308,10 +312,8 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
     if (!currentProjectPath || !pou) return
 
     if (!projectPort.watchFile || !projectPort.onFileExternalChange) return
-
-    const actualExtension = getExtensionFromLanguage(language)
-    const pouFolder = getFolderFromPouType(pou.pouType)
-    const fullPath = `${currentProjectPath}/pous/${pouFolder}/${name}${actualExtension}`
+    const { project, sfcBlocks } = store.getState()
+    const fullPath = `${currentProjectPath}/${pouRelativePath(pou, project.data.pous, sfcBlocks)}`
     watchedFilePathRef.current = fullPath
 
     void projectPort.watchFile(fullPath)
@@ -361,7 +363,7 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
         watchedFilePathRef.current = null
       }
     }
-  }, [pou?.pouType, name, language, capabilities.hasFileWatcher, store, isDiffShown])
+  }, [pou?.pouType, name, language, capabilities.hasFileWatcher, store, isDiffShown, blockChart])
 
   // onMount only fires once, so onDidChangeModel detects later model switches (tab changes
   // with keepCurrentModel) and bumps modelVersion to trigger debugVarPositions recomputation.
@@ -413,13 +415,13 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
   }, [editor.cursorPosition, editorMounted, isActive])
 
   const fbInstanceContext = useMemo(() => {
-    if (!pou || pou.pouType !== 'function-block') return null
-    const fbTypeKey = pou.name.toUpperCase()
+    if (!debugPou || debugPou.pouType !== 'function-block') return null
+    const fbTypeKey = debugPou.name.toUpperCase()
     const selectedKey = fbSelectedInstance.get(fbTypeKey)
     if (!selectedKey) return null
     const instances = fbDebugInstances.get(fbTypeKey) || []
     return instances.find((inst) => inst.key === selectedKey) || null
-  }, [pou, fbSelectedInstance, fbDebugInstances])
+  }, [debugPou, fbSelectedInstance, fbDebugInstances])
 
   const [visibleLines, setVisibleLines] = useState<Array<[number, number]>>([])
 
@@ -468,12 +470,12 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
 
     const prefix = fbInstanceContext
       ? `${fbInstanceContext.programName}:${fbInstanceContext.fbVariableName}.`
-      : `${name}:`
+      : `${debugPou?.name ?? name}:`
 
     const keyOf = pouDebugExpressions(
       [...debugBoolValues.keys(), ...debugNonBoolValues.keys()],
       prefix,
-      pouExternalNames(pouVariables),
+      pouExternalNames(debugPou?.interface?.variables ?? []),
     )
     if (keyOf.size === 0) return null
 
@@ -491,7 +493,7 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
     language,
     name,
     fbInstanceContext,
-    pouVariables,
+    debugPou,
     editorMounted,
     modelVersion,
     visibleLines,
@@ -827,7 +829,6 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
       void (async () => {
         const isSaved = store.getState().fileActions.getSavedState({ name })
         if (!isSaved) return
-
         const currentPou = store.getState().project.data.pous.find((p) => p.name === name)
         if (!currentPou) return
 
@@ -835,9 +836,8 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
         if (!currentProjectPath) return
 
         try {
-          const actualExtension = getExtensionFromLanguage(language)
-          const pouFolder = getFolderFromPouType(currentPou.pouType)
-          const fullPath = `${currentProjectPath}/pous/${pouFolder}/${name}${actualExtension}`
+          const { project, sfcBlocks } = store.getState()
+          const fullPath = `${currentProjectPath}/${pouRelativePath(currentPou, project.data.pous, sfcBlocks)}`
 
           const outcome = await resolveExternalBodyReload(store, projectPort, {
             pouName: name,

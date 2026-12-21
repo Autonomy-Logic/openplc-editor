@@ -801,7 +801,7 @@ async function runCompilePipelineInner(
   const hasCBlocks = originalCppPous.length > 0
   // `buildKnownPous` is typed against the port-shape `PLCPou`; cast
   // through `never` for the same reason described in Step 0.
-  const knownPous = buildKnownPous(processedData.pous as never)
+  const knownPous = buildKnownPous(processedData.pous as never, processedData.sfcBlocks)
   // MD5 of program.st — the runtime embeds this into defines.h via
   // `generateDefinesContent` for stale-program detection.  Each
   // platform's adapter implements `computeMd5` (editor: Node crypto;

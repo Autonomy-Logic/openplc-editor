@@ -26,7 +26,9 @@ export type FbdPlacementElement =
   | 'continuation'
   | 'comment'
 
-export type PlacementElementId = LadderPlacementElement | FbdPlacementElement
+export type SfcPlacementElement = 'step' | 'transition' | 'action' | 'alternative' | 'parallel' | 'jump'
+
+export type PlacementElementId = LadderPlacementElement | FbdPlacementElement | SfcPlacementElement
 
 export type PlacementElementDescriptor = {
   id: PlacementElementId
@@ -83,7 +85,27 @@ export const FBD_PLACEMENT_ELEMENTS: readonly PlacementElementDescriptor[] = [
   { id: 'comment', shortcutDigit: 6 },
 ]
 
-const EMPTY: readonly PlacementElementDescriptor[] = []
+/** Radial menu order (clockwise from the top). */
+export const SFC_PLACEMENT_ELEMENTS: readonly { id: SfcPlacementElement; shortcutDigit: number }[] = [
+  { id: 'step', shortcutDigit: 1 },
+  { id: 'transition', shortcutDigit: 2 },
+  { id: 'action', shortcutDigit: 3 },
+  { id: 'alternative', shortcutDigit: 4 },
+  { id: 'parallel', shortcutDigit: 5 },
+  { id: 'jump', shortcutDigit: 6 },
+]
+
+const SFC_DRAG_TYPE_PREFIX = 'application/openplc-sfc-'
+
+/** Drag type of an SFC toolbox element, carrying the element name. */
+export const sfcDragType = (id: SfcPlacementElement): string => `${SFC_DRAG_TYPE_PREFIX}${id}`
+
+/** The SFC element a drag carries, from its types. */
+export function sfcElementFromDragTypes(types: readonly string[]): SfcPlacementElement | undefined {
+  const type = types.find((candidate) => candidate.startsWith(SFC_DRAG_TYPE_PREFIX))
+  const id = type?.slice(SFC_DRAG_TYPE_PREFIX.length)
+  return id !== undefined && isSfcPlacementElement(id) ? id : undefined
+}
 
 export function getPlacementElements(language: PlacementLanguage): readonly PlacementElementDescriptor[] {
   switch (language) {
@@ -92,7 +114,7 @@ export function getPlacementElements(language: PlacementLanguage): readonly Plac
     case 'fbd':
       return FBD_PLACEMENT_ELEMENTS
     case 'sfc':
-      return EMPTY
+      return SFC_PLACEMENT_ELEMENTS
     default: {
       const exhaustive: never = language
       return exhaustive
@@ -102,6 +124,12 @@ export function getPlacementElements(language: PlacementLanguage): readonly Plac
 
 const FBD_ELEMENT_IDS: ReadonlySet<string> = new Set(FBD_PLACEMENT_ELEMENTS.map((element) => element.id))
 const LADDER_ELEMENT_IDS: ReadonlySet<string> = new Set(LADDER_PLACEMENT_ELEMENTS.map((element) => element.id))
+
+const SFC_ELEMENT_IDS: ReadonlySet<string> = new Set(SFC_PLACEMENT_ELEMENTS.map((element) => element.id))
+
+export function isSfcPlacementElement(id: string): id is SfcPlacementElement {
+  return SFC_ELEMENT_IDS.has(id)
+}
 
 export function isFbdPlacementElement(id: string): id is FbdPlacementElement {
   return FBD_ELEMENT_IDS.has(id)

@@ -19,6 +19,7 @@ import {
   findAllReferencesToVariable,
   propagateVariableRename,
   type ReferenceImpactAnalysis,
+  variableScope,
 } from '../../../utils/variable-references'
 import { GenericComboboxCell } from '../../_atoms/generic-table-inputs/generic-combobox-cell'
 import { HighlightedText } from '../../_atoms/highlighted-text'
@@ -53,6 +54,7 @@ const EditableNameCell = ({
     ladderFlowActions: { updateNode },
     fbdFlows,
     fbdFlowActions: { updateNode: updateFBDNode },
+    sfcBlocks,
     searchQuery,
     projectActions: { getVariable, updatePou, updateVariable },
     project: {
@@ -199,14 +201,16 @@ const EditableNameCell = ({
 
     const analysisScope = scope === 'global' || variable.class === 'external' ? 'global' : 'local'
 
+    const declaring = variableScope(sfcBlocks ?? [], editor.meta.name)
     const impact = findAllReferencesToVariable(
       oldName,
       variable.type,
-      editor.meta.name,
+      declaring.pou,
       pous,
       ladderFlows,
       fbdFlows,
       analysisScope,
+      declaring.sharing,
     )
 
     let shouldPropagate = true

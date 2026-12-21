@@ -46,6 +46,7 @@ import {
   resolveBoardModbusMasterProfile,
   resolveRtuServerUart,
 } from '../../../../middleware/shared/utils/modbus-master-profile'
+import { isSfcChart } from '../../../../middleware/shared/utils/sfc-layout/model'
 import {
   type AddressProducerCapabilities,
   resolveAddressProducerCapabilities,
@@ -60,7 +61,8 @@ import { serializeDataTypeToText } from '../../../utils/PLC/data-type-serializer
 import { renameGlobalVariableListInPou } from '../../../utils/PLC/global-variable-list-references'
 import { serializeGlobalVariableListToText } from '../../../utils/PLC/global-variable-list-serializer'
 import { parseGlobalVariableListFromText } from '../../../utils/PLC/global-variable-list-text-parser'
-import { getExtensionFromLanguage, getFolderFromPouType } from '../../../utils/PLC/pou-file-extensions'
+import { pouRelativePath } from '../../../utils/PLC/sfc-pou-text'
+import { sfcRuntimeVariableOf, sfcRuntimeVariableRole, withSfcRuntimeVariables } from '../../../utils/PLC/sfc-variables'
 import { parseVariableDeclarations } from '../../../utils/PLC/variable-declarations'
 import { applyVariablesToText } from '../../../utils/variable-text-edits'
 import {
@@ -1042,6 +1044,29 @@ const regenerateGlobalVariableListText = (name: string, getState: ProjectGetStat
   })
 }
 
+/** The POU whose variables `name` edits: an SFC block's are its chart's. */
+const declaringPou = <T extends string | undefined>(state: ProjectSliceRoot, name: T): T | string => {
+  if (name === undefined) return name
+  const block = (state.sfcBlocks ?? []).find((candidate) => candidate.name.toUpperCase() === name.toUpperCase())
+  return block?.pou ?? name
+}
+
+/** Why `variable` of `pouName` cannot be removed, renamed or retyped: the POU's chart runs on it. Null otherwise. */
+const sfcVariableLock = (
+  state: ProjectSliceRoot,
+  pouName: string | undefined,
+  variable: PLCVariable,
+): string | null => {
+  const pou = state.project.data.pous.find((candidate) => candidate.name === pouName)
+  if (!pou || pou.body.language !== 'sfc' || !isSfcChart(pou.body.value)) return null
+  const actionBlocks = (state.sfcBlocks ?? [])
+    .filter((block) => block.pou === pou.name && block.kind === 'action')
+    .map((block) => block.name)
+  const runtime = sfcRuntimeVariableOf(variable, pou.body.value, actionBlocks)
+  if (!runtime) return null
+  return `"${variable.name}" is the variable of ${sfcRuntimeVariableRole(runtime)}. Change the chart to rename or remove it.`
+}
+
 const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> = (setState, getState) => ({
   project: {
     meta: { name: '', type: 'plc-project', path: '' },
@@ -1183,6 +1208,7 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
           })
         }),
       )
+      if (dto.data.body.language === 'sfc') getState().projectActions.syncSfcVariables(dto.data.name)
       return ok()
     },
     updatePou: ({ name, content }) => {
@@ -1192,16 +1218,33 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
           if (pou) pou.body = content
         }),
       )
+      if (content.language === 'sfc') getState().projectActions.syncSfcVariables(name)
     },
-    deletePou: (name) => {
+    syncSfcVariables: (name) => {
+      const actionBlocks = (getState().sfcBlocks ?? [])
+        .filter((block) => block.pou === name && block.kind === 'action')
+        .map((block) => block.name)
+      let changed = false
       setState(
         produce((slice: ProjectSlice) => {
           const pou = slice.project.data.pous.find((p) => p.name === name)
-          if (pou) {
-            const folder = getFolderFromPouType(pou.pouType)
-            const ext = getExtensionFromLanguage(pou.body.language)
-            slice.pendingDeletions.push(`pous/${folder}/${name}${ext}`)
-          }
+          if (!pou || pou.body.language !== 'sfc' || !isSfcChart(pou.body.value)) return
+          const current = pou.interface?.variables ?? []
+          const next = withSfcRuntimeVariables(current, pou.body.value, actionBlocks)
+          if (next === current) return
+          pou.interface = { ...pou.interface, variables: next }
+          changed = true
+        }),
+      )
+      // Declarations are saved from their text: regenerate it.
+      if (changed) regenerateVariablesText(name, getState)
+    },
+    deletePou: (name) => {
+      const sfcBlocks = getState().sfcBlocks ?? []
+      setState(
+        produce((slice: ProjectSlice) => {
+          const pou = slice.project.data.pous.find((p) => p.name === name)
+          if (pou) slice.pendingDeletions.push(pouRelativePath(pou, slice.project.data.pous, sfcBlocks))
           slice.project.data.pous = slice.project.data.pous.filter((p) => p.name !== name)
         }),
       )
@@ -1248,6 +1291,7 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
       )
     },
     updatePouName: (oldName, newName) => {
+      const sfcBlocks = getState().sfcBlocks ?? []
       setState(
         produce((slice: ProjectSlice) => {
           const pou = slice.project.data.pous.find((p) => p.name === oldName)
@@ -1256,9 +1300,13 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
             // POU under its new path; without this, the old file lingers in
             // S3 (orphan-cleanup catches it) but the version-control badge
             // wouldn't see the deletion event and would over-count by 1.
-            const folder = getFolderFromPouType(pou.pouType)
-            const ext = getExtensionFromLanguage(pou.body.language)
-            slice.pendingDeletions.push(`pous/${folder}/${oldName}${ext}`)
+            const pous = slice.project.data.pous
+            slice.pendingDeletions.push(pouRelativePath(pou, pous, sfcBlocks))
+            // SFC block files live in the POU's folder.
+            for (const block of sfcBlocks) {
+              const blockPou = block.pou === oldName ? pous.find((p) => p.name === block.name) : undefined
+              if (blockPou) slice.pendingDeletions.push(pouRelativePath(blockPou, pous, sfcBlocks))
+            }
             pou.name = newName
 
             // Graphical bodies (LD / FBD) carry a `name` field inside
@@ -1314,7 +1362,8 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
     // Variables
     // -----------------------------------------------------------------------
     createVariable: (dto) => {
-      const { scope, associatedPou, rowToInsert } = dto
+      const { scope, rowToInsert } = dto
+      const associatedPou = declaringPou(getState(), dto.associatedPou)
       let { data } = dto
 
       const [isNameLegal, reason] = isLegalIdentifier(data.name)
@@ -1397,7 +1446,8 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
       )
       return ok()
     },
-    updateVariable: ({ scope, associatedPou, associatedList, rowId, variableId, data: updates }) => {
+    updateVariable: ({ scope, associatedPou: named, associatedList, rowId, variableId, data: updates }) => {
+      const associatedPou = declaringPou(getState(), named)
       if (scope === 'local') {
         const reconcile = reconcileVariablesText(associatedPou, getState, setState)
         if (!reconcile.ok) return reconcile
@@ -1432,6 +1482,20 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
             return
           }
 
+          if (scope === 'local') {
+            const current = found.variable
+            const changesIdentity =
+              (updates.name !== undefined && updates.name !== current.name) ||
+              (updates.class !== undefined && updates.class !== current.class) ||
+              (updates.type !== undefined &&
+                (updates.type.definition !== current.type.definition || updates.type.value !== current.type.value))
+            const lock = changesIdentity ? sfcVariableLock(getState(), associatedPou, current) : null
+            if (lock) {
+              response = fail(lock, 'Variable used by the chart')
+              return
+            }
+          }
+
           const validationResponse = updateVariableValidation(variables, updates, found.variable)
           if (!validationResponse.ok) {
             response = validationResponse
@@ -1464,13 +1528,19 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
       return response
     },
     getVariable: ({ scope, associatedPou, associatedList, rowId, variableId }) => {
-      const variables = scopedVariables(getState().project.data, scope, associatedPou, associatedList)
+      const variables = scopedVariables(
+        getState().project.data,
+        scope,
+        declaringPou(getState(), associatedPou),
+        associatedList,
+      )
       if (!variables) return undefined
 
       const found = getVariableBasedOnRowIdOrVariableId(variables, rowId, variableId)
       return found?.variable
     },
-    deleteVariable: ({ scope, associatedPou, associatedList, rowId, variableId, variableName, force }) => {
+    deleteVariable: ({ scope, associatedPou: named, associatedList, rowId, variableId, variableName, force }) => {
+      const associatedPou = declaringPou(getState(), named)
       if (scope === 'local') {
         const reconcile = reconcileVariablesText(associatedPou, getState, setState)
         if (!reconcile.ok) return reconcile
@@ -1520,21 +1590,21 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
             return
           }
 
-          if (variableName) {
-            const idx = variables.findIndex((v) => v.name.toLowerCase() === variableName.toLowerCase())
-            if (idx === -1) {
-              response = fail(`Variable "${variableName}" not found`, 'Variable not found')
-              return
-            }
-            variables.splice(idx, 1)
-          } else {
-            const found = getVariableBasedOnRowIdOrVariableId(variables, rowId, variableId)
-            if (!found) {
-              response = fail('Variable not found')
-              return
-            }
-            variables.splice(found.index, 1)
+          const idx = variableName
+            ? variables.findIndex((v) => v.name.toLowerCase() === variableName.toLowerCase())
+            : (getVariableBasedOnRowIdOrVariableId(variables, rowId, variableId)?.index ?? -1)
+          if (idx === -1) {
+            response = variableName
+              ? fail(`Variable "${variableName}" not found`, 'Variable not found')
+              : fail('Variable not found')
+            return
           }
+          const lock = scope === 'local' ? sfcVariableLock(getState(), associatedPou, variables[idx]) : null
+          if (lock) {
+            response = fail(lock, 'Variable used by the chart')
+            return
+          }
+          variables.splice(idx, 1)
 
           if (scope === 'global-variable-list') clearGlobalVariableListText(slice.project.data, associatedList)
 
@@ -1559,7 +1629,8 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
       }
       return response
     },
-    rearrangeVariables: ({ scope, associatedPou, associatedList, rowId, variableId, newIndex }) => {
+    rearrangeVariables: ({ scope, associatedPou: named, associatedList, rowId, variableId, newIndex }) => {
+      const associatedPou = declaringPou(getState(), named)
       setState(
         produce((slice: ProjectSlice) => {
           const variables = scopedVariables(slice.project.data, scope, associatedPou, associatedList)
@@ -2879,7 +2950,9 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
       // project data with the memoized alias index — so a project compiled
       // from the terminal resolves identically to one compiled from the GUI.
       const live = getState()
-      return resolveProjectAliases(live.project.data, getMemoizedAliasIndex(live))
+      const resolved = resolveProjectAliases(live.project.data, getMemoizedAliasIndex(live))
+      const sfcBlocks = live.sfcBlocks ?? []
+      return sfcBlocks.length > 0 ? { ...resolved, sfcBlocks } : resolved
     },
     getAliasIndex: () => getMemoizedAliasIndex(getState()),
     addIOGroup: (deviceName, group) => {

@@ -2800,7 +2800,7 @@ class CompilerModule {
     // Compile ST to C++ with STruC++ (replaces iec2c + debug + glue generation)
     try {
       const hasCBlocks = ((projectData as ProjectDataWithCppPous).originalCppPous?.length ?? 0) > 0
-      const knownPous = buildKnownPous(projectData.pous)
+      const knownPous = buildKnownPous(projectData.pous, projectData.sfcBlocks)
       const enabledLibraryNames = (projectData.libraries ?? []).map((ref) => ref.name)
       const { archives: libraries, missing: missingLibraries } =
         mainProcessBridge.loadEnabledArchives(enabledLibraryNames)

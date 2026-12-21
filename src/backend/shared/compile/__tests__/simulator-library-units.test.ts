@@ -208,7 +208,7 @@ describe('the simulator build with separate library files', () => {
       [
         {
           fileName: 'delay.st',
-          source: `FUNCTION_BLOCK Delay
+          source: `FUNCTION_BLOCK UserDelay
   VAR_INPUT IN : BOOL; END_VAR
   VAR_OUTPUT Q : BOOL; END_VAR
   VAR t : TON; END_VAR
@@ -228,7 +228,7 @@ END_FUNCTION_BLOCK
     if (user.errors.length > 0) throw new Error(user.errors.map((e) => e.message).join('\n'))
     const all = [...libraries, JSON.parse(JSON.stringify(user.archive))]
     const source = program('')
-      .replace('x : BOOL;', 'x : BOOL; d : Delay;')
+      .replace('x : BOOL;', 'x : BOOL; d : UserDelay;')
       .replace('  t(IN := x', '  d(IN := x);\n  t(IN := x')
     const request = await simulatorRequest(source, all)
     expect(request.units.flatMap((u) => (u.library ? [u.library.name] : []))).toEqual(['iec-standard-fb', 'user-delay'])

@@ -208,9 +208,7 @@ export function GraphicalPlacementProvider({ language, isActive, readOnly = fals
         <RadialMenu
           items={menuItems}
           position={menuPosition}
-          title={
-            language === 'ld' ? i18n.t('editorTools:placement.title.ld') : i18n.t('editorTools:placement.title.fbd')
-          }
+          title={i18n.t(`editorTools:placement.title.${language}`)}
           onSelect={handleSelect}
           onClose={cancel}
         />

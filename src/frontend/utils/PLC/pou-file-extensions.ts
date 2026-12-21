@@ -6,6 +6,7 @@ const LANGUAGE_TO_EXTENSION: Record<string, string> = {
   il: '.il',
   ld: '.ld',
   fbd: '.fbd',
+  sfc: '.sfc',
   python: '.py',
   cpp: '.cpp',
 }
