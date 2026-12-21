@@ -1,6 +1,7 @@
 /**
- * SFC POU emitter. State: SFC_STEP variables (`X`). Cycle: exit, step update, entry, active, qualifier actions,
- * transitions (set `_X`). Blocks follow as ACTION/TRANSITION under `sfc_parent`.
+ * SFC POU emitter. State: SFC_STEP variables (`X`). Cycle: left steps (`T` cleared), exit, step update, entry, `T`,
+ * active, qualifier actions (final calls first), transitions (set `_X`, restart `T`). Blocks follow as
+ * ACTION/TRANSITION under `sfc_parent`.
  */
 
 import {
@@ -27,11 +28,14 @@ function sfcTypeOf(variable: TranspileVariable): string | undefined {
   return SFC_TYPES.includes(name) ? name : undefined
 }
 
+/** Whether the last line of `text` may end in a `//` comment: a closer then goes on its own line. */
+const endsInLineComment = (text: string): boolean => (text.split('\n').pop() ?? '').includes('//')
+
 /** Appends a missing final semicolon. */
 function statements(text: string): string[] {
   const trimmed = text.trim()
   if (trimmed === '') return []
-  const closed = trimmed.endsWith(';') ? trimmed : `${trimmed};`
+  const closed = trimmed.endsWith(';') ? trimmed : endsInLineComment(trimmed) ? `${trimmed}\n;` : `${trimmed};`
   return closed.split('\n').map((line) => line.trimEnd())
 }
 
@@ -47,11 +51,15 @@ function stepsWith(uses: SfcActionUse[], qualifier: SfcActionUse['qualifier']): 
   return uses.filter((use) => use.qualifier === qualifier)
 }
 
+/** L and D time from the step's first active cycle (`_TQ`), not from `T`. */
+const limited = (step: string, time: string): string => `(${step}.X AND TIME() - ${step}._TQ < ${time})`
+const delayed = (step: string, time: string): string => `(${step}.X AND TIME() - ${step}._TQ >= ${time})`
+
 /** Variable with N, L, D only: OR of its steps. */
 function directVariable(action: SfcNamedAction): string[] {
   const terms = action.uses.map((use) => {
-    if (use.qualifier === 'L') return `(${use.step}.X AND ${use.step}.T < ${use.time})`
-    if (use.qualifier === 'D') return `(${use.step}.X AND ${use.step}.T >= ${use.time})`
+    if (use.qualifier === 'L') return limited(use.step, use.time)
+    if (use.qualifier === 'D') return delayed(use.step, use.time)
     return `${use.step}.X`
   })
   return [`${action.target} := ${anyOf(terms)};`]
@@ -62,7 +70,7 @@ function latchedVariable(action: SfcNamedAction): string[] {
   const lines: string[] = []
   const sets = [
     ...stepsWith(action.uses, 'S').map((use) => `${use.step}.X`),
-    ...stepsWith(action.uses, 'DS').map((use) => `(${use.step}.X AND ${use.step}.T >= ${use.time})`),
+    ...stepsWith(action.uses, 'DS').map((use) => delayed(use.step, use.time)),
   ]
   if (sets.length > 0) lines.push(...guarded(anyOf(sets), [`${action.target} := TRUE;`]))
   const resets = stepsWith(action.uses, 'R').map((use) => `${use.step}.X`)
@@ -70,7 +78,10 @@ function latchedVariable(action: SfcNamedAction): string[] {
   return lines
 }
 
-/** Action with SFC_ACTION `control`: `_X` active, `X` runs this cycle (one extra cycle after deactivation). */
+/**
+ * Action with SFC_ACTION `control`: `_X` active, `X` runs this cycle (one extra cycle after deactivation). Returns the
+ * state update; a block's call is emitted by the caller.
+ */
 function controlledAction(action: SfcNamedAction, control: string): string[] {
   const { uses } = action
   const lines: string[] = [`${control}.X := ${control}._X;`]
@@ -78,12 +89,12 @@ function controlledAction(action: SfcNamedAction, control: string): string[] {
 
   for (const use of stepsWith(uses, 'N')) terms.push(`${use.step}.X`)
   for (const use of stepsWith(uses, 'P')) terms.push(`${use.step}._FIRST`)
-  for (const use of stepsWith(uses, 'L')) terms.push(`(${use.step}.X AND ${use.step}.T < ${use.time})`)
-  for (const use of stepsWith(uses, 'D')) terms.push(`(${use.step}.X AND ${use.step}.T >= ${use.time})`)
+  for (const use of stepsWith(uses, 'L')) terms.push(limited(use.step, use.time))
+  for (const use of stepsWith(uses, 'D')) terms.push(delayed(use.step, use.time))
 
   const stored = [
     ...stepsWith(uses, 'S').map((use) => `${use.step}.X`),
-    ...stepsWith(uses, 'DS').map((use) => `(${use.step}.X AND ${use.step}.T >= ${use.time})`),
+    ...stepsWith(uses, 'DS').map((use) => delayed(use.step, use.time)),
   ]
   if (stored.length > 0) {
     lines.push(...guarded(anyOf(stored), [`${control}._STORED := TRUE;`]))
@@ -120,7 +131,6 @@ function controlledAction(action: SfcNamedAction, control: string): string[] {
   lines.push(`${control}._X := ${resets.length > 0 ? `${active} AND NOT (${anyOf(resets)})` : active};`)
   lines.push(`${control}.X := ${control}.X OR ${control}._X;`)
   if (action.kind === 'variable') lines.push(`${action.target} := ${control}._X;`)
-  else lines.push(...guarded(`${control}.X`, [`${action.target}();`]))
   return lines
 }
 
@@ -140,21 +150,31 @@ export function generateSfcBody(plan: SfcPlan): string {
       )
 
   section(
+    'Left steps',
+    plan.steps.flatMap(({ name }) => guarded(`${name}.X AND NOT ${name}._X`, [`${name}.T := T#0s;`])),
+  )
+  section(
     'Exit actions',
     stepCode('exit', (step) => `${step}.X AND NOT ${step}._X`),
   )
   section(
     'Steps',
-    plan.steps.flatMap(({ name }) => [
+    plan.steps.flatMap(({ name, initial }) => [
+      // `_FIRST` before the update is TRUE with `X` FALSE only from the initial value: start-up activation.
+      ...(initial ? guarded(`${name}._FIRST AND NOT ${name}.X`, [`${name}._T := TIME();`]) : []),
       `${name}._FIRST := ${name}._X AND NOT ${name}.X;`,
-      ...guarded(`${name}._FIRST`, [`${name}._T := TIME();`]),
+      ...guarded(`${name}._FIRST`, [`${name}._TQ := TIME();`]),
       `${name}.X := ${name}._X;`,
-      ...guarded(`${name}.X`, [`${name}.T := TIME() - ${name}._T;`]),
     ]),
   )
   section(
     'Entry actions',
     stepCode('entry', (step) => `${step}._FIRST`),
+  )
+  // After entry actions: they see T = 0, as in CODESYS.
+  section(
+    'Step times',
+    plan.steps.flatMap(({ name }) => guarded(`${name}.X`, [`${name}.T := TIME() - ${name}._T;`])),
   )
   section(
     'Active actions',
@@ -162,20 +182,29 @@ export function generateSfcBody(plan: SfcPlan): string {
   )
 
   const actions: string[] = []
+  const calls: { target: string; control: string }[] = []
   for (const action of plan.namedActions) {
     if (action.mode === 'direct') actions.push(...directVariable(action))
     else if (action.mode === 'latch') actions.push(...latchedVariable(action))
-    else if (action.control !== undefined) actions.push(...controlledAction(action, action.control))
+    else if (action.control !== undefined) {
+      actions.push(...controlledAction(action, action.control))
+      if (action.kind === 'block') calls.push({ target: action.target, control: action.control })
+    }
   }
+  // Final calls (Q fell this cycle) run before the active ones, as in CODESYS.
+  for (const { target, control } of calls) {
+    actions.push(...guarded(`${control}.X AND NOT ${control}._X`, [`${target}();`]))
+  }
+  for (const { target, control } of calls) actions.push(...guarded(`${control}._X`, [`${target}();`]))
   for (const action of plan.inlineActions) {
     const { step, time } = action
     const condition =
       action.qualifier === 'P'
         ? `${step}._FIRST`
         : action.qualifier === 'L'
-          ? `${step}.X AND ${step}.T < ${time}`
+          ? limited(step, time)
           : action.qualifier === 'D'
-            ? `${step}.X AND ${step}.T >= ${time}`
+            ? delayed(step, time)
             : `${step}.X`
     actions.push(...guarded(condition, statements(action.code)))
   }
@@ -186,10 +215,11 @@ export function generateSfcBody(plan: SfcPlan): string {
     plan.groups.flatMap((group) => {
       const inner: string[] = []
       group.arcs.forEach((arc, index) => {
-        const condition = arc.conditionType === 'block' ? `${arc.condition}()` : `(${arc.condition})`
-        inner.push(`${index === 0 ? 'IF' : 'ELSIF'} ${condition} THEN`)
+        const close = endsInLineComment(arc.condition) ? '\n)' : ')'
+        const condition = arc.conditionType === 'block' ? `${arc.condition}()` : `(${arc.condition}${close}`
+        inner.push(...`${index === 0 ? 'IF' : 'ELSIF'} ${condition} THEN`.split('\n'))
         for (const source of group.sources) inner.push(`  ${source}._X := FALSE;`)
-        for (const target of arc.targets) inner.push(`  ${target}._X := TRUE;`)
+        for (const target of arc.targets) inner.push(`  ${target}._X := TRUE;`, `  ${target}._T := TIME();`)
       })
       inner.push('END_IF;')
       return guarded(group.sources.map((source) => `${source}.X`).join(' AND '), inner)
@@ -246,7 +276,7 @@ export function generateSfcPou(pou: TranspilePou, project: TranspileProject): Pr
     throw new Error([...new Set(plan.errors.map((error) => error.message))].join(' '))
   }
 
-  const blocks = project.pous.filter((candidate) => candidate.sfcBlock?.parent === pou.name)
+  const blocks = project.pous.filter((candidate) => candidate.sfcBlock?.parent.toUpperCase() === pou.name.toUpperCase())
   const actionBlocks = blocks.filter((block) => block.sfcBlock?.kind === 'action').map((block) => block.name)
   const merged = mergeSfcRuntimeVariables(pou.interface.variables, sfcRuntimeVariables(plan, actionBlocks), {
     name: (variable) => variable.name,

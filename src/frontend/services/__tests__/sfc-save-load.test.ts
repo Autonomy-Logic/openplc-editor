@@ -166,7 +166,7 @@ describe('saving and opening projects with SFC POUs', () => {
         '    InletValve : BOOL;',
         '    LevelHigh : BOOL;',
         '    Heater : BOOL;',
-        '    Idle : SFC_STEP := (_X := TRUE);',
+        '    Idle : SFC_STEP := (_X := TRUE, _FIRST := TRUE);',
         '    Filling : SFC_STEP;',
         '    Mixing : SFC_STEP;',
         '    Heating : SFC_STEP;',
@@ -190,7 +190,7 @@ describe('saving and opening projects with SFC POUs', () => {
       /^\{attribute 'sfc_parent' := 'Mixer'\}\nTRANSITION Jammed\n\n\{[\s\S]*"rungs"[\s\S]*\}\n\nEND_TRANSITION$/,
     )
     expect(files.get('pous/programs/Untouched/Untouched.sfc')).toContain(
-      '  VAR\n    Init : SFC_STEP := (_X := TRUE);\n  END_VAR\n\nINITIAL_STEP Init\nTRANSITION := TRUE;\nJUMP Init',
+      '  VAR\n    Init : SFC_STEP := (_X := TRUE, _FIRST := TRUE);\n  END_VAR\n\nINITIAL_STEP Init\nTRANSITION := TRUE;\nJUMP Init',
     )
   })
 
@@ -225,6 +225,52 @@ describe('saving and opening projects with SFC POUs', () => {
 
     const third = await save(open(second.write))
     expect(Object.fromEntries(third.files)).toEqual(Object.fromEntries(first.files))
+  })
+
+  it('loads files of a folder without a chart as POUs and names block owners as their POU does', async () => {
+    const { write } = await save(buildProject())
+    const main = write.pouFiles.find((file) => file.relativePath === 'pous/programs/main.st')?.content ?? ''
+    const pouFiles = [
+      ...write.pouFiles.map((file) => ({
+        ...file,
+        relativePath: file.relativePath.replace(/^pous\/programs\/Mixer\/(Mixer\.sfc)?/, (_, chart?: string) =>
+          chart ? 'pous/programs/mixer/mixer.sfc' : 'pous/programs/mixer/',
+        ),
+      })),
+      { relativePath: 'pous/programs/Extra/Helper.st', content: main.replace(/\bmain\b/, 'Helper') },
+    ]
+    const state = open(write, pouFiles).getState()
+
+    expect(state.project.data.pous.map((pou) => pou.name)).toContain('Helper')
+    expect(
+      state.sfcBlocks
+        .filter((block) => block.pou === 'Mixer')
+        .map((block) => block.name)
+        .sort(),
+    ).toEqual(['Jammed', 'StartAgitator', 'TempReached'])
+  })
+
+  it("creates, edits and deletes a block's variables in its chart", () => {
+    const store = buildProject()
+    const variablesOf = (name: string) =>
+      store
+        .getState()
+        .project.data.pous.find((pou) => pou.name === name)
+        ?.interface?.variables.map((variable) => variable.name) ?? []
+    addVariable(store, 'Jammed', 'Sensor')
+    expect(variablesOf('Mixer')).toContain('Sensor')
+    expect(variablesOf('Jammed')).toEqual([])
+
+    const actions = store.getState().projectActions
+    const row = variablesOf('Mixer').indexOf('Sensor')
+    expect(
+      actions.updateVariable({ scope: 'local', associatedPou: 'Jammed', rowId: row, data: { name: 'Probe' } }).ok,
+    ).toBe(true)
+    expect(variablesOf('Mixer')).toContain('Probe')
+    expect(
+      actions.deleteVariable({ scope: 'local', associatedPou: 'Jammed', variableName: 'Probe', rowId: row }).ok,
+    ).toBe(true)
+    expect(variablesOf('Mixer')).not.toContain('Probe')
   })
 
   it('reads the same project from the nested folders of the web envelope', async () => {
@@ -320,6 +366,48 @@ describe('saving and opening projects with SFC POUs', () => {
       'pous/programs/Mixer/TempReached.st',
     ])
     expect(saved.write.emptiedFolders).toBeUndefined()
+  })
+
+  it('renames a block that the chart names in another case', () => {
+    const store = buildProject()
+    setChart(store, 'Mixer', MIXER_CHART.replace('TRANSITION TempReached()', 'TRANSITION tempreached()'))
+
+    expect(store.getState().pouActions.rename('TempReached', 'HotEnough').ok).toBe(true)
+    expect(chartText(store, 'Mixer')).toContain('    TRANSITION HotEnough()\n')
+  })
+
+  it('duplicates an SFC POU with copies of its blocks', async () => {
+    const store = buildProject()
+    expect(store.getState().pouActions.duplicate('Mixer', 'Mixer_copy').ok).toBe(true)
+
+    expect(store.getState().sfcBlocks.filter((block) => block.pou === 'Mixer_copy')).toEqual([
+      { kind: 'action', name: 'StartAgitator_copy', language: 'st', pou: 'Mixer_copy' },
+      { kind: 'transition', name: 'TempReached_copy', language: 'st', pou: 'Mixer_copy' },
+      { kind: 'transition', name: 'Jammed_copy', language: 'ld', pou: 'Mixer_copy' },
+    ])
+    expect(chartText(store, 'Mixer_copy')).toBe(
+      MIXER_CHART.replace('StartAgitator()', 'StartAgitator_copy()')
+        .replace('TempReached()', 'TempReached_copy()')
+        .replace('Jammed()', 'Jammed_copy()'),
+    )
+    expect(chartText(store, 'Mixer')).toBe(MIXER_CHART)
+    const saved = await save(store)
+    expect(saved.files.get('pous/programs/Mixer_copy/TempReached_copy.st')).toContain(
+      "{attribute 'sfc_parent' := 'Mixer_copy'}\nTRANSITION TempReached_copy\n",
+    )
+    expect(store.getState().libraries.user.map((library) => library.name)).toEqual(['Lift'])
+  })
+
+  it('saves the same block file after a reopen when the body ends in blank lines', async () => {
+    const store = buildProject()
+    store.getState().projectActions.updatePou({
+      name: 'StartAgitator',
+      content: { language: 'st', value: '\n  Agitator := TRUE;\n\n' },
+    })
+    const first = await save(store)
+    const second = await save(open(first.write))
+    const path = 'pous/programs/Mixer/StartAgitator.st'
+    expect(second.files.get(path)).toBe(first.files.get(path))
   })
 
   it('reads a block file changed outside the editor', async () => {

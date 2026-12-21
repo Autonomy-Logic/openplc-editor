@@ -29,6 +29,7 @@ import {
   type SfcQualifier,
   type SfcSequence,
   type SfcStep,
+  slotKind,
 } from './model'
 
 export class SfcTextError extends Error {
@@ -355,12 +356,28 @@ function readBranch(reader: Reader, mode: SfcBranch['mode']): SfcBranch {
     }
     if (word !== 'BRANCH') reader.fail(`expected BRANCH or ${end}`, start)
     reader.endOfLine()
-    branch.lines.push(readSequence(reader, ['BRANCH', end]))
+    const lineStart = mode === 'parallel' ? 'step' : 'transition'
+    const line = readSequence(reader, ['BRANCH', end], lineStart)
+    const last = line[line.length - 1]
+    if (last && last.kind !== 'jump' && slotKind(last) !== lineStart) {
+      reader.fail(`a ${mode} branch ends with a ${lineStart}`)
+    }
+    branch.lines.push(line)
   }
 }
 
-function readSequence(reader: Reader, closers: readonly string[]): SfcSequence {
+/** The slot each element keyword fills; steps and transitions alternate. */
+const SLOT_OF_WORD: Partial<Record<string, 'step' | 'transition'>> = {
+  STEP: 'step',
+  INITIAL_STEP: 'step',
+  PARALLEL: 'step',
+  TRANSITION: 'transition',
+  ALTERNATIVE: 'transition',
+}
+
+function readSequence(reader: Reader, closers: readonly string[], first: 'step' | 'transition' = 'step'): SfcSequence {
   const sequence: SfcElement[] = []
+  let expected = first
   for (;;) {
     reader.skipBlank()
     const start = reader.position
@@ -370,6 +387,11 @@ function readSequence(reader: Reader, closers: readonly string[]): SfcSequence {
       if (closers.length > 0) reader.fail(`expected ${closers.join(' or ')}`)
       return sequence
     }
+    if (sequence[sequence.length - 1]?.kind === 'jump') reader.fail('nothing can follow a JUMP in its sequence', start)
+    const slot = SLOT_OF_WORD[word]
+    if (slot !== undefined && slot !== expected) reader.fail(`expected a ${expected} here`, start)
+    if (word === 'JUMP' && expected !== 'step') reader.fail('a JUMP comes after a transition', start)
+    if (slot !== undefined) expected = slot === 'step' ? 'transition' : 'step'
     reader.takeWord()
     switch (word) {
       case 'STEP':

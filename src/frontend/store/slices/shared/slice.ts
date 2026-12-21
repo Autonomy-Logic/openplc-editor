@@ -207,6 +207,14 @@ function renameElement(
   return { ok: true as const }
 }
 
+/** `<name>_copy`, then `_copy_2`, `_copy_3`: the first free POU name. */
+function freeCopyName(state: SharedRootState, name: string): string {
+  const first = `${name}_copy`
+  let candidate = first
+  for (let n = 2; elementNameCollision(state, candidate, 'pou') !== null; n++) candidate = `${first}_${n}`
+  return candidate
+}
+
 const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (setState, getState) => ({
   undoRedo: {},
   pendingDatatypeRename: null,
@@ -344,11 +352,34 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
       state.editorActions.addModel(editorModel)
       state.fileActions.addFile({ name: newName, type: sourcePou.pouType, filePath: newName, isNew: true })
 
-      if (sourcePou.pouType !== 'program') {
+      const blocks = state.sfcBlocks ?? []
+      const sourceBlock = blocks.find((block) => block.name === sourceName)
+      if (sourceBlock) {
+        // A copied block belongs to the same chart and, like every block, is not offered as a library POU.
+        state.sfcBlockActions?.create({ ...sourceBlock, name: newName })
+      } else if (sourcePou.pouType !== 'program') {
         state.libraryActions.addLibrary(newName, sourcePou.pouType)
       }
 
       state.sharedWorkspaceActions.handleFileAndWorkspaceSavedState(newName)
+
+      if (language === 'sfc') {
+        for (const block of blocks.filter((candidate) => candidate.pou === sourceName)) {
+          const copy = freeCopyName(getState(), block.name)
+          const copied = getState().pouActions.duplicate(block.name, copy)
+          if (!copied.ok) return copied
+          const current = getState().sfcBlocks ?? []
+          state.sfcBlockActions?.set(
+            current.map((candidate) => (candidate.name === copy ? { ...candidate, pou: newName } : candidate)),
+          )
+          const chart = getState().project.data.pous.find((pou) => pou.name === newName)?.body.value
+          if (!isSfcChart(chart)) continue
+          const renamed = renameBlockReferences(chart, block.kind, block.name, copy)
+          if (renamed !== chart) {
+            state.projectActions.updatePou({ name: newName, content: { language: 'sfc', value: renamed } })
+          }
+        }
+      }
 
       return { ok: true }
     },

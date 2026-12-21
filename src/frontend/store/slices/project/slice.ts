@@ -1044,6 +1044,13 @@ const regenerateGlobalVariableListText = (name: string, getState: ProjectGetStat
   })
 }
 
+/** The POU whose variables `name` edits: an SFC block's are its chart's. */
+const declaringPou = <T extends string | undefined>(state: ProjectSliceRoot, name: T): T | string => {
+  if (name === undefined) return name
+  const block = (state.sfcBlocks ?? []).find((candidate) => candidate.name.toUpperCase() === name.toUpperCase())
+  return block?.pou ?? name
+}
+
 const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> = (setState, getState) => ({
   project: {
     meta: { name: '', type: 'plc-project', path: '' },
@@ -1339,7 +1346,8 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
     // Variables
     // -----------------------------------------------------------------------
     createVariable: (dto) => {
-      const { scope, associatedPou, rowToInsert } = dto
+      const { scope, rowToInsert } = dto
+      const associatedPou = declaringPou(getState(), dto.associatedPou)
       let { data } = dto
 
       const [isNameLegal, reason] = isLegalIdentifier(data.name)
@@ -1422,7 +1430,8 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
       )
       return ok()
     },
-    updateVariable: ({ scope, associatedPou, associatedList, rowId, variableId, data: updates }) => {
+    updateVariable: ({ scope, associatedPou: named, associatedList, rowId, variableId, data: updates }) => {
+      const associatedPou = declaringPou(getState(), named)
       if (scope === 'local') {
         const reconcile = reconcileVariablesText(associatedPou, getState, setState)
         if (!reconcile.ok) return reconcile
@@ -1489,13 +1498,19 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
       return response
     },
     getVariable: ({ scope, associatedPou, associatedList, rowId, variableId }) => {
-      const variables = scopedVariables(getState().project.data, scope, associatedPou, associatedList)
+      const variables = scopedVariables(
+        getState().project.data,
+        scope,
+        declaringPou(getState(), associatedPou),
+        associatedList,
+      )
       if (!variables) return undefined
 
       const found = getVariableBasedOnRowIdOrVariableId(variables, rowId, variableId)
       return found?.variable
     },
-    deleteVariable: ({ scope, associatedPou, associatedList, rowId, variableId, variableName, force }) => {
+    deleteVariable: ({ scope, associatedPou: named, associatedList, rowId, variableId, variableName, force }) => {
+      const associatedPou = declaringPou(getState(), named)
       if (scope === 'local') {
         const reconcile = reconcileVariablesText(associatedPou, getState, setState)
         if (!reconcile.ok) return reconcile
@@ -1584,7 +1599,8 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
       }
       return response
     },
-    rearrangeVariables: ({ scope, associatedPou, associatedList, rowId, variableId, newIndex }) => {
+    rearrangeVariables: ({ scope, associatedPou: named, associatedList, rowId, variableId, newIndex }) => {
+      const associatedPou = declaringPou(getState(), named)
       setState(
         produce((slice: ProjectSlice) => {
           const variables = scopedVariables(slice.project.data, scope, associatedPou, associatedList)

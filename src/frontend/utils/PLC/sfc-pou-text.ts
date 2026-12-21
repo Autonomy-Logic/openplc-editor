@@ -44,7 +44,11 @@ export function parseSfcBlockFromString(
   const afterHeader = declaration.slice(header[0].length)
   const end = afterHeader.toUpperCase().lastIndexOf(`END_${BLOCK_KEYWORD[kind]}`)
   if (end === -1) throw new Error(`Could not find END_${BLOCK_KEYWORD[kind]}`)
-  const text = afterHeader.slice(0, end).trim()
+  // Removes the framing the writer adds (end of header line, one blank line on each side) and nothing more.
+  const text = afterHeader
+    .slice(0, end)
+    .replace(/^[ \t]*\r?\n(?:[ \t]*\r?\n)?/, '')
+    .replace(/\r?\n(?:[ \t]*\r?\n)?[ \t]*$/, '')
 
   let value: unknown = text
   if (language === 'ld' || language === 'fbd') {

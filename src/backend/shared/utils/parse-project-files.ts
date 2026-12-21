@@ -339,9 +339,21 @@ const unreadableFileMessage = (relativePath: string, err: unknown): string =>
   }`
 
 /** The SFC POU whose folder holds this file (`pous/<type>/<pou>/<file>`), when it is one of its block files. */
-function sfcBlockOwner(relativePath: string): string | undefined {
+/** Upper-cased `pous/<type>/<folder>` of a file directly in a POU sub-folder, else undefined. */
+function pouSubFolder(relativePath: string): { key: string; folder: string; file: string } | undefined {
   const parts = relativePath.split(/[\\/]/)
-  return parts.length === 4 && parts[0] === 'pous' && !/\.sfc$/i.test(parts[3]) ? parts[2] : undefined
+  if (parts.length !== 4 || parts[0] !== 'pous') return undefined
+  return { key: parts.slice(0, 3).join('/').toUpperCase(), folder: parts[2], file: parts[3] }
+}
+
+/** Folders holding `<folder>.sfc`: SFC POU folders. Other sub-folders hold ordinary POU files. */
+function sfcFolders(files: readonly RawProjectFile[]): Set<string> {
+  const folders = new Set<string>()
+  for (const file of files) {
+    const place = pouSubFolder(file.relativePath)
+    if (place !== undefined && place.file.toUpperCase() === `${place.folder.toUpperCase()}.SFC`) folders.add(place.key)
+  }
+  return folders
 }
 
 function parsePouFile(
@@ -573,15 +585,21 @@ export function parseProjectFiles(
   // Parse POU files
   const pous: (PLCPou & { variablesText?: string })[] = []
   const sfcBlocks: SfcBlock[] = []
+  const folders = sfcFolders(filteredPouFiles)
+  // SFC folder -> declared name of its POU, so blocks name their owner as the POU spells it.
+  const ownerNames = new Map<string, string>()
+  const blockFolders: string[] = []
   for (const file of filteredPouFiles) {
-    const owner = sfcBlockOwner(file.relativePath)
-    if (owner !== undefined) {
+    const place = pouSubFolder(file.relativePath)
+    const inSfcFolder = place !== undefined && folders.has(place.key)
+    if (inSfcFolder && !/\.sfc$/i.test(place.file)) {
       const language = getLanguageFromExt(file.relativePath)
       if (!language || !isSfcBlockLanguage(language)) continue
       try {
         const block = parseSfcBlockFromString(file.content, language)
         pous.push(block.pou)
-        sfcBlocks.push({ kind: block.kind, name: block.pou.name, language, pou: owner })
+        sfcBlocks.push({ kind: block.kind, name: block.pou.name, language, pou: place.folder })
+        blockFolders.push(place.key)
       } catch (err) {
         fatalErrors.push(unreadableFileMessage(file.relativePath, err))
       }
@@ -593,9 +611,13 @@ export function parseProjectFiles(
       if (!pou.name) {
         pou.name = getBaseNameFromPath(file.relativePath)
       }
+      if (inSfcFolder) ownerNames.set(place.key, pou.name)
       pous.push(pou)
     }
   }
+  sfcBlocks.forEach((block, index) => {
+    block.pou = ownerNames.get(blockFolders[index]) ?? block.pou
+  })
 
   const servers: PLCServer[] = []
   for (const file of serverFiles) {

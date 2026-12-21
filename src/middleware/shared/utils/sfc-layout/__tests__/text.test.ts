@@ -8,6 +8,7 @@ import {
   setBranchLineCount,
   type SfcChart,
   type SfcTool,
+  structureProblems,
 } from '../model'
 import { parseSfcChart, printSfcChart, SfcTextError } from '../text'
 
@@ -143,9 +144,10 @@ describe('SFC chart text', () => {
   })
 
   it('reads back every chart the editor can build', () => {
-    for (let seed = 1; seed <= 150; seed++) {
+    for (let seed = 1; seed <= 500; seed++) {
       const chart = randomChart(seed, 40)
       const printed = printSfcChart(chart)
+      expect(structureProblems(chart)).toEqual([])
 
       expect(withoutIds(parseSfcChart(printed))).toEqual(withoutIds(chart))
       expect(printSfcChart(parseSfcChart(printed))).toBe(printed)
@@ -163,8 +165,22 @@ describe('SFC chart text', () => {
     }
 
     expect(refusal('STEP A\nTRANSITION Done')).toEqual([2, 12, 'expected ":= condition;" or "Name()"'])
-    expect(refusal('STEP A\nPARALLEL\n  BRANCH\n    STEP B')).toEqual([4, 11, 'expected BRANCH or END_PARALLEL'])
+    expect(refusal('STEP A\nTRANSITION := X;\nPARALLEL\n  BRANCH\n    STEP B')).toEqual([
+      5,
+      11,
+      'expected BRANCH or END_PARALLEL',
+    ])
     expect(refusal('N Valve')).toEqual([1, 1, 'an action belongs right under its step'])
     expect(refusal('STEP A\n  P { x := 1;')).toEqual([2, 5, 'this code block is never closed with }'])
+    expect(refusal('STEP A\nSTEP B')).toEqual([2, 1, 'expected a transition here'])
+    expect(refusal('STEP A\nTRANSITION := X;\nJUMP A\nSTEP C')).toEqual([
+      4,
+      1,
+      'nothing can follow a JUMP in its sequence',
+    ])
+    expect(refusal('STEP A\nJUMP A')).toEqual([2, 1, 'a JUMP comes after a transition'])
+    expect(
+      refusal('STEP A\nTRANSITION := X;\nPARALLEL\n  BRANCH\n    STEP B\n    TRANSITION := Y;\nEND_PARALLEL'),
+    ).toEqual([7, 1, 'a parallel branch ends with a step'])
   })
 })

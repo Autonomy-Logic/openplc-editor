@@ -86,7 +86,8 @@ export function transpileToSt(project: TranspileProject): TranspileResult {
     try {
       if (pou.sfcBlock !== undefined) {
         // Emitted with its parent, over the parent's variables.
-        const parent = project.pous.find((candidate) => candidate.name === pou.sfcBlock?.parent)
+        const owner = pou.sfcBlock.parent.toUpperCase()
+        const parent = project.pous.find((candidate) => candidate.name.toUpperCase() === owner)
         if (parent === undefined || parent.body.language !== 'sfc') {
           errors.push(`Block "${pou.name}": its SFC POU "${pou.sfcBlock.parent}" is not in the project`)
         }

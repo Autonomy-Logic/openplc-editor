@@ -1,6 +1,11 @@
 import type { Node } from '@xyflow/react'
 
 import type { PLCPou, PLCVariable } from '../../middleware/shared/ports/types'
+import {
+  countVariableReferences,
+  isSfcChart,
+  renameVariableReferences,
+} from '../../middleware/shared/utils/sfc-layout/model'
 
 type LadderRung = { id: string; nodes: Node[] }
 type LadderFlow = { name: string; rungs: LadderRung[] }
@@ -8,7 +13,7 @@ type FBDFlow = { name: string; rung: { nodes: Node[] } }
 
 export type VariableReferenceLocation = {
   pouName: string
-  editorType: 'ladder' | 'fbd' | 'st' | 'il' | 'python' | 'cpp'
+  editorType: 'ladder' | 'fbd' | 'st' | 'il' | 'python' | 'cpp' | 'sfc'
   nodeId?: string
   rungId?: string
   elementType?: 'contact' | 'coil' | 'block-instance' | 'block-connection' | 'variable'
@@ -25,6 +30,18 @@ export type ReferenceImpactAnalysis = {
   references: VariableReferenceLocation[]
 }
 
+/** The POU that declares `name`'s variables and the blocks that use them: an SFC block resolves to its chart. */
+export function variableScope(
+  sfcBlocks: ReadonlyArray<{ name: string; pou: string }>,
+  name: string,
+): { pou: string; sharing: string[] } {
+  const owner = sfcBlocks.find((block) => block.name.toUpperCase() === name.toUpperCase())?.pou ?? name
+  const sharing = sfcBlocks
+    .filter((block) => block.pou.toUpperCase() === owner.toUpperCase())
+    .map((block) => block.name)
+  return { pou: owner, sharing }
+}
+
 export function findAllReferencesToVariable(
   variableName: string,
   _variableType: PLCVariable['type'],
@@ -33,6 +50,8 @@ export function findAllReferencesToVariable(
   ladderFlows: LadderFlow[],
   fbdFlows: FBDFlow[],
   scope?: 'local' | 'global',
+  /** POUs that use `pouName`'s variables as their own: the blocks of an SFC chart. */
+  sharing: string[] = [],
 ): ReferenceImpactAnalysis {
   const normalizedName = variableName.toLowerCase()
   const references: VariableReferenceLocation[] = []
@@ -51,6 +70,10 @@ export function findAllReferencesToVariable(
     }
 
     searchWithinPou(pou, pouName, normalizedName, variableName, ladderFlows, fbdFlows, references)
+    for (const name of sharing) {
+      const block = pous.find((candidate) => candidate.name === name)
+      if (block) searchWithinPou(block, name, normalizedName, variableName, ladderFlows, fbdFlows, references)
+    }
   } else {
     pous.forEach((pou) => {
       const hasExternalVar = (pou.interface?.variables ?? []).some(
@@ -219,6 +242,11 @@ function searchWithinPou(
     })
   }
 
+  if (pou.body.language === 'sfc' && isSfcChart(pou.body.value)) {
+    const count = countVariableReferences(pou.body.value, variableName)
+    for (let index = 0; index < count; index++) references.push({ pouName, editorType: 'sfc' })
+  }
+
   if (
     pou.body.language === 'st' ||
     pou.body.language === 'il' ||
@@ -313,7 +341,17 @@ export function propagateVariableRename(
   const textBasedRefsByPou = new Map<string, VariableReferenceLocation[]>()
   const graphicalRefs: VariableReferenceLocation[] = []
 
+  const chartNames = new Set(references.filter((ref) => ref.editorType === 'sfc').map((ref) => ref.pouName))
+  chartNames.forEach((pouName) => {
+    const pou = pous.find((p) => p.name === pouName)
+    if (!pou || pou.body.language !== 'sfc' || !isSfcChart(pou.body.value)) return
+    const chart = renameVariableReferences(pou.body.value, oldName, newName)
+    if (chart !== pou.body.value)
+      projectActions.updatePou({ name: pouName, content: { language: 'sfc', value: chart } })
+  })
+
   references.forEach((ref) => {
+    if (ref.editorType === 'sfc') return
     if (ref.editorType === 'st' || ref.editorType === 'il' || ref.editorType === 'python' || ref.editorType === 'cpp') {
       const pouRefs = textBasedRefsByPou.get(ref.pouName) || []
       pouRefs.push(ref)

@@ -321,7 +321,7 @@ export default function SfcEditor() {
   useEffect(() => {
     if (!isActive || readOnly) return
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (isEditableEventTarget(event.target) || hasOpenDialog() || !selection) return
+      if (isEditableEventTarget(event.target) || hasOpenDialog() || menu !== null || !selection) return
       const element = findElement(chart, selection.id)?.element
       if (!element) return
       if (event.key === 'Delete' || event.key === 'Backspace') {
@@ -341,7 +341,7 @@ export default function SfcEditor() {
     }
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [isActive, readOnly, selection, chart, removeSelection, insertAfter])
+  }, [isActive, readOnly, selection, chart, removeSelection, insertAfter, menu])
 
   /** The name a variable action stores: an existing variable's own spelling, or a new BOOL variable of this POU. */
   const bindVariable = useCallback(
@@ -374,7 +374,8 @@ export default function SfcEditor() {
       const value = raw.trim()
       setEditing(null)
       if (editing.field === 'name') {
-        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(value)) return refuse(`'${value}' is not a valid identifier.`)
+        const [legal, reason] = isLegalIdentifier(value)
+        if (!legal) return refuse(`'${value}' ${reason}.`)
         const taken = allElements(chart).some(
           (element) =>
             element.id !== editing.id && element.kind === 'step' && element.name.toUpperCase() === value.toUpperCase(),
@@ -386,7 +387,7 @@ export default function SfcEditor() {
           if (element.kind === 'step') element.name = value
         })
         for (const element of allElements(next)) {
-          if (element.kind === 'jump' && element.target === oldName)
+          if (element.kind === 'jump' && element.target.toUpperCase() === oldName.toUpperCase())
             next = updateElement(next, element.id, (jump) => {
               if (jump.kind === 'jump') jump.target = value
             })

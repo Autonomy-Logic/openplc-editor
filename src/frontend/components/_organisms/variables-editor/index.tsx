@@ -35,6 +35,7 @@ import {
   findAllReferencesToVariable,
   propagateVariableRename,
   type ReferenceImpactAnalysis,
+  variableScope,
 } from '../../../utils/variable-references'
 import { applyVariablesToText } from '../../../utils/variable-text-edits'
 import { Select, SelectContent, SelectItem, SelectTrigger } from '../../_atoms/select'
@@ -167,6 +168,7 @@ const VariablesEditor = ({
     ladderFlowActions: { updateNode, updateNodes },
     fbdFlows,
     fbdFlowActions: { updateNode: updateFBDNode, updateNodes: updateFBDNodes },
+    sfcBlocks,
     workspace: {
       systemConfigs: { shouldUseDarkMode },
     },
@@ -1040,6 +1042,7 @@ const VariablesEditor = ({
           ladderFlows,
           fbdFlows,
           'local',
+          variableScope(sfcBlocks ?? [], pouName).sharing,
         )
 
         if (impact.totalReferences > 0) {
@@ -1147,6 +1150,7 @@ const VariablesEditor = ({
           freshLadderFlows,
           freshFBDFlows,
           'local',
+          variableScope(sfcBlocks ?? [], pouName).sharing,
         )
 
         if (impact.totalReferences > 0) {

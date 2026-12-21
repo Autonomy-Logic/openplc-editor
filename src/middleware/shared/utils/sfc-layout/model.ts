@@ -345,6 +345,11 @@ export function deleteElement(source: SfcChart, id: string): SfcEditResult {
 
   const removeWholeLine = (): SfcEditResult => {
     if (!owner) return { ok: false, message: 'The chart needs at least one step.' }
+    const rest = owner.lines.filter((line) => line !== sequence)
+    const place = findElement(chart, owner.id)
+    const ownerLast = place !== undefined && place.index === place.sequence.length - 1
+    if (rest.length === 1 && rest[0][rest[0].length - 1]?.kind === 'jump' && !ownerLast)
+      return { ok: false, message: 'The other line ends in a jump and cannot replace the branch.' }
     owner.lines.splice(owner.lines.indexOf(sequence), 1)
     collapseBranch(chart, owner.id)
     return { ok: true, chart }
@@ -356,8 +361,12 @@ export function deleteElement(source: SfcChart, id: string): SfcEditResult {
   }
 
   if (element.kind === 'branch') {
-    sequence.splice(index, 1, ...element.lines[0])
-    return { ok: true, chart }
+    // A line ending in a jump may only stand in for a branch that ends its sequence.
+    const last = index === sequence.length - 1
+    const kept = element.lines.find((line) => last || line[line.length - 1]?.kind !== 'jump')
+    if (!kept) return { ok: false, message: 'Every line of this branch ends in a jump: delete a line first.' }
+    sequence.splice(index, 1, ...kept)
+    return keepInitialStep(chart)
   }
 
   if (sequence.length === 1) return removeWholeLine()
@@ -379,6 +388,11 @@ export function deleteElement(source: SfcChart, id: string): SfcEditResult {
 
   if (sequence.length === 0) return removeWholeLine()
 
+  return keepInitialStep(chart)
+}
+
+/** Makes the first step of the main sequence initial when the edit removed the initial step. */
+function keepInitialStep(chart: SfcChart): SfcEditResult {
   const steps = allElements(chart).filter((candidate): candidate is SfcStep => candidate.kind === 'step')
   if (steps.length === 0) return { ok: false, message: 'The chart needs at least one step.' }
   if (!steps.some((step) => step.initial)) {
@@ -411,21 +425,73 @@ export function renameBlockReferences(
   oldName: string,
   newName: string,
 ): SfcChart {
-  const same = (text: string) => text.toUpperCase() === oldName.toUpperCase()
+  // A reference may be stored with its call parentheses: `Fill()`.
+  const rename = (text: string): string | undefined => {
+    const match = /^(\s*)([A-Za-z_]\w*)(\s*\(\s*\)\s*)?$/.exec(text)
+    return match && match[2].toUpperCase() === oldName.toUpperCase()
+      ? `${match[1]}${newName}${match[3] ?? ''}`
+      : undefined
+  }
   const chart = clone(source)
   let changed = false
   for (const element of allElements(chart)) {
-    if (kind === 'transition' && element.kind === 'transition' && element.type === 'block' && same(element.condition)) {
-      element.condition = newName
-      changed = true
-    }
-    if (kind === 'action' && element.kind === 'step') {
-      for (const action of element.actions) {
-        if (action.type !== 'block' || !same(action.text)) continue
-        action.text = newName
+    if (kind === 'transition' && element.kind === 'transition' && element.type === 'block') {
+      const renamed = rename(element.condition)
+      if (renamed !== undefined) {
+        element.condition = renamed
         changed = true
       }
     }
+    if (kind === 'action' && element.kind === 'step') {
+      for (const action of element.actions) {
+        const renamed = action.type === 'block' ? rename(action.text) : undefined
+        if (renamed === undefined) continue
+        action.text = renamed
+        changed = true
+      }
+    }
+  }
+  return changed ? chart : source
+}
+
+/** Whole-word, case-insensitive uses of a variable name; a name after `.` is a member, not the variable. */
+export const variableNamePattern = (name: string): RegExp =>
+  new RegExp(`(?<![\\w.])${name.replace(/[^\w]/g, '')}(?!\\w)`, 'gi')
+
+/** The texts of a chart that can name variables: variable targets, inline code and inline conditions. */
+function variableTexts(chart: SfcChart): { get: () => string; set: (text: string) => void }[] {
+  const texts: { get: () => string; set: (text: string) => void }[] = []
+  for (const element of allElements(chart)) {
+    if (element.kind === 'transition' && element.type === 'inline') {
+      texts.push({ get: () => element.condition, set: (text) => (element.condition = text) })
+    }
+    if (element.kind === 'step') {
+      for (const action of element.actions) {
+        if (action.type === 'block') continue
+        texts.push({ get: () => action.text, set: (text) => (action.text = text) })
+      }
+    }
+  }
+  return texts
+}
+
+/** How many times the chart's own text names the variable `name`. */
+export function countVariableReferences(chart: SfcChart, name: string): number {
+  return variableTexts(chart).reduce(
+    (count, text) => count + (text.get().match(variableNamePattern(name)) ?? []).length,
+    0,
+  )
+}
+
+/** Renames the variable `oldName` in the chart's own text; the same chart when it is not named. */
+export function renameVariableReferences(source: SfcChart, oldName: string, newName: string): SfcChart {
+  const chart = clone(source)
+  let changed = false
+  for (const text of variableTexts(chart)) {
+    const renamed = text.get().replace(variableNamePattern(oldName), newName)
+    if (renamed === text.get()) continue
+    text.set(renamed)
+    changed = true
   }
   return changed ? chart : source
 }
@@ -478,7 +544,9 @@ export function convertBranch(source: SfcChart, branchId: string): SfcEditResult
     const replacement: SfcElement[] = []
     if (before?.kind !== 'transition') replacement.push(newStep(chart))
     replacement.push(branch)
-    if (after?.kind !== 'transition' && after !== undefined) replacement.push(newStep(chart))
+    // A parallel line ends with a step, so a branch that ended one needs a step after it.
+    const endsParallelLine = after === undefined && branchOwning(chart, sequence)?.mode === 'parallel'
+    if (after?.kind !== 'transition' && (after !== undefined || endsParallelLine)) replacement.push(newStep(chart))
     sequence.splice(replaceFrom, replaceCount, ...replacement)
   }
   return { ok: true, chart }
@@ -503,8 +571,16 @@ export function setBranchLineCount(source: SfcChart, branchId: string, count: nu
   return { ok: true, chart }
 }
 
-/** Structure problems of a sequence; empty when valid. */
+/** Structure problems of a chart; empty when valid. */
 export function structureProblems(chart: SfcChart): string[] {
+  const problems = alternationProblems(chart)
+  const initialSteps = allElements(chart).filter((element) => element.kind === 'step' && element.initial)
+  if (initialSteps.length !== 1) problems.push(`expected one initial step, found ${initialSteps.length}`)
+  return problems
+}
+
+/** Where steps and transitions fail to alternate, or a jump is not last; empty when they do. */
+export function alternationProblems(chart: SfcChart): string[] {
   const problems: string[] = []
   const check = (sequence: SfcSequence, first: SlotKind, where: string) => {
     let expected = first
@@ -528,7 +604,5 @@ export function structureProblems(chart: SfcChart): string[] {
     })
   }
   check(chart.sequence, 'step', 'main')
-  const initialSteps = allElements(chart).filter((element) => element.kind === 'step' && element.initial)
-  if (initialSteps.length !== 1) problems.push(`expected one initial step, found ${initialSteps.length}`)
   return problems
 }

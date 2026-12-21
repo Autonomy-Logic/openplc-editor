@@ -1,6 +1,7 @@
 /** Run-time plan of a chart: steps, transitions with source and target steps, action drive modes. */
 
 import {
+  alternationProblems,
   SFC_TIMED_QUALIFIERS,
   type SfcAction,
   type SfcBranch,
@@ -13,8 +14,8 @@ import {
 export const SFC_STEP_TYPE = 'SFC_STEP'
 export const SFC_ACTION_TYPE = 'SFC_ACTION'
 
-/** Initial value of the initial step variable. */
-export const SFC_INITIAL_STEP_VALUE = '(_X := TRUE)'
+/** Initial value of the initial step variable: active, start-up activation pending. */
+export const SFC_INITIAL_STEP_VALUE = '(_X := TRUE, _FIRST := TRUE)'
 
 export type SfcPlanError = { message: string; elementId?: string }
 
@@ -294,10 +295,30 @@ class Planner {
       } else {
         action.mode = 'control'
       }
-      if (action.mode === 'control') action.control = sfcActionControlName(action.target)
     }
-    // Alphabetical order (CODESYS).
-    return actions.sort((a, b) => a.target.toUpperCase().localeCompare(b.target.toUpperCase()))
+    // Plain names keep `_Name`; another target that maps to a taken name gets a numbered suffix.
+    const taken = new Set(this.steps.map((step) => step.name.toUpperCase()))
+    const controlled = actions.filter((action) => action.mode === 'control')
+    const plain = controlled.filter((action) => IDENTIFIER.test(action.target))
+    for (const action of plain) {
+      action.control = sfcActionControlName(action.target)
+      taken.add(action.control.toUpperCase())
+    }
+    const others = controlled.filter((action) => !IDENTIFIER.test(action.target))
+    others.sort((a, b) => (a.target < b.target ? -1 : a.target > b.target ? 1 : 0))
+    for (const action of others) {
+      const base = sfcActionControlName(action.target)
+      let name = base
+      for (let n = 2; taken.has(name.toUpperCase()); n++) name = `${base}_${n}`
+      action.control = name
+      taken.add(name.toUpperCase())
+    }
+    // Alphabetical order (CODESYS), by code point so it does not depend on the locale.
+    return actions.sort((a, b) => {
+      const left = a.target.toUpperCase()
+      const right = b.target.toUpperCase()
+      return left < right ? -1 : left > right ? 1 : 0
+    })
   }
 
   finish(): SfcPlan {
@@ -345,6 +366,7 @@ class Planner {
 /** Reads the run-time behaviour off a chart. Problems that keep it from running come back in `errors`. */
 export function planSfc(chart: SfcChart): SfcPlan {
   const planner = new Planner()
+  if (alternationProblems(chart).length > 0) planner.fail('The steps and transitions of the chart do not alternate.')
   planner.sequence(chart.sequence, null, null)
   return planner.finish()
 }

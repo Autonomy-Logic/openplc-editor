@@ -80,6 +80,8 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
   const edgeAccount = useEdgeAccountPort()
   const projectPort = useProject()
   const store = useOpenPLCStoreApi()
+  // A block's file lives in its chart's folder: renaming the chart moves it.
+  const blockChart = useOpenPLCStore((state) => state.sfcBlocks?.find((block) => block.name === name)?.pou)
 
   const {
     editor,
@@ -335,7 +337,7 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
         watchedFilePathRef.current = null
       }
     }
-  }, [pou?.pouType, name, language, capabilities.hasFileWatcher, store])
+  }, [pou?.pouType, name, language, capabilities.hasFileWatcher, store, blockChart])
 
   // onMount only fires once, so onDidChangeModel detects later model switches (tab changes
   // with keepCurrentModel) and bumps modelVersion to trigger debugVarPositions recomputation.

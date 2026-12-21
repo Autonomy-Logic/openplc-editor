@@ -1,12 +1,14 @@
 import type { Node } from '@xyflow/react'
 
 import type { PLCPou, PLCVariable } from '../../../middleware/shared/ports/types'
+import { parseSfcChart, printSfcChart } from '../../../middleware/shared/utils/sfc-layout/text'
 import type { VariableReferenceLocation } from '../variable-references'
 import {
   findAllReferencesToVariable,
   propagateVariableRename,
   propagateVariableTypeChange,
   validateVariableReference,
+  variableScope,
 } from '../variable-references'
 
 // ---------------------------------------------------------------------------
@@ -1352,5 +1354,51 @@ describe('validateVariableReference', () => {
     const result = validateVariableReference('myVar', { definition: 'base-type', value: 'BOOL' }, variables)
     expect(result.isValid).toBe(false)
     expect(result.error).toContain('Type mismatch')
+  })
+})
+
+describe('SFC charts and their blocks', () => {
+  const chart = parseSfcChart(
+    [
+      'INITIAL_STEP Idle',
+      '  N Level',
+      '  P { Level := Level + 1; Tank.Level := 0; }',
+      'TRANSITION := Level > 3;',
+      'JUMP Idle',
+    ].join('\n'),
+  )
+  const pous = [makePou('Mixer', 'sfc', chart, [makeVariable('Level')]), makePou('Fill', 'st', 'Level := 0;')]
+
+  it('finds and renames a variable in the chart and in the blocks that share its variables', () => {
+    const { pou, sharing } = variableScope([{ name: 'Fill', pou: 'Mixer' }], 'Fill')
+    expect({ pou, sharing }).toEqual({ pou: 'Mixer', sharing: ['Fill'] })
+    const impact = findAllReferencesToVariable('Level', makeVariable('Level').type, pou, pous, [], [], 'local', sharing)
+    expect(impact.byEditorType).toEqual(
+      new Map([
+        ['sfc', 4],
+        ['st', 1],
+      ]),
+    )
+
+    const updatePou = jest.fn()
+    propagateVariableRename(
+      'Level',
+      'Depth',
+      impact.references,
+      [],
+      [],
+      pous,
+      { updateNode: jest.fn() },
+      { updateNode: jest.fn() },
+      { updatePou, updateVariable: jest.fn() },
+      'local',
+    )
+
+    const renamed = updatePou.mock.calls.find(([call]) => call.name === 'Mixer')?.[0]
+    expect(printSfcChart(renamed.content.value)).toContain(
+      'P { Depth := Depth + 1; Tank.Level := 0; }\nTRANSITION := Depth > 3;',
+    )
+    expect(printSfcChart(renamed.content.value)).toContain('  N Depth\n')
+    expect(updatePou).toHaveBeenCalledWith({ name: 'Fill', content: { language: 'st', value: 'Depth := 0;' } })
   })
 })
