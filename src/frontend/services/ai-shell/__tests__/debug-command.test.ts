@@ -462,6 +462,10 @@ describe('openplc debug read and list', () => {
     expect((await run('openplc debug list ton0')).stdout).toBe('main.TON0.Q   BOOL\nmain.TON0.ET  TIME\n')
     expect((await run('openplc debug list nothing')).exitCode).toBe(1)
   })
+
+  it('lists by the path read takes too, the instance path included', async () => {
+    expect((await run('openplc debug list instance0.pump')).stdout).toBe('main.Pump.Motor  BOOL\n')
+  })
 })
 
 describe('openplc debug force and release', () => {

@@ -517,8 +517,12 @@ async function status(overlay: AgentOverlay, controls: AgentDebugger): Promise<C
 
 function list(session: Session, args: string[]): CommandOutput {
   const filter = normal(args[0] ?? '')
+  // Every name `read` takes for a variable, the instance path (`seq0.Run.X`) as well as the POU path.
+  const named = new Set<number>()
+  for (const [name, variable] of session.byName) if (name.includes(filter)) named.add(variable.index)
   const found = session.variables.filter(
-    (variable) => !variable.generated && (filter === '' || normal(variable.name).includes(filter)),
+    (variable) =>
+      !variable.generated && (filter === '' || normal(variable.name).includes(filter) || named.has(variable.index)),
   )
   if (found.length === 0) return failure(`no variable matches '${args[0] ?? ''}'`)
   const shown = found.slice(0, MAX_LISTED)
