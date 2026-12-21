@@ -19,6 +19,7 @@ import {
   FBD_EXAMPLES,
   LADDER_EXAMPLES,
   type PouExample,
+  SFC_EXAMPLE,
   UNIT_TEST_EXAMPLE,
 } from '../reference-docs'
 
@@ -119,6 +120,35 @@ describe('reference examples', () => {
     expect((await run('cat /reference/comments.md')).stdout).toContain(COMMENTS_EXAMPLE.text.trimEnd())
   })
 
+  it('sfc example: the chart and its blocks read back as written, compile, and its tests are accepted', async () => {
+    const folder = `/project/pous/${SFC_EXAMPLE.folder}/${SFC_EXAMPLE.name}`
+    await run(`openplc pou create ${SFC_EXAMPLE.name} --type program --language sfc`)
+    for (const block of SFC_EXAMPLE.blocks) {
+      await run(`openplc sfc ${block.kind} create ${SFC_EXAMPLE.name} ${block.name}`)
+    }
+    const chart = await shell.run(`cat > ${folder}/${SFC_EXAMPLE.name}.sfc <<'EOF'\n${SFC_EXAMPLE.chart}EOF`)
+    expect(chart.stderr).toBe('')
+    for (const block of SFC_EXAMPLE.blocks) await run(`cat > ${folder}/${block.name}.st <<'EOF'\n${block.text}EOF`)
+    expect((await run(`cat ${folder}/${SFC_EXAMPLE.name}.sfc`)).stdout.trimEnd()).toBe(SFC_EXAMPLE.chart.trimEnd())
+    for (const block of SFC_EXAMPLE.blocks) {
+      expect((await run(`cat ${folder}/${block.name}.st`)).stdout.trimEnd()).toBe(block.text.trimEnd())
+    }
+    await run(
+      `openplc task add t0 --interval T#20ms && openplc instance add i0 --task t0 --program ${SFC_EXAMPLE.name}`,
+    )
+    const { st, pous } = await programSt()
+    expect(checkProgramSt(st, pous, LIBRARIES)).toEqual({ ok: true })
+    const tests = [{ fileName: '/tests/batcher.st', source: SFC_EXAMPLE.test }]
+    expect(prepareUnitTests(st, pous, tests, LIBRARIES)).toMatchObject({ ok: true })
+    const reference = (await run('cat /reference/sfc.md')).stdout
+    expect(reference).toContain(SFC_EXAMPLE.chart.trimEnd())
+    expect(reference).toContain(SFC_EXAMPLE.test.trimEnd())
+    for (const [, noun, verb] of reference.matchAll(/`openplc (\w+) (\w+)/g)) {
+      expect((await run(`openplc help ${noun}`)).stdout).toContain(`openplc ${noun} ${verb}`)
+    }
+    expect((await run('cat /reference/limits.md')).stdout).not.toContain('Sequential Function Chart')
+  })
+
   it('unit test example: the block compiles and its tests are accepted by the test compiler', async () => {
     expect(await write(UNIT_TEST_EXAMPLE.pou)).toBe(UNIT_TEST_EXAMPLE.pou.text.trimEnd())
     const { st, pous } = await programSt()
@@ -132,6 +162,7 @@ describe('reference examples', () => {
       'commands.md',
       'ladder.md',
       'fbd.md',
+      'sfc.md',
       'comments.md',
       'unit-tests.md',
       'debugging.md',

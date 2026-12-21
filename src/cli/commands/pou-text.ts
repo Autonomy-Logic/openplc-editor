@@ -1,7 +1,9 @@
 /**
- * `openplc-cli export-text` and `import-text` — a Ladder or FBD POU as its text form.
+ * `openplc-cli export-text` and `import-text` — a Ladder, FBD or SFC POU, or an SFC action or transition block, as
+ * its text form.
  *
- * `export-text` prints the POU file with its body as text: one block per rung for Ladder, one line per element for FBD.
+ * `export-text` prints the POU file with its body as text: one block per rung for Ladder, one line per element for FBD,
+ * the chart as saved for SFC, and a block in its frame with a Ladder or FBD body as text.
  * `import-text` applies such a file as the agent shell applies a POU write, which also updates the blocks of a changed
  * function block in the other diagrams, and writes every project file that changed. Both use the agent shell's
  * converters, so the CLI, the shell and the editor agree on the text.
@@ -11,8 +13,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
 import { applyCodeText, takeApplyNotes } from '@root/frontend/services/ai-shell/apply-code-text'
-import { fbdFileText } from '@root/frontend/services/ai-shell/fbd-file'
-import { ladderFileText } from '@root/frontend/services/ai-shell/ladder-file'
+import { snapshotProject } from '@root/frontend/services/ai-shell/project-files'
 import { listProjectFiles } from '@root/frontend/services/save-actions'
 import type { OpenPLCStore } from '@root/frontend/store'
 
@@ -21,7 +22,7 @@ import { ErrorCode, ExitCode } from '../exit-codes'
 import { type CliResult, type Reporter } from '../output'
 import { loadProject } from '../project/load'
 
-const GRAPHICAL_PATH = /^pous\/[^/]+\/([^/]+)\.(ld|fbd)$/
+const TEXT_LANGUAGES: ReadonlySet<string> = new Set(['ld', 'fbd', 'sfc'])
 
 export async function runPouText(store: OpenPLCStore, args: ParsedArgs, reporter: Reporter): Promise<CliResult> {
   const importing = args.command === 'import-text'
@@ -40,21 +41,23 @@ export async function runPouText(store: OpenPLCStore, args: ParsedArgs, reporter
   if (!loaded.success) {
     return reporter.failure({ code: ErrorCode.ProjectNotFound, message: loaded.error }, ExitCode.NotFound)
   }
-  const pou = store.getState().project.data.pous.find((candidate) => candidate.name === pouName)
-  const spec = listProjectFiles(store).find((candidate) => GRAPHICAL_PATH.exec(candidate.path)?.[1] === pouName)
-  const language = spec ? GRAPHICAL_PATH.exec(spec.path)?.[2] : undefined
-  if (!pou || !spec || (language !== 'ld' && language !== 'fbd')) {
+  const spec = [...snapshotProject(store).values()].find(
+    (candidate) => candidate.kind.kind === 'pou' && candidate.kind.name === pouName,
+  )
+  const kind = spec?.kind.kind === 'pou' ? spec.kind : undefined
+  if (!spec || !kind || !kind.editable || (!kind.sfcBlock && !TEXT_LANGUAGES.has(kind.language))) {
     return reporter.failure(
-      { code: ErrorCode.InvalidArgument, message: `${pouName} is not a Ladder or FBD POU of this project` },
+      {
+        code: ErrorCode.InvalidArgument,
+        message: `${pouName} is not a Ladder, FBD or SFC POU, or an SFC block, of this project`,
+      },
       ExitCode.Usage,
     )
   }
+  const language = kind.language
 
   if (!importing) {
-    const text =
-      language === 'ld'
-        ? ladderFileText(store, pouName, pou.pouType, spec.content)
-        : fbdFileText(store, pou.pouType, spec.content)
+    const text = spec.content
     const out = stringFlag(args, 'out')
     if (out) await writeFile(out, text, 'utf-8')
     return reporter.success({ pou: pouName, path: spec.path, language, ...(out ? { out } : { text }) }, () =>
@@ -64,7 +67,7 @@ export async function runPouText(store: OpenPLCStore, args: ParsedArgs, reporter
 
   const text = await readFile(file, 'utf-8')
   const before = new Map(listProjectFiles(store).map((saved) => [saved.path, saved.content]))
-  const applied = applyCodeText(store, { kind: 'pou', name: pouName, language, editable: true }, text)
+  const applied = applyCodeText(store, kind, text)
   if (!applied.ok) {
     return reporter.failure({ code: ErrorCode.ValueInvalid, message: applied.reason }, ExitCode.Usage)
   }

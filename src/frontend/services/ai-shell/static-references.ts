@@ -5,6 +5,7 @@ import {
   fbdReference,
   ladderReference,
   limitsReference,
+  sfcReference,
   unitTestReference,
 } from './reference-docs'
 import { REFERENCE_ROOT } from './reference-files'
@@ -24,6 +25,7 @@ const README = [
   'commands.md     every openplc command',
   'ladder.md       how a Ladder POU is written as text, with examples',
   'fbd.md          how a Function Block Diagram POU is written as text, with examples',
+  'sfc.md          how a Sequential Function Chart POU and its blocks are written as text, with an example',
   'comments.md     where a comment is kept in each kind of code file',
   'unit-tests.md   how tests are written and run',
   'debugging.md    how a debug session is run from the shell: what runs, variable paths, forcing',
@@ -38,6 +40,7 @@ export function staticReferenceFiles(): Map<string, string> {
     [`${REFERENCE_ROOT}/commands.md`, commandsReference()],
     [`${REFERENCE_ROOT}/ladder.md`, ladderReference()],
     [`${REFERENCE_ROOT}/fbd.md`, fbdReference()],
+    [`${REFERENCE_ROOT}/sfc.md`, sfcReference()],
     [`${REFERENCE_ROOT}/comments.md`, commentsReference()],
     [`${REFERENCE_ROOT}/unit-tests.md`, unitTestReference()],
     [`${REFERENCE_ROOT}/debugging.md`, debugReference()],

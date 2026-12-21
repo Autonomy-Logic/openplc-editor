@@ -92,7 +92,7 @@ Usage
   openplc-cli devices [--timeout <ms>]
   openplc-cli inspect image <project> [--target <board>] [--verbose]
                             (I/O image sizes, producers and located vars — no build)
-  openplc-cli export-text <project> <pou> [--out <file>]      (a Ladder or FBD POU as text)
+  openplc-cli export-text <project> <pou> [--out <file>]      (a Ladder, FBD or SFC POU, or an SFC block, as text)
   openplc-cli import-text <project> <pou> <file>             (write the POU from that text; unchanged parts kept)
   openplc-cli packages list                                 (boards --target accepts, and their pins)
   openplc-cli packages install <file.vpp|dir>...            (same checks as the GUI: schema + signature)

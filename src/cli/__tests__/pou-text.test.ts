@@ -208,3 +208,44 @@ describe('openplc-cli export-text and import-text', () => {
     expect(diagram).toContain('"name": "C"')
   })
 })
+
+describe('openplc-cli export-text and import-text on SFC', () => {
+  beforeEach(async () => {
+    const session = agentShellSession(store)
+    await session.run('openplc pou create Seq --type program --language sfc')
+    await session.run('openplc sfc transition create Seq Ready --language ld')
+    expect(await session.acceptAll()).toBe(true)
+    endAgentShellSession(store)
+  })
+
+  it('exports an SFC chart as saved and a Ladder transition block in its text form', async () => {
+    const chart = capture()
+    await runPouText(store, { command: 'export-text', positionals: ['/project', 'Seq'], flags: {} }, chart.reporter)
+    expect(JSON.parse(chart.out[0])).toMatchObject({ ok: true, path: 'pous/programs/Seq/Seq.sfc', language: 'sfc' })
+    expect(chart.out[0]).toContain('INITIAL_STEP Init')
+    const block = capture()
+    await runPouText(store, { command: 'export-text', positionals: ['/project', 'Ready'], flags: {} }, block.reporter)
+    expect(JSON.parse(block.out[0])).toMatchObject({ ok: true, path: 'pous/programs/Seq/Ready.ld', language: 'ld' })
+    expect(block.out[0]).toContain('TRANSITION Ready')
+  })
+
+  it('imports a chart into its folder, with the runtime variables the editor declares', async () => {
+    const project = mkdtempSync(join(tmpdir(), 'sfc-cli-'))
+    const edited = join(project, 'Seq.txt')
+    writeFileSync(
+      edited,
+      'PROGRAM Seq\n  VAR\n    Go : BOOL;\n  END_VAR\n\nINITIAL_STEP Init\nTRANSITION := Go;\nSTEP Run\nTRANSITION := NOT Go;\nJUMP Init\n\nEND_PROGRAM\n',
+    )
+    const { reporter, out } = capture()
+    const result = await runPouText(
+      store,
+      { command: 'import-text', positionals: [project, 'Seq', edited], flags: {} },
+      reporter,
+    )
+    expect(result.exitCode).toBe(0)
+    expect(out[0]).toContain("declared the chart's runtime variables")
+    const written = readFileSync(join(project, 'pous', 'programs', 'Seq', 'Seq.sfc'), 'utf-8')
+    expect(written).toContain('Run : SFC_STEP;')
+    expect(written).toContain('STEP Run')
+  })
+})
