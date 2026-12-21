@@ -73,27 +73,6 @@ const STAGE_MESSAGE: Record<Exclude<UnitTestRun, { ok: true }>['stage'], string>
   toolchain: 'the test build failed; no tests ran',
 }
 
-/** Names the cause of the test build failures that come from what a test may not declare, ahead of the compiler's text. */
-export function testBuildNotes(output: string): string {
-  const notes: string[] = []
-  const program = /no matching constructor for initialization of 'Program_(\w+)'/.exec(output)?.[1]
-  if (program !== undefined) {
-    notes.push(
-      `A test cannot create an instance of program ${program}: it declares VAR_EXTERNAL, and a test cannot give a ` +
-        'program its globals. Test the function blocks and functions it calls, read its compiled logic with ' +
-        'openplc pou st, or copy the part in question into a scratch function block (openplc scratch test).',
-    )
-  }
-  const block = /unknown type name 'IEC_(\w+)'/.exec(output)?.[1]
-  if (block !== undefined) {
-    notes.push(
-      `A test cannot declare ${block} in its own VAR: only blocks of the project and of the scratchpad can be ` +
-        `declared there. Put the ${block} instance in a function block (a scratch one will do) and test that.`,
-    )
-  }
-  return notes.map((note) => `${note}\n`).join('')
-}
-
 /**
  * Runs `openplc test`: builds the project as the overlay has it, pending changes included, with the given test files,
  * and runs them on the editor's WebAssembly toolchain. The runner's output and exit code come back unchanged.
@@ -119,7 +98,7 @@ export async function runTestCommand(
     return failure(`the test build failed: ${error instanceof Error ? error.message : String(error)}; no tests ran`)
   }
   if (!run.ok) {
-    const stderr = `openplc test: ${STAGE_MESSAGE[run.stage]}\n${testBuildNotes(run.output)}${run.output.trimEnd()}\n`
+    const stderr = `openplc test: ${STAGE_MESSAGE[run.stage]}\n${run.output.trimEnd()}\n`
     return { stdout: '', stderr, exitCode: 1 }
   }
   return { stdout: run.stdout, stderr: `${standInNote(run.standIns)}${run.stderr}`, exitCode: run.exitCode }

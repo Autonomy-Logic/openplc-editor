@@ -64,33 +64,13 @@ describe('openplc pou st', () => {
   })
 })
 
-describe('openplc test with a program that uses globals', () => {
-  it('names the cause when the test build cannot create the program', async () => {
-    setUnitTestRunner(() =>
-      Promise.resolve({
-        ok: false,
-        stage: 'toolchain',
-        output: "test_main.cpp:9:18: error: no matching constructor for initialization of 'Program_MAIN'",
-      }),
-    )
+describe('openplc test when the test build fails', () => {
+  it('prints the stage and the compiler output unchanged', async () => {
+    const output = "test_main.cpp:9:18: error: no matching constructor for initialization of 'Program_MAIN'"
+    setUnitTestRunner(() => Promise.resolve({ ok: false, stage: 'toolchain', output }))
     await run('mkdir -p /tests && echo "TEST \'t\' END_TEST" > /tests/t.st')
     const result = await session.run('openplc test')
     expect(result.exitCode).toBe(1)
-    expect(result.stderr).toContain('cannot create an instance of program MAIN: it declares VAR_EXTERNAL')
-    expect(result.stderr).toContain('openplc pou st')
-    expect(result.stderr).toContain("initialization of 'Program_MAIN'")
-  })
-
-  it('names the cause when a test declares a library block in its own VAR', async () => {
-    setUnitTestRunner(() =>
-      Promise.resolve({
-        ok: false,
-        stage: 'toolchain',
-        output: "test_main.cpp:25:5: error: unknown type name 'IEC_TON'",
-      }),
-    )
-    await run('mkdir -p /tests && echo "TEST \'t\' END_TEST" > /tests/t.st')
-    const result = await session.run('openplc test')
-    expect(result.stderr).toContain('A test cannot declare TON in its own VAR')
+    expect(result.stderr).toBe(`openplc test: the test build failed; no tests ran\n${output}\n`)
   })
 })

@@ -9,7 +9,7 @@ import { normalizePath, PROJECT_ROOT, SCRATCH_ROOT } from '../project-fs'
 import { createShadowStore } from '../shadow-store'
 import { isCancelled, unlessCancelled } from './cancel'
 import { fromResponse } from './command-kit'
-import { type CommandOutput, testBuildNotes } from './test-command'
+import { type CommandOutput } from './test-command'
 
 export const SCRATCH_HELP = [
   `openplc scratch test [FILE...] (builds throwaway POUs and runs their tests on a copy of the project; default: every file under ${SCRATCH_ROOT}. Nothing reaches the project)`,
@@ -174,7 +174,7 @@ export async function runScratchCommand(
   }
   if (!run.ok) {
     const stage = run.stage === 'program' ? 'the scratch POUs do not compile with the project' : `${run.stage} failed`
-    return failure(`${stage}; no tests ran\n${testBuildNotes(run.output)}${run.output.trimEnd()}`)
+    return failure(`${stage}; no tests ran\n${run.output.trimEnd()}`)
   }
   return { stdout: run.stdout, stderr: run.stderr, exitCode: run.exitCode }
 }
