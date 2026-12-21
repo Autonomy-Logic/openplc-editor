@@ -11,7 +11,7 @@ import { sfcBlockFileText } from './sfc-block-file'
 /** Languages whose POU files the agent edits as text; Ladder and FBD through their text forms, SFC as saved. */
 export const TEXTUAL_POU_LANGUAGES: ReadonlySet<string> = new Set(['st', 'il', 'python', 'cpp', 'ld', 'fbd', 'sfc'])
 
-/** Languages of the SFC action and transition blocks the agent edits as text; Ladder and FBD through their text forms. */
+/** Languages of the SFC blocks the agent edits as text; Ladder and FBD through their text forms. */
 const TEXTUAL_SFC_BLOCK_LANGUAGES: ReadonlySet<string> = new Set(['st', 'il', 'ld', 'fbd'])
 
 /** The SFC POU an action or transition block belongs to, and which of the two it is. */
