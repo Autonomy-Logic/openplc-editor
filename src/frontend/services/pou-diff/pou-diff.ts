@@ -40,7 +40,8 @@ export interface PouDiff {
   variablesText: { before: string; after: string }
 }
 
-const POU_PATH = /^pous\/[^/]+\/([^/]+)\.[A-Za-z0-9]+$/
+/** `pous/<folder>/<name>.<ext>`, or an SFC POU's folder: `pous/<folder>/<pou>/<name>.<ext>`. */
+const POU_PATH = /^pous\/[^/]+\/(?:[^/]+\/)?([^/]+)\.[A-Za-z0-9]+$/
 const BEFORE_SUFFIX = '::before'
 const OLD_PLACE_SUFFIX = '::old'
 const DROP_SUFFIX = '::drop'

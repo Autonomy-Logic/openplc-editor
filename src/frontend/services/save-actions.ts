@@ -1171,6 +1171,9 @@ export function applyPouText(store: OpenPLCStore, pouName: string, content: stri
           syncNodesWithVariablesFBD(reparsedVars, pouFlows, store.getState().fbdFlowActions.updateNodes)
         }
         store.getState().fbdFlowActions.setFlowUpdated({ editorName: pouName, updated: false })
+      } else if (language === 'sfc' && !block) {
+        // The chart's runtime variables follow the chart, as they do when the chart editor changes it.
+        store.getState().projectActions.syncSfcVariables(pouName)
       }
     }
 

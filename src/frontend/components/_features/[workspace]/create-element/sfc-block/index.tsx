@@ -7,8 +7,9 @@ import { ILIcon } from '../../../../../assets/icons/project/IL'
 import { LDIcon } from '../../../../../assets/icons/project/LD'
 import { SfcActionBlockIcon, SfcTransitionBlockIcon } from '../../../../../assets/icons/project/SfcBlock'
 import { STIcon } from '../../../../../assets/icons/project/ST'
-import { useOpenPLCStore } from '../../../../../store'
+import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../../store'
 import type { SfcBlockKind, SfcBlockLanguage } from '../../../../../store/slices/sfc'
+import { createSfcBlock } from '../../../../../store/slices/sfc/create-block'
 import { InputWithRef } from '../../../../_atoms/input'
 import { Select, SelectContent, SelectItem, SelectTrigger } from '../../../../_atoms/select'
 import { Modal, ModalContent, ModalTitle } from '../../../../_molecules/modal'
@@ -48,9 +49,7 @@ type SfcBlockFormProps = {
 /** Name, language and, when not given, the SFC POU of a new action block or transition block. */
 export const SfcBlockForm = ({ kind, pou, onCancel, onCreated }: SfcBlockFormProps) => {
   const pous = useOpenPLCStore((state) => state.project.data.pous)
-  const register = useOpenPLCStore((state) => state.sfcBlockActions.create)
-  const createPou = useOpenPLCStore((state) => state.pouActions.create)
-  const removeUserLibrary = useOpenPLCStore((state) => state.libraryActions.removeUserLibrary)
+  const store = useOpenPLCStoreApi()
   const { toast } = useToast()
   const sfcPous = useMemo(
     () =>
@@ -74,16 +73,8 @@ export const SfcBlockForm = ({ kind, pou, onCancel, onCreated }: SfcBlockFormPro
     const chosen = LANGUAGES.find((candidate) => candidate.value === language)
     if (!chosen) return setError('Select a language')
     if (!owner) return setError('Select the SFC POU this block belongs to')
-    // Body edited as an FB body (action) or a BOOL function body (transition).
-    const created = createPou({
-      type: kind === 'action' ? 'function-block' : 'function',
-      name: trimmed,
-      language: chosen.value,
-    })
+    const created = createSfcBlock(store.getState(), { kind, name: trimmed, language: chosen.value, pou: owner })
     if (!created.ok) return setError(created.message ?? `The ${label.toLowerCase()} could not be created.`)
-    // Not callable from other POUs.
-    removeUserLibrary(trimmed)
-    register({ kind, name: trimmed, language: chosen.value, pou: owner })
     toast({ title: `${label} created`, description: `${trimmed} was added to ${owner}`, variant: 'default' })
     onCreated()
   }

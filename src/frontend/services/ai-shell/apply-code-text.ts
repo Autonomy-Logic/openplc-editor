@@ -5,6 +5,7 @@ import { parseIecStringToVariables } from '../../utils/generate-iec-string-to-va
 import { parseDataTypeFromText } from '../../utils/PLC/data-type-declarations'
 import { parseGlobalVariableListFromText } from '../../utils/PLC/global-variable-list-text-parser'
 import { parseTextualPouFromString } from '../../utils/PLC/pou-text-parser'
+import { parseSfcBlockFromString } from '../../utils/PLC/sfc-pou-text'
 import { applyDataTypeText, applyPouText, listProjectFiles } from '../save-actions'
 import { applyUpdatingBlocks } from './block-sync'
 import {
@@ -12,10 +13,12 @@ import {
   misplacedGlobalVariableListComment,
   misplacedPouComment,
   misplacedResourceGlobalComment,
+  misplacedSfcBlockComment,
 } from './comment-places'
 import { fbdFileFromText } from './fbd-file'
 import { ladderFileFromText } from './ladder-file'
-import type { ProjectFileKind } from './project-files'
+import type { ProjectFileKind, SfcBlockOf } from './project-files'
+import { readSfcChartText, sfcBlockFrameProblem, sfcChartProblems, sfcRuntimeDeclarations } from './sfc-file'
 
 export type ApplyResult = { ok: true } | { ok: false; reason: string }
 
@@ -96,6 +99,66 @@ function applyPou(store: OpenPLCStore, name: string, content: string): ApplyResu
   return applyPouText(store, name, content).success ? { ok: true } : refuse(`POU ${name} could not be applied`)
 }
 
+/** The 1-based line of `content` that the trimmed `body` starts on. */
+function bodyLine(content: string, body: string): number {
+  const at = body === '' ? -1 : content.indexOf(body)
+  return at === -1 ? 1 : content.slice(0, at).split('\n').length
+}
+
+/**
+ * Checks an SFC POU file (declarations, then the chart) with the editor's parsers and chart rules, and loads it as
+ * the editor loads a changed file. Runtime variables the declarations leave out are declared, as the chart editor
+ * declares them.
+ */
+function applySfcPou(store: OpenPLCStore, name: string, content: string): ApplyResult {
+  const state = store.getState()
+  const pou = state.project.data.pous.find((p) => p.name === name)
+  if (!pou) return refuse(`POU ${name} does not exist`)
+  const misplaced = misplacedPouComment(content, pou.pouType, 'sfc')
+  if (misplaced) return refuse(misplaced)
+  let parsed
+  try {
+    parsed = parseTextualPouFromString(content, 'st', pou.pouType)
+  } catch (error) {
+    return refuse(errorText(error))
+  }
+  if (parsed.name !== name) {
+    return refuse(`the file declares ${parsed.name}, not ${name}; rename a POU with 'openplc pou rename'`)
+  }
+  const body = typeof parsed.body.value === 'string' ? parsed.body.value : ''
+  const read = readSfcChartText(body, bodyLine(content, body))
+  if (!read.ok) return refuse(read.reason)
+  const blocks = state.sfcBlocks.filter((block) => block.pou === name)
+  const problems = sfcChartProblems(read.text, blocks)
+  if (problems.length > 0) return refuse(problems.join('; '))
+  const declarations = checkDeclarations(store, parsed.variablesText ?? '')
+  if (!declarations.ok) return declarations
+  const actionBlocks = blocks.filter((block) => block.kind === 'action').map((block) => block.name)
+  const runtime = sfcRuntimeDeclarations(parsed.interface?.variables ?? [], read.text.chart, actionBlocks)
+  if (runtime.conflicts.length > 0) return refuse(runtime.conflicts.join('; '))
+  if (!applyPouText(store, name, content).success) return refuse(`POU ${name} could not be applied`)
+  if (runtime.missing.length > 0) {
+    applyNotes.set(store, [`declared the chart's runtime variables ${runtime.missing.join(', ')}`])
+  }
+  return { ok: true }
+}
+
+/** Checks the file of an SFC action or transition block (frame, then body) and loads it as the editor loads it. */
+function applySfcBlock(store: OpenPLCStore, name: string, block: SfcBlockOf, content: string): ApplyResult {
+  const registered = store.getState().sfcBlocks.find((candidate) => candidate.name === name)
+  if (!registered || registered.pou !== block.parent) return refuse(`${name} is not a block of ${block.parent}`)
+  const misplaced = misplacedSfcBlockComment(content, registered.kind)
+  if (misplaced) return refuse(misplaced)
+  const frame = sfcBlockFrameProblem(content, registered)
+  if (frame) return refuse(frame)
+  try {
+    parseSfcBlockFromString(content, registered.language)
+  } catch (error) {
+    return refuse(errorText(error))
+  }
+  return applyPouText(store, name, content).success ? { ok: true } : refuse(`${name} could not be applied`)
+}
+
 function applyDataType(store: OpenPLCStore, name: string, content: string): ApplyResult {
   const parsed = parseDataTypeFromText(content, name)
   if (!parsed.dataType) return refuse(parsed.error ?? `data type ${name} does not parse`)
@@ -162,13 +225,21 @@ function applyGlobalVariableList(store: OpenPLCStore, name: string, content: str
 export function applyCodeText(store: OpenPLCStore, kind: ProjectFileKind, content: string): ApplyResult {
   switch (kind.kind) {
     case 'pou': {
-      if (!kind.editable) return refuse(`${kind.language.toUpperCase()} POUs are read-only for now`)
+      if (!kind.editable) {
+        const what = kind.sfcBlock ? `${kind.sfcBlock.kind} blocks` : 'POUs'
+        return refuse(`${kind.language.toUpperCase()} ${what} are read-only for now`)
+      }
       const language = kind.language
+      const block = kind.sfcBlock
       applyNotes.delete(store)
       const { result, notes } = applyUpdatingBlocks(store, kind.name, () =>
-        language === 'ld' || language === 'fbd'
-          ? applyGraphical(store, kind.name, language, content)
-          : applyPou(store, kind.name, content),
+        block
+          ? applySfcBlock(store, kind.name, block, content)
+          : language === 'sfc'
+            ? applySfcPou(store, kind.name, content)
+            : language === 'ld' || language === 'fbd'
+              ? applyGraphical(store, kind.name, language, content)
+              : applyPou(store, kind.name, content),
       )
       if (notes.length > 0) applyNotes.set(store, [...(applyNotes.get(store) ?? []), ...notes])
       return result

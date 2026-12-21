@@ -58,6 +58,7 @@ const VAR_KEYWORD = /^(?:VAR_INPUT|VAR_OUTPUT|VAR_IN_OUT|VAR_EXTERNAL|VAR_TEMP|V
 const keptPlaces = (language: string): string => {
   if (language === 'ld') return 'in a rung header (RUNG id "comment") or on a variable declaration'
   if (language === 'fbd') return 'in a COMMENT element or on a variable declaration'
+  if (language === 'sfc') return 'inside inline code { ... } or a condition of the chart, or on a variable declaration'
   return 'in the body or on a variable declaration'
 }
 
@@ -84,7 +85,8 @@ export function misplacedPouComment(content: string, pouType: string, language: 
 
   const ends = [...blanked.matchAll(new RegExp(`\\b${endKeyword}\\b`, 'gi'))]
   const lastEnd = ends[ends.length - 1]
-  const textBody = language === 'st' || language === 'il' || language === 'ld' || language === 'fbd'
+  const textBody =
+    language === 'st' || language === 'il' || language === 'ld' || language === 'fbd' || language === 'sfc'
   const endIndex = textBody && lastEnd?.index !== undefined ? lastEnd.index : -1
 
   const where = keptPlaces(language)
@@ -158,5 +160,36 @@ export function misplacedGlobalVariableListComment(content: string): string | un
       line: comment.line,
       message: 'a global variable list keeps no comments, not even on a declaration; remove it',
     })),
+  )
+}
+
+/**
+ * Why an SFC block file holds a comment the editor does not keep, or undefined. Kept: one `(* ... *)` description
+ * at the top and the comments of the body. Not kept: comments around the `sfc_parent` line or the header, and after
+ * the END keyword.
+ */
+export function misplacedSfcBlockComment(content: string, kind: 'action' | 'transition'): string | undefined {
+  const keyword = kind === 'action' ? 'ACTION' : 'TRANSITION'
+  const blanked = blankTrivia(content)
+  const header = new RegExp(`^\\s*${keyword}\\s+\\w+`, 'im').exec(blanked)
+  if (!header) return undefined
+  const headerLineEnd = content.indexOf('\n', header.index + header[0].length)
+  const headerEnd = headerLineEnd === -1 ? content.length : headerLineEnd
+  const ends = [...blanked.matchAll(new RegExp(`\\bEND_${keyword}\\b`, 'gi'))]
+  const end = ends[ends.length - 1]?.index ?? -1
+  const documentationEnd = content.length - extractDocumentation(content).remainingContent.length
+  const kept = 'a block keeps one (* ... *) description at the top and the comments of its body'
+  return refusal(
+    commentsOf(content)
+      .filter((comment) => comment.start >= documentationEnd)
+      .flatMap((comment) => {
+        if (comment.start < headerEnd) {
+          return [{ line: comment.line, message: `a comment before the body is not kept: ${kept}` }]
+        }
+        if (end !== -1 && comment.start > end) {
+          return [{ line: comment.line, message: `a comment after END_${keyword} is not kept: ${kept}` }]
+        }
+        return []
+      }),
   )
 }
