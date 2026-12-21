@@ -21,6 +21,7 @@
 import {
   newSfcId,
   SFC_IEC_QUALIFIERS,
+  SFC_MAX_BRANCH_DEPTH,
   SFC_STEP_QUALIFIERS,
   type SfcAction,
   type SfcBranch,
@@ -342,7 +343,8 @@ function readStep(reader: Reader, initial: boolean): SfcStep {
   }
 }
 
-function readBranch(reader: Reader, mode: SfcBranch['mode']): SfcBranch {
+function readBranch(reader: Reader, mode: SfcBranch['mode'], depth: number): SfcBranch {
+  if (depth > SFC_MAX_BRANCH_DEPTH) reader.fail(`branches are nested more than ${SFC_MAX_BRANCH_DEPTH} levels deep`)
   const end = mode === 'parallel' ? 'END_PARALLEL' : 'END_ALTERNATIVE'
   const branch: SfcBranch = { kind: 'branch', id: newSfcId('branch'), mode, lines: [] }
   reader.endOfLine()
@@ -357,7 +359,7 @@ function readBranch(reader: Reader, mode: SfcBranch['mode']): SfcBranch {
     if (word !== 'BRANCH') reader.fail(`expected BRANCH or ${end}`, start)
     reader.endOfLine()
     const lineStart = mode === 'parallel' ? 'step' : 'transition'
-    const line = readSequence(reader, ['BRANCH', end], lineStart)
+    const line = readSequence(reader, ['BRANCH', end], lineStart, depth)
     const last = line[line.length - 1]
     if (last && last.kind !== 'jump' && slotKind(last) !== lineStart) {
       reader.fail(`a ${mode} branch ends with a ${lineStart}`)
@@ -375,7 +377,12 @@ const SLOT_OF_WORD: Partial<Record<string, 'step' | 'transition'>> = {
   ALTERNATIVE: 'transition',
 }
 
-function readSequence(reader: Reader, closers: readonly string[], first: 'step' | 'transition' = 'step'): SfcSequence {
+function readSequence(
+  reader: Reader,
+  closers: readonly string[],
+  first: 'step' | 'transition' = 'step',
+  depth = 0,
+): SfcSequence {
   const sequence: SfcElement[] = []
   let expected = first
   for (;;) {
@@ -419,10 +426,10 @@ function readSequence(reader: Reader, closers: readonly string[], first: 'step' 
         break
       }
       case 'ALTERNATIVE':
-        sequence.push(readBranch(reader, 'alternative'))
+        sequence.push(readBranch(reader, 'alternative', depth + 1))
         break
       case 'PARALLEL':
-        sequence.push(readBranch(reader, 'parallel'))
+        sequence.push(readBranch(reader, 'parallel', depth + 1))
         break
       default:
         reader.fail(

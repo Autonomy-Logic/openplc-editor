@@ -5,6 +5,7 @@ import {
   createInitialChart,
   deleteElement,
   placementsFor,
+  SFC_MAX_BRANCH_DEPTH,
   setBranchLineCount,
   type SfcChart,
   type SfcTool,
@@ -152,6 +153,29 @@ describe('SFC chart text', () => {
       expect(withoutIds(parseSfcChart(printed))).toEqual(withoutIds(chart))
       expect(printSfcChart(parseSfcChart(printed))).toBe(printed)
     }
+  })
+
+  it('limits branch nesting in files and in drops, so every chart drawn can be read back', () => {
+    const nested = (depth: number): string => {
+      let text = 'INITIAL_STEP S0\nTRANSITION := a;\n'
+      for (let i = 0; i < depth; i++) text += `PARALLEL\nBRANCH\nSTEP P${i}\nTRANSITION := a;\n`
+      text += 'STEP Z\n'
+      for (let i = 0; i < depth; i++) text += `TRANSITION := a;\nSTEP E${i}\nBRANCH\nSTEP Q${i}\nEND_PARALLEL\n`
+      return text + 'TRANSITION := a;\nJUMP S0\n'
+    }
+    const deepest = parseSfcChart(nested(SFC_MAX_BRANCH_DEPTH))
+    const z = allElements(deepest).find((element) => element.kind === 'step' && element.name === 'Z')
+    const branchesZ = (chart: SfcChart, id: string | undefined) =>
+      placementsFor(chart, 'parallel').some((p) => p.type === 'branch-element' && p.elementId === id)
+    expect(branchesZ(deepest, z?.id)).toBe(false)
+    const below = parseSfcChart(nested(SFC_MAX_BRANCH_DEPTH - 1))
+    expect(branchesZ(below, allElements(below).find((e) => e.kind === 'step' && e.name === 'Z')?.id)).toBe(true)
+
+    expect(() => parseSfcChart(nested(SFC_MAX_BRANCH_DEPTH + 1))).toThrow(
+      `branches are nested more than ${SFC_MAX_BRANCH_DEPTH} levels deep`,
+    )
+    // Far deeper than the call stack allows: refused at the limit, never a stack overflow.
+    expect(() => parseSfcChart(nested(5000))).toThrow(SfcTextError)
   })
 
   it('refuses a malformed file with the line and column', () => {

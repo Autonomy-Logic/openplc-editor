@@ -17,6 +17,8 @@ export const SFC_TRANSITION_TYPES = ['inline', 'block'] as const
 export type SfcTransitionType = (typeof SFC_TRANSITION_TYPES)[number]
 
 export const SFC_MAX_BRANCH_LINES = 16
+/** Branches inside branches, counted from the chart's main sequence; the parser refuses deeper charts. */
+export const SFC_MAX_BRANCH_DEPTH = 32
 
 export type SfcStep = {
   kind: 'step'
@@ -192,7 +194,8 @@ const newTransition = (): SfcTransition => ({
 export function placementsFor(chart: SfcChart, tool: SfcTool): SfcPlacement[] {
   const placements: SfcPlacement[] = []
 
-  const visitSequence = (sequence: SfcSequence, ref: SfcSequenceRef) => {
+  const visitSequence = (sequence: SfcSequence, ref: SfcSequenceRef, depth: number) => {
+    const canBranch = depth < SFC_MAX_BRANCH_DEPTH
     const last = sequence[sequence.length - 1]
     const endsInJump = last?.kind === 'jump'
 
@@ -208,7 +211,7 @@ export function placementsFor(chart: SfcChart, tool: SfcTool): SfcPlacement[] {
     sequence.forEach((element, index) => {
       if (tool === 'action' && element.kind === 'step') placements.push({ type: 'add-action', stepId: element.id })
       if (tool === 'transition' || tool === 'alternative') {
-        if (element.kind === 'transition')
+        if (element.kind === 'transition' && canBranch)
           placements.push({ type: 'branch-element', mode: 'alternative', elementId: element.id })
         if (element.kind === 'branch' && element.mode === 'alternative')
           placements.push({ type: 'add-line', branchId: element.id })
@@ -217,23 +220,25 @@ export function placementsFor(chart: SfcChart, tool: SfcTool): SfcPlacement[] {
         const before = sequence[index - 1]
         const after = sequence[index + 1]
         const isInitial = element.kind === 'step' && element.initial
-        if (!isInitial && before?.kind === 'transition' && after?.kind === 'transition')
+        if (canBranch && !isInitial && before?.kind === 'transition' && after?.kind === 'transition')
           placements.push({ type: 'branch-element', mode: 'alternative', elementId: element.id })
       }
       if (tool === 'parallel') {
         const isInitial = element.kind === 'step' && element.initial
-        if (element.kind === 'step' && !isInitial)
+        if (canBranch && element.kind === 'step' && !isInitial)
           placements.push({ type: 'branch-element', mode: 'parallel', elementId: element.id })
         if (element.kind === 'branch' && element.mode === 'parallel')
           placements.push({ type: 'add-line', branchId: element.id })
       }
       if (element.kind === 'branch') {
-        element.lines.forEach((line, lineIndex) => visitSequence(line, { branchId: element.id, line: lineIndex }))
+        element.lines.forEach((line, lineIndex) =>
+          visitSequence(line, { branchId: element.id, line: lineIndex }, depth + 1),
+        )
       }
     })
   }
 
-  visitSequence(chart.sequence, { branchId: null, line: 0 })
+  visitSequence(chart.sequence, { branchId: null, line: 0 }, 0)
   return placements
 }
 
