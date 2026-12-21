@@ -50,15 +50,6 @@ void loadPublishedSkills({
   else console.info(`[skills] keeping the installed skills: ${result.reason}`)
 })
 
-// Development only: connects the AI panel to a local agent harness relay, which runs the agent outside the app.
-// The test of NODE_ENV stays alone in its `if`: a production build then drops the block, the import included.
-if (process.env.NODE_ENV !== 'production') {
-  const agentHarnessUrl = process.env.OPENPLC_AGENT_HARNESS_URL
-  if (agentHarnessUrl) {
-    void import('./dev/agent-harness').then((module) => module.startAgentHarness(agentHarnessUrl))
-  }
-}
-
 // End-to-end builds only: drives the agent's shell from a test until the chat panel does.
 if (process.env.OPENPLC_E2E_DEBUG_SEAM === '1') {
   void import('./frontend/services/ai-shell/session').then(({ agentShellSession, openAgentReview }) => {
