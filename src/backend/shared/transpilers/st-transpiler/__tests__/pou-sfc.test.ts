@@ -1,6 +1,11 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
 import { parseSfcChart } from '../../../../../middleware/shared/utils/sfc-layout/text'
+import { loadStrucpp } from '../../../library/strucpp-runtime'
 import { transpileToSt } from '../index'
 import type { TranspilePou, TranspileProject, TranspileVariable } from '../types'
+import type { RFEdge, RFNode } from '../walker/types'
 
 const bool = (name: string): TranspileVariable => ({
   name,
@@ -161,6 +166,30 @@ describe('SFC POU emission', () => {
     expect(st).toContain('  IF A._FIRST AND NOT A.X THEN\n    A._T := TIME();')
   })
 
+  it('applies transitions in chart order, so a later one wins on a step both change (CODESYS)', () => {
+    const chart = (jumpFirst: boolean) => {
+      const jump = '    STEP J\n    TRANSITION := Go;\n    JUMP D2\n'
+      const own = '    STEP D2\n    TRANSITION := Go;\n    STEP D3\n    TRANSITION := FALSE;\n    JUMP D3\n'
+      return `INITIAL_STEP D0\nTRANSITION := Start;\nPARALLEL\n  BRANCH\n${jumpFirst ? jump : own}  BRANCH\n${jumpFirst ? own : jump}END_PARALLEL\n`
+    }
+    const transitions = (jumpFirst: boolean): string => {
+      const result = transpileToSt(project(sfcPou(chart(jumpFirst), ['Start', 'Go'])))
+      expect(result.errors).toEqual([])
+      const st = result.programSt ?? ''
+      return st.slice(st.indexOf('(* Transitions *)'))
+    }
+    const jumpGroup = '  IF J.X THEN\n    IF (Go) THEN\n      J._X := FALSE;\n      D2._X := TRUE;'
+    const ownGroup = '  IF D2.X THEN\n    IF (Go) THEN\n      D2._X := FALSE;'
+    // Jump first: its activation of D2 is cleared by D2's own transition.
+    const first = transitions(true)
+    expect(first.indexOf(jumpGroup)).toBeGreaterThan(0)
+    expect(first.indexOf(jumpGroup)).toBeLessThan(first.indexOf(ownGroup))
+    // Jump second: it activates D2 again after D2's transition cleared it.
+    const second = transitions(false)
+    expect(second.indexOf(ownGroup)).toBeGreaterThan(0)
+    expect(second.indexOf(ownGroup)).toBeLessThan(second.indexOf(jumpGroup))
+  })
+
   it('keeps the state of mixed qualifiers in the SFC_ACTION of the variable', () => {
     const result = transpileToSt(
       project(
@@ -182,10 +211,153 @@ JUMP A
     const st = result.programSt ?? ''
     expect(st).toContain('    _Lamp : SFC_ACTION;')
     expect(st).toContain(
-      '  IF (A.X) AND NOT _Lamp._SD THEN\n    _Lamp._SD := TRUE;\n    _Lamp._SD_T := TIME();\n  END_IF;',
+      '  IF A.X AND NOT _Lamp._SD THEN\n    _Lamp._SD := TRUE;\n    _Lamp._SD_T := TIME() + (T#1s);\n  END_IF;',
     )
-    expect(st).toContain('  _Lamp._X := (A.X OR (_Lamp._SD AND TIME() - _Lamp._SD_T >= T#1s)) AND NOT (B.X);')
+    expect(st).toContain('  _Lamp._X := (A.X OR (_Lamp._SD AND TIME() >= _Lamp._SD_T)) AND NOT (B.X);')
     expect(st).toContain('  Lamp := _Lamp._X;')
+  })
+
+  it('times SD and SL from the step that started them when steps give different times', () => {
+    const result = transpileToSt(
+      project(
+        sfcPou(
+          `INITIAL_STEP A
+  SD T#200ms Lamp
+  SL T#2s Horn
+TRANSITION := Go;
+STEP B
+  R Lamp
+  R Horn
+TRANSITION := Go;
+STEP C
+  SD T#50ms Lamp
+  SL T#1s Horn
+TRANSITION := Go;
+JUMP A
+`,
+          ['Go', 'Lamp', 'Horn'],
+        ),
+      ),
+    )
+    expect(result.errors).toEqual([])
+    const st = result.programSt ?? ''
+    expect(st).toContain(
+      '  IF A.X AND NOT _Lamp._SD THEN\n    _Lamp._SD := TRUE;\n    _Lamp._SD_T := TIME() + (T#200ms);',
+    )
+    expect(st).toContain(
+      '  IF C.X AND NOT _Lamp._SD THEN\n    _Lamp._SD := TRUE;\n    _Lamp._SD_T := TIME() + (T#50ms);',
+    )
+    expect(st).toContain('  _Lamp._X := (_Lamp._SD AND TIME() >= _Lamp._SD_T) AND NOT (B.X);')
+    expect(st).toContain('  IF C.X AND NOT _Horn._SL THEN\n    _Horn._SL := TRUE;\n    _Horn._SL_T := TIME() + (T#1s);')
+    expect(st).toContain('  _Horn._X := (_Horn._SL AND TIME() < _Horn._SL_T) AND NOT (B.X);')
+  })
+
+  it('compiles action and transition blocks written in LD and FBD, their hidden variables on the parent', () => {
+    const edge = (source: string, target: string, sourceHandle?: string, targetHandle?: string): RFEdge => ({
+      id: `${source}-${target}`,
+      source,
+      target,
+      ...(sourceHandle === undefined ? {} : { sourceHandle, targetHandle }),
+    })
+    const variable = (id: string, type: 'input-variable' | 'output-variable', name: string, x: number): RFNode => ({
+      id,
+      type,
+      position: { x, y: 0 },
+      data: { variant: type, variable: { id: '', name }, executionOrder: 0, numericId: id },
+    })
+    // LD action: a rising-edge contact, whose R_TRIG instance the parent must declare.
+    const ldAction: TranspilePou = {
+      ...block('Count', 'action', ''),
+      body: {
+        language: 'ld',
+        value: {
+          rungs: [
+            {
+              reactFlowViewport: [600, 120],
+              nodes: [
+                { id: 'L', type: 'powerRail', position: { x: 0, y: 30 }, data: { variant: 'left' } },
+                {
+                  id: 'C',
+                  type: 'contact',
+                  position: { x: 68, y: 38 },
+                  data: { variant: 'risingEdge', variable: { name: 'Go' }, numericId: '7' },
+                },
+                {
+                  id: 'K',
+                  type: 'coil',
+                  position: { x: 300, y: 38 },
+                  data: { variant: 'default', variable: { name: 'Lamp' }, executionOrder: 0, numericId: '8' },
+                },
+                { id: 'R', type: 'powerRail', position: { x: 500, y: 30 }, data: { variant: 'right' } },
+              ],
+              edges: [edge('L', 'C'), edge('C', 'K'), edge('K', 'R')],
+            },
+          ],
+        },
+      },
+    }
+    // FBD transition: a TON instance of the parent feeds the result.
+    const ton: RFNode = {
+      id: 'T',
+      type: 'block',
+      position: { x: 200, y: 0 },
+      data: {
+        numericId: '9',
+        executionOrder: 0,
+        executionControl: false,
+        variable: { name: 'Delay' },
+        variant: {
+          name: 'TON',
+          type: 'function-block',
+          extensible: false,
+          variables: [
+            { name: 'IN', class: 'input', type: { definition: 'base-type', value: 'BOOL' } },
+            { name: 'PT', class: 'input', type: { definition: 'base-type', value: 'TIME' } },
+            { name: 'Q', class: 'output', type: { definition: 'base-type', value: 'BOOL' } },
+            { name: 'ET', class: 'output', type: { definition: 'base-type', value: 'TIME' } },
+          ],
+        },
+      },
+    }
+    const fbdTransition: TranspilePou = {
+      ...block('Settled', 'transition', ''),
+      body: {
+        language: 'fbd',
+        value: {
+          rung: {
+            reactFlowViewport: [800, 300],
+            nodes: [
+              variable('1', 'input-variable', 'Lamp', 0),
+              variable('2', 'input-variable', 'Hold', 0),
+              ton,
+              variable('3', 'output-variable', 'Settled', 400),
+            ],
+            edges: [edge('1', 'T', 'output', 'IN'), edge('2', 'T', 'output', 'PT'), edge('T', '3', 'Q', 'input')],
+          },
+        },
+      },
+    }
+    const parent = sfcPou('INITIAL_STEP A\n  N Count()\nTRANSITION Settled()\nSTEP B\nTRANSITION := Go;\nJUMP A\n', [
+      'Go',
+      'Lamp',
+    ])
+    parent.interface.variables.push(
+      { name: 'Hold', type: { definition: 'base-type', value: 'TIME' }, class: 'local' },
+      { name: 'Delay', type: { definition: 'derived', value: 'TON' }, class: 'local' },
+    )
+    const result = transpileToSt(project(parent, ldAction, fbdTransition))
+    expect(result.errors).toEqual([])
+    const st = result.programSt ?? ''
+    expect(st).toContain('    _TMP_R_TRIG7 : R_TRIG;')
+    expect(st).toMatch(/ACTION Count\n[\s\S]*_TMP_R_TRIG7\(CLK := Go\);[\s\S]*END_ACTION/)
+    expect(st).toMatch(/TRANSITION Settled\n[\s\S]*Delay\(IN := Lamp, PT := Hold\);[\s\S]*Settled := Delay\.Q;/)
+
+    const libs = join(__dirname, '../../../../../../node_modules/strucpp/libs')
+    const strucpp = loadStrucpp()
+    const library = (name: string) =>
+      strucpp.loadStlibFromString(readFileSync(join(libs, `${name}.stlib`), 'utf8'), name)
+    const compiled = strucpp.compile(st, { libraries: [library('iec-std-functions'), library('iec-standard-fb')] })
+    expect(compiled.errors.map((error) => error.message)).toEqual([])
   })
 
   it('reports what keeps a chart from running', () => {

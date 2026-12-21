@@ -1,3 +1,4 @@
+import { type ReactFlowState, useStore } from '@xyflow/react'
 import {
   createContext,
   type MouseEvent as ReactMouseEvent,
@@ -9,6 +10,11 @@ import {
 } from 'react'
 
 import { LADDER_TYPOGRAPHY, type LadderPalette } from '../../../../../middleware/shared/utils/ladder-layout/style'
+import {
+  overlapsDrawnArea,
+  sfcDrawnArea,
+  sfcDrawnTiles,
+} from '../../../../../middleware/shared/utils/sfc-layout/drawn-area'
 import {
   actionColumns,
   actionText,
@@ -216,11 +222,17 @@ const bodyWidth = (node: SfcNodeLayout): number => (node.element.kind === 'step'
 
 const actionListX = (node: SfcNodeLayout): number => node.x + bodyWidth(node) / 2 + S.actionGap
 
-/** Chart: one SVG from the layout, text field over the edited label. */
+const drawnTiles = (state: ReactFlowState): string => sfcDrawnTiles(state.transform, state.width, state.height)
+const overlaps = overlapsDrawnArea
+
+/** Chart: one SVG from the layout, text field over the edited label. Draws only what is near the view. */
 export const SfcChartView = () => {
   const view = useContext(SfcChartViewContext)
+  const area = sfcDrawnArea(useStore(drawnTiles))
   if (!view) return null
   const { layout, palette, selection, editing, targets, hoveredTarget, handles, readOnly } = view
+  const inArea = (box: { x: number; y: number; w: number; h: number }) =>
+    overlaps(area, box.x, box.y, box.x + box.w, box.y + box.h)
 
   const text = {
     fontFamily: FONT,
@@ -559,39 +571,52 @@ export const SfcChartView = () => {
       data-testid='sfc-chart'
     >
       <svg width={layout.width} height={layout.height} style={{ display: 'block', overflow: 'visible' }}>
-        {layout.wires.map((segment, index) => (
-          <line key={index} x1={segment.x1} y1={segment.y1} x2={segment.x2} y2={segment.y2} {...wire} />
-        ))}
-        {layout.rails.map((rail, index) => (
-          <g
-            key={index}
-            style={{ cursor: 'pointer' }}
-            data-sfc-rail={rail.top ? 'top' : 'bottom'}
-            onDoubleClick={(event) => dialog(event, { id: rail.branchId })}
-            onContextMenu={(event) => {
-              event.preventDefault()
-              event.stopPropagation()
-              if (!readOnly) view.onBranchMenu(event, rail.branchId)
-            }}
-          >
-            <line x1={rail.x1} y1={rail.y} x2={rail.x2} y2={rail.y} {...wire} />
-            {rail.double && (
-              <line x1={rail.x1} y1={rail.y + S.railGap} x2={rail.x2} y2={rail.y + S.railGap} {...wire} />
-            )}
-            <rect
-              x={rail.x1}
-              y={rail.y - 6}
-              width={Math.max(1, rail.x2 - rail.x1)}
-              height={12 + (rail.double ? S.railGap : 0)}
-              fill='transparent'
-            />
-          </g>
-        ))}
-        {layout.nodes.map(renderNode)}
+        {layout.wires.map((segment, index) =>
+          overlaps(
+            area,
+            Math.min(segment.x1, segment.x2),
+            Math.min(segment.y1, segment.y2),
+            Math.max(segment.x1, segment.x2),
+            Math.max(segment.y1, segment.y2),
+          ) ? (
+            <line key={index} x1={segment.x1} y1={segment.y1} x2={segment.x2} y2={segment.y2} {...wire} />
+          ) : null,
+        )}
+        {layout.rails.map((rail, index) =>
+          !overlaps(area, rail.x1, rail.y - 6, rail.x2, rail.y + 6 + S.railGap) ? null : (
+            <g
+              key={index}
+              style={{ cursor: 'pointer' }}
+              data-sfc-rail={rail.top ? 'top' : 'bottom'}
+              onDoubleClick={(event) => dialog(event, { id: rail.branchId })}
+              onContextMenu={(event) => {
+                event.preventDefault()
+                event.stopPropagation()
+                if (!readOnly) view.onBranchMenu(event, rail.branchId)
+              }}
+            >
+              <line x1={rail.x1} y1={rail.y} x2={rail.x2} y2={rail.y} {...wire} />
+              {rail.double && (
+                <line x1={rail.x1} y1={rail.y + S.railGap} x2={rail.x2} y2={rail.y + S.railGap} {...wire} />
+              )}
+              <rect
+                x={rail.x1}
+                y={rail.y - 6}
+                width={Math.max(1, rail.x2 - rail.x1)}
+                height={12 + (rail.double ? S.railGap : 0)}
+                fill='transparent'
+              />
+            </g>
+          ),
+        )}
+        {layout.nodes.map((node) =>
+          overlaps(area, node.x - node.left, node.y, node.x + node.right, node.y + node.h) ? renderNode(node) : null,
+        )}
 
         {targets.length === 0 &&
           !readOnly &&
           handles.map((handle, index) => {
+            if (!inArea(handle.box)) return null
             const cx = handle.box.x + handle.box.w / 2
             const cy = handle.box.y + handle.box.h / 2
             return (
@@ -613,6 +638,7 @@ export const SfcChartView = () => {
           })}
 
         {targets.map((target, index) => {
+          if (!inArea(target.box)) return null
           const hovered = hoveredTarget === index
           return (
             <rect

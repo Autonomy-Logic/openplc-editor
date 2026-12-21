@@ -106,15 +106,17 @@ function controlledAction(action: SfcNamedAction, control: string): string[] {
   ] as const) {
     const starts = stepsWith(uses, qualifier)
     if (starts.length === 0) continue
-    lines.push(
-      ...guarded(`(${anyOf(starts.map((use) => `${use.step}.X`))}) AND NOT ${control}.${flag}`, [
-        `${control}.${flag} := TRUE;`,
-        `${control}.${flag}_T := TIME();`,
-      ]),
-    )
+    // `_SD_T`/`_SL_T`: end of the delay or limit, from the time of the step that started it (CODESYS).
+    for (const use of starts) {
+      lines.push(
+        ...guarded(`${use.step}.X AND NOT ${control}.${flag}`, [
+          `${control}.${flag} := TRUE;`,
+          `${control}.${flag}_T := TIME() + (${use.time});`,
+        ]),
+      )
+    }
     const compare = qualifier === 'SD' ? '>=' : '<'
-    for (const use of starts)
-      terms.push(`(${control}.${flag} AND TIME() - ${control}.${flag}_T ${compare} ${use.time})`)
+    terms.push(`(${control}.${flag} AND TIME() ${compare} ${control}.${flag}_T)`)
   }
 
   const resets = stepsWith(uses, 'R').map((use) => `${use.step}.X`)
