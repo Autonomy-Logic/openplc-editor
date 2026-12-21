@@ -402,6 +402,10 @@ const KNOWN_EXCEPTIONS: Record<string, LayerName[]> = {
   'frontend/store/slices/ladder/utils/rung-text.ts': ['components'],
   // FBD text form — builds blocks, variables, connectors and comments with the FBD editor's own node builders.
   'frontend/store/slices/fbd/utils/fbd-text.ts': ['components'],
+  // "Update block" of the FBD and Ladder editors — rebuilds a block with the editors' own node builders, branch
+  // reconciliation and lookups, so the editors and the agent shell update a block the same way
+  'frontend/store/slices/fbd/utils/update-block.ts': ['components'],
+  'frontend/store/slices/ladder/utils/update-block.ts': ['components'],
   // AI rung-spec builder — needs nodesBuilder and connectNodes to turn a logical rung spec into a real
   // xyflow graph, same as the interactive editor does; layout comes from ladder-layout
   'frontend/store/slices/ladder/utils/rung-spec.ts': ['components'],

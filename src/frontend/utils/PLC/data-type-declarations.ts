@@ -194,6 +194,34 @@ function buildArray(
 }
 
 /**
+ * Offsets of the comments a `.dt` file's model keeps: the trailing comment of each structure field, read as
+ * `buildStructure` reads it. Empty for an enumeration, an array or text that does not parse.
+ */
+export function keptDataTypeCommentStarts(content: string): Set<number> {
+  const kept = new Set<number>()
+  let result: unknown
+  try {
+    result = parse(content)
+  } catch {
+    return kept
+  }
+  if (!isPlainObject(result) || !isPlainObject(result.ast) || !Array.isArray(result.ast.types)) return kept
+  const starts = lineStarts(content)
+  for (const declaration of result.ast.types) {
+    if (!isRecord(declaration) || !isRecord(declaration.definition)) continue
+    if (declaration.definition.kind !== 'StructDefinition') continue
+    const fields = Array.isArray(declaration.definition.fields) ? declaration.definition.fields : []
+    for (const field of fields) {
+      if (!isRecord(field) || !isSpanShape(field.sourceSpan)) continue
+      const from = (starts[field.sourceSpan.endLine - 1] ?? 0) + field.sourceSpan.endCol
+      const comment = trailingComment(content, from)
+      if (comment) kept.add(comment.outer.start)
+    }
+  }
+  return kept
+}
+
+/**
  * Parse a `.dt` file's `TYPE … END_TYPE` block into the editor's model.
  *
  * `expectedName` is the name the file claims by its path; a declaration naming

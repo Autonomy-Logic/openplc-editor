@@ -54,6 +54,17 @@ beforeEach(async () => {
 afterEach(() => endAgentShellSession(store))
 
 describe('Ladder POUs in the agent shell', () => {
+  it('writes a parallel of series groups in their own parentheses, reads it back without them and compiles it', async () => {
+    const write = await writeRungs('RUNG grouped\n  ((Start & Stop) | (Reset & Clear)) -> Done;')
+    expect(write.stderr).toBe('')
+    expect(write.exitCode).toBe(0)
+    expect((await run(`cat ${MAIN}`)).stdout).toContain('RUNG grouped\n  (Start & Stop | Reset & Clear) -> Done;')
+    const grouped = (await run('openplc pou st Main')).stdout
+    expect(grouped).toContain('Done := Clear AND Reset OR Stop AND Start;')
+    await writeRungs('RUNG grouped\n  (Start & Stop | Reset & Clear) -> Done;')
+    expect((await run('openplc pou st Main')).stdout).toBe(grouped)
+  })
+
   it('shows a Ladder POU as text, not as the diagram JSON', async () => {
     const { stdout } = await run(`cat ${MAIN}`)
     expect(stdout).toMatch(/^PROGRAM Main/)

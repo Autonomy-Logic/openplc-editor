@@ -193,7 +193,7 @@ export class ProjectFs extends InMemoryFs {
       } else {
         const result = await this.overlay.writeText(rel, now)
         if (!result.ok) this.notes.push(`${path}: write refused: ${result.reason}`)
-        else if (kind.kind === 'pou' && kind.language === 'fbd') {
+        else if (kind.kind === 'pou') {
           const remarks = takeApplyNotes(await this.overlay.shadowStore())
           this.remarks.push(...remarks.map((remark) => `${path}: note: ${remark}`))
         }

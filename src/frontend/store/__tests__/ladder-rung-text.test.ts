@@ -229,7 +229,12 @@ describe('Ladder text form', () => {
 
   it.each([
     ['RUNG r\n  b0 & -> ;', 2, 11, 'a coil needs a variable'],
-    ['RUNG r\n  b0 & (b1) -> b2;', 2, 8, 'parallel branches'],
+    ['RUNG r\n  b0 & () -> b2;', 2, 8, 'empty parentheses'],
+    ['RUNG r\n  b0 & (b1 | ) -> b2;', 2, 14, 'a parallel branch is empty'],
+    ['RUNG r\n  b0 & (b1 || b3) -> b2;', 2, 13, 'a parallel branch is empty'],
+    ['RUNG r\n  b0 & (b1 & b3 -> b2;', 2, 22, "expected ')'"],
+    ['RUNG r\n  b0 & !(b1 & b3) -> b2;', 2, 8, '! applies to one contact, not to a group'],
+    ['RUNG r\n  b0 & !(!b1) -> b2;', 2, 8, '! applies to one contact, not to a group'],
     ['RUNG r\n  b0 -> b1', 2, 11, "expected ';'"],
     ['RUNG r\n  b0 & C0:CTU(R := {b1, PV := 3) -> b2;', 2, 23, "expected '}'"],
     ['RUNG r\n  b0 & C0:CTU(R := b1 -> b2;', 2, 23, 'expected , or )'],
@@ -329,6 +334,40 @@ describe('Ladder text form', () => {
   ])('takes the pin values of %j and reads them back as written', (body) => {
     const text = printRung(only(`RUNG r\n  ${body}`))
     expect(printRung(rungToText(build(text), context, () => 'unexpected'))).toBe(text)
+  })
+
+  it.each([
+    ['((b0 & b1) | (b3 & b4)) -> b2;', '(b0 & b1 | b3 & b4) -> b2;'],
+    ['((b0 & b1) | b3) -> b2;', '(b0 & b1 | b3) -> b2;'],
+    ['(b0 & (b1 | b3)) -> b2;', 'b0 & (b1 | b3) -> b2;'],
+    ['((b0)) -> b2;', 'b0 -> b2;'],
+    ['(b0) & (b1) -> b2;', 'b0 & b1 -> b2;'],
+    ['b0 & (b1 & b3) & b4 -> b2;', 'b0 & b1 & b3 & b4 -> b2;'],
+    ['(((b0 & b1)) | ((b3 & (b4 | b5)))) -> b2;', '(b0 & b1 | b3 & (b4 | b5)) -> b2;'],
+    ['(b0 | ((b1 & !b3) | (b4 & /b5))) & b6 -> b2;', '(b0 | b1 & !b3 | b4 & /b5) & b6 -> b2;'],
+    ['(b0 | (b1)) -> b2;', '(b0 | b1) -> b2;'],
+    ['b0 & !(b1) & /((b3)) -> b2;', 'b0 & !b1 & /b3 -> b2;'],
+    ['(b0 & b1) -> b2 -> b3;', 'b0 & b1 -> b2 -> b3;'],
+    ['b0 & ((-> b1 | -> b2));', 'b0 & (-> b1 | -> b2);'],
+    ['b0 & C0:CTU(R := {((b1 & b3) | b4)}, PV := 3) -> b2;', 'b0 & C0:CTU(R := {(b1 & b3 | b4)}, PV := 3) -> b2;'],
+  ])('reads %j as %j: redundant parentheses build the same diagram', (grouped, plain) => {
+    const text = `RUNG r\n  ${grouped}`
+    const expected = `RUNG r\n  ${plain}`
+    expect(printRung(only(text))).toBe(expected)
+    const rung = build(text)
+    expect(printRung(rungToText(rung, context, () => 'unexpected'))).toBe(expected)
+    expect(st(rung)).toBe(st(build(expected)))
+    expect(toRf(rung).edges.length).toBe(toRf(build(expected)).edges.length)
+  })
+
+  it('binds & tighter than | inside nested parentheses', () => {
+    const parallel = only('RUNG r\n  (b0 & (b1 | b3) | b4) -> b2;').body.items[0]
+    if (parallel.kind !== 'parallel') throw new Error('expected a parallel group')
+    expect(parallel.branches.map((branch) => branch.items.map((item) => item.kind))).toEqual([
+      ['contact', 'parallel'],
+      ['contact'],
+    ])
+    expect(st(build('RUNG r\n  ((b0 & b1) | (b3 & b4)) -> b2;')).trim()).toBe('b2 := b1 AND b0 OR b4 AND b3;')
   })
 
   it('writes several coils in a row or in parallel, the two forms the coil hint names', () => {

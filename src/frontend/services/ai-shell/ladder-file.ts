@@ -42,6 +42,19 @@ function contextFor(store: OpenPLCStore, pouName: string, variables: readonly PL
   }
 }
 
+/** The POU file `liveJson` with `rungs` as its diagram and everything else as it is. */
+export function ladderFileWithRungs(
+  pouName: string,
+  pouType: string,
+  liveJson: string,
+  rungs: readonly RungLadderState[],
+): string {
+  const live = parseGraphicalPouFromString(liveJson, 'ld', pouType)
+  const liveBody: unknown = live.body.value
+  const body = typeof liveBody === 'object' && liveBody !== null ? { ...liveBody, rungs } : { name: pouName, rungs }
+  return serializeGraphicalPouWithBody(live, JSON.stringify(body, null, 2))
+}
+
 /** The ST the compiler would emit for one rung: the body of a read-only rung. */
 export function ladderRungSt(rung: RungLadderState): string {
   const nodes = rung.nodes.map((node) => ({

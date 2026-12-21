@@ -13,6 +13,7 @@ import { AgentShell } from '../agent-shell'
 import { MAX_DURATION_MS, MAX_READ_VARIABLES, MAX_TRACE_SAMPLES, MAX_TRACE_VARIABLES } from '../commands/debug-command'
 import { AgentOverlay } from '../overlay'
 import {
+  COMMENTS_EXAMPLE,
   examplePath,
   FBD_EXAMPLE_READ_BACK,
   FBD_EXAMPLES,
@@ -110,6 +111,14 @@ describe('reference examples', () => {
     expect(table).toMatch(/IN Start +at 0,2 +size 8 x 2 +-> @t0\.IN/)
   })
 
+  it('comments example: every comment reads back where it was written, and the program compiles', async () => {
+    expect(await write(COMMENTS_EXAMPLE)).toBe(COMMENTS_EXAMPLE.text.trimEnd())
+    await run('openplc task add t0 --interval T#20ms && openplc instance add i0 --task t0 --program Tank')
+    const { st, pous } = await programSt()
+    expect(checkProgramSt(st, pous, LIBRARIES)).toEqual({ ok: true })
+    expect((await run('cat /reference/comments.md')).stdout).toContain(COMMENTS_EXAMPLE.text.trimEnd())
+  })
+
   it('unit test example: the block compiles and its tests are accepted by the test compiler', async () => {
     expect(await write(UNIT_TEST_EXAMPLE.pou)).toBe(UNIT_TEST_EXAMPLE.pou.text.trimEnd())
     const { st, pous } = await programSt()
@@ -119,7 +128,15 @@ describe('reference examples', () => {
 
   it('serves the reference files, each naming only commands that exist', async () => {
     const readme = (await run('cat /reference/README')).stdout
-    for (const file of ['commands.md', 'ladder.md', 'fbd.md', 'unit-tests.md', 'debugging.md', 'limits.md']) {
+    for (const file of [
+      'commands.md',
+      'ladder.md',
+      'fbd.md',
+      'comments.md',
+      'unit-tests.md',
+      'debugging.md',
+      'limits.md',
+    ]) {
       expect(readme).toContain(file)
       expect((await run(`wc -c < /reference/${file}`)).stdout.trim()).not.toBe('0')
     }
