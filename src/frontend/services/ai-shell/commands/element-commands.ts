@@ -57,8 +57,6 @@ function pouCommand(verb: string, args: ParsedArgs): BuiltCommand {
         if (!store.getState().project.data.pous.some((pou) => pou.name === name)) {
           return refuse(`POU ${name} does not exist`)
         }
-        const block = store.getState().sfcBlocks.find((candidate) => candidate.name === name)
-        if (block) return refuse(`${name} is a block of ${block.pou}: remove it with openplc sfc block remove`)
         return fromResponse(store.getState().pouActions.delete(name), `POU ${name} not deleted`)
       },
     )

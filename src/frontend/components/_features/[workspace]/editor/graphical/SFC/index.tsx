@@ -41,6 +41,7 @@ import {
   updateElement,
 } from '../../../../../../../middleware/shared/utils/sfc-layout/model'
 import { useDebugCompositeKey } from '../../../../../../hooks/use-debug-composite-key'
+import { useIsEditingLocked } from '../../../../../../hooks/use-editing-lock'
 import { useStableCallback } from '../../../../../../hooks/use-stable-callback'
 import { newVariableTypeForExpected } from '../../../../../../services/graphical-scope'
 import { reloadSfcPouFromExternalChange } from '../../../../../../services/save-actions'
@@ -69,6 +70,7 @@ import {
 } from '../../../../../_molecules/graphical-editor/sfc/chart-view'
 import { type SfcOption, SfcOptionMenu } from '../../../../../_molecules/graphical-editor/sfc/option-menu'
 import { useToast } from '../../../../[app]/toast/use-toast'
+import { usePouDiff } from '../../pou-diff/context'
 import { useBoundPou, useIsGraphicalEditorActive } from '../active-context'
 import { useGraphicalPlacement } from '../placement/placement-context'
 import { QUALIFIER_DESCRIPTION, SfcActionDialog, SfcBranchDialog, SfcStepDialog, SfcTransitionDialog } from './dialogs'
@@ -123,7 +125,9 @@ export default function SfcEditor() {
   const palette = useLadderThemePalette()
   const placement = useGraphicalPlacement()
   const { toast } = useToast()
-  const readOnly = isDebuggerVisible
+  // A review draws the agent's chart: it is read, not edited.
+  const readOnly = useIsEditingLocked()
+  const diff = usePouDiff()?.diff.sfc ?? null
 
   // The chart is the POU body; a project save writes it.
   const storedChart = useOpenPLCStore(
@@ -188,6 +192,30 @@ export default function SfcEditor() {
   }, [store, projectPort, hasFileWatcher, pouName, pouType, toast])
   const swallowUntilRef = useRef(0)
   const canvasRef = useRef<HTMLDivElement>(null)
+
+  // A chart first drawn before its pane had a size (a review opening) is fitted once both have one.
+  const fittedRef = useRef(false)
+  useEffect(() => {
+    const pane = canvasRef.current
+    if (!flow || !pane) return
+    let frame = 0
+    const fit = () => {
+      if (fittedRef.current || pane.clientWidth === 0 || pane.clientHeight === 0) return
+      if (!flow.getNodes()[0]?.measured?.width) {
+        frame = requestAnimationFrame(fit)
+        return
+      }
+      fittedRef.current = true
+      void flow.fitView(FIT_VIEW_OPTIONS)
+    }
+    fit()
+    const observer = new ResizeObserver(fit)
+    observer.observe(pane)
+    return () => {
+      observer.disconnect()
+      cancelAnimationFrame(frame)
+    }
+  }, [flow])
 
   const armed = placement?.armed ?? null
   const armedTool: SfcTool | null = armed !== null && isSfcPlacementElement(armed) ? armed : null
@@ -651,6 +679,7 @@ export default function SfcEditor() {
     onQualifierClick: (event, stepId, actionId) => openOptions(event, 'Qualifier', qualifierOptions(stepId, actionId)),
     onJumpClick: (event, jumpId) => openOptions(event, 'Jump target', jumpOptions(jumpId)),
     onOpenDialog: openDialog,
+    diff,
   }
 
   const handlePlacementPointerDown = (event: ReactPointerEvent) => {
@@ -710,6 +739,22 @@ export default function SfcEditor() {
 
   return (
     <div className='flex h-full w-full flex-col gap-1' data-testid='sfc-editor'>
+      {diff && diff.removed.length > 0 && (
+        <div
+          role='region'
+          aria-label='Removed from the chart'
+          className='max-h-28 shrink-0 overflow-auto rounded-md border border-red-500/40 bg-red-500/5 px-3 py-1.5'
+        >
+          <p className='text-xs font-medium text-red-600 dark:text-red-400'>Removed from the chart</p>
+          <ul className='font-mono text-xs text-neutral-700 dark:text-neutral-300'>
+            {diff.removed.map((removed, index) => (
+              <li key={index} data-sfc-removed={removed.text} className='line-through decoration-red-500/70'>
+                {removed.step ? `${removed.text}  (in step ${removed.step})` : removed.text}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <div
         className={cn(
           'min-h-0 w-full flex-1 rounded-lg border p-1 dark:border-neutral-800',

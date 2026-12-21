@@ -1,12 +1,7 @@
 import type { PLCVariable } from '../../../middleware/shared/ports/types'
 import type { SfcBlock } from '../../../middleware/shared/utils/sfc-layout/blocks'
 import { allElements, type SfcChart } from '../../../middleware/shared/utils/sfc-layout/model'
-import {
-  mergeSfcRuntimeVariables,
-  planSfc,
-  SFC_STEP_TYPE,
-  sfcRuntimeVariables,
-} from '../../../middleware/shared/utils/sfc-layout/plan'
+import { planSfc, SFC_STEP_TYPE, sfcRuntimeVariables } from '../../../middleware/shared/utils/sfc-layout/plan'
 import { parseSfcChart, SfcTextError } from '../../../middleware/shared/utils/sfc-layout/text'
 import { sfcTypeOf } from '../../utils/PLC/sfc-variables'
 
@@ -92,37 +87,48 @@ export function sfcChartProblems(text: SfcChartText, blocks: readonly SfcBlock[]
   return problems
 }
 
+const MANAGED =
+  'the editor declares the SFC_STEP and SFC_ACTION variables from the chart: leave them as the file shows them, or ' +
+  'leave them out, and change the chart instead'
+
+const normalValue = (value: string | null | undefined): string => (value ?? '').replace(/\s+/g, '').toUpperCase()
+
 /**
- * How `variables` stand against the chart's runtime variables: names the chart needs that are declared with
- * another type (refused, as the variables table refuses retyping them), and the ones the declarations leave out
- * (the editor declares them, as it does when the chart changes).
+ * How `variables` stand against the runtime variables the editor derives from `chart`. Every SFC_STEP and SFC_ACTION
+ * declaration must be one the editor derives, as it derives it (type, initial value, local): one added, renamed,
+ * retyped or with another initial value is a problem. The ones left out are `missing`: the editor declares them.
  */
 export function sfcRuntimeDeclarations(
   variables: readonly PLCVariable[],
   chart: SfcChart,
   actionBlocks: readonly string[],
-): { conflicts: string[]; missing: string[] } {
+): { problems: string[]; missing: string[] } {
   const runtime = sfcRuntimeVariables(planSfc(chart), actionBlocks)
-  const declared = variables.map((variable) => ({ name: variable.name, type: sfcTypeOf(variable) }))
-  const { conflicts } = mergeSfcRuntimeVariables(declared, runtime, {
-    name: (variable) => variable.name,
-    sfcType: (variable) => variable.type,
-    create: (needed) => needed,
-    withInitialValue: (variable) => variable,
-  })
+  const derived = new Map(runtime.map((needed) => [needed.name.toUpperCase(), needed]))
+  const problems: string[] = []
+  for (const variable of variables) {
+    const needed = derived.get(variable.name.toUpperCase())
+    const type = sfcTypeOf(variable)
+    if (!needed) {
+      if (type !== undefined) problems.push(`"${variable.name} : ${type}" is not a step or action of the chart`)
+      continue
+    }
+    const role =
+      needed.type === SFC_STEP_TYPE ? `the variable of step ${needed.name}` : 'an action variable of the chart'
+    if (type !== needed.type) {
+      problems.push(`"${variable.name}" is ${role} and stays ${needed.type}`)
+    } else if (normalValue(variable.initialValue) !== normalValue(needed.initialValue)) {
+      const value = needed.initialValue === undefined ? 'no initial value' : `the initial value ${needed.initialValue}`
+      problems.push(`"${variable.name}" is ${role} and has ${value}`)
+    } else if ((variable.class ?? 'local') !== 'local') {
+      problems.push(`"${variable.name}" is ${role} and stays in VAR`)
+    }
+  }
   const names = new Set(variables.map((variable) => variable.name.toUpperCase()))
-  const conflictMessages = conflicts.map((name) => {
-    const type = runtime.find((needed) => needed.name === name)?.type ?? SFC_STEP_TYPE
-    const role = type === SFC_STEP_TYPE ? `step ${name}` : `an action of the chart`
-    return (
-      `"${name}" is the variable of ${role}: declare it as ${type}, or leave it out and the editor declares it. ` +
-      'Change the chart to rename or remove it'
-    )
-  })
   const missing = runtime
     .filter((needed) => !names.has(needed.name.toUpperCase()))
     .map((needed) => `${needed.name} : ${needed.type}`)
-  return { conflicts: conflictMessages, missing }
+  return { problems: problems.length > 0 ? [...problems, MANAGED] : [], missing }
 }
 
 const SFC_PARENT_LINE = /^\s*\{\s*attribute\s+'sfc_parent'\s*:=\s*'([^']*)'\s*\}/i

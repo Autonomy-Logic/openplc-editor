@@ -1,6 +1,7 @@
 import type { Edge, Node } from '@xyflow/react'
 
 import type { PLCPou } from '../../../middleware/shared/ports/types'
+import { isSfcChart } from '../../../middleware/shared/utils/sfc-layout/model'
 import type { OpenPLCStore } from '../../store'
 import type { TabsProps } from '../../store/slices/tabs'
 import { CreateEditorObjectFromTab } from '../../store/slices/tabs/utils'
@@ -10,6 +11,7 @@ import { fbdFileText, fbdRungOf } from '../ai-shell/fbd-file'
 import { ladderFileText, ladderRungsOf } from '../ai-shell/ladder-file'
 import { createShadowStore } from '../ai-shell/shadow-store'
 import { applyPouText } from '../save-actions'
+import { sfcChartDiff, type SfcDiff } from './sfc-diff'
 
 export type DiffMark = 'added' | 'removed' | 'modified'
 
@@ -38,6 +40,8 @@ export interface PouDiff {
   body?: { live: string; agent: string }
   /** The variable declarations on each side, as text. */
   variablesText: { before: string; after: string }
+  /** SFC: the marks of the agent's chart and what it removed. */
+  sfc?: SfcDiff
 }
 
 /** `pous/<folder>/<name>.<ext>`, or an SFC POU's folder: `pous/<folder>/<pou>/<name>.<ext>`. */
@@ -59,7 +63,8 @@ export const DIFF_NODE_CLASS: Record<DiffMark, string> = {
   modified: 'rounded ring-2 ring-yellow-500 bg-yellow-500/10',
 }
 
-const DIFF_EDGE_STROKE: Record<DiffMark, string> = { added: '#22c55e', removed: '#ef4444', modified: '#eab308' }
+/** Stroke of a changed wire or outline, by mark. */
+export const DIFF_EDGE_STROKE: Record<DiffMark, string> = { added: '#22c55e', removed: '#ef4444', modified: '#eab308' }
 
 type Data = Record<string, unknown>
 const record = (value: unknown): Data | undefined =>
@@ -496,6 +501,10 @@ export function buildPouDiff(
 
   const liveBody = livePou?.body.value
   const agentBody = pou.body.value
+  const sfc =
+    language === 'sfc' && isSfcChart(agentBody)
+      ? sfcChartDiff(isSfcChart(liveBody) ? liveBody : undefined, agentBody)
+      : undefined
   return {
     pouName,
     path: change.path,
@@ -507,6 +516,7 @@ export function buildPouDiff(
       ? { body: { live: typeof liveBody === 'string' ? liveBody : '', agent: agentBody } }
       : {}),
     variablesText: { before: declarationsOf(livePou), after: declarationsOf(pou) },
+    ...(sfc ? { sfc } : {}),
   }
 }
 

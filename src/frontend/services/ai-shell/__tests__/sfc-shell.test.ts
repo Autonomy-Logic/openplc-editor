@@ -165,6 +165,8 @@ describe('editing a chart', () => {
     const review = session.reviewOf('Seq')
     expect(review?.path).toBe(CHART_PATH)
     expect(review?.language).toBe('sfc')
+    expect([...(review?.sfc?.marks.values() ?? [])]).toEqual(['modified'])
+    expect([...(review?.sfc?.before.values() ?? [])]).toEqual(['TRANSITION := Hold;'])
     expect(session.reviewOf('Count')?.path).toBe(BLOCK_PATH)
     expect(await session.acceptFile(BLOCK_PATH)).toBe(true)
     expect(fileOf(store, BLOCK_PATH)).toContain('Cycles + 3')
@@ -223,9 +225,20 @@ describe('refusing a chart', () => {
     expect(other).toContain('Count() is not a transition block of this POU (Count is an action block)')
   })
 
-  it('refuses a runtime variable declared with another type', async () => {
-    const declarations = DECLARATIONS.map((line) => (line.includes('Run :') ? '    Run : BOOL;' : line))
-    expect(await refusal(CHART, declarations)).toContain('"Run" is the variable of step Run: declare it as SFC_STEP')
+  it('refuses any change to the runtime variables the editor derives from the chart', async () => {
+    const managed = 'the editor declares the SFC_STEP and SFC_ACTION variables from the chart'
+    const retyped = DECLARATIONS.map((line) => (line.includes('Run :') ? '    Run : BOOL;' : line))
+    expect(await refusal(CHART, retyped)).toContain('"Run" is the variable of step Run and stays SFC_STEP')
+    const added = [...DECLARATIONS.slice(0, -1), '    Extra : SFC_STEP;', '  END_VAR']
+    const addedStderr = await refusal(CHART, added)
+    expect(addedStderr).toContain('"Extra : SFC_STEP" is not a step or action of the chart')
+    expect(addedStderr).toContain(managed)
+    const initial = DECLARATIONS.map((line) => (line.includes('Run :') ? '    Run : SFC_STEP := (_X := TRUE);' : line))
+    expect(await refusal(CHART, initial)).toContain('"Run" is the variable of step Run and has no initial value')
+    const renamed = CHART.map((line) => line.replace('STEP Run', 'STEP Running'))
+    expect(await refusal(renamed)).toContain('"Run : SFC_STEP" is not a step or action of the chart')
+    const action = DECLARATIONS.map((line) => (line.includes('_Count :') ? '    _Count : SFC_STEP;' : line))
+    expect(await refusal(CHART, action)).toContain('"_Count" is an action variable of the chart and stays SFC_ACTION')
   })
 
   it('refuses a comment between chart elements', async () => {

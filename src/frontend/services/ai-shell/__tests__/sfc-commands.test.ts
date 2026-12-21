@@ -132,27 +132,34 @@ describe('openplc sfc blocks', () => {
     expect((await run('cat pous/function-blocks/Seq/Filling.st')).stdout).toContain('ACTION Filling')
   })
 
-  it('refuses to remove a block the chart uses, then removes it once the chart no longer does', async () => {
+  it('removes a block the chart still calls, as the project tree does, with the same result', async () => {
     await run('openplc sfc action create Seq FillTank')
     const path = 'pous/function-blocks/Seq/Seq.sfc'
     const plain = (await run(`cat ${path}`)).stdout
-    await write(path, plain.replace('INITIAL_STEP Init\n', 'INITIAL_STEP Init\n  N FillTank()\n'))
-    const used = await session.run('openplc sfc block remove Seq FillTank')
-    expect(used.exitCode).toBe(1)
-    expect(used.stderr).toContain('the chart of Seq uses FillTank() in 1 place(s)')
-    await write(path, (await run(`cat ${path}`)).stdout.replace('  N FillTank()\n', ''))
-    await run('openplc sfc block remove Seq FillTank')
+    expect(
+      (await write(path, plain.replace('INITIAL_STEP Init\n', 'INITIAL_STEP Init\n  N FillTank()\n'))).exitCode,
+    ).toBe(0)
+    await session.acceptAll()
+    const gui = createTestStore()
+    gui.getState().projectActions.setProject(structuredClone(store.getState().project))
+    gui.getState().sfcBlockActions.set(structuredClone(store.getState().sfcBlocks))
+    expect(gui.getState().pouActions.delete('FillTank').ok).toBe(true)
+
+    expect((await run('openplc sfc block remove Seq FillTank')).stdout).toContain('pending review')
     expect((await run('ls pous/function-blocks/Seq')).stdout.trim()).toBe('Seq.sfc')
-    expect((await run(`cat ${path}`)).stdout).not.toContain('_FillTank')
+    expect((await run(`cat ${path}`)).stdout).toContain('N FillTank()')
+    await session.acceptAll()
+    expect(filesOf(store)).toEqual(filesOf(gui))
+    expect(store.getState().sfcBlocks).toEqual(gui.getState().sfcBlocks)
     const unknown = await session.run('openplc sfc block remove Seq FillTank')
     expect(unknown.stderr).toContain('Seq has no block FillTank; its blocks: none')
   })
 
-  it('deletes an SFC POU with its blocks, and sends a block to its own command', async () => {
+  it('deletes a block with openplc pou delete, and an SFC POU with its blocks', async () => {
     await run('openplc sfc action create Seq FillTank')
-    const block = await session.run('openplc pou delete FillTank')
-    expect(block.exitCode).toBe(1)
-    expect(block.stderr).toContain('FillTank is a block of Seq: remove it with openplc sfc block remove')
+    await run('openplc sfc action create Seq Draining')
+    expect((await run('openplc pou delete Draining')).stdout).toBe('Delete POU Draining (pending review)\n')
+    expect(store.getState().sfcBlocks).toEqual([])
     expect((await run('openplc pou delete Seq')).stdout).toBe(
       'Delete POU Seq with its blocks FillTank (pending review)\n',
     )

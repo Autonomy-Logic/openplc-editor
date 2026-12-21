@@ -136,7 +136,7 @@ function applySfcPou(store: OpenPLCStore, name: string, content: string): ApplyR
   if (!declarations.ok) return declarations
   const actionBlocks = blocks.filter((block) => block.kind === 'action').map((block) => block.name)
   const runtime = sfcRuntimeDeclarations(parsed.interface?.variables ?? [], read.text.chart, actionBlocks)
-  if (runtime.conflicts.length > 0) return refuse(runtime.conflicts.join('; '))
+  if (runtime.problems.length > 0) return refuse(runtime.problems.join('; '))
   if (!applyPouText(store, name, content).success) return refuse(`POU ${name} could not be applied`)
   if (runtime.missing.length > 0) {
     applyNotes.set(store, [`declared the chart's runtime variables ${runtime.missing.join(', ')}`])
