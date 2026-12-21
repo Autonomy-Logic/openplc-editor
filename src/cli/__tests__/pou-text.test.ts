@@ -101,6 +101,8 @@ describe('openplc-cli export-text and import-text', () => {
     mkdirSync(join(project, 'pous', 'programs'), { recursive: true })
     const edited = join(project, 'Main.txt')
     writeFileSync(edited, FILE.replace('R := {(Reset | Clear)}', 'R := {Reset & !Start | Clear}'))
+    const rungsOf = (file: string) => ladderRungsOf(JSON.parse(readGraphicalPouSections(file, 'program').body))
+    const before = rungsOf(listProjectFiles(store).find((spec) => spec.path === 'pous/programs/Main.ld')?.content ?? '')
     const { reporter } = capture()
     const result = await runPouText(
       store,
@@ -110,8 +112,6 @@ describe('openplc-cli export-text and import-text', () => {
     expect(result.exitCode).toBe(0)
     const written = readFileSync(join(project, 'pous', 'programs', 'Main.ld'), 'utf-8')
     expect(written).toContain('"handleId": "R"')
-    const rungsOf = (file: string) => ladderRungsOf(JSON.parse(readGraphicalPouSections(file, 'program').body))
-    const before = rungsOf(listProjectFiles(store).find((spec) => spec.path === 'pous/programs/Main.ld')?.content ?? '')
     const after = rungsOf(written)
     expect(after.map((rung) => rung.id)).toEqual(['motor', 'counter'])
     expect(before.map((rung) => rung.id)).toEqual(['motor', 'counter'])
@@ -161,5 +161,50 @@ describe('openplc-cli export-text and import-text', () => {
     const written = readFileSync(join(project, 'pous', 'programs', 'Flow.fbd'), 'utf-8')
     expect(written).toContain('T#9s')
     expect(written).toContain('"id": "t0"')
+  })
+
+  it('imports a function block whose pins changed and writes the diagrams whose blocks it updated', async () => {
+    const gate = (inputs: readonly string[]) =>
+      [
+        'FUNCTION_BLOCK Gate',
+        '  VAR_INPUT',
+        ...inputs.map((input) => `    ${input} : BOOL;`),
+        '  END_VAR',
+        '  VAR_OUTPUT',
+        '    Q : BOOL;',
+        '  END_VAR',
+        '',
+        '@q = OUT Q := A',
+        'END_FUNCTION_BLOCK',
+        '',
+      ].join('\n')
+    const user = 'PROGRAM User\n  VAR\n    Start : BOOL;\n    Lamp : BOOL;\n    G1 : Gate;\n  END_VAR\n\n'
+    const session = agentShellSession(store)
+    await session.run('openplc pou create Gate --type function-block --language fbd')
+    await session.run(`cat > pous/function-blocks/Gate.fbd <<'EOF'\n${gate(['A', 'B'])}EOF`)
+    await session.run('openplc pou create User --type program --language fbd')
+    await session.run(
+      `cat > pous/programs/User.fbd <<'EOF'\n${user}@g1 = G1:Gate(A := Start)\n@lamp = OUT Lamp := @g1.Q\nEND_PROGRAM\nEOF`,
+    )
+    expect(await session.acceptAll()).toBe(true)
+    endAgentShellSession(store)
+
+    const project = mkdtempSync(join(tmpdir(), 'fbd-cli-'))
+    const edited = join(project, 'Gate.txt')
+    writeFileSync(edited, gate(['A', 'B', 'C']))
+    const { reporter, out } = capture()
+    const result = await runPouText(
+      store,
+      { command: 'import-text', positionals: [project, 'Gate', edited], flags: {} },
+      reporter,
+    )
+    expect(result.exitCode).toBe(0)
+    expect(JSON.parse(out[0])).toMatchObject({
+      written: expect.arrayContaining(['pous/function-blocks/Gate.fbd', 'pous/programs/User.fbd']),
+      notes: ['pous/programs/User.fbd changed: 1 block(s) of Gate updated to its new pins'],
+    })
+    const diagram = readFileSync(join(project, 'pous', 'programs', 'User.fbd'), 'utf-8')
+    expect(diagram).toContain('"id": "g1"')
+    expect(diagram).toContain('"name": "C"')
   })
 })

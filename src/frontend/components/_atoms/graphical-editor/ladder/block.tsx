@@ -7,6 +7,7 @@ import { PLCPou } from '../../../../../middleware/shared/ports'
 import { RefreshIcon } from '../../../../assets/icons/interface/Refresh'
 import { useIsDebuggerVisible } from '../../../../hooks/use-debug-value'
 import { useIsEditingLocked } from '../../../../hooks/use-editing-lock'
+import { usePouSnapshot } from '../../../../hooks/use-pou-snapshot'
 import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../store'
 import { updateLadderBlockToDefinition } from '../../../../store/slices/ladder/utils/update-block'
 import { LibraryState } from '../../../../store/slices/library'
@@ -20,6 +21,7 @@ import { reconcileBranchesIfNeeded } from '../../../_molecules/graphical-editor/
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../../tooltip'
 import { BlockOutputDebugBadges } from '../block-output-debug-badges'
 import type { BlockVariant as newBlockVariant } from '../types/block'
+import { useRemeasureHandles } from '../use-remeasure-handles'
 import { getBlockDocumentation, getVariableRestrictionType, inOutVariableNames } from '../utils'
 import { LadderBlockVisual, standaloneBlockLayout } from './block-visual'
 import { buildBlockNode } from './buildNodes'
@@ -384,7 +386,8 @@ const Block = <T extends object>(block: BlockProps<T>) => {
     setEdges,
     setHandleBranches: setHandleBranchesBlock,
   } = useOpenPLCStore((state) => state.ladderFlowActions)
-  const { type: blockType } = (data.variant as BlockVariant) ?? DEFAULT_BLOCK_TYPE
+  const addLog = useOpenPLCStore((state) => state.consoleActions.addLog)
+  const { type: blockType, name: blockVariantName } = (data.variant as BlockVariant) ?? DEFAULT_BLOCK_TYPE
   const documentation = getBlockDocumentation(data.variant as newBlockVariant)
   const isDebuggerVisible = useIsDebuggerVisible()
   const isEditingLocked = useIsEditingLocked()
@@ -394,6 +397,8 @@ const Block = <T extends object>(block: BlockProps<T>) => {
   const [blockVariableValue, setBlockVariableValue] = useState<string>('')
   const [wrongVariable, setWrongVariable] = useState<boolean>(false)
   const [hoveringBlock, setHoveringBlock] = useState(false)
+  useRemeasureHandles(id, data.handles)
+  const { captureAndPush } = usePouSnapshot()
   const [editingInstance, setEditingInstance] = useState<boolean>(false)
 
   const setDraggable = (draggable: (nodeData: Record<string, unknown>) => boolean) => {
@@ -666,24 +671,18 @@ const Block = <T extends object>(block: BlockProps<T>) => {
   }
 
   const handleUpdateDivergence = () => {
-    const { ladderFlows, libraries } = store.getState()
-    const { variables, rung, node } = getLadderPouVariablesRungNodeAndEdges(pouName, pous, ladderFlows, {
-      nodeId: id,
-    })
-    if (!node || !rung) return
+    const { ladderFlows, libraries, project } = store.getState()
+    const { rung } = getLadderPouVariablesRungNodeAndEdges(pouName, pous, ladderFlows, { nodeId: id })
+    if (!rung) return
 
-    const update = updateLadderBlockToDefinition(
-      rung,
-      node.id,
-      {
-        pous,
-        userLibraries: libraries.user,
-        labelSource: pouLabelSource(store.getState().project.data, pouName),
-      },
-      { id: `BLOCK_${uuidv4()}`, variable: variables.selected ?? { name: '' } },
-    )
+    const update = updateLadderBlockToDefinition(rung, id, {
+      pouName,
+      project: project.data,
+      userLibraries: libraries.user,
+    })
     if (!update) return
 
+    captureAndPush(pouName)
     setNodes({
       editorName: pouName,
       rungId: rung.id,
@@ -699,6 +698,12 @@ const Block = <T extends object>(block: BlockProps<T>) => {
         editorName: pouName,
         rungId: rung.id,
         handleBranches: update.handleBranches,
+      })
+    }
+    for (const pin of update.droppedPins) {
+      addLog({
+        level: 'warning',
+        message: `${blockVariantName}: the wire on pin ${pin} was removed: ${blockVariantName} has no pin ${pin} now.`,
       })
     }
   }
@@ -720,7 +725,7 @@ const Block = <T extends object>(block: BlockProps<T>) => {
     >
       {data.hasDivergence && hoveringBlock && (
         <div
-          className='pointer absolute right-[-12px] top-[-12px] z-10 flex h-6 w-6 items-center justify-center rounded-full bg-slate-600 shadow-sm'
+          className='absolute right-[-12px] top-[-12px] z-10 flex h-6 w-6 cursor-pointer items-center justify-center rounded-full bg-slate-600 shadow-sm'
           onClick={handleUpdateDivergence}
         >
           <TooltipProvider>

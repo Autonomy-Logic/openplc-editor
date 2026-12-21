@@ -3,6 +3,7 @@ import { FocusEvent, memo, useEffect, useMemo, useRef, useState } from 'react'
 import type { PLCVariable } from '../../../../../middleware/shared/ports/types'
 import { RefreshIcon } from '../../../../assets/icons/interface/Refresh'
 import { useIsEditingLocked } from '../../../../hooks/use-editing-lock'
+import { usePouSnapshot } from '../../../../hooks/use-pou-snapshot'
 import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../store'
 import { updateFbdBlockToDefinition } from '../../../../store/slices/fbd/utils/update-block'
 import { checkVariableName } from '../../../../store/slices/project/validation/variables'
@@ -18,6 +19,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../../
 import { BlockOutputDebugBadges } from '../block-output-debug-badges'
 import { InOutPinMarker } from '../in-out-pin-marker'
 import { BlockVariant } from '../types/block'
+import { useRemeasureHandles } from '../use-remeasure-handles'
 import { blockInputVariables, blockOutputVariables, getBlockDocumentation, inOutVariableNames } from '../utils'
 import { FbdBlockFrame } from './block-visual'
 import { buildBlockNode } from './buildNodes'
@@ -396,6 +398,8 @@ const Block = <T extends object>(block: BlockProps<T>) => {
   const [blockVariableValue, setBlockVariableValue] = useState<string>('')
   const [wrongVariable, setWrongVariable] = useState<boolean>(false)
   const [hoveringBlock, setHoveringBlock] = useState(false)
+  useRemeasureHandles(id, data.handles)
+  const { captureAndPush } = usePouSnapshot()
 
   const { rung, node, variables } = getFBDPouVariablesRungNodeAndEdges(pouName, pous, flow ? [flow] : [], {
     nodeId: id ?? '',
@@ -610,18 +614,15 @@ const Block = <T extends object>(block: BlockProps<T>) => {
   }
 
   const handleUpdateDivergence = () => {
-    const { fbdFlows, libraries } = store.getState()
-    const { rung, node, pou } = getFBDPouVariablesRungNodeAndEdges(pouName, pous, fbdFlows, {
-      nodeId: id,
-    })
-    if (!pou || !rung || !node) return
+    const { fbdFlows, libraries, project } = store.getState()
+    const rung = fbdFlows.find((flow) => flow.name === pouName)?.rung
+    if (!rung) return
 
-    const update = updateFbdBlockToDefinition(
-      rung,
-      node.id,
-      { pous, userLibraries: libraries.user },
-      { id: `BLOCK_${newUuid()}`, variable: variables.selected ?? { name: '' } },
-    )
+    const update = updateFbdBlockToDefinition(rung, id, {
+      pouName,
+      project: project.data,
+      userLibraries: libraries.user,
+    })
     if (!update) return
 
     // An in-out pin fed by more than one wire has no single source to re-point its readers at;
@@ -638,6 +639,7 @@ const Block = <T extends object>(block: BlockProps<T>) => {
       return
     }
 
+    captureAndPush(pouName)
     setNodes({
       editorName: pouName,
       nodes: update.nodes,
@@ -658,6 +660,12 @@ const Block = <T extends object>(block: BlockProps<T>) => {
           `${blockVariantName}: VAR_IN_OUT pins no longer have an output side. ` +
           `${reads.rewired} connection(s) re-pointed at the pin's source` +
           (reads.dropped > 0 ? `, ${reads.dropped} removed (nothing was feeding the pin).` : '.'),
+      })
+    }
+    for (const pin of update.droppedPins) {
+      addLog({
+        level: 'warning',
+        message: `${blockVariantName}: the wire on pin ${pin} was removed: ${blockVariantName} has no pin ${pin} now.`,
       })
     }
   }
@@ -703,7 +711,7 @@ const Block = <T extends object>(block: BlockProps<T>) => {
 
       {data.hasDivergence && hoveringBlock && (
         <div
-          className='pointer absolute right-[-12px] top-[-12px] z-10 flex h-6 w-6 items-center justify-center rounded-full bg-slate-600 shadow-sm'
+          className='absolute right-[-12px] top-[-12px] z-10 flex h-6 w-6 cursor-pointer items-center justify-center rounded-full bg-slate-600 shadow-sm'
           onClick={handleUpdateDivergence}
         >
           <TooltipProvider>

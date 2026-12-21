@@ -1,11 +1,12 @@
 import type { Edge, Node } from '@xyflow/react'
 
 import type { UserLibrary } from '../../../../../middleware/shared/ports/library-types'
-import type { FBDRungState, PLCPou, PLCVariable } from '../../../../../middleware/shared/ports/types'
+import type { FBDRungState, PLCPou, PLCProjectData, PLCVariable } from '../../../../../middleware/shared/ports/types'
 import { buildBlockNode } from '../../../../components/_atoms/graphical-editor/fbd/buildNodes'
 import { getFBDPouVariablesRungNodeAndEdges } from '../../../../components/_atoms/graphical-editor/fbd/utils/utils'
 import {
   blockDefinitionOf,
+  blockDivergesFromDefinition,
   definitionPins,
   functionOutPin,
   placedBlockVariant,
@@ -17,11 +18,11 @@ import {
   rewireInOutReads,
 } from '../../../../utils/graphical/in-out-pin-rules'
 
-/** How a rebuilt block is named: its node id and instance variable, and whether it keeps the old numeric id and order. */
-export interface BlockRebuildIdentity {
-  id: string
-  variable: PLCVariable | { id?: string; name: string }
-  keepNumericIdAndOrder?: boolean
+/** The project a block update reads: the POUs, the user libraries that name them, and the POU holding the diagram. */
+export interface BlockUpdateContext {
+  pouName: string
+  project: PLCProjectData
+  userLibraries: readonly UserLibrary[]
 }
 
 export type FbdBlockUpdate =
@@ -37,20 +38,20 @@ export type FbdBlockUpdate =
   | { ok: false; ambiguousInOutPins: string[] }
 
 /**
- * The FBD editor's "update block": rebuilds the block `nodeId` of `rung` from the project POU its variant names, at
- * the same position, and moves each wire to the pin of the same name, or the same variable id. Undefined when the
- * block names no project POU; refused when an in-out pin is fed by more than one wire.
+ * "Update block", for the editor's badge and the agent alike: rebuilds the block `nodeId` of `rung` from the project
+ * POU its variant names, keeping its node id, numeric id, execution order and position, binds the instance variable of
+ * the POU `pouName` (else the drawn name), and moves each wire to the pin of the same name, or the same variable id.
+ * Undefined when the block names no project POU or already matches it; refused when an in-out pin has two feeds.
  */
 export function updateFbdBlockToDefinition(
-  rung: { nodes: Node[]; edges: Edge[] },
+  rung: FBDRungState,
   nodeId: string,
-  project: { pous: readonly PLCPou[]; userLibraries: readonly UserLibrary[] },
-  identity: BlockRebuildIdentity,
+  { pouName, project, userLibraries }: BlockUpdateContext,
 ): FbdBlockUpdate | undefined {
   const node = rung.nodes.find((candidate) => candidate.id === nodeId)
   const blockVariant = node ? placedBlockVariant(node.data) : undefined
-  if (!node || !blockVariant) return undefined
-  const libPou = blockDefinitionOf(blockVariant, project.userLibraries, project.pous)
+  if (!node || !blockVariant || !blockDivergesFromDefinition(node, userLibraries, project.pous)) return undefined
+  const libPou = blockDefinitionOf(blockVariant, userLibraries, project.pous)
   if (!libPou) return undefined
 
   const newNodeVariables = definitionPins(libPou)
@@ -60,15 +61,20 @@ export function updateFbdBlockToDefinition(
 
   const executionControl = node.data.executionControl
   const built = buildBlockNode({
-    id: identity.id,
+    id: node.id,
     position: { x: node.position.x, y: node.position.y },
     variant: { name: libPou.name, type: blockVariant.type, variables: newNodeVariables },
     executionControl: typeof executionControl === 'boolean' ? executionControl : undefined,
   })
-  const kept = identity.keepNumericIdAndOrder
-    ? { numericId: node.data.numericId, executionOrder: node.data.executionOrder }
-    : {}
-  const newNode = { ...built, data: { ...built.data, variable: identity.variable, ...kept } }
+  const newNode = {
+    ...built,
+    data: {
+      ...built.data,
+      variable: fbdBlockInstance(pouName, project.pous, rung, node.id),
+      numericId: node.data.numericId,
+      executionOrder: node.data.executionOrder,
+    },
+  }
 
   const originalNodeInputs = blockInputVariables(blockVariant.variables)
   const originalNodeSources = blockOutputVariables(blockVariant.variables)
@@ -132,8 +138,8 @@ export function drawnInstance(data: Record<string, unknown>): { id?: string; nam
   return 'id' in variable && typeof variable.id === 'string' ? { id: variable.id, name } : { name }
 }
 
-/** The instance variable the FBD editor gives the block `nodeId` it updates; the drawn name when it finds none. */
-export function fbdBlockInstance(
+/** The instance variable of the block `nodeId` in the POU `pouName`; the drawn name when it finds none. */
+function fbdBlockInstance(
   pouName: string,
   pous: PLCPou[],
   rung: FBDRungState,

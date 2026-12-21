@@ -1,16 +1,17 @@
-import type { UserLibrary } from '../../../../../middleware/shared/ports/library-types'
 import type { HandleBranch, PLCPou, PLCVariable, RungLadderState } from '../../../../../middleware/shared/ports/types'
-import { type LadderLabelSource, relayoutRung } from '../../../../../middleware/shared/utils/ladder-layout'
+import { relayoutRung } from '../../../../../middleware/shared/utils/ladder-layout'
+import { pouLabelSource } from '../../../../../middleware/shared/utils/ladder-layout/labels'
 import { buildBlockNode } from '../../../../components/_atoms/graphical-editor/ladder/buildNodes'
 import { getLadderPouVariablesRungNodeAndEdges } from '../../../../components/_atoms/graphical-editor/ladder/utils/utils'
 import { reconcileBranchesIfNeeded } from '../../../../components/_molecules/graphical-editor/ladder/rung/ladder-utils/elements/handle-branch'
 import {
   blockDefinitionOf,
+  blockDivergesFromDefinition,
   definitionPins,
   functionOutPin,
   placedBlockVariant,
 } from '../../../../utils/graphical/block-definition'
-import { type BlockRebuildIdentity, drawnInstance } from '../../fbd/utils/update-block'
+import { type BlockUpdateContext, drawnInstance } from '../../fbd/utils/update-block'
 
 export type LadderBlockUpdate = {
   nodes: RungLadderState['nodes']
@@ -55,22 +56,23 @@ function firstHandlePosition(data: Record<string, unknown>): { x: number; y: num
 }
 
 /**
- * The Ladder editor's "update block": rebuilds the block `nodeId` of `rung` from the project POU its variant names,
- * keeps the variables bound to pins that still exist (by name, then by variable id), reconciles the branches on its
- * pins, moves the rung's edges to the rebuilt block and lays the rung out again. Undefined when the block names no
- * project POU.
+ * "Update block", for the editor's badge and the agent alike: rebuilds the block `nodeId` of `rung` from the project
+ * POU its variant names, keeping its node id, numeric id and execution order, binds the instance variable of the POU
+ * `pouName` (else the drawn name), keeps the variables on pins that still exist (by name, then variable id),
+ * reconciles the branches on its pins and lays the rung out again. Undefined when there is nothing to update.
  */
 export function updateLadderBlockToDefinition(
   rung: RungLadderState,
   nodeId: string,
-  project: { pous: readonly PLCPou[]; userLibraries: readonly UserLibrary[]; labelSource: LadderLabelSource },
-  identity: BlockRebuildIdentity,
+  { pouName, project, userLibraries }: BlockUpdateContext,
 ): LadderBlockUpdate | undefined {
   const node = rung.nodes.find((candidate) => candidate.id === nodeId)
   const blockVariant = node ? placedBlockVariant(node.data) : undefined
   const anchor = node ? firstHandlePosition(node.data) : undefined
-  if (!node || !blockVariant || !anchor) return undefined
-  const libPou = blockDefinitionOf(blockVariant, project.userLibraries, project.pous)
+  if (!node || !blockVariant || !anchor || !blockDivergesFromDefinition(node, userLibraries, project.pous)) {
+    return undefined
+  }
+  const libPou = blockDefinitionOf(blockVariant, userLibraries, project.pous)
   if (!libPou) return undefined
 
   const newNodeVariables = definitionPins(libPou)
@@ -78,7 +80,7 @@ export function updateLadderBlockToDefinition(
 
   const executionControl = node.data.executionControl
   const built = buildBlockNode({
-    id: identity.id,
+    id: node.id,
     posX: node.position.x,
     posY: node.position.y,
     handleX: anchor.x,
@@ -105,12 +107,15 @@ export function updateLadderBlockToDefinition(
     })
     .filter((v): v is NonNullable<typeof v> => v !== undefined)
 
-  const kept = identity.keepNumericIdAndOrder
-    ? { numericId: node.data.numericId, executionOrder: node.data.executionOrder }
-    : {}
   const newBlockNode = {
     ...built,
-    data: { ...built.data, connectedVariables, variable: identity.variable, ...kept },
+    data: {
+      ...built.data,
+      connectedVariables,
+      variable: ladderBlockInstance(pouName, project.pous, rung, node.id),
+      numericId: node.data.numericId,
+      executionOrder: node.data.executionOrder,
+    },
   }
 
   let newNodes = rung.nodes.map((n) => (n.id === node.id ? newBlockNode : n))
@@ -157,13 +162,13 @@ export function updateLadderBlockToDefinition(
 
   const { nodes, edges } = relayoutRung(
     { ...rung, nodes: newNodes, edges: newEdges, ...(handleBranches && { handleBranches }) },
-    project.labelSource,
+    pouLabelSource(project, pouName),
   )
   return { nodes, edges, handleBranches, droppedPins: [...new Set(droppedPins)] }
 }
 
-/** The instance variable the Ladder editor gives the block `nodeId` it updates; the drawn name when it finds none. */
-export function ladderBlockInstance(
+/** The instance variable of the block `nodeId` in the POU `pouName`; the drawn name when it finds none. */
+function ladderBlockInstance(
   pouName: string,
   pous: PLCPou[],
   rung: RungLadderState,

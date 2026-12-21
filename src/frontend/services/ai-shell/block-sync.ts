@@ -1,15 +1,10 @@
 import type { Node } from '@xyflow/react'
 
 import type { PLCPou, RungLadderState } from '../../../middleware/shared/ports/types'
-import { pouLabelSource } from '../../../middleware/shared/utils/ladder-layout/labels'
 import type { OpenPLCStore } from '../../store'
-import { fbdBlockInstance, updateFbdBlockToDefinition } from '../../store/slices/fbd/utils/update-block'
-import { ladderBlockInstance, updateLadderBlockToDefinition } from '../../store/slices/ladder/utils/update-block'
-import {
-  blockDefinitionOf,
-  blockDivergesFromDefinition,
-  placedBlockVariant,
-} from '../../utils/graphical/block-definition'
+import { type BlockUpdateContext, updateFbdBlockToDefinition } from '../../store/slices/fbd/utils/update-block'
+import { updateLadderBlockToDefinition } from '../../store/slices/ladder/utils/update-block'
+import { blockDefinitionOf, placedBlockVariant } from '../../utils/graphical/block-definition'
 import { parseGraphicalPouFromString } from '../../utils/PLC/pou-text-parser'
 import { applyPouText, listProjectFiles } from '../save-actions'
 import { fbdFileWithRung, fbdRungOf } from './fbd-file'
@@ -72,33 +67,27 @@ function describe(path: string, type: string, changes: readonly BlockChange[]): 
   return parts.join('; ')
 }
 
-/** The blocks of `type` in `nodes` that the editor marks for an update. */
-function outdatedBlocks(store: OpenPLCStore, type: string, nodes: readonly Node[]): Node[] {
+/** The blocks of `type` in `nodes`; the update itself skips those that already match their definition. */
+function blocksOf(store: OpenPLCStore, type: string, nodes: readonly Node[]): Node[] {
   const { project, libraries } = store.getState()
   return nodes.filter((node) => {
     const variant = node.type === 'block' ? placedBlockVariant(node.data) : undefined
-    return (
-      variant !== undefined &&
-      blockDefinitionOf(variant, libraries.user, project.data.pous)?.name === type &&
-      blockDivergesFromDefinition(node, libraries.user, project.data.pous)
-    )
+    return variant !== undefined && blockDefinitionOf(variant, libraries.user, project.data.pous)?.name === type
   })
 }
 
-function updateFbd(store: OpenPLCStore, pou: PLCPou, json: string, type: string): DiagramUpdate {
+const updateContext = (store: OpenPLCStore, pou: PLCPou): BlockUpdateContext => {
   const { project, libraries } = store.getState()
-  const pous = project.data.pous
+  return { pouName: pou.name, project: project.data, userLibraries: libraries.user }
+}
+
+function updateFbd(store: OpenPLCStore, pou: PLCPou, json: string, type: string): DiagramUpdate {
+  const context = updateContext(store, pou)
   let rung = fbdRungOf(parseGraphicalPouFromString(json, 'fbd', pou.pouType).body.value)
   const changes: BlockChange[] = []
-  for (const node of outdatedBlocks(store, type, rung.nodes)) {
+  for (const node of blocksOf(store, type, rung.nodes)) {
     const instance = instanceOf(node)
-    const variable = fbdBlockInstance(pou.name, pous, rung, node.id)
-    const update = updateFbdBlockToDefinition(
-      rung,
-      node.id,
-      { pous, userLibraries: libraries.user },
-      { id: node.id, variable, keepNumericIdAndOrder: true },
-    )
+    const update = updateFbdBlockToDefinition(rung, node.id, context)
     if (!update) continue
     if (!update.ok) {
       const refused = `in-out pin(s) ${update.ambiguousInOutPins.join(', ')} have more than one wire`
@@ -114,20 +103,12 @@ function updateFbd(store: OpenPLCStore, pou: PLCPou, json: string, type: string)
 }
 
 function updateLadder(store: OpenPLCStore, pou: PLCPou, json: string, type: string): DiagramUpdate {
-  const { project, libraries } = store.getState()
-  const pous = project.data.pous
-  const labelSource = pouLabelSource(project.data, pou.name)
+  const context = updateContext(store, pou)
   const changes: BlockChange[] = []
   const rungs = ladderRungsOf(parseGraphicalPouFromString(json, 'ld', pou.pouType).body.value).map((original) => {
     let rung: RungLadderState = original
-    for (const node of outdatedBlocks(store, type, rung.nodes)) {
-      const variable = ladderBlockInstance(pou.name, pous, rung, node.id)
-      const update = updateLadderBlockToDefinition(
-        rung,
-        node.id,
-        { pous, userLibraries: libraries.user, labelSource },
-        { id: node.id, variable, keepNumericIdAndOrder: true },
-      )
+    for (const node of blocksOf(store, type, rung.nodes)) {
+      const update = updateLadderBlockToDefinition(rung, node.id, context)
       if (!update) continue
       const { nodes, edges, handleBranches } = update
       rung = { ...rung, nodes, edges, ...(handleBranches ? { handleBranches } : {}) }

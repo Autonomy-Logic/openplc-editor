@@ -5,9 +5,8 @@ import { createTestStore } from '@root/frontend/store/testing'
 import { updateFbdBlockToDefinition } from '@root/frontend/store/slices/fbd/utils/update-block'
 import { updateLadderBlockToDefinition } from '@root/frontend/store/slices/ladder/utils/update-block'
 import { blockDivergesFromDefinition, placedBlockVariant } from '@root/frontend/utils/graphical/block-definition'
-import { pouLabelSource } from '@root/middleware/shared/utils/ladder-layout/labels'
 
-import { fbdFileWithRung } from '../fbd-file'
+import { fbdBodySt, fbdFileWithRung } from '../fbd-file'
 import { agentShellSession, AgentShellSession, endAgentShellSession } from '../session'
 
 const CTL = '/project/pous/function-blocks/Ctl.st'
@@ -225,7 +224,32 @@ describe('a change to the pins of a function block used in diagrams', () => {
   })
 })
 
-describe("the editors' update block, as the graphical editors call it", () => {
+/** The node id, numeric id and execution order of the Ctl block in the live diagram of `pou`. */
+function liveIdentity(pou: 'Main' | 'Lad'): { id: string; numericId: unknown; executionOrder: unknown } | undefined {
+  const state = store.getState()
+  const nodes =
+    pou === 'Main'
+      ? (state.fbdFlows.find((flow) => flow.name === pou)?.rung.nodes ?? [])
+      : (state.ladderFlows.find((flow) => flow.name === pou)?.rungs.flatMap((rung) => rung.nodes) ?? [])
+  const block = nodes.find((node) => node.type === 'block')
+  return block && { id: block.id, numericId: block.data.numericId, executionOrder: block.data.executionOrder }
+}
+
+describe('the identity of a block the agent updates', () => {
+  it('keeps the node id, numeric id and execution order of the FBD and Ladder blocks', async () => {
+    const main = liveIdentity('Main')
+    const lad = liveIdentity('Lad')
+    expect(main?.id).toBe('c1')
+    await write(CTL, ctl(['A', 'B', 'C']))
+    expect(await session.acceptAll()).toBe(true)
+    expect(livePins('Main')).toContain('C')
+    expect(livePins('Lad')).toContain('C')
+    expect(liveIdentity('Main')).toEqual(main)
+    expect(liveIdentity('Lad')).toEqual(lad)
+  })
+})
+
+describe("the editors' update block, the one function the badge and the agent call", () => {
   beforeEach(async () => {
     await write(CTL, ctl(['A', 'Hold']))
     await session.rejectAll()
@@ -233,46 +257,134 @@ describe("the editors' update block, as the graphical editors call it", () => {
     applyPouText(store, 'Ctl', ctl(['A', 'Hold']))
   })
 
-  it('rebuilds an FBD block under a new id, moves the wires that still have a pin and drops the others', () => {
+  const context = (pouName: string) => {
+    const { project, libraries } = store.getState()
+    return { pouName, project: project.data, userLibraries: libraries.user }
+  }
+
+  it('rebuilds an FBD block under the same ids and order, moves the wires that still have a pin, drops the others', () => {
     const { project, libraries, fbdFlows } = store.getState()
     const rung = fbdFlows.find((flow) => flow.name === 'Main')?.rung
     if (!rung) throw new Error('Main has no diagram')
     const block = rung.nodes.find((node) => node.id === 'c1')
     if (!block) throw new Error('c1 is missing')
+    const ordered = { ...rung, nodes: rung.nodes.map((node) => (node.id === 'c1' ? orderedBlock(node) : node)) }
     expect(blockDivergesFromDefinition(block, libraries.user, project.data.pous)).toBe(true)
-    const update = updateFbdBlockToDefinition(
-      rung,
-      'c1',
-      { pous: project.data.pous, userLibraries: libraries.user },
-      { id: 'BLOCK_new', variable: { name: 'C1' } },
-    )
+    const update = updateFbdBlockToDefinition(ordered, 'c1', context('Main'))
     if (!update?.ok) throw new Error('the block was not updated')
-    const rebuilt = update.nodes.find((node) => node.id === 'BLOCK_new')
-    expect(update.nodes.some((node) => node.id === 'c1')).toBe(false)
+    expect(update.nodes.map((node) => node.id)).toEqual(rung.nodes.map((node) => node.id))
+    const rebuilt = update.nodes.find((node) => node.id === 'c1')
+    expect(rebuilt?.data.numericId).toBe('77')
+    expect(rebuilt?.data.executionOrder).toBe(3)
     expect(placedBlockVariant(rebuilt?.data)?.variables.map((pin) => pin.name)).toEqual(['A', 'Hold', 'Q'])
-    expect(rebuilt?.data.variable).toEqual({ name: 'C1' })
+    expect(rebuilt?.data.variable).toMatchObject({ name: 'C1' })
     expect(update.droppedPins).toEqual(['B'])
-    expect(update.edges.filter((edge) => edge.target === 'BLOCK_new').map((edge) => edge.targetHandle)).toEqual(['A'])
-    expect(update.edges.filter((edge) => edge.source === 'BLOCK_new').map((edge) => edge.sourceHandle)).toEqual(['Q'])
+    expect(update.edges.filter((edge) => edge.target === 'c1').map((edge) => edge.targetHandle)).toEqual(['A'])
+    expect(update.edges.filter((edge) => edge.source === 'c1').map((edge) => edge.sourceHandle)).toEqual(['Q'])
     if (rebuilt) expect(blockDivergesFromDefinition(rebuilt, libraries.user, project.data.pous)).toBe(false)
+    expect(
+      updateFbdBlockToDefinition({ ...rung, nodes: update.nodes, edges: update.edges }, 'c1', context('Main')),
+    ).toBe(undefined)
   })
 
-  it('rebuilds a Ladder block, keeping the variables on pins that still exist and dropping the others', () => {
-    const { project, libraries, ladderFlows } = store.getState()
+  it('binds the drawn instance name of an FBD block that is not a variable of its POU', () => {
+    const rung = store.getState().fbdFlows.find((flow) => flow.name === 'Main')?.rung
+    if (!rung) throw new Error('Main has no diagram')
+    const drawn = {
+      ...rung,
+      nodes: rung.nodes.map((node) =>
+        node.id === 'c1' ? { ...node, data: { ...node.data, variable: { name: 'GlobalCtl' } } } : node,
+      ),
+    }
+    const update = updateFbdBlockToDefinition(drawn, 'c1', context('Main'))
+    if (!update?.ok) throw new Error('the block was not updated')
+    expect(update.nodes.find((node) => node.id === 'c1')?.data.variable).toEqual({ name: 'GlobalCtl' })
+  })
+
+  it('rebuilds a Ladder block under the same ids and order, keeping the variables on pins that still exist', () => {
+    const { ladderFlows } = store.getState()
     const rung = ladderFlows.find((flow) => flow.name === 'Lad')?.rungs[0]
     const block = rung?.nodes.find((node) => node.type === 'block')
     if (!rung || !block) throw new Error('Lad has no block')
-    const update = updateLadderBlockToDefinition(
-      rung,
-      block.id,
-      { pous: project.data.pous, userLibraries: libraries.user, labelSource: pouLabelSource(project.data, 'Lad') },
-      { id: 'BLOCK_new', variable: { name: 'C1' } },
-    )
+    const ordered = { ...rung, nodes: rung.nodes.map((node) => (node.id === block.id ? orderedBlock(node) : node)) }
+    const update = updateLadderBlockToDefinition(ordered, block.id, context('Lad'))
     if (!update) throw new Error('the block was not updated')
-    const rebuilt = update.nodes.find((node) => node.id === 'BLOCK_new')
+    // The layout redraws the pin variable boxes; the rung's elements keep their ids.
+    const elements = (nodes: readonly { id: string; type?: string }[]) =>
+      nodes.filter((node) => node.type !== 'variable').map((node) => node.id)
+    expect(elements(update.nodes)).toEqual(elements(rung.nodes))
+    const rebuilt = update.nodes.find((node) => node.id === block.id)
+    expect(rebuilt?.data.numericId).toBe('77')
+    expect(rebuilt?.data.executionOrder).toBe(3)
+    expect(rebuilt?.data.variable).toMatchObject({ name: 'C1' })
     expect(placedBlockVariant(rebuilt?.data)?.variables.map((pin) => pin.name)).toEqual(['A', 'Hold', 'Q'])
     expect(update.droppedPins).toEqual(['B'])
-    expect(update.edges.some((edge) => edge.source === block.id || edge.target === block.id)).toBe(false)
-    expect(update.edges.filter((edge) => edge.target === 'BLOCK_new' && edge.targetHandle === 'A')).toHaveLength(1)
+    expect(update.edges.filter((edge) => edge.target === block.id && edge.targetHandle === 'A')).toHaveLength(1)
+    const elementIds = new Set(elements(rung.nodes))
+    const chain = (edges: readonly { id: string; source: string; target: string }[]) =>
+      edges
+        .filter((edge) => elementIds.has(edge.source) && elementIds.has(edge.target))
+        .filter((edge) => edge.source === block.id || edge.target === block.id)
+        .map((edge) => edge.id)
+    expect(chain(rung.edges)).toHaveLength(2)
+    expect(chain(update.edges)).toEqual(chain(rung.edges))
+  })
+
+  it('binds the drawn instance name of a Ladder block that is not a variable of its POU', () => {
+    const rung = store.getState().ladderFlows.find((flow) => flow.name === 'Lad')?.rungs[0]
+    const block = rung?.nodes.find((node) => node.type === 'block')
+    if (!rung || !block) throw new Error('Lad has no block')
+    const drawn = {
+      ...rung,
+      nodes: rung.nodes.map((node) =>
+        node.id === block.id ? { ...node, data: { ...node.data, variable: { name: 'GlobalCtl' } } } : node,
+      ),
+    }
+    const update = updateLadderBlockToDefinition(drawn, block.id, context('Lad'))
+    expect(update?.nodes.find((node) => node.id === block.id)?.data.variable).toEqual({ name: 'GlobalCtl' })
   })
 })
+
+describe('the execution order of an FBD program after an update', () => {
+  it('emits the same Structured Text, in the same order, after its blocks are updated to a new pin', async () => {
+    const vars = VARS.replace('    C1 : Ctl;', '    C1 : Ctl;\n    C2 : Ctl;')
+    const main =
+      `PROGRAM Main\n${vars}\n\n@c1 = C1:Ctl(A := Start, B := Stop)\n@c2 = C2:Ctl(A := Stop, B := Start)\n` +
+      '@lamp = OUT Lamp := @c1.Q\n@extra = OUT Extra := @c2.Q\nEND_PROGRAM\n'
+    await run(`cat > ${MAIN} <<'EOF'\n${main}EOF`)
+    expect(await session.acceptAll()).toBe(true)
+    const live = store.getState().fbdFlows.find((flow) => flow.name === 'Main')?.rung
+    if (!live) throw new Error('Main has no diagram')
+    const order: Record<string, number> = { c1: 2, c2: 1 }
+    const rung = {
+      ...live,
+      nodes: live.nodes.map((node) =>
+        node.id in order ? { ...node, data: { ...node.data, executionOrder: order[node.id] } } : node,
+      ),
+    }
+    const before = fbdBodySt(rung)
+    expect(before.indexOf('C2(')).toBeLessThan(before.indexOf('C1('))
+
+    applyPouText(store, 'Ctl', ctl(['A', 'B', 'C']))
+    const { project, libraries } = store.getState()
+    const context = { pouName: 'Main', project: project.data, userLibraries: libraries.user }
+    let updated = rung
+    for (const id of ['c1', 'c2']) {
+      const update = updateFbdBlockToDefinition(updated, id, context)
+      if (!update?.ok) throw new Error(`${id} was not updated`)
+      updated = { ...updated, nodes: update.nodes, edges: update.edges }
+    }
+    expect(updated.nodes.map((node) => placedBlockVariant(node.data)?.variables.length ?? 0)).toContain(4)
+    expect(fbdBodySt(updated)).toBe(before)
+    // The order is what keeps that text: the same blocks without it run in another order.
+    const unordered = updated.nodes.map((node) =>
+      node.id in order ? { ...node, data: { ...node.data, executionOrder: 0 } } : node,
+    )
+    expect(fbdBodySt({ ...updated, nodes: unordered })).not.toBe(before)
+  })
+})
+
+/** `node` with a numeric id and execution order other than the ones a fresh block gets. */
+function orderedBlock<T extends { data: Record<string, unknown> }>(node: T): T {
+  return { ...node, data: { ...node.data, numericId: '77', executionOrder: 3 } }
+}
