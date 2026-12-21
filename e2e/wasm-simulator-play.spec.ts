@@ -73,7 +73,9 @@ test('Play builds the project, runs it as WebAssembly with live values, and Play
   const whileRunning = await workerThreads(app)
   expect(countOf(whileRunning.live, 'clang-worker.js')).toBe(0)
   expect(countOf(whileRunning.started, 'clang-worker.js')).toBeGreaterThan(countOf(before.started, 'clang-worker.js'))
-  expect(whileRunning.maxLive['clang-worker.js']).toBe(1)
+  // A first build has LARGE_BUILD_JOBS or more units, so the pool may grow up to its limit of four.
+  expect(whileRunning.maxLive['clang-worker.js']).toBeGreaterThanOrEqual(1)
+  expect(whileRunning.maxLive['clang-worker.js']).toBeLessThanOrEqual(4)
   expect(countOf(whileRunning.live, 'simulator-worker.js')).toBe(1)
   expect(countOf(whileRunning.started, 'python-worker.js')).toBe(countOf(before.started, 'python-worker.js'))
   await page.getByRole('tab', { name: 'Console' }).click()
@@ -107,7 +109,9 @@ test('a C++ block that does not compile: Play shows the error, starts no simulat
   const atFailure = await workerThreads(app)
   expect(countOf(atFailure.live, 'clang-worker.js')).toBe(0)
   expect(countOf(atFailure.started, 'clang-worker.js')).toBeGreaterThan(countOf(before.started, 'clang-worker.js'))
-  expect(atFailure.maxLive['clang-worker.js']).toBe(1)
+  // A first build has LARGE_BUILD_JOBS or more units, so the pool may grow up to its limit of four.
+  expect(atFailure.maxLive['clang-worker.js']).toBeGreaterThanOrEqual(1)
+  expect(atFailure.maxLive['clang-worker.js']).toBeLessThanOrEqual(4)
   expect(await pageText(page)).toMatch(/error: expected expression/)
   expect(await simulatorRunning(page)).toBe(false)
   expect(await pageText(page)).not.toContain('Simulator is running.')
