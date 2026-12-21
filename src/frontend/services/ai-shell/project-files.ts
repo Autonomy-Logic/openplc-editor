@@ -6,12 +6,13 @@ import { pouRelativePath } from '../../utils/PLC/sfc-pou-text'
 import { listProjectFiles, type ProjectFileSpec } from '../save-actions'
 import { fbdFileText } from './fbd-file'
 import { ladderFileText } from './ladder-file'
+import { sfcBlockFileText } from './sfc-block-file'
 
 /** Languages whose POU files the agent edits as text; Ladder and FBD through their text forms, SFC as saved. */
 export const TEXTUAL_POU_LANGUAGES: ReadonlySet<string> = new Set(['st', 'il', 'python', 'cpp', 'ld', 'fbd', 'sfc'])
 
-/** Languages of the SFC action and transition blocks the agent edits as text. */
-const TEXTUAL_SFC_BLOCK_LANGUAGES: ReadonlySet<string> = new Set(['st', 'il'])
+/** Languages of the SFC action and transition blocks the agent edits as text; Ladder and FBD through their text forms. */
+const TEXTUAL_SFC_BLOCK_LANGUAGES: ReadonlySet<string> = new Set(['st', 'il', 'ld', 'fbd'])
 
 /** The SFC POU an action or transition block belongs to, and which of the two it is. */
 export interface SfcBlockOf {
@@ -68,9 +69,17 @@ function kindOf(spec: ProjectFileSpec, store: OpenPLCStore, paths: ReadonlyMap<s
   return { kind: 'config' }
 }
 
-/** What the agent reads for a file: a Ladder or FBD POU as its text form, everything else as saved. */
+const DIAGRAM_LANGUAGES = ['ld', 'fbd'] as const
+
+/** What the agent reads for a file: a Ladder or FBD POU or block as its text form, everything else as saved. */
 function shownContent(store: OpenPLCStore, spec: ProjectFileSpec, kind: ProjectFileKind): string {
-  if (kind.kind !== 'pou' || kind.sfcBlock || (kind.language !== 'ld' && kind.language !== 'fbd')) return spec.content
+  if (kind.kind !== 'pou') return spec.content
+  const language = DIAGRAM_LANGUAGES.find((candidate) => candidate === kind.language)
+  if (language === undefined) return spec.content
+  if (kind.sfcBlock) {
+    const block = { kind: kind.sfcBlock.kind, name: kind.name, language, pou: kind.sfcBlock.parent }
+    return sfcBlockFileText(store, block, spec.content)
+  }
   const pou = store.getState().project.data.pous.find((p) => p.name === kind.name)
   if (!pou) return spec.content
   return kind.language === 'ld'

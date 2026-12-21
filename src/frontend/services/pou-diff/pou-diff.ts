@@ -116,7 +116,7 @@ function markUnmatched(nodes: readonly Node[], others: readonly Node[], mark: Di
 /* ───────────────────────────── Ladder text ───────────────────────────── */
 
 const RUNG_LINE = /^RUNG\s+([A-Za-z0-9_-]+)/
-const END_LINE = /^END_(?:PROGRAM|FUNCTION_BLOCK|FUNCTION)\b/
+const END_LINE = /^END_(?:PROGRAM|FUNCTION_BLOCK|FUNCTION|ACTION|TRANSITION)\b/
 
 interface LadderSections {
   head: string[]

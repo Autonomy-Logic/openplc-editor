@@ -42,19 +42,6 @@ function contextFor(store: OpenPLCStore, pouName: string, variables: readonly PL
   }
 }
 
-/** The POU file `liveJson` with `rungs` as its diagram and everything else as it is. */
-export function ladderFileWithRungs(
-  pouName: string,
-  pouType: string,
-  liveJson: string,
-  rungs: readonly RungLadderState[],
-): string {
-  const live = parseGraphicalPouFromString(liveJson, 'ld', pouType)
-  const liveBody: unknown = live.body.value
-  const body = typeof liveBody === 'object' && liveBody !== null ? { ...liveBody, rungs } : { name: pouName, rungs }
-  return serializeGraphicalPouWithBody(live, JSON.stringify(body, null, 2))
-}
-
 /** The ST the compiler would emit for one rung: the body of a read-only rung. */
 export function ladderRungSt(rung: RungLadderState): string {
   const nodes = rung.nodes.map((node) => ({
@@ -85,6 +72,19 @@ function lazy<T>(make: () => T): () => T {
   return () => (value ??= { made: make() }).made
 }
 
+/** The rungs of the Ladder body `value` of `pouName` as text, one block per rung, read against `variables`. */
+export function ladderBodyText(
+  store: OpenPLCStore,
+  pouName: string,
+  variables: readonly PLCVariable[],
+  value: unknown,
+): string {
+  const context = lazy(() => contextFor(store, pouName, variables))
+  return ladderRungsOf(value)
+    .map((rung) => textOf(rung, context()))
+    .join('\n')
+}
+
 /** The Ladder POU file as the agent sees it: declarations as written, then one text block per rung. */
 export function ladderFileText(store: OpenPLCStore, pouName: string, pouType: string, json: string): string {
   let pou: PLCPou
@@ -93,15 +93,77 @@ export function ladderFileText(store: OpenPLCStore, pouName: string, pouType: st
   } catch {
     return json
   }
-  const context = lazy(() => contextFor(store, pouName, pou.interface?.variables ?? []))
-  const body = ladderRungsOf(pou.body.value)
-    .map((rung) => textOf(rung, context()))
-    .join('\n')
-  return serializeGraphicalPouWithBody(pou, body)
+  return serializeGraphicalPouWithBody(
+    pou,
+    ladderBodyText(store, pouName, pou.interface?.variables ?? [], pou.body.value),
+  )
 }
 
 const at = (error: LadderTextError, bodyLine: number): string =>
   `line ${error.at.line + bodyLine - 1}, column ${error.at.column}: ${error.reason}`
+
+/** A diagram body written as text, and the live body it replaces. */
+export interface WrittenBody {
+  text: string
+  /** The 1-based line of the file the body text starts on. */
+  line: number
+  /** The variables the text is read against. */
+  variables: readonly PLCVariable[]
+  live: unknown
+  liveVariables: readonly PLCVariable[]
+}
+
+/**
+ * The Ladder body for the agent's rung text, against the live body. A rung whose text is unchanged keeps its diagram
+ * as it is; a changed or new rung is rebuilt and laid out; a read-only rung can only be kept or deleted.
+ */
+export function ladderBodyFromText(
+  store: OpenPLCStore,
+  pouName: string,
+  written: WrittenBody,
+): { ok: true; body: object } | { ok: false; reason: string } {
+  let parsed: RungText[]
+  try {
+    parsed = parseRungs(written.text)
+  } catch (error) {
+    if (error instanceof LadderTextError) return { ok: false, reason: at(error, written.line) }
+    throw error
+  }
+  if (parsed.length > MAX_LADDER_RUNGS) return { ok: false, reason: `more than ${MAX_LADDER_RUNGS} rungs` }
+
+  const liveContext = lazy(() => contextFor(store, pouName, written.liveVariables))
+  const context = lazy(() => contextFor(store, pouName, written.variables))
+  const liveRungs = new Map(ladderRungsOf(written.live).map((rung) => [rung.id, rung]))
+  const seen = new Set<string>()
+  const rungs: RungLadderState[] = []
+  for (const rung of parsed) {
+    const line = rung.at.line + written.line - 1
+    if (seen.has(rung.id)) return { ok: false, reason: `line ${line}: rung ${rung.id} appears twice` }
+    seen.add(rung.id)
+    const existing = liveRungs.get(rung.id)
+    const unchanged = existing !== undefined && textOf(existing, liveContext()) === printRung(rung)
+    if (existing !== undefined && unchanged) {
+      rungs.push(existing)
+      continue
+    }
+    if (rung.kind === 'readonly') {
+      return {
+        ok: false,
+        reason: existing
+          ? `line ${line}: rung ${rung.id} is read-only: keep it as it is or delete it`
+          : `line ${line}: a new rung cannot be READONLY`,
+      }
+    }
+    const built = buildWrittenRung(rung, context(), existing)
+    if (!built.ok) return { ok: false, reason: at(built.error, written.line) }
+    rungs.push(built.rung)
+  }
+  const liveBody: unknown = written.live
+  return {
+    ok: true,
+    body: typeof liveBody === 'object' && liveBody !== null ? { ...liveBody, rungs } : { name: pouName, rungs },
+  }
+}
 
 /**
  * The project file for the agent's Ladder text, against the live file `liveJson`. A rung whose text is unchanged
@@ -132,45 +194,15 @@ export function ladderFileFromText(
       reason: `the file declares ${sections.name}, not ${pouName}; rename a POU with 'openplc pou rename'`,
     }
   }
-  let parsed: RungText[]
-  try {
-    parsed = parseRungs(sections.body)
-  } catch (error) {
-    if (error instanceof LadderTextError) return { ok: false, reason: at(error, sections.bodyLine) }
-    throw error
-  }
-  if (parsed.length > MAX_LADDER_RUNGS) return { ok: false, reason: `more than ${MAX_LADDER_RUNGS} rungs` }
-
-  const liveContext = lazy(() => contextFor(store, pouName, live.interface?.variables ?? []))
-  const context = lazy(() => contextFor(store, pouName, sections.variables))
-  const liveRungs = new Map(ladderRungsOf(live.body.value).map((rung) => [rung.id, rung]))
-  const seen = new Set<string>()
-  const rungs: RungLadderState[] = []
-  for (const rung of parsed) {
-    const line = rung.at.line + sections.bodyLine - 1
-    if (seen.has(rung.id)) return { ok: false, reason: `line ${line}: rung ${rung.id} appears twice` }
-    seen.add(rung.id)
-    const existing = liveRungs.get(rung.id)
-    const unchanged = existing !== undefined && textOf(existing, liveContext()) === printRung(rung)
-    if (existing !== undefined && unchanged) {
-      rungs.push(existing)
-      continue
-    }
-    if (rung.kind === 'readonly') {
-      return {
-        ok: false,
-        reason: existing
-          ? `line ${line}: rung ${rung.id} is read-only: keep it as it is or delete it`
-          : `line ${line}: a new rung cannot be READONLY`,
-      }
-    }
-    const built = buildWrittenRung(rung, context(), existing)
-    if (!built.ok) return { ok: false, reason: at(built.error, sections.bodyLine) }
-    rungs.push(built.rung)
-  }
-
-  const liveBody: unknown = live.body.value
-  const body = typeof liveBody === 'object' && liveBody !== null ? { ...liveBody, rungs } : { name: pouName, rungs }
+  const converted = ladderBodyFromText(store, pouName, {
+    text: sections.body,
+    line: sections.bodyLine,
+    variables: sections.variables,
+    live: live.body.value,
+    liveVariables: live.interface?.variables ?? [],
+  })
+  if (!converted.ok) return converted
+  const body = converted.body
   const pou: PLCPou & { variablesText?: string } = {
     ...live,
     documentation: sections.documentation,

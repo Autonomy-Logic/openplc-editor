@@ -5,7 +5,7 @@ import { parseIecStringToVariables } from '../../utils/generate-iec-string-to-va
 import { parseDataTypeFromText } from '../../utils/PLC/data-type-declarations'
 import { parseGlobalVariableListFromText } from '../../utils/PLC/global-variable-list-text-parser'
 import { parseTextualPouFromString } from '../../utils/PLC/pou-text-parser'
-import { parseSfcBlockFromString } from '../../utils/PLC/sfc-pou-text'
+import { parseSfcBlockFromString, pouRelativePath } from '../../utils/PLC/sfc-pou-text'
 import { applyDataTypeText, applyPouText, listProjectFiles } from '../save-actions'
 import { applyUpdatingBlocks } from './block-sync'
 import {
@@ -18,6 +18,7 @@ import {
 import { fbdFileFromText } from './fbd-file'
 import { ladderFileFromText } from './ladder-file'
 import type { ProjectFileKind, SfcBlockOf } from './project-files'
+import { sfcBlockFileFromText } from './sfc-block-file'
 import { readSfcChartText, sfcBlockFrameProblem, sfcChartProblems, sfcRuntimeDeclarations } from './sfc-file'
 
 export type ApplyResult = { ok: true } | { ok: false; reason: string }
@@ -143,7 +144,10 @@ function applySfcPou(store: OpenPLCStore, name: string, content: string): ApplyR
   return { ok: true }
 }
 
-/** Checks the file of an SFC action or transition block (frame, then body) and loads it as the editor loads it. */
+/**
+ * Checks the file of an SFC action or transition block (frame, then body) and loads it as the editor loads it. A
+ * Ladder or FBD body is converted from its text form against the live diagram.
+ */
 function applySfcBlock(store: OpenPLCStore, name: string, block: SfcBlockOf, content: string): ApplyResult {
   const registered = store.getState().sfcBlocks.find((candidate) => candidate.name === name)
   if (!registered || registered.pou !== block.parent) return refuse(`${name} is not a block of ${block.parent}`)
@@ -151,6 +155,16 @@ function applySfcBlock(store: OpenPLCStore, name: string, block: SfcBlockOf, con
   if (misplaced) return refuse(misplaced)
   const frame = sfcBlockFrameProblem(content, registered)
   if (frame) return refuse(frame)
+  if (registered.language === 'ld' || registered.language === 'fbd') {
+    const pou = store.getState().project.data.pous.find((candidate) => candidate.name === name)
+    const path = pou ? pouRelativePath(pou, store.getState().project.data.pous, store.getState().sfcBlocks) : ''
+    const live = listProjectFiles(store).find((spec) => spec.path === path)
+    if (!live) return refuse(`${name} has no saved file`)
+    const converted = sfcBlockFileFromText(store, registered, content, live.content)
+    if (!converted.ok) return refuse(converted.reason)
+    applyNotes.set(store, converted.notes)
+    return applyPouText(store, name, converted.content).success ? { ok: true } : refuse(`${name} could not be applied`)
+  }
   try {
     parseSfcBlockFromString(content, registered.language)
   } catch (error) {

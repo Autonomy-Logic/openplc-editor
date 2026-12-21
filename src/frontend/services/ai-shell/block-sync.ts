@@ -5,10 +5,10 @@ import type { OpenPLCStore } from '../../store'
 import { type BlockUpdateContext, updateFbdBlockToDefinition } from '../../store/slices/fbd/utils/update-block'
 import { updateLadderBlockToDefinition } from '../../store/slices/ladder/utils/update-block'
 import { blockDefinitionOf, placedBlockVariant } from '../../utils/graphical/block-definition'
-import { parseGraphicalPouFromString } from '../../utils/PLC/pou-text-parser'
-import { applyPouText, listProjectFiles } from '../save-actions'
-import { fbdFileWithRung, fbdRungOf } from './fbd-file'
-import { ladderFileWithRungs, ladderRungsOf } from './ladder-file'
+import { applyPouText } from '../save-actions'
+import { diagramFiles } from './diagram-file'
+import { fbdRungOf } from './fbd-file'
+import { ladderRungsOf } from './ladder-file'
 
 const PIN_CLASSES: ReadonlySet<string> = new Set(['input', 'output', 'inOut'])
 
@@ -22,8 +22,6 @@ function blockPinsOf(store: OpenPLCStore, name: string): string | undefined {
   return JSON.stringify([pins, pou.pouType === 'function' ? (pou.interface?.returnType ?? '') : ''])
 }
 
-const GRAPHICAL_PATH = /^pous\/[^/]+\/([^/]+)\.(ld|fbd)$/
-
 /** What the update of one block did, for the note the agent reads. */
 interface BlockChange {
   /** The block's instance name with a leading space, or nothing for a function. */
@@ -35,7 +33,8 @@ interface BlockChange {
 }
 
 interface DiagramUpdate {
-  content?: string
+  /** The diagram as stored, when a block of it was updated. */
+  body?: object
   changes: BlockChange[]
 }
 
@@ -81,9 +80,12 @@ const updateContext = (store: OpenPLCStore, pou: PLCPou): BlockUpdateContext => 
   return { pouName: pou.name, project: project.data, userLibraries: libraries.user }
 }
 
-function updateFbd(store: OpenPLCStore, pou: PLCPou, json: string, type: string): DiagramUpdate {
+const withField = (body: unknown, field: 'rung' | 'rungs', value: unknown): object =>
+  typeof body === 'object' && body !== null ? { ...body, [field]: value } : { [field]: value }
+
+function updateFbd(store: OpenPLCStore, pou: PLCPou, stored: unknown, type: string): DiagramUpdate {
   const context = updateContext(store, pou)
-  let rung = fbdRungOf(parseGraphicalPouFromString(json, 'fbd', pou.pouType).body.value)
+  let rung = fbdRungOf(stored)
   const changes: BlockChange[] = []
   for (const node of blocksOf(store, type, rung.nodes)) {
     const instance = instanceOf(node)
@@ -99,13 +101,13 @@ function updateFbd(store: OpenPLCStore, pou: PLCPou, json: string, type: string)
     changes.push({ instance, droppedPins: update.droppedPins, readsRewired: rewired, readsDropped: dropped })
   }
   const updated = changes.some((change) => change.refused === undefined)
-  return { ...(updated ? { content: fbdFileWithRung(pou.name, pou.pouType, json, rung) } : {}), changes }
+  return { ...(updated ? { body: withField(stored, 'rung', rung) } : {}), changes }
 }
 
-function updateLadder(store: OpenPLCStore, pou: PLCPou, json: string, type: string): DiagramUpdate {
+function updateLadder(store: OpenPLCStore, pou: PLCPou, stored: unknown, type: string): DiagramUpdate {
   const context = updateContext(store, pou)
   const changes: BlockChange[] = []
-  const rungs = ladderRungsOf(parseGraphicalPouFromString(json, 'ld', pou.pouType).body.value).map((original) => {
+  const rungs = ladderRungsOf(stored).map((original) => {
     let rung: RungLadderState = original
     for (const node of blocksOf(store, type, rung.nodes)) {
       const update = updateLadderBlockToDefinition(rung, node.id, context)
@@ -116,37 +118,31 @@ function updateLadder(store: OpenPLCStore, pou: PLCPou, json: string, type: stri
     }
     return rung
   })
-  return {
-    ...(changes.length > 0 ? { content: ladderFileWithRungs(pou.name, pou.pouType, json, rungs) } : {}),
-    changes,
-  }
+  return { ...(changes.length > 0 ? { body: withField(stored, 'rungs', rungs) } : {}), changes }
 }
 
 /**
  * Updates every block of the function or function block `type` that no longer matches its pins, in every Ladder and
- * FBD POU of `store`, with the editors' own "update block", and loads each changed diagram as an agent write is
- * loaded. Returns one note per changed diagram.
+ * FBD diagram of `store` (SFC action and transition blocks included), with the editors' own "update block", and loads
+ * each changed diagram as an agent write is loaded. Returns one note per changed diagram.
  */
 function updateBlocksOf(store: OpenPLCStore, type: string): string[] {
   const notes: string[] = []
-  for (const spec of listProjectFiles(store)) {
-    const match = GRAPHICAL_PATH.exec(spec.path)
-    const pou = match ? store.getState().project.data.pous.find((candidate) => candidate.name === match[1]) : undefined
-    if (!match || !pou || pou.name === type || pou.body.language !== match[2]) continue
+  for (const file of diagramFiles(store)) {
+    if (file.pou.name === type) continue
     let update: DiagramUpdate
     try {
-      update =
-        match[2] === 'fbd' ? updateFbd(store, pou, spec.content, type) : updateLadder(store, pou, spec.content, type)
+      update = (file.language === 'fbd' ? updateFbd : updateLadder)(store, file.pou, file.body, type)
     } catch (error) {
-      notes.push(`${spec.path}: the blocks of ${type} could not be updated: ${String(error)}`)
+      notes.push(`${file.path}: the blocks of ${type} could not be updated: ${String(error)}`)
       continue
     }
     if (update.changes.length === 0) continue
-    if (update.content !== undefined && !applyPouText(store, pou.name, update.content).success) {
-      notes.push(`${spec.path}: the blocks of ${type} could not be updated`)
+    if (update.body !== undefined && !applyPouText(store, file.pou.name, file.withBody(update.body)).success) {
+      notes.push(`${file.path}: the blocks of ${type} could not be updated`)
       continue
     }
-    notes.push(describe(spec.path, type, update.changes))
+    notes.push(describe(file.path, type, update.changes))
   }
   return notes
 }

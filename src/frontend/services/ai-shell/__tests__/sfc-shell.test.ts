@@ -256,6 +256,7 @@ describe('editing a block', () => {
       [BLOCK.replace('ACTION Count', 'ACTION Counter'), 'the file declares Counter, not Count'],
       [BLOCK.replace("{attribute 'sfc_parent' := 'Seq'}\n", ''), "must start with {attribute 'sfc_parent' := 'Seq'}"],
       [`${BLOCK}\n(* done *)`, 'line 7: a comment after END_ACTION is not kept'],
+      [`${BLOCK}\nCycles := 0;`, 'line 6: nothing can follow END_ACTION'],
     ]
     for (const [content, reason] of cases) {
       const result = await write(BLOCK_PATH, content)
@@ -265,9 +266,12 @@ describe('editing a block', () => {
     expect((await run(`cat ${BLOCK_PATH}`)).stdout).toBe(BLOCK)
   })
 
-  it('keeps a Ladder block read-only', async () => {
+  it('reads a Ladder block in its text form and refuses text that is not Ladder', async () => {
+    expect((await run('cat pous/programs/Seq/Full.ld')).stdout).toBe(
+      "{attribute 'sfc_parent' := 'Seq'}\nTRANSITION Full\n\n\n\nEND_TRANSITION",
+    )
     const result = await session.run('echo x >> pous/programs/Seq/Full.ld')
     expect(result.exitCode).toBe(1)
-    expect(result.stderr).toContain('read-only')
+    expect(result.stderr).toContain('line 6: nothing can follow END_TRANSITION')
   })
 })

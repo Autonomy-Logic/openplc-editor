@@ -146,5 +146,11 @@ export function sfcBlockFrameProblem(content: string, block: SfcBlock): string |
   if (header[2] !== block.name) {
     return `the file declares ${header[2]}, not ${block.name}; rename a block with 'openplc pou rename'`
   }
+  const end = content.toUpperCase().lastIndexOf(`END_${keyword}`)
+  const after = end === -1 ? '' : content.slice(end + `END_${keyword}`.length)
+  if (after.trim() !== '') {
+    const line = content.slice(0, end).split('\n').length
+    return `line ${line}: nothing can follow END_${keyword}; the text after it is not kept`
+  }
   return undefined
 }

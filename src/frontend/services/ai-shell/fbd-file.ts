@@ -9,6 +9,7 @@ import { FbdTextError, parseFbd, printFbd } from '../../utils/fbd-text/syntax'
 import { parseGraphicalPouFromString, readGraphicalPouSections } from '../../utils/PLC/pou-text-parser'
 import { serializeGraphicalPouWithBody } from '../../utils/PLC/pou-text-serializer'
 import { createBlockSignatureResolver } from '../../utils/PLC/xml-parser/block-signatures'
+import type { WrittenBody } from './ladder-file'
 
 /** An FBD file the agent writes is refused above this size or element count. */
 export const MAX_FBD_TEXT_BYTES = 1_000_000
@@ -95,6 +96,11 @@ export function fbdFileWithRung(pouName: string, pouType: string, liveJson: stri
   return serializeGraphicalPouWithBody(live, JSON.stringify(body, null, 2))
 }
 
+/** The FBD body `value` as text, one line per element, read against `variables`. */
+export function fbdBodyText(store: OpenPLCStore, variables: readonly PLCVariable[], value: unknown): string {
+  return bodyText(fbdRungOf(value), contextFor(store, variables))
+}
+
 /** The FBD POU file as the agent sees it: declarations as written, then one line per element. */
 export function fbdFileText(store: OpenPLCStore, pouType: string, json: string): string {
   let pou: PLCPou
@@ -103,10 +109,47 @@ export function fbdFileText(store: OpenPLCStore, pouType: string, json: string):
   } catch {
     return json
   }
-  return serializeGraphicalPouWithBody(
-    pou,
-    bodyText(fbdRungOf(pou.body.value), contextFor(store, pou.interface?.variables ?? [])),
-  )
+  return serializeGraphicalPouWithBody(pou, fbdBodyText(store, pou.interface?.variables ?? [], pou.body.value))
+}
+
+/**
+ * The FBD body for the agent's text, against the live body. Unchanged text keeps the diagram and only puts its
+ * elements on the grid; otherwise each element goes where the text says and the ones with no position are laid out.
+ * A read-only body can only be kept. `notes` tells what the layout could not do as the text asked.
+ */
+export function fbdBodyFromText(
+  store: OpenPLCStore,
+  pouName: string,
+  written: WrittenBody,
+): { ok: true; body: object; notes: string[] } | { ok: false; reason: string } {
+  const at = (error: FbdTextError): string =>
+    `line ${error.at.line + written.line - 1}, column ${error.at.column}: ${error.reason}`
+  const liveBody: unknown = written.live
+  const liveRung = fbdRungOf(liveBody)
+  const liveForm = fbdToText(liveRung, contextFor(store, written.liveVariables), () => fbdBodySt(liveRung))
+  const liveText = printFbd(liveForm)
+  let rung = liveForm.kind === 'diagram' ? onGrid(liveRung) : liveRung
+  let notes: string[] = []
+  if (written.text.trim() !== liveText.trim()) {
+    let parsed
+    try {
+      parsed = parseFbd(written.text)
+    } catch (error) {
+      if (error instanceof FbdTextError) return { ok: false, reason: at(error) }
+      throw error
+    }
+    if (parsed.kind === 'readonly') {
+      return { ok: false, reason: 'this FBD body is read-only: keep its text as it is' }
+    }
+    if (parsed.elements.length > MAX_FBD_ELEMENTS)
+      return { ok: false, reason: `more than ${MAX_FBD_ELEMENTS} elements` }
+    const built = buildFbdFromText(parsed, contextFor(store, written.variables), liveRung)
+    if (!built.ok) return { ok: false, reason: at(built.error) }
+    rung = built.rung
+    notes = built.notes.map((note) => note.replace('<pou>', pouName))
+  }
+  const body = typeof liveBody === 'object' && liveBody !== null ? { ...liveBody, rung } : { name: pouName, rung }
+  return { ok: true, body, notes }
 }
 
 /**
@@ -137,35 +180,15 @@ export function fbdFileFromText(
       reason: `the file declares ${sections.name}, not ${pouName}; rename a POU with 'openplc pou rename'`,
     }
   }
-  const at = (error: FbdTextError): string =>
-    `line ${error.at.line + sections.bodyLine - 1}, column ${error.at.column}: ${error.reason}`
-
-  const liveBody: unknown = live.body.value
-  const liveRung = fbdRungOf(liveBody)
-  const liveForm = fbdToText(liveRung, contextFor(store, live.interface?.variables ?? []), () => fbdBodySt(liveRung))
-  const liveText = printFbd(liveForm)
-  let rung = liveForm.kind === 'diagram' ? onGrid(liveRung) : liveRung
-  let notes: string[] = []
-  if (sections.body.trim() !== liveText.trim()) {
-    let parsed
-    try {
-      parsed = parseFbd(sections.body)
-    } catch (error) {
-      if (error instanceof FbdTextError) return { ok: false, reason: at(error) }
-      throw error
-    }
-    if (parsed.kind === 'readonly') {
-      return { ok: false, reason: 'this FBD body is read-only: keep its text as it is' }
-    }
-    if (parsed.elements.length > MAX_FBD_ELEMENTS)
-      return { ok: false, reason: `more than ${MAX_FBD_ELEMENTS} elements` }
-    const built = buildFbdFromText(parsed, contextFor(store, sections.variables), liveRung)
-    if (!built.ok) return { ok: false, reason: at(built.error) }
-    rung = built.rung
-    notes = built.notes.map((note) => note.replace('<pou>', pouName))
-  }
-
-  const body = typeof liveBody === 'object' && liveBody !== null ? { ...liveBody, rung } : { name: pouName, rung }
+  const converted = fbdBodyFromText(store, pouName, {
+    text: sections.body,
+    line: sections.bodyLine,
+    variables: sections.variables,
+    live: live.body.value,
+    liveVariables: live.interface?.variables ?? [],
+  })
+  if (!converted.ok) return converted
+  const { body, notes } = converted
   const pou: PLCPou & { variablesText?: string } = {
     ...live,
     documentation: sections.documentation,

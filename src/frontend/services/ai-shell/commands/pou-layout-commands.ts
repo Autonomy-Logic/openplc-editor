@@ -36,9 +36,10 @@ import {
   wiresOf,
 } from '../../../store/slices/fbd/utils/fbd-layout'
 import { fbdTextIds } from '../../../store/slices/fbd/utils/fbd-text'
-import { applyPouText, listProjectFiles } from '../../save-actions'
+import { applyPouText } from '../../save-actions'
 import type { ApplyResult } from '../apply-code-text'
-import { fbdFileWithRung, fbdRungOf } from '../fbd-file'
+import { diagramFileOf } from '../diagram-file'
+import { fbdRungOf } from '../fbd-file'
 import type { AgentOverlay } from '../overlay'
 import { parseArgs } from './args'
 import { checkCancelled, isCancelled, refusedOnceCancelled, STOPPED_OUTPUT } from './cancel'
@@ -464,10 +465,10 @@ const sinkOrder = (diagram: Diagram, nodes: readonly Node[]): string[] => {
 }
 
 function applyRung(store: OpenPLCStore, diagram: Diagram, nodes: Node[]): ApplyResult {
-  const path = new RegExp(`^pous/[^/]+/${diagram.pou}\\.fbd$`)
-  const live = listProjectFiles(store).find((spec) => path.test(spec.path))
-  if (!live) return refuse(`POU ${diagram.pou} has no FBD file`)
-  const content = fbdFileWithRung(diagram.pou, diagram.pouType, live.content, { ...diagram.rung, nodes })
+  const file = diagramFileOf(store, diagram.pou)
+  if (!file || file.language !== 'fbd') return refuse(`POU ${diagram.pou} has no FBD file`)
+  const body = typeof file.body === 'object' && file.body !== null ? file.body : {}
+  const content = file.withBody({ ...body, rung: { ...diagram.rung, nodes } })
   return applyPouText(store, diagram.pou, content).success
     ? { ok: true }
     : refuse(`POU ${diagram.pou} could not be applied`)
