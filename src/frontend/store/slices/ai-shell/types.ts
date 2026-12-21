@@ -22,6 +22,11 @@ export type AIShellSlice = {
   aiShell: {
     /** True while the agent's shell runs a command. */
     running: boolean
+    /**
+     * The review action (accept, reject) being applied to the project, or null: `all`, `item:<id>` for a command,
+     * `file:<path>` for a file, `other` for a part of a file.
+     */
+    reviewing: string | null
     textChanges: AgentTextChange[]
     changeItems: AgentChangeItem[]
     /** Pending changes that no longer apply to the live project, with the reason. */
@@ -38,11 +43,12 @@ export type AIShellSlice = {
 
 export type AIShellActions = {
   setRunning: (running: boolean) => void
+  setReviewing: (reviewing: string | null) => void
   setReview: (review: { textChanges: AgentTextChange[]; changeItems: AgentChangeItem[]; failures: string[] }) => void
   setError: (error: string | null) => void
   selectPath: (path: string | null) => void
   reset: () => void
-  /** Ends the agent session of this store's project, dropping its pending changes. */
+  /** Ends the agent session of this store's project, dropping its pending changes, and tells `onAgentSessionEnd`. */
   endSession: () => void
 }
 

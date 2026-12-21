@@ -3,6 +3,7 @@ import type { Edge, Node } from '@xyflow/react'
 import { emitFbdBody } from '../../../backend/shared/transpilers/st-transpiler/walker/fbd'
 import type { FBDRungState, PLCPou, PLCVariable } from '../../../middleware/shared/ports/types'
 import type { OpenPLCStore } from '../../store'
+import { snappedNodes } from '../../store/slices/fbd/utils/fbd-layout'
 import { buildFbdFromText, type FbdTextContext, fbdToText } from '../../store/slices/fbd/utils/fbd-text'
 import { FbdTextError, parseFbd, printFbd } from '../../utils/fbd-text/syntax'
 import { parseGraphicalPouFromString, readGraphicalPouSections } from '../../utils/PLC/pou-text-parser'
@@ -13,7 +14,10 @@ import { createBlockSignatureResolver } from '../../utils/PLC/xml-parser/block-s
 export const MAX_FBD_TEXT_BYTES = 1_000_000
 export const MAX_FBD_ELEMENTS = 5_000
 
-export type FbdFileResult = { ok: true; content: string; variablesText: string } | { ok: false; reason: string }
+/** `notes` tells what the layout could not do as the text asked. */
+export type FbdFileResult =
+  | { ok: true; content: string; variablesText: string; notes: string[] }
+  | { ok: false; reason: string }
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
@@ -48,7 +52,7 @@ function contextFor(store: OpenPLCStore, variables: readonly PLCVariable[]): Fbd
 }
 
 /** The ST the compiler would emit for the body: shown for a diagram the text form cannot express. */
-function stOf(rung: FBDRungState): string {
+export function fbdBodySt(rung: FBDRungState): string {
   try {
     return emitFbdBody({
       rung: {
@@ -75,7 +79,21 @@ function stOf(rung: FBDRungState): string {
 }
 
 const bodyText = (rung: FBDRungState, context: FbdTextContext): string =>
-  printFbd(fbdToText(rung, context, () => stOf(rung)))
+  printFbd(fbdToText(rung, context, () => fbdBodySt(rung)))
+
+/** The diagram with every element on the grid; the same object when all of them already are. */
+function onGrid(rung: FBDRungState): FBDRungState {
+  const nodes = snappedNodes(rung.nodes)
+  return nodes.every((node, index) => node === rung.nodes[index]) ? rung : { ...rung, nodes }
+}
+
+/** The POU file `liveJson` with `rung` as its diagram and everything else as it is. */
+export function fbdFileWithRung(pouName: string, pouType: string, liveJson: string, rung: FBDRungState): string {
+  const live = parseGraphicalPouFromString(liveJson, 'fbd', pouType)
+  const liveBody: unknown = live.body.value
+  const body = typeof liveBody === 'object' && liveBody !== null ? { ...liveBody, rung } : { name: pouName, rung }
+  return serializeGraphicalPouWithBody(live, JSON.stringify(body, null, 2))
+}
 
 /** The FBD POU file as the agent sees it: declarations as written, then one line per element. */
 export function fbdFileText(store: OpenPLCStore, pouType: string, json: string): string {
@@ -92,8 +110,9 @@ export function fbdFileText(store: OpenPLCStore, pouType: string, json: string):
 }
 
 /**
- * The project file for the agent's FBD text, against the live file `liveJson`. Unchanged text keeps the diagram as it
- * is; otherwise elements keep their place by id and new ones are laid out. A read-only body can only be kept.
+ * The project file for the agent's FBD text, against the live file `liveJson`. Unchanged text keeps the diagram and
+ * only puts its elements on the grid; otherwise each element goes where the text says and the ones with no position
+ * are laid out. A read-only body can only be kept.
  */
 export function fbdFileFromText(
   store: OpenPLCStore,
@@ -123,8 +142,10 @@ export function fbdFileFromText(
 
   const liveBody: unknown = live.body.value
   const liveRung = fbdRungOf(liveBody)
-  const liveText = bodyText(liveRung, contextFor(store, live.interface?.variables ?? []))
-  let rung = liveRung
+  const liveForm = fbdToText(liveRung, contextFor(store, live.interface?.variables ?? []), () => fbdBodySt(liveRung))
+  const liveText = printFbd(liveForm)
+  let rung = liveForm.kind === 'diagram' ? onGrid(liveRung) : liveRung
+  let notes: string[] = []
   if (sections.body.trim() !== liveText.trim()) {
     let parsed
     try {
@@ -141,6 +162,7 @@ export function fbdFileFromText(
     const built = buildFbdFromText(parsed, contextFor(store, sections.variables), liveRung)
     if (!built.ok) return { ok: false, reason: at(built.error) }
     rung = built.rung
+    notes = built.notes.map((note) => note.replace('<pou>', pouName))
   }
 
   const body = typeof liveBody === 'object' && liveBody !== null ? { ...liveBody, rung } : { name: pouName, rung }
@@ -154,5 +176,6 @@ export function fbdFileFromText(
     ok: true,
     content: serializeGraphicalPouWithBody(pou, JSON.stringify(body, null, 2)),
     variablesText: sections.variablesText,
+    notes,
   }
 }

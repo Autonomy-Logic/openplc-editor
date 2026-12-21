@@ -6,12 +6,17 @@ import {
   type MkdirOptions,
   type RmOptions,
 } from '../../vendor/just-bash/browser'
+import { takeApplyNotes } from './apply-code-text'
 import type { AgentOverlay } from './overlay'
 import { isTextEditable, type ProjectFileKind } from './project-files'
 import { READ_ONLY_ROOTS } from './reference-files'
 
-/** Where the agent keeps its unit tests: outside the project, never reviewed, gone once nothing is pending. */
+/** Where the agent keeps its unit tests: outside the project, never reviewed, kept for the whole conversation. */
 export const TESTS_ROOT = '/tests'
+/** Where the agent writes throwaway POUs and tests; never part of the project. */
+export const SCRATCH_ROOT = '/scratch'
+/** The text of the files the user attached to a message. */
+export const ATTACHMENTS_ROOT = '/attachments'
 
 type WriteOptions = Parameters<InMemoryFs['writeFile']>[2]
 type ReadOptions = Parameters<InMemoryFs['readFile']>[1]
@@ -46,18 +51,31 @@ export class ProjectFs extends InMemoryFs {
   private tracking = true
   private references = new Set<string>()
   private notes: string[] = []
+  private remarks: string[] = []
 
-  constructor(private readonly overlay: AgentOverlay) {
+  /** `fixed` holds read-only files that do not depend on the project, by absolute path. */
+  constructor(
+    private readonly overlay: AgentOverlay,
+    fixed: ReadonlyMap<string, string> = new Map(),
+  ) {
     super()
     this.mkdirSync(PROJECT_ROOT, { recursive: true })
     this.mkdirSync('/tmp', { recursive: true })
     this.mkdirSync(TESTS_ROOT, { recursive: true })
+    this.mkdirSync(SCRATCH_ROOT, { recursive: true })
+    this.mkdirSync(ATTACHMENTS_ROOT, { recursive: true })
+    for (const [path, content] of fixed) {
+      this.mkdirSync(path.slice(0, path.lastIndexOf('/')) || '/', { recursive: true })
+      this.writeFileSync(path, content)
+    }
   }
 
-  /** Deletes the agent's unit tests. */
-  async clearTests(): Promise<void> {
-    await super.rm(TESTS_ROOT, { recursive: true, force: true })
-    this.mkdirSync(TESTS_ROOT, { recursive: true })
+  /** Deletes everything the agent keeps outside the project: tests, scratch files, attachments and /tmp. */
+  async clearWorkFiles(): Promise<void> {
+    for (const root of [TESTS_ROOT, SCRATCH_ROOT, ATTACHMENTS_ROOT, '/tmp']) {
+      await super.rm(root, { recursive: true, force: true })
+      this.mkdirSync(root, { recursive: true })
+    }
   }
 
   private relative(path: string): string | undefined {
@@ -86,6 +104,13 @@ export class ProjectFs extends InMemoryFs {
     return notes
   }
 
+  /** What accepted writes did differently from what was asked since the last call, one line each. */
+  takeRemarks(): string[] {
+    const remarks = this.remarks
+    this.remarks = []
+    return remarks
+  }
+
   /** Replaces the project tree with the files the agent currently sees. */
   async sync(): Promise<void> {
     const files = await this.overlay.files()
@@ -106,10 +131,22 @@ export class ProjectFs extends InMemoryFs {
   private async syncReferences(): Promise<void> {
     const files = await this.overlay.references()
     for (const path of this.references) {
-      if (!files.has(path)) await super.rm(path, { force: true })
+      if (files.has(path)) continue
+      await super.rm(path, { force: true })
+      await this.removeEmptiedFolders(path)
     }
     for (const [path, content] of files) this.writeFileSync(path, content)
     this.references = new Set(files.keys())
+  }
+
+  /** Removes the folders a deleted reference file left empty, up to its read-only root. */
+  private async removeEmptiedFolders(path: string): Promise<void> {
+    let folder = path.slice(0, path.lastIndexOf('/'))
+    while (folder.lastIndexOf('/') > 0 && (await super.exists(folder))) {
+      if ((await super.readdir(folder)).length > 0) return
+      await super.rm(folder, { force: true, recursive: true })
+      folder = folder.slice(0, folder.lastIndexOf('/'))
+    }
   }
 
   private isReadOnly(path: string): boolean {
@@ -156,6 +193,10 @@ export class ProjectFs extends InMemoryFs {
       } else {
         const result = await this.overlay.writeText(rel, now)
         if (!result.ok) this.notes.push(`${path}: write refused: ${result.reason}`)
+        else if (kind.kind === 'pou' && kind.language === 'fbd') {
+          const remarks = takeApplyNotes(await this.overlay.shadowStore())
+          this.remarks.push(...remarks.map((remark) => `${path}: note: ${remark}`))
+        }
       }
     }
     for (const path of this.getAllPaths()) {

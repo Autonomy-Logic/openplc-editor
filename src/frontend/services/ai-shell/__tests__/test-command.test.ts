@@ -4,6 +4,7 @@ import { createTestStore } from '@root/frontend/store/testing'
 import type { RunUnitTestsArgs, UnitTestRun } from '@root/middleware/shared/ports/compiler-port'
 import { setUnitTestRunner } from '@root/middleware/shared/ports/unit-test-runner'
 
+import { STOPPED_EXIT_CODE } from '../agent-shell'
 import { agentShellSession, AgentShellSession, endAgentShellSession } from '../session'
 
 const SCALE = 'pous/functions/Gain.st'
@@ -160,22 +161,22 @@ describe('agent tests', () => {
     expect((await run('ls /tests')).stdout).toContain('scale.st')
   })
 
-  it('are gone once accepting leaves nothing pending', async () => {
+  it('stay after accepting everything, for the rest of the conversation', async () => {
     await run(`sed -i 's/^Gain := X;$/Gain := X * 2;/' ${SCALE}`)
     await run(`cat > /tests/scale.st <<'EOF'\n${TEST}EOF`)
 
     expect(await session.acceptAll()).toBe(true)
 
-    expect((await run('ls /tests')).stdout).toBe('')
+    expect((await run('ls /tests')).stdout).toBe('scale.st\n')
   })
 
-  it('are gone after reject all', async () => {
+  it('stay after rejecting everything, for the rest of the conversation', async () => {
     await run(`sed -i 's/^Gain := X;$/Gain := X * 2;/' ${SCALE}`)
     await run(`cat > /tests/scale.st <<'EOF'\n${TEST}EOF`)
 
     expect(await session.rejectAll()).toBe(true)
 
-    expect((await run('ls /tests')).stdout).toBe('')
+    expect((await run('ls /tests')).stdout).toBe('scale.st\n')
   })
 
   it('are gone when the session ends, as on a reload', async () => {
@@ -207,5 +208,25 @@ describe('writing a file back to its live content', () => {
     await run(`sed -i 's/^Gain := X \\* 2;$/Gain := X;/' ${SCALE}`)
 
     expect(session.overlay.hasPending()).toBe(false)
+  })
+})
+
+describe('a cancelled openplc test', () => {
+  it('ends at once and drops the result of the run it handed over', async () => {
+    await run(`cat > /tests/scale.st <<'EOF'\n${TEST}EOF`)
+    let finish: () => void = () => undefined
+    setUnitTestRunner((args) => {
+      calls.push(args)
+      return new Promise<UnitTestRun>((resolve) => (finish = () => resolve(answer)))
+    })
+    setTimeout(() => session.cancelCommands(), 50)
+    const result = await session.run('openplc test')
+    expect(result.exitCode).toBe(STOPPED_EXIT_CODE)
+    expect(result.stdout).toBe('')
+    expect(calls).toHaveLength(1)
+    expect((await session.run('echo next')).stdout).toBe('next\n')
+    finish()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect((await session.run('echo after')).stdout).toBe('after\n')
   })
 })

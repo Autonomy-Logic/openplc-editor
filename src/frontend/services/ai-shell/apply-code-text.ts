@@ -14,6 +14,15 @@ export type ApplyResult = { ok: true } | { ok: false; reason: string }
 
 const refuse = (reason: string): ApplyResult => ({ ok: false, reason })
 
+const applyNotes = new WeakMap<OpenPLCStore, string[]>()
+
+/** What the last text applied to `store` could not do as asked, once: the notes are forgotten when read. */
+export function takeApplyNotes(store: OpenPLCStore): string[] {
+  const notes = applyNotes.get(store) ?? []
+  applyNotes.delete(store)
+  return notes
+}
+
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
 const HMI_HEADER = /^\s*(?:\{[^}]*\}\s*)*FUNCTION_BLOCK\s+(\w+)/i
@@ -47,11 +56,10 @@ function applyGraphical(store: OpenPLCStore, name: string, language: 'ld' | 'fbd
     return match?.[1] === name && match[2] === language
   })
   if (!live) return refuse(`POU ${name} has no ${language === 'ld' ? 'Ladder' : 'FBD'} file`)
-  const converted =
-    language === 'ld'
-      ? ladderFileFromText(store, name, pou.pouType, content, live.content)
-      : fbdFileFromText(store, name, pou.pouType, content, live.content)
+  const fbd = language === 'fbd' ? fbdFileFromText(store, name, pou.pouType, content, live.content) : undefined
+  const converted = fbd ?? ladderFileFromText(store, name, pou.pouType, content, live.content)
   if (!converted.ok) return refuse(converted.reason)
+  applyNotes.set(store, fbd?.ok ? fbd.notes : [])
   const declarations = checkDeclarations(store, converted.variablesText)
   if (!declarations.ok) return declarations
   return applyPouText(store, name, converted.content).success

@@ -1,8 +1,16 @@
+import { openAgentChange } from '../../../../../services/ai-shell/session'
 import { pouOfPath } from '../../../../../services/pou-diff/pou-diff'
 import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../../store'
 import { FileDiffView } from '../diff-viewer/file-diff-view'
 import { PouDiffSurface } from '../pou-diff/surface'
-import { ACCEPT_BUTTON, AgentPouReviewBar, AgentPouReviewBoundary, REJECT_BUTTON, useReviewRunner } from './pou-review'
+import {
+  ACCEPT_BUTTON,
+  AgentPouReviewBar,
+  AgentPouReviewBoundary,
+  REJECT_BUTTON,
+  ReviewWorking,
+  useReviewRunner,
+} from './pou-review'
 
 /** A POU the agent created, drawn by the editor of its language against the agent's version of the project. */
 function NewPouReview({ name }: { name: string }) {
@@ -30,7 +38,7 @@ export function AgentReviewEditor() {
   const store = useOpenPLCStoreApi()
   const { textChanges, selectedPath, error } = useOpenPLCStore((state) => state.aiShell)
   const pous = useOpenPLCStore((state) => state.project.data.pous)
-  const { busy, run } = useReviewRunner(store)
+  const { busy, reviewing, run } = useReviewRunner(store)
   const change = textChanges.find((candidate) => candidate.path === selectedPath) ?? textChanges[0]
   const isDark = useOpenPLCStore((state) => state.workspace.systemConfigs.shouldUseDarkMode)
 
@@ -54,17 +62,24 @@ export function AgentReviewEditor() {
                   You changed this file after the agent wrote it
                 </span>
               )}
+              {pouName !== undefined && (
+                <button type='button' className={REJECT_BUTTON} onClick={() => openAgentChange(store, change.path)}>
+                  {change.diagram ? 'View as diagram' : 'View in editor'}
+                </button>
+              )}
               {change.command ? (
                 <span className='text-xs text-neutral-500 dark:text-neutral-400'>
                   Preview of “{change.command.summary}”: accept or reject it in the changes list
                 </span>
+              ) : reviewing === `file:${change.path}` || reviewing === 'all' ? (
+                <ReviewWorking />
               ) : (
                 <>
                   <button
                     type='button'
                     className={ACCEPT_BUTTON}
                     disabled={busy || Boolean(change.conflict)}
-                    onClick={() => run((session) => session.acceptFile(change.path))}
+                    onClick={() => run((session) => session.acceptFile(change.path), `file:${change.path}`)}
                   >
                     Accept file
                   </button>
@@ -72,7 +87,7 @@ export function AgentReviewEditor() {
                     type='button'
                     className={REJECT_BUTTON}
                     disabled={busy}
-                    onClick={() => run((session) => session.rejectFile(change.path))}
+                    onClick={() => run((session) => session.rejectFile(change.path), `file:${change.path}`)}
                   >
                     Reject file
                   </button>

@@ -104,12 +104,12 @@ describe('device commands', () => {
     expect(overlay.pendingCommands()[0].summary).toContain('flushSeconds')
   })
 
-  it('mounts the vendor package and libraries read-only', async () => {
+  it('mounts the vendor package read-only, and no libraries folder', async () => {
     expect((await run('ls /packages/com.vendor.a/screens')).stdout).toContain('Serial.json')
-    expect((await run('cat /libraries/README')).stdout).toContain('Enabled:')
+    expect((await shell.run('ls /libraries')).exitCode).not.toBe(0)
     const write = await shell.run('echo x > /packages/com.vendor.a/package.json')
     expect(write.exitCode).not.toBe(0)
     expect(write.stderr).toContain('read-only')
-    expect((await shell.run('rm /libraries/README')).stderr).toContain('read-only')
+    expect((await shell.run('rm /packages/com.vendor.a/package.json')).stderr).toContain('read-only')
   })
 })

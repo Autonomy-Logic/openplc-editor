@@ -27,6 +27,7 @@ import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../store'
 import type { AIReviewCheckpoint } from '../../../../store/slices/ai/types'
 import { EdgeSignInModal } from '../../../_organisms/edge-sign-in-modal'
 import { AgentChangesList } from './agent-changes-list'
+import { AgentUsage } from './agent-usage'
 import { AIChatInput } from './ai-chat-input'
 import { AIChatTurn } from './ai-chat-message'
 import { AIChatSignInNotice } from './ai-chat-sign-in'
@@ -35,6 +36,7 @@ import { AIConversationList } from './ai-conversation-list'
 import { AISettingsPopover } from './ai-settings-popover'
 import { AITierBadge } from './ai-tier-badge'
 import { AIToolStatus, type ToolStatusEntry } from './ai-tool-status'
+import { useAgentTurn } from './use-agent-turn'
 import { useAssistantAccess } from './use-assistant-access'
 import { useStickToBottom } from './use-stick-to-bottom'
 
@@ -88,8 +90,12 @@ export const AIChatPanel = ({ transpileProject }: AIChatPanelProps = {}) => {
   const projectPath = useOpenPLCStore((s) => s.project.meta.path)
   const projectId = isRemoteProjectPath(projectPath) ? projectPath : undefined
   const abortRef = useRef<AbortController | null>(null)
-  const [streamingMessageId, setStreamingMessageId] = useState<string | null>(null)
+  const [assistantStreamingId, setStreamingMessageId] = useState<string | null>(null)
   const [toolStatuses, setToolStatuses] = useState<ToolStatusEntry[]>([])
+  // Where a shell agent can be reached, chat turns go to it and the assistant's own path is not used.
+  const agentTurn = useAgentTurn()
+  // A shell agent turn keeps running while the panel is closed; its state is not the panel's.
+  const streamingMessageId = agentTurn.streamingMessageId ?? assistantStreamingId
   // Latched once this turn produces diff hunks; reset per turn and on Keep/Undo.
   const [hadDiffsThisTurn, setHadDiffsThisTurn] = useState(false)
 
@@ -264,7 +270,13 @@ export const AIChatPanel = ({ transpileProject }: AIChatPanelProps = {}) => {
   ])
 
   const handleSend = useCallback(
-    async (userMessage: string) => {
+    async (userMessage: string, files: readonly File[] = []) => {
+      if (agentTurn.available) {
+        followTail()
+        await agentTurn.send(userMessage, files)
+        return
+      }
+
       // Guard only: the composer is disabled in this state.
       if (!ai) {
         setAIError('AI is not available on this platform.')
@@ -533,6 +545,7 @@ export const AIChatPanel = ({ transpileProject }: AIChatPanelProps = {}) => {
     [
       store,
       ai,
+      agentTurn,
       needsSignIn,
       noteRefusal,
       pouName,
@@ -554,16 +567,20 @@ export const AIChatPanel = ({ transpileProject }: AIChatPanelProps = {}) => {
   )
 
   const handleCancel = useCallback(() => {
+    agentTurn.cancel()
+    // A stopped shell agent turn ends by itself, once it has reported what it used.
+    if (agentTurn.running) return
     abortRef.current?.abort()
     abortRef.current = null
     setStreamingMessageId(null)
     setAgenticLoopRunning(false)
     setAILoading(false)
-  }, [setAgenticLoopRunning, setAILoading])
+  }, [agentTurn, setAgenticLoopRunning, setAILoading])
 
   const handleClear = useCallback(() => {
+    agentTurn.reset()
     clearConversation()
-  }, [clearConversation])
+  }, [agentTurn, clearConversation])
 
   const turnMutated = toolStatuses.some((s) => s.status === 'success' && isMutatingTool(s.toolName))
   // Non-diff mutations have no per-hunk controls; only the bar can keep/revert them.
@@ -622,10 +639,10 @@ export const AIChatPanel = ({ transpileProject }: AIChatPanelProps = {}) => {
           <button
             type='button'
             onClick={handleClear}
-            className='rounded px-2 py-1 text-[12px] text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-800 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-white'
-            title='Clear conversation'
+            className='cursor-pointer rounded px-2 py-1 text-[12px] text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-800 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-white'
+            title={agentTurn.available ? 'Start over: the agent forgets this conversation' : 'Clear conversation'}
           >
-            Clear
+            {agentTurn.available ? 'Clear context' : 'Clear'}
           </button>
         )}
         {ai?.conversations && (
@@ -729,19 +746,24 @@ export const AIChatPanel = ({ transpileProject }: AIChatPanelProps = {}) => {
       </div>
 
       {/* Where the build opens the sign-in dialog by itself, no second one is offered. */}
-      {needsSignIn && (
+      {needsSignIn && !agentTurn.available && (
         <AIChatSignInNotice
           reason={signInReason}
           onSignIn={capabilities.requiresEdgeAccount ? undefined : () => setSignInOpen(true)}
         />
       )}
 
+      {agentTurn.available && <AgentUsage usage={agentTurn.usage} />}
+
       <AIChatInput
-        onSend={(msg) => void handleSend(msg)}
+        onSend={(msg, files) => void handleSend(msg, files)}
+        attachments={agentTurn.available}
         onCancel={handleCancel}
         isLoading={!!streamingMessageId}
-        disabled={!ai || needsSignIn}
-        disabledReason={needsSignIn ? 'Sign in to Autonomy Edge to use the assistant.' : undefined}
+        disabled={!agentTurn.available && (!ai || needsSignIn)}
+        disabledReason={
+          needsSignIn && !agentTurn.available ? 'Sign in to Autonomy Edge to use the assistant.' : undefined
+        }
       />
 
       {needsSignIn && edgeAccount && !capabilities.requiresEdgeAccount && (

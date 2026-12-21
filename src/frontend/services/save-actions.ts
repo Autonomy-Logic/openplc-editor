@@ -1065,6 +1065,11 @@ export function applyPouText(store: OpenPLCStore, pouName: string, content: stri
     if (parsed.documentation !== undefined) {
       state.projectActions.updatePouDocumentation(pouName, parsed.documentation)
     }
+    // The return type is part of the file's header, so an edit to it is applied like the rest of the file.
+    const returnType = parsed.interface?.returnType
+    if (pou.pouType === 'function' && returnType && returnType !== pou.interface?.returnType) {
+      state.projectActions.updatePouReturnType(pouName, returnType)
+    }
 
     if (language === 'ld' && parsed.body.value) {
       state.ladderFlowActions.addLadderFlow(parsed.body.value as LadderFlowType)
