@@ -19,11 +19,13 @@ import { POU_LAYOUT_HELP, POU_LAYOUT_VERBS, runPouLayoutCommand } from './pou-la
 import { POU_ST_HELP, runPouStCommand } from './pou-st-command'
 import { runScratchCommand, SCRATCH_HELP } from './scratch-command'
 import { buildSettingsCommand, SETTINGS_HELP } from './settings-commands'
+import { buildSfcCommand, SFC_HELP } from './sfc-commands'
 import { BUILD_HELP, type CommandOutput, runBuildCommand, runTestCommand, TEST_HELP } from './test-command'
 
 /** Every usage line of the command, in the order the full help prints them. */
 export const HELP_LINES: readonly string[] = [
   ...ELEMENT_HELP,
+  ...SFC_HELP,
   ...CONFIG_HELP,
   ...OPCUA_HELP,
   ...ETHERCAT_HELP.slice(1),
@@ -81,6 +83,7 @@ const EXTRA: Record<string, ((verb: string, args: ParsedArgs) => BuiltCommand) |
   library: withHelp(LIBRARY_HELP, buildLibraryCommand),
   pin: withHelp(PIN_HELP, buildPinCommand),
   io: withHelp(IO_HELP, buildIoCommand),
+  sfc: buildSfcCommand,
 }
 
 const result = (stdout: string, stderr: string, exitCode: number): CommandOutput => ({ stdout, stderr, exitCode })

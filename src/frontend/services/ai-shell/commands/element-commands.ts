@@ -2,10 +2,10 @@ import type { OpenPLCStore } from '../../../store'
 import { findAllReferencesToDataType } from '../../../utils/data-type-references'
 import type { ApplyResult } from '../apply-code-text'
 import type { ParsedArgs } from './args'
-import { built, type BuiltCommand, fromResponse, refuse, usage } from './command-kit'
+import { built, type BuiltCommand, fromResponse, refuse, summarizedCommand, usage } from './command-kit'
 
 const POU_TYPES = ['program', 'function', 'function-block'] as const
-const POU_LANGUAGES = ['st', 'il', 'python', 'cpp', 'ld', 'fbd'] as const
+const POU_LANGUAGES = ['st', 'il', 'python', 'cpp', 'ld', 'fbd', 'sfc'] as const
 const DATA_TYPE_KINDS = ['structure', 'enumerated', 'array'] as const
 const HMI_KINDS = ['screen', 'widget'] as const
 
@@ -22,6 +22,16 @@ const LANGUAGE_LABEL: Record<PouLanguage, string> = {
   cpp: 'C/C++',
   ld: 'Ladder',
   fbd: 'FBD',
+  sfc: 'SFC',
+}
+
+/** The summary of deleting POU `name`: an SFC POU names the blocks that go with it. */
+function deleteSummary(store: OpenPLCStore, name: string): string {
+  const blocks = store
+    .getState()
+    .sfcBlocks.filter((block) => block.pou === name)
+    .map((block) => block.name)
+  return blocks.length === 0 ? `Delete POU ${name}` : `Delete POU ${name} with its blocks ${blocks.join(', ')}`
 }
 
 function pouCommand(verb: string, args: ParsedArgs): BuiltCommand {
@@ -32,17 +42,26 @@ function pouCommand(verb: string, args: ParsedArgs): BuiltCommand {
     if (!name || !type || !language) {
       return usage(`openplc pou create <name> --type ${POU_TYPES.join('|')} --language ${POU_LANGUAGES.join('|')}`)
     }
+    if (type === 'function' && language === 'sfc') {
+      return usage('SFC is for programs and function blocks: --type program|function-block --language sfc')
+    }
     return built(`Create ${LANGUAGE_LABEL[language]} ${type} ${name}`, (store) =>
       createPou(store, name, type, language),
     )
   }
   if (verb === 'delete' && name) {
-    return built(`Delete POU ${name}`, (store) => {
-      if (!store.getState().project.data.pous.some((pou) => pou.name === name)) {
-        return refuse(`POU ${name} does not exist`)
-      }
-      return fromResponse(store.getState().pouActions.delete(name), `POU ${name} not deleted`)
-    })
+    return summarizedCommand(
+      `Delete POU ${name}`,
+      (store) => deleteSummary(store, name),
+      (store) => {
+        if (!store.getState().project.data.pous.some((pou) => pou.name === name)) {
+          return refuse(`POU ${name} does not exist`)
+        }
+        const block = store.getState().sfcBlocks.find((candidate) => candidate.name === name)
+        if (block) return refuse(`${name} is a block of ${block.pou}: remove it with openplc sfc block remove`)
+        return fromResponse(store.getState().pouActions.delete(name), `POU ${name} not deleted`)
+      },
+    )
   }
   if (verb === 'rename' && name && newName) {
     return built(`Rename POU ${name} to ${newName}`, (store) =>

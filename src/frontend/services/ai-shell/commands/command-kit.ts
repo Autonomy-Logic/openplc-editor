@@ -29,6 +29,29 @@ export const built = (summary: string, apply: ChangeCommand['apply']): BuiltComm
   command: { id: commandId(), summary, apply: guarded(apply) },
 })
 
+/** A command whose summary `summarize` writes from the project before the first time it runs (on the shadow). */
+export function summarizedCommand(
+  label: string,
+  summarize: (store: OpenPLCStore) => string,
+  apply: ChangeCommand['apply'],
+): BuiltCommand {
+  let summarized = false
+  const command: ChangeCommand = {
+    id: commandId(),
+    summary: label,
+    apply: guarded(async (store) => {
+      const summary = summarized ? command.summary : summarize(store)
+      const result = await apply(store)
+      if (result.ok && !summarized) {
+        command.summary = summary
+        summarized = true
+      }
+      return result
+    }),
+  }
+  return { ok: true, command }
+}
+
 /**
  * A command whose summary lists what it changed in the entity `read` returns, worked out the first
  * time it runs (on the shadow project).
