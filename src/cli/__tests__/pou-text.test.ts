@@ -143,7 +143,7 @@ describe('openplc-cli export-text and import-text', () => {
     )
     expect(result.exitCode).toBe(0)
     expect(JSON.parse(out[0])).toMatchObject({ ok: true, pou: 'Flow', language: 'fbd' })
-    expect(out[0]).toContain('@t0 = T0:TON(IN := Start, PT := T#2s)')
+    expect(out[0]).toContain('@t0 = T0:TON(IN := Start AT 0,2, PT := T#2s AT 0,5) AT 11,0')
   })
 
   it('imports edited FBD text into the .fbd file', async () => {

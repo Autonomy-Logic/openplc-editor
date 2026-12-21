@@ -1,7 +1,8 @@
 import type { OpenPLCStore } from '../../store'
 import { withoutOpeningEditors } from '../../store/quiet-open'
-import { applyPouText } from '../save-actions'
+import { applyPouText, listProjectFiles } from '../save-actions'
 import { applyCodeText, type ApplyResult } from './apply-code-text'
+import { applyUpdatingBlocks } from './block-sync'
 import { isTextEditable, type ProjectFile, type ProjectFileKind, snapshotProject } from './project-files'
 import { referenceFiles } from './reference-files'
 import { copyProjectState, createShadowStore } from './shadow-store'
@@ -25,6 +26,8 @@ type TextOp = {
   content: string
   /** The live file's content when the agent wrote; accepting is refused once the user changes it. */
   baseLive: string | undefined
+  /** Other files the write changed on the shadow project, as saved: diagrams using a block whose pins it changed. */
+  touched?: ReadonlySet<string>
 }
 /** One command of a change, with the paths whose content it changed on the shadow project when it ran. */
 type CommandPart = { command: ChangeCommand; touched: ReadonlySet<string> }
@@ -56,6 +59,19 @@ type Snapshot = Map<string, ProjectFile>
 function changedPaths(before: Snapshot, after: Snapshot): string[] {
   const paths = new Set([...before.keys(), ...after.keys()])
   return [...paths].filter((path) => before.get(path)?.content !== after.get(path)?.content)
+}
+
+/** The file as stored: a diagram's JSON, any other file's content. */
+const storedForm = (file: ProjectFile | undefined): string | undefined => file?.saved ?? file?.content
+
+/** Every project file as stored, by path, without the text forms the agent reads. */
+const storedFiles = (store: OpenPLCStore): Map<string, string> =>
+  new Map(listProjectFiles(store).map((spec) => [spec.path, spec.content]))
+
+/** Paths whose stored form differs between two snapshots; a diagram can change while its text form does not. */
+function changedFiles(before: Snapshot, after: Snapshot): string[] {
+  const paths = new Set([...before.keys(), ...after.keys()])
+  return [...paths].filter((path) => storedForm(before.get(path)) !== storedForm(after.get(path)))
 }
 
 const GRAPHICAL_LANGUAGES: ReadonlySet<string> = new Set(['ld', 'fbd'])
@@ -200,17 +216,30 @@ export class AgentOverlay {
       if (this.readBase.has(path) && this.readBase.get(path) !== liveContent) {
         return refuse(`${path} was changed by the user since you last read it; read it again`)
       }
+      const before = storedFiles(shadow)
       const result = applyCodeText(shadow, file.kind, content)
       if (!result.ok) {
         await this.rebuild()
         return result
       }
+      const after = storedFiles(shadow)
+      const others = [...after.keys()].filter(
+        (changed) => changed !== path && after.get(changed) !== before.get(changed),
+      )
       const last = this.lastTextOp(path)
       const baseLive = last ? last.op.baseLive : liveContent
       const replaceable = last !== undefined && this.ops.slice(last.index + 1).every((op) => op.type === 'text')
+      const liveFiles = storedFiles(this.live)
+      const touched = new Set(
+        [...(last && replaceable ? (last.op.touched ?? []) : []), ...others].filter(
+          (changed) => after.get(changed) !== liveFiles.get(changed),
+        ),
+      )
       if (last && replaceable) this.ops.splice(last.index, 1)
       // Writing the live content back leaves nothing to review for this file.
-      if (content !== liveContent || (last && !replaceable)) this.ops.push({ type: 'text', path, content, baseLive })
+      if (content !== liveContent || (last && !replaceable) || touched.size > 0) {
+        this.ops.push({ type: 'text', path, content, baseLive, ...(touched.size > 0 ? { touched } : {}) })
+      }
       this.builtFrom = this.live.getState()
       return { ok: true }
     })
@@ -267,13 +296,14 @@ export class AgentOverlay {
       for (const [path, file] of shadowFiles) {
         if (!isTextEditable(file.kind)) continue
         const live = liveFiles.get(path)?.content
-        if (live === file.content) continue
+        const followsWrite = this.touchedByWrite(path)
+        if (live === file.content && !(followsWrite && storedForm(liveFiles.get(path)) !== storedForm(file))) continue
         const op = this.lastTextOp(path)?.op
         const conflict =
           op && op.baseLive !== undefined && op.baseLive !== live
             ? 'changed by the user after the agent wrote it'
             : undefined
-        const command = op ? undefined : this.commandBehind(path)
+        const command = op || followsWrite ? undefined : this.commandBehind(path)
         const liveSaved = liveFiles.get(path)?.saved
         const saved = file.saved !== undefined ? { live: liveSaved ?? '', shadow: file.saved } : undefined
         changes.push({
@@ -287,6 +317,11 @@ export class AgentOverlay {
       }
       return changes
     })
+  }
+
+  /** True when an agent write to another file changed `path` too. */
+  private touchedByWrite(path: string): boolean {
+    return this.ops.some((op) => op.type === 'text' && op.touched?.has(path) === true)
   }
 
   /** The pending command a change to `path` comes from, for a path no agent write touched. */
@@ -321,9 +356,21 @@ export class AgentOverlay {
     if (!isDiagram || kind.kind !== 'pou' || saved === undefined) {
       return applyCodeText(this.live, liveFile.kind, shadowFile.content)
     }
-    return applyPouText(this.live, kind.name, saved).success
-      ? { ok: true }
-      : refuse(`POU ${kind.name} could not be applied`)
+    return applyUpdatingBlocks(this.live, kind.name, () =>
+      applyPouText(this.live, kind.name, saved).success
+        ? { ok: true }
+        : refuse(`POU ${kind.name} could not be applied`),
+    ).result
+  }
+
+  /** Follows the files an accepted write changed besides `path` (the diagrams using a block it changed). */
+  private followOtherChanges(before: Snapshot, path: string): void {
+    const after = snapshotProject(this.live)
+    for (const changed of changedFiles(before, after)) {
+      const file = after.get(changed)
+      if (changed !== path && file) this.markUnsaved(file.kind)
+    }
+    this.rebase(before, after, path)
   }
 
   private dropTextOps(path: string): void {
@@ -354,18 +401,21 @@ export class AgentOverlay {
     const shadowFile = snapshotProject(await this.current()).get(path)
     if (this.disposed) return refuse(CLOSED)
     const liveFile = snapshotProject(this.live).get(path)
-    if (!shadowFile || shadowFile.content === liveFile?.content) return refuse(`${path} has no pending change`)
+    const unchanged = shadowFile?.content === liveFile?.content && storedForm(shadowFile) === storedForm(liveFile)
+    if (!shadowFile || unchanged) return refuse(`${path} has no pending change`)
     const op = this.lastTextOp(path)?.op
-    const command = op ? undefined : this.commandBehind(path)
+    const command = op || this.touchedByWrite(path) ? undefined : this.commandBehind(path)
     if (command) return refuse(`accept or reject '${command.summary}'`)
     if (!liveFile) return refuse(`${path} exists only in pending changes; accept its creation first`)
     if (op && this.isConflict(op, liveFile.content)) {
       return refuse(`${path} was changed by the user after the agent wrote it; reject it or ask the agent to redo it`)
     }
     const whole = content === shadowFile.content
+    const before = snapshotProject(this.live)
     const result = whole ? this.applyShadowFile(shadowFile, liveFile) : applyCodeText(this.live, liveFile.kind, content)
     if (!result.ok) return result
     this.markUnsaved(liveFile.kind)
+    this.followOtherChanges(before, path)
     const accepted = this.liveContent(path)
     this.readBase.set(path, accepted)
     if (whole) {
@@ -395,9 +445,10 @@ export class AgentOverlay {
     })
   }
 
-  /** Follows a live change made by an accepted command, so it does not read as a user edit. */
-  private rebase(before: Snapshot, after: Snapshot): void {
+  /** Follows a live change made by an accepted change, so it does not read as a user edit; `except` is left alone. */
+  private rebase(before: Snapshot, after: Snapshot, except?: string): void {
     for (const path of changedPaths(before, after)) {
+      if (path === except) continue
       const from = before.get(path)?.content
       const to = after.get(path)?.content
       for (const op of this.ops) if (op.type === 'text' && op.path === path && op.baseLive === from) op.baseLive = to
@@ -476,8 +527,10 @@ export class AgentOverlay {
         `${op.path} was changed by the user after the agent wrote it; reject it or ask the agent to redo it`,
       )
     }
+    const before = snapshotProject(this.live)
     const result = applyCodeText(this.live, liveFile.kind, op.content)
     if (!result.ok) return refuse(withPath(op.path, result.reason))
+    this.followOtherChanges(before, op.path)
     const accepted = this.liveContent(op.path)
     this.ops.splice(index, 1)
     for (const later of this.ops) {

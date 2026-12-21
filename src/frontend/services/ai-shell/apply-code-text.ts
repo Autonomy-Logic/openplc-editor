@@ -6,6 +6,13 @@ import { parseDataTypeFromText } from '../../utils/PLC/data-type-declarations'
 import { parseGlobalVariableListFromText } from '../../utils/PLC/global-variable-list-text-parser'
 import { parseTextualPouFromString } from '../../utils/PLC/pou-text-parser'
 import { applyDataTypeText, applyPouText, listProjectFiles } from '../save-actions'
+import { applyUpdatingBlocks } from './block-sync'
+import {
+  misplacedDataTypeComment,
+  misplacedGlobalVariableListComment,
+  misplacedPouComment,
+  misplacedResourceGlobalComment,
+} from './comment-places'
 import { fbdFileFromText } from './fbd-file'
 import { ladderFileFromText } from './ladder-file'
 import type { ProjectFileKind } from './project-files'
@@ -56,6 +63,8 @@ function applyGraphical(store: OpenPLCStore, name: string, language: 'ld' | 'fbd
     return match?.[1] === name && match[2] === language
   })
   if (!live) return refuse(`POU ${name} has no ${language === 'ld' ? 'Ladder' : 'FBD'} file`)
+  const misplaced = misplacedPouComment(content, pou.pouType, language)
+  if (misplaced) return refuse(misplaced)
   const fbd = language === 'fbd' ? fbdFileFromText(store, name, pou.pouType, content, live.content) : undefined
   const converted = fbd ?? ladderFileFromText(store, name, pou.pouType, content, live.content)
   if (!converted.ok) return refuse(converted.reason)
@@ -71,6 +80,8 @@ function applyPou(store: OpenPLCStore, name: string, content: string): ApplyResu
   const state = store.getState()
   const pou = state.project.data.pous.find((p) => p.name === name)
   if (!pou) return refuse(`POU ${name} does not exist`)
+  const misplaced = misplacedPouComment(content, pou.pouType, pou.body.language)
+  if (misplaced) return refuse(misplaced)
   let parsed
   try {
     parsed = parseTextualPouFromString(content, pou.body.language, pou.pouType)
@@ -88,6 +99,8 @@ function applyPou(store: OpenPLCStore, name: string, content: string): ApplyResu
 function applyDataType(store: OpenPLCStore, name: string, content: string): ApplyResult {
   const parsed = parseDataTypeFromText(content, name)
   if (!parsed.dataType) return refuse(parsed.error ?? `data type ${name} does not parse`)
+  const misplaced = misplacedDataTypeComment(content)
+  if (misplaced) return refuse(misplaced)
   const state = store.getState()
   if (state.project.data.dataTypes.some((dataType) => dataType.name === name)) {
     return applyDataTypeText(store, name, content).success
@@ -122,6 +135,8 @@ function applyResourceGlobals(store: OpenPLCStore, content: string): ApplyResult
   }
   const check = validateVariableSet(variables)
   if (!check.ok) return refuse(check.errors.map((e) => `${e.title}: ${e.message}`).join('; '))
+  const misplaced = misplacedResourceGlobalComment(content)
+  if (misplaced) return refuse(misplaced)
   const collision = newGlobalNameCollision(
     store.getState(),
     variables.map((variable) => variable.name),
@@ -134,6 +149,8 @@ function applyResourceGlobals(store: OpenPLCStore, content: string): ApplyResult
 function applyGlobalVariableList(store: OpenPLCStore, name: string, content: string): ApplyResult {
   const parsed = parseGlobalVariableListFromText(content, name)
   if (!parsed.globalVariableList) return refuse(parsed.error ?? `global variable list ${name} does not parse`)
+  const misplaced = misplacedGlobalVariableListComment(content)
+  if (misplaced) return refuse(misplaced)
   const actions = store.getState().projectActions
   actions.updateGlobalVariableList(name, parsed.globalVariableList.variables)
   actions.updateGlobalVariableListQualifier(name, parsed.globalVariableList.qualifier)
@@ -144,11 +161,18 @@ function applyGlobalVariableList(store: OpenPLCStore, name: string, content: str
 /** Validates the agent's text for a code file with the editor's own parsers and applies it to `store`. */
 export function applyCodeText(store: OpenPLCStore, kind: ProjectFileKind, content: string): ApplyResult {
   switch (kind.kind) {
-    case 'pou':
+    case 'pou': {
       if (!kind.editable) return refuse(`${kind.language.toUpperCase()} POUs are read-only for now`)
-      return kind.language === 'ld' || kind.language === 'fbd'
-        ? applyGraphical(store, kind.name, kind.language, content)
-        : applyPou(store, kind.name, content)
+      const language = kind.language
+      applyNotes.delete(store)
+      const { result, notes } = applyUpdatingBlocks(store, kind.name, () =>
+        language === 'ld' || language === 'fbd'
+          ? applyGraphical(store, kind.name, language, content)
+          : applyPou(store, kind.name, content),
+      )
+      if (notes.length > 0) applyNotes.set(store, [...(applyNotes.get(store) ?? []), ...notes])
+      return result
+    }
     case 'data-type':
       return applyDataType(store, kind.name, content)
     case 'hmi':

@@ -1,5 +1,12 @@
 import { HELP_LINES, HELP_TOPICS } from './commands/openplc-command'
-import { debugReference, fbdReference, ladderReference, limitsReference, unitTestReference } from './reference-docs'
+import {
+  commentsReference,
+  debugReference,
+  fbdReference,
+  ladderReference,
+  limitsReference,
+  unitTestReference,
+} from './reference-docs'
 import { REFERENCE_ROOT } from './reference-files'
 
 /** Usage of every openplc command, one section per noun, built from the lines the command itself prints. */
@@ -17,6 +24,7 @@ const README = [
   'commands.md     every openplc command',
   'ladder.md       how a Ladder POU is written as text, with examples',
   'fbd.md          how a Function Block Diagram POU is written as text, with examples',
+  'comments.md     where a comment is kept in each kind of code file',
   'unit-tests.md   how tests are written and run',
   'debugging.md    how a debug session is run from the shell: what runs, variable paths, forcing',
   'limits.md       what this editor does not have, and what is left to the user',
@@ -30,6 +38,7 @@ export function staticReferenceFiles(): Map<string, string> {
     [`${REFERENCE_ROOT}/commands.md`, commandsReference()],
     [`${REFERENCE_ROOT}/ladder.md`, ladderReference()],
     [`${REFERENCE_ROOT}/fbd.md`, fbdReference()],
+    [`${REFERENCE_ROOT}/comments.md`, commentsReference()],
     [`${REFERENCE_ROOT}/unit-tests.md`, unitTestReference()],
     [`${REFERENCE_ROOT}/debugging.md`, debugReference()],
     [`${REFERENCE_ROOT}/limits.md`, limitsReference()],

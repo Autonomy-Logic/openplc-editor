@@ -8,6 +8,7 @@ import { RefreshIcon } from '../../../../assets/icons/interface/Refresh'
 import { useIsDebuggerVisible } from '../../../../hooks/use-debug-value'
 import { useIsEditingLocked } from '../../../../hooks/use-editing-lock'
 import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../store'
+import { updateLadderBlockToDefinition } from '../../../../store/slices/ladder/utils/update-block'
 import { LibraryState } from '../../../../store/slices/library'
 import { checkVariableName } from '../../../../store/slices/project/validation/variables'
 import { cn } from '../../../../utils/cn'
@@ -33,13 +34,7 @@ import {
   DEFAULT_BLOCK_TYPE,
   DEFAULT_BLOCK_WIDTH,
 } from './utils/constants'
-import type {
-  BasicNodeData,
-  BlockNodeData,
-  BlockProps,
-  BlockVariant,
-  LadderBlockConnectedVariables,
-} from './utils/types'
+import type { BasicNodeData, BlockNodeData, BlockProps, BlockVariant } from './utils/types'
 
 export type { BlockNode, BlockNodeData, BlockVariant } from './utils/types'
 
@@ -672,189 +667,38 @@ const Block = <T extends object>(block: BlockProps<T>) => {
 
   const handleUpdateDivergence = () => {
     const { ladderFlows, libraries } = store.getState()
-    const { variables, rung, node, edges } = getLadderPouVariablesRungNodeAndEdges(pouName, pous, ladderFlows, {
+    const { variables, rung, node } = getLadderPouVariablesRungNodeAndEdges(pouName, pous, ladderFlows, {
       nodeId: id,
     })
-
     if (!node || !rung) return
 
-    const variant = (node.data as BlockNodeData<BlockVariant>)?.variant
-    if (!variant) return
-
-    const libMatch = libraries.user.find((lib) => lib.name === variant.name && lib.type === variant.type)
-    if (!libMatch) return
-
-    const libPou = pous.find((pou) => pou.name === libMatch.name)
-    if (!libPou) return
-
-    const blockVariant = node.data.variant as BlockVariant
-    const newNodeVariables = (libPou.interface?.variables ?? []).map((variable) => {
-      let newType
-      switch (variable.type.definition) {
-        case 'array':
-          newType = {
-            ...variable.type,
-            value: variable.type.value.toUpperCase(),
-            data: variable.type.data,
-          }
-          break
-        case 'base-type':
-          newType = {
-            value: variable.type.value.toUpperCase(),
-            definition: 'base-type',
-          }
-          break
-        case 'user-data-type':
-          newType = {
-            value: variable.type.value.toUpperCase(),
-            definition: 'user-data-type',
-          }
-          break
-        case 'derived':
-          newType = {
-            value: variable.type.value.toUpperCase(),
-            definition: 'derived',
-          }
-          break
-        default:
-          newType = variable.type
-      }
-      return {
-        ...variable,
-        type: newType,
-      }
-    })
-
-    if (libPou.pouType === 'function') {
-      const returnType = libPou.interface?.returnType ?? ''
-      const variable = getVariableRestrictionType(returnType)
-      newNodeVariables.push({
-        name: 'OUT',
-        class: 'output',
-        type: {
-          definition: variable.definition ?? 'derived',
-          value: returnType.toUpperCase(),
-        },
-        location: '',
-        documentation: '',
-        debug: false,
-      })
-    }
-
-    const updatedNewNode = buildBlockNode({
-      id: `BLOCK_${uuidv4()}`,
-      posX: node.position.x,
-      posY: node.position.y,
-      handleX: (node.data as BasicNodeData).handles[0].glbPosition.x,
-      handleY: (node.data as BasicNodeData).handles[0].glbPosition.y,
-      variant: {
-        name: libPou.name,
-        documentation: libPou.documentation,
-        type: blockVariant.type,
-        variables: [...newNodeVariables],
-      },
-      executionControl: (node.data as BlockNodeData<BlockVariant>).executionControl,
-    })
-
-    const connectedVariables: LadderBlockConnectedVariables = (
-      node.data as BlockNodeData<BlockVariant>
-    ).connectedVariables
-      .map((connectedVariable) => {
-        if (newNodeVariables.some((newVar) => newVar.name === connectedVariable.handleId)) {
-          return connectedVariable
-        }
-
-        if (connectedVariable.handleTableId) {
-          const matchId = newNodeVariables.find((newVar) => newVar.id === connectedVariable.handleTableId)
-          if (matchId) {
-            return { ...connectedVariable, handleId: matchId.name }
-          }
-        }
-
-        return undefined
-      })
-      .filter((v): v is NonNullable<typeof v> => v !== undefined)
-
-    updatedNewNode.data = {
-      ...updatedNewNode.data,
-      connectedVariables: connectedVariables ?? [],
-      variable: variables.selected ?? { name: '' },
-    }
-
-    if (!rung) return
-
-    const newBlockNode = { ...updatedNewNode }
-
-    let newNodes = [...rung.nodes]
-    let newEdges = [...rung.edges]
-
-    newNodes = newNodes.map((n) => (n.id === node.id ? newBlockNode : n))
-
-    // Reconcile branches before main edge remapping so branch edges get new IDs
-    const reconciled2 = reconcileBranchesIfNeeded(
-      { ...rung, nodes: newNodes, edges: newEdges },
+    const update = updateLadderBlockToDefinition(
+      rung,
       node.id,
-      newBlockNode.id,
-      newNodeVariables as BlockVariant['variables'],
-    )
-    if (reconciled2) {
-      newNodes = reconciled2.nodes
-      newEdges = reconciled2.edges
-    }
-    const reconciledHandleBranches = reconciled2?.handleBranches
-
-    // Every outgoing edge moves to the rebuilt block's primary output pin. This is also what
-    // converts a rung whose rail used to leave a VAR_IN_OUT pin — `rightHandles` included
-    // in-outs before they became input-only, so a BOOL in-out could end up as `outputConnector`
-    // and carry the rail. The rail follows the block; it is deliberately NOT re-pointed at
-    // whatever fed the pin. Ladder edges are the rung chain, not data reads, so FBD's
-    // `rewireInOutReads` would route the rail around the block here. There is always a pin to
-    // move to: `getBlockVariantAndExecutionControl` forces EN/ENO when a block has no BOOL
-    // output, so the rebuilt `outputConnector` is always present.
-    edges.source?.forEach((edge) => {
-      const newEdge = {
-        ...edge,
-        id: edge.id.replace(node.id, newBlockNode.id),
-        source: newBlockNode.id,
-        sourceHandle: newBlockNode.data.outputConnector.id,
-      }
-      newEdges = newEdges.map((e) => (e.id === edge.id ? newEdge : e))
-    })
-    edges.target?.forEach((edge) => {
-      const newEdge = {
-        ...edge,
-        id: edge.id.replace(node.id, newBlockNode.id),
-        target: newBlockNode.id,
-        targetHandle: newBlockNode.data.inputConnector.id,
-      }
-      newEdges = newEdges.map((e) => (e.id === edge.id ? newEdge : e))
-    })
-
-    const { nodes: variableNodes, edges: variableEdges } = relayoutRung(
       {
-        ...rung,
-        nodes: newNodes,
-        edges: newEdges,
-        ...(reconciledHandleBranches && { handleBranches: reconciledHandleBranches }),
+        pous,
+        userLibraries: libraries.user,
+        labelSource: pouLabelSource(store.getState().project.data, pouName),
       },
-      pouLabelSource(store.getState().project.data, pouName),
+      { id: `BLOCK_${uuidv4()}`, variable: variables.selected ?? { name: '' } },
     )
+    if (!update) return
 
     setNodes({
       editorName: pouName,
       rungId: rung.id,
-      nodes: variableNodes,
+      nodes: update.nodes,
     })
     setEdges({
       editorName: pouName,
       rungId: rung.id,
-      edges: variableEdges,
+      edges: update.edges,
     })
-    if (reconciledHandleBranches) {
+    if (update.handleBranches) {
       setHandleBranchesBlock({
         editorName: pouName,
         rungId: rung.id,
-        handleBranches: reconciledHandleBranches,
+        handleBranches: update.handleBranches,
       })
     }
   }

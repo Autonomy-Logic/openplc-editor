@@ -498,37 +498,29 @@ class Parser {
   private series(depth: number): SeriesExpr {
     if (depth > MAX_NESTING) throw new LadderTextError(this.lookahead.at, `branches nest deeper than ${MAX_NESTING}`)
     const at = this.lookahead.at
-    const items: LadderExpr[] = [this.factor(depth)]
+    const items: LadderExpr[] = []
+    // A group in parentheses with no `|` is part of this series: `A & (B & C)` is `A & B & C`.
+    const add = (expr: LadderExpr): void => {
+      if (expr.kind === 'series') items.push(...expr.items)
+      else items.push(expr)
+    }
+    add(this.factor(depth))
     for (;;) {
       if (isSymbol(this.lookahead, '&')) {
         this.take()
-        items.push(this.factor(depth))
+        add(this.factor(depth))
       } else if (isSymbol(this.lookahead, '->')) {
-        items.push(this.factor(depth))
+        add(this.factor(depth))
       } else {
         return { kind: 'series', items, at }
       }
     }
   }
 
+  /** An element, a parallel group, or a series in parentheses, which the caller splices into its own series. */
   private factor(depth: number): LadderExpr {
     const token = this.lookahead
-    if (isSymbol(token, '(')) {
-      this.take()
-      const branches = [this.series(depth + 1)]
-      while (isSymbol(this.lookahead, '|')) {
-        this.take()
-        branches.push(this.series(depth + 1))
-      }
-      this.expect(')')
-      if (branches.length < 2)
-        throw new LadderTextError(token.at, 'parentheses hold parallel branches: use | between two or more')
-      // A last branch that is only a parallel is drawn as stacked branches of this one, and reads back that way.
-      const last = branches[branches.length - 1]
-      const [inner] = last.items
-      if (last.items.length === 1 && inner.kind === 'parallel') branches.splice(-1, 1, ...inner.branches)
-      return { kind: 'parallel', branches, at: token.at }
-    }
+    if (isSymbol(token, '(')) return this.group(depth)
     if (isSymbol(token, '->')) {
       this.take()
       const variant = this.prefix(COIL_PREFIX)
@@ -539,6 +531,17 @@ class Parser {
     const variant = this.prefix(CONTACT_PREFIX)
     if (variant !== 'default') {
       if (isSymbol(this.lookahead, '(')) {
+        // `!(A)` is `!A`; a prefix on anything wider than one plain contact is refused.
+        const group = this.group(depth)
+        const [only] = group.kind === 'series' ? group.items : []
+        if (
+          group.kind === 'series' &&
+          group.items.length === 1 &&
+          only.kind === 'contact' &&
+          only.variant === 'default'
+        ) {
+          return { kind: 'contact', name: only.name, variant, at: token.at }
+        }
         const symbol = CONTACT_PREFIX[variant]
         const rewrite = variant === 'negated' ? ': write !(B | C) as !B & !C, and !(B & C) as (!B | !C)' : ''
         throw new LadderTextError(token.at, `${symbol} applies to one contact, not to a group${rewrite}`)
@@ -559,6 +562,32 @@ class Parser {
     if (isSymbol(this.lookahead, '(')) return this.block(token.text, undefined, token.at, depth)
     if (token.kind === 'word' && isOperatorKeyword(token.text)) throw new LadderTextError(token.at, KEYWORD_OPERATOR)
     return { kind: 'contact', name: token.text, variant: 'default', at: token.at }
+  }
+
+  /**
+   * `( ... )`: a parallel group when it holds `|`, otherwise the series inside it, so redundant parentheses build
+   * the same diagram as the text without them. `&` binds tighter than `|`.
+   */
+  private group(depth: number): ParallelExpr | SeriesExpr {
+    const open = this.take()
+    if (isSymbol(this.lookahead, ')')) {
+      throw new LadderTextError(open.at, 'empty parentheses: put contacts between them, or remove them')
+    }
+    const branches = [this.series(depth + 1)]
+    while (isSymbol(this.lookahead, '|')) {
+      this.take()
+      if (isSymbol(this.lookahead, ')') || isSymbol(this.lookahead, '|')) {
+        throw new LadderTextError(this.lookahead.at, 'a parallel branch is empty: put contacts on each side of |')
+      }
+      branches.push(this.series(depth + 1))
+    }
+    this.expect(')')
+    if (branches.length === 1) return branches[0]
+    // A last branch that is only a parallel is drawn as stacked branches of this one, and reads back that way.
+    const last = branches[branches.length - 1]
+    const [inner] = last.items
+    if (last.items.length === 1 && inner.kind === 'parallel') branches.splice(-1, 1, ...inner.branches)
+    return { kind: 'parallel', branches, at: open.at }
   }
 
   /** A variable reference: an identifier or address with its `.field` / `[index]` parts. */
