@@ -6,6 +6,7 @@ import App from './App'
 import { webCryptoSkillCrypto } from './backend/shared/skills/skill-archive'
 import { httpSkillSource, loadPublishedSkills, SKILL_PACKAGE_ID } from './backend/shared/skills/skill-catalog'
 import { TRUSTED_SKILL_KEYS } from './backend/shared/skills/trusted-skill-keys'
+import { emitSfcPouSt } from './backend/shared/transpilers/st-transpiler/sfc-pou-st'
 import { appStore, editorPorts } from './composition-root'
 import { APP_VERSION } from './frontend/data/constants/app-version'
 import { registerAgentConsentDialog } from './frontend/services/agent-consent-dialog'
@@ -16,12 +17,16 @@ import { catalogBaseUrl } from './middleware/adapters/editor/package-adapter'
 import { setShellEsiPort } from './middleware/shared/ports/esi-port-registry'
 import { setHmiChecker } from './middleware/shared/ports/hmi-checker'
 import { setProgramChecker } from './middleware/shared/ports/program-checker'
+import { setSfcStEmitter } from './middleware/shared/ports/sfc-st-emitter'
 import { setUnitTestRunner } from './middleware/shared/ports/unit-test-runner'
 
 installMonacoCancellationGuard()
 
 // How the agent's `openplc test` builds and runs unit tests: the compiler port's runner, on the wasm toolchain.
 setUnitTestRunner(editorPorts.compiler.runUnitTests?.bind(editorPorts.compiler) ?? null)
+
+// How the agent's `openplc pou st` reads an SFC POU: the transpiler's own SFC emitter, run in the page.
+setSfcStEmitter(emitSfcPouSt)
 
 // How the agent's `openplc build --check` compiles the project, with no device.
 setProgramChecker(editorPorts.compiler.checkProgram?.bind(editorPorts.compiler) ?? null)

@@ -1,7 +1,9 @@
 import type { ProgramCheck, UnitTestFile, UnitTestRun } from '../../../../middleware/shared/ports/compiler-port'
 import { getProgramChecker } from '../../../../middleware/shared/ports/program-checker'
 import { getUnitTestRunner } from '../../../../middleware/shared/ports/unit-test-runner'
+import { allElements, isSfcChart } from '../../../../middleware/shared/utils/sfc-layout/model'
 import type { OpenPLCStore } from '../../../store'
+import { parseSfcPouFromString } from '../../../utils/PLC/sfc-pou-text'
 import type { IFileSystem } from '../../../vendor/just-bash/browser'
 import { applyCodeText } from '../apply-code-text'
 import type { AgentOverlay } from '../overlay'
@@ -19,7 +21,7 @@ const MAX_FILES = 30
 const MAX_BYTES = 256 * 1024
 
 const POU_TYPE = { PROGRAM: 'program', FUNCTION_BLOCK: 'function-block', FUNCTION: 'function' } as const
-const LANGUAGES = ['st', 'il', 'ld', 'fbd'] as const
+const LANGUAGES = ['st', 'il', 'ld', 'fbd', 'sfc'] as const
 type Language = (typeof LANGUAGES)[number]
 
 interface ScratchPou {
@@ -56,7 +58,34 @@ function pouOf(path: string, content: string): ScratchPou | string {
   if (name === undefined || (keyword !== 'PROGRAM' && keyword !== 'FUNCTION_BLOCK' && keyword !== 'FUNCTION')) {
     return `${path}: starts with neither a POU header (PROGRAM, FUNCTION_BLOCK, FUNCTION) nor TEST`
   }
+  if (language === 'sfc') {
+    const problem = scratchChartProblem(path, keyword, content)
+    if (problem !== undefined) return problem
+  }
   return { path, name, type: POU_TYPE[keyword], language, content }
+}
+
+/** Why a scratch SFC file cannot be built: an SFC function, or a chart that calls a block (a scratch file has none). */
+function scratchChartProblem(path: string, keyword: keyof typeof POU_TYPE, content: string): string | undefined {
+  if (keyword === 'FUNCTION') return `${path}: SFC is for a PROGRAM or a FUNCTION_BLOCK`
+  let calls: string[] = []
+  try {
+    const chart = parseSfcPouFromString(content, POU_TYPE[keyword]).body.value
+    if (isSfcChart(chart)) {
+      calls = allElements(chart).flatMap((element) => {
+        if (element.kind === 'transition' && element.type === 'block') return [`${element.condition}()`]
+        if (element.kind !== 'step') return []
+        return element.actions.filter((action) => action.type === 'block').map((action) => `${action.text}()`)
+      })
+    }
+  } catch {
+    return undefined
+  }
+  if (calls.length === 0) return undefined
+  return (
+    `${path}: a scratch chart cannot call action or transition blocks (${calls.join(', ')}): the scratchpad has no ` +
+    'block files. Use a variable, inline code { ... } or a := condition; instead'
+  )
 }
 
 async function collect(fs: IFileSystem, dir: string, into: string[]): Promise<void> {
