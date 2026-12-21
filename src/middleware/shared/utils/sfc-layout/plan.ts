@@ -14,6 +14,27 @@ import {
 export const SFC_STEP_TYPE = 'SFC_STEP'
 export const SFC_ACTION_TYPE = 'SFC_ACTION'
 
+/** Members of the built-in SFC types, in declaration order, as STruC++ declares them. */
+export const SFC_RUNTIME_TYPE_FIELDS: Readonly<Record<string, ReadonlyArray<{ name: string; type: string }>>> = {
+  [SFC_STEP_TYPE]: [
+    { name: 'X', type: 'BOOL' },
+    { name: 'T', type: 'TIME' },
+    { name: '_X', type: 'BOOL' },
+    { name: '_T', type: 'TIME' },
+    { name: '_FIRST', type: 'BOOL' },
+    { name: '_TQ', type: 'TIME' },
+  ],
+  [SFC_ACTION_TYPE]: [
+    { name: 'X', type: 'BOOL' },
+    { name: '_X', type: 'BOOL' },
+    { name: '_STORED', type: 'BOOL' },
+    { name: '_SD', type: 'BOOL' },
+    { name: '_SL', type: 'BOOL' },
+    { name: '_SD_T', type: 'TIME' },
+    { name: '_SL_T', type: 'TIME' },
+  ],
+}
+
 /** Initial value of the initial step variable: active, start-up activation pending. */
 export const SFC_INITIAL_STEP_VALUE = '(_X := TRUE, _FIRST := TRUE)'
 

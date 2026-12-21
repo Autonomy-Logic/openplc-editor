@@ -2,12 +2,15 @@ import { type ReactFlowState, useStore } from '@xyflow/react'
 import {
   createContext,
   type MouseEvent as ReactMouseEvent,
+  type ReactNode,
   type RefObject,
+  type SVGProps,
   useContext,
   useEffect,
   useRef,
   useState,
 } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 
 import { LADDER_TYPOGRAPHY, type LadderPalette } from '../../../../../middleware/shared/utils/ladder-layout/style'
 import {
@@ -26,8 +29,18 @@ import {
   transitionText,
 } from '../../../../../middleware/shared/utils/sfc-layout/layout'
 import type { SfcChart, SfcPlacement } from '../../../../../middleware/shared/utils/sfc-layout/model'
+import { useDebugVariableValue } from '../../../../hooks/use-debug-value'
 import { getScopeCompletions, type ScopeCompletion } from '../../../../services/graphical-scope'
-import { useOpenPLCStoreApi } from '../../../../store'
+import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../store'
+import {
+  SFC_BADGE,
+  sfcActionDebugName,
+  sfcBadgeLabel,
+  sfcBadgeWidth,
+  type SfcConditionPart,
+  sfcConditionParts,
+  sfcStepActiveName,
+} from '../../../../utils/sfc-debug'
 import { GraphicalEditorAutocomplete } from '../../../_atoms/graphical-editor/autocomplete'
 
 /** The selected element, or one action row of a step. */
@@ -50,6 +63,11 @@ export type SfcChartViewValue = {
   /** Insert handles shown on the wires while nothing is being placed. */
   handles: readonly SfcTarget[]
   readOnly: boolean
+  /** Debug session: the key holding the value of a name of the POU, and the POU's variables. Null outside one. */
+  debug: {
+    keyOf: (name: string) => string
+    variables: ReadonlyArray<{ name: string; type: { definition: string; value: string } }>
+  } | null
   onSelect: (selection: SfcSelection | null) => void
   onStartEdit: (editing: SfcEditing) => void
   /** The POU whose variables the name of a variable action is completed from. */
@@ -222,6 +240,76 @@ const bodyWidth = (node: SfcNodeLayout): number => (node.element.kind === 'step'
 
 const actionListX = (node: SfcNodeLayout): number => node.x + bodyWidth(node) / 2 + S.actionGap
 
+const isOn = (value: string | undefined): boolean =>
+  value !== undefined && (value === '1' || value.toUpperCase() === 'TRUE')
+
+/** Draws `children` while the BOOL behind `compositeKey` is TRUE in the running program. */
+const WhileOn = ({ compositeKey, children }: { compositeKey: string; children: ReactNode }) =>
+  isOn(useDebugVariableValue(compositeKey)) ? <>{children}</> : null
+
+const BADGE_FILL = '#2E7D32'
+
+type ConditionValuesProps = {
+  x: number
+  y: number
+  parts: SfcConditionPart[]
+  keys: string[]
+  /** Attributes of the condition's own text. */
+  text: SVGProps<SVGTextElement>
+}
+
+/** An inline condition in a debug session: its text from `x` on baseline `y`, a value badge after each variable. */
+const ConditionValues = ({ x, y, parts, keys, text }: ConditionValuesProps) => {
+  const values = useOpenPLCStore(
+    useShallow((state) =>
+      keys.map((key) => state.workspace.debugBoolValues.get(key) ?? state.workspace.debugNonBoolValues.get(key)),
+    ),
+  )
+  let left = x
+  let badgeIndex = 0
+  return (
+    <>
+      {parts.map((part, index) => {
+        const at = left
+        left += part.text.length * S.charW
+        const value = part.badge ? values[badgeIndex++] : undefined
+        const label = part.badge && value !== undefined ? sfcBadgeLabel(part.badge.chars, value) : null
+        const badgeAt = left + SFC_BADGE.before
+        if (label !== null) left = badgeAt + sfcBadgeWidth(label.length) + SFC_BADGE.after
+        return (
+          <g key={index}>
+            <text x={at} y={y} xmlSpace='preserve' {...text}>
+              {part.text}
+            </text>
+            {label !== null && (
+              <g pointerEvents='none' data-sfc-debug-value={part.badge?.operand}>
+                <rect
+                  x={badgeAt}
+                  y={y - 4 - SFC_BADGE.h / 2}
+                  width={sfcBadgeWidth(label.length)}
+                  height={SFC_BADGE.h}
+                  rx={3}
+                  fill={BADGE_FILL}
+                />
+                <text
+                  x={badgeAt + SFC_BADGE.pad}
+                  y={y - 0.5}
+                  fontFamily={FONT}
+                  fontSize={10}
+                  fontWeight={LADDER_TYPOGRAPHY.semiboldWeight}
+                  fill='#ffffff'
+                >
+                  {label}
+                </text>
+              </g>
+            )}
+          </g>
+        )
+      })}
+    </>
+  )
+}
+
 const drawnTiles = (state: ReactFlowState): string => sfcDrawnTiles(state.transform, state.width, state.height)
 const overlaps = overlapsDrawnArea
 
@@ -230,7 +318,7 @@ export const SfcChartView = () => {
   const view = useContext(SfcChartViewContext)
   const area = sfcDrawnArea(useStore(drawnTiles))
   if (!view) return null
-  const { layout, palette, selection, editing, targets, hoveredTarget, handles, readOnly } = view
+  const { layout, palette, selection, editing, targets, hoveredTarget, handles, readOnly, debug } = view
   const inArea = (box: { x: number; y: number; w: number; h: number }) =>
     overlaps(area, box.x, box.y, box.x + box.w, box.y + box.h)
 
@@ -305,6 +393,22 @@ export const SfcChartView = () => {
                 pointerEvents='none'
               />
             )}
+            {debug && (
+              <WhileOn compositeKey={debug.keyOf(sfcStepActiveName(element.name))}>
+                <rect
+                  data-sfc-debug='active-step'
+                  x={left}
+                  y={y}
+                  width={w}
+                  height={S.stepH}
+                  fill={palette.on}
+                  fillOpacity={0.22}
+                  stroke={palette.on}
+                  strokeWidth={2.5}
+                  pointerEvents='none'
+                />
+              </WhileOn>
+            )}
             {selected && (
               <rect
                 x={left - 4}
@@ -341,6 +445,7 @@ export const SfcChartView = () => {
                 const rowSelected = isSelected(element.id, action.id)
                 const stepAction = action.qualifier.length > 2
                 const row = { id: element.id, actionId: action.id }
+                const debugName = debug ? sfcActionDebugName(action) : null
                 return (
                   <g
                     key={action.id}
@@ -376,6 +481,22 @@ export const SfcChartView = () => {
                       onClick={(event) => select(event, { id: element.id, actionId: action.id })}
                       onContextMenu={(event) => menu(event, { id: element.id, actionId: action.id })}
                     />
+                    {debug && debugName && (
+                      <WhileOn compositeKey={debug.keyOf(debugName)}>
+                        <rect
+                          data-sfc-debug='active-action'
+                          x={listX + columns.qualifierW}
+                          y={rowY}
+                          width={columns.textW}
+                          height={S.actionRowH}
+                          fill={palette.on}
+                          fillOpacity={0.22}
+                          stroke={palette.on}
+                          strokeWidth={1.5}
+                          pointerEvents='none'
+                        />
+                      </WhileOn>
+                    )}
                     {!isEditing(element.id, 'actionTime', action.id) && (
                       <text
                         x={listX + 7}
@@ -453,22 +574,35 @@ export const SfcChartView = () => {
               onClick={(event) => select(event, { id: element.id })}
               onContextMenu={(event) => menu(event, { id: element.id })}
             />
-            {!isEditing(element.id, 'condition') && (
-              <text
-                x={x + S.transHalf + 12}
-                y={barY + 4}
-                {...text}
-                fill={empty ? '#ef4444' : selected ? palette.brand : palette.text}
-                fontWeight={
-                  element.type === 'block' ? LADDER_TYPOGRAPHY.semiboldWeight : LADDER_TYPOGRAPHY.regularWeight
+            {!isEditing(element.id, 'condition') &&
+              (() => {
+                const label = {
+                  ...text,
+                  fill: empty ? '#ef4444' : selected ? palette.brand : palette.text,
+                  fontWeight:
+                    element.type === 'block' ? LADDER_TYPOGRAPHY.semiboldWeight : LADDER_TYPOGRAPHY.regularWeight,
+                  style: { ...text.style, cursor: 'text' },
+                  onClick: (event: ReactMouseEvent) => edit(event, { id: element.id, field: 'condition' }),
+                  onContextMenu: (event: ReactMouseEvent) => menu(event, { id: element.id }),
                 }
-                style={{ ...text.style, cursor: 'text' }}
-                onClick={(event) => edit(event, { id: element.id, field: 'condition' })}
-                onContextMenu={(event) => menu(event, { id: element.id })}
-              >
-                {transitionText(element)}
-              </text>
-            )}
+                const parts =
+                  debug && element.type === 'inline' ? sfcConditionParts(transitionText(element), debug.variables) : []
+                if (!debug || !parts.some((part) => part.badge))
+                  return (
+                    <text x={x + S.transHalf + 12} y={barY + 4} {...label}>
+                      {transitionText(element)}
+                    </text>
+                  )
+                return (
+                  <ConditionValues
+                    x={x + S.transHalf + 12}
+                    y={barY + 4}
+                    parts={parts}
+                    keys={parts.flatMap((part) => (part.badge ? [debug.keyOf(part.badge.operand)] : []))}
+                    text={label}
+                  />
+                )
+              })()}
           </g>
         )
       }

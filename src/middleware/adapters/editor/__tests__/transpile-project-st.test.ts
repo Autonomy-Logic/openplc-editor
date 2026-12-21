@@ -1,5 +1,6 @@
 import { fromPortShape } from '../../../../backend/shared/transpilers/transpile-from-port'
 import type { PLCProjectData, PLCPou, PLCVariable } from '../../../shared/ports/types'
+import { parseSfcChart } from '../../../shared/utils/sfc-layout/text'
 import { transpileProjectStInProcess } from '../transpile-project-st'
 
 function variable(overrides: Partial<PLCVariable> & { name: string }): PLCVariable {
@@ -141,8 +142,13 @@ function fullProject(): PLCProjectData {
       // Not ported yet: falls back to ST passthrough rather than crashing a fixture.
       pou({
         name: 'Steps',
-        interface: { variables: [variable({ name: 'flag' })] },
-        body: { language: 'sfc', value: 'flag := TRUE;' },
+        interface: {
+          variables: [
+            variable({ name: 'flag' }),
+            variable({ name: 'Init', type: { definition: 'derived', value: 'SFC_STEP' } }),
+          ],
+        },
+        body: { language: 'sfc', value: parseSfcChart('INITIAL_STEP Init\nTRANSITION := flag;\nJUMP Init\n') },
       }),
     ],
     configurations: {
@@ -172,8 +178,7 @@ describe('projecting the store shape into the transpiler IR', () => {
       'Compute:il',
       'Script:python',
       'Native:cpp',
-      // SFC is not ported: passthrough as ST rather than a crash mid-chat.
-      'Steps:st',
+      'Steps:sfc',
     ])
     expect(ir.pous[3].interface.returnType).toBe('INT')
   })

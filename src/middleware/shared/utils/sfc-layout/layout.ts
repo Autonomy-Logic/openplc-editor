@@ -68,6 +68,9 @@ export const gapKey = (ref: SfcSequenceRef, index: number): string => `${sequenc
 
 type Measure = { left: number; right: number; h: number }
 
+/** Extra room a layout keeps: `transitionExtra` px to the right of a transition's text (debug value badges). */
+export type SfcLayoutOptions = { transitionExtra?: (transition: SfcTransition) => number }
+
 const S = SFC_STYLE
 
 const ACTION_PLACEHOLDER = { variable: 'variable?', inline: 'code?', block: 'action block?' } as const
@@ -98,7 +101,7 @@ export function actionColumns(step: SfcStep): { qualifierW: number; textW: numbe
 const branchSpan = (lines: Measure[]): number =>
   lines.reduce((sum, line, index) => (index === 0 ? 0 : sum + lines[index - 1].right + S.lineGapX + line.left), 0)
 
-function measureElement(element: SfcElement): Measure {
+function measureElement(element: SfcElement, options: SfcLayoutOptions): Measure {
   switch (element.kind) {
     case 'step': {
       const actions = element.actions.length
@@ -113,13 +116,17 @@ function measureElement(element: SfcElement): Measure {
     case 'transition':
       return {
         left: S.transHalf,
-        right: S.transHalf + 12 + Math.max(4, transitionText(element).length) * S.charW,
+        right:
+          S.transHalf +
+          12 +
+          Math.max(4, transitionText(element).length) * S.charW +
+          (options.transitionExtra?.(element) ?? 0),
         h: S.transH,
       }
     case 'jump':
       return { left: 8, right: 20 + Math.max(4, element.target.length) * S.charW, h: S.jumpH }
     case 'branch': {
-      const lines = element.lines.map(measureSequence)
+      const lines = element.lines.map((line) => measureSequence(line, options))
       const rail = element.mode === 'parallel' ? S.railGap : 0
       const inner = Math.max(...lines.map((line) => line.h))
       const half = branchSpan(lines) / 2
@@ -136,8 +143,8 @@ function measureElement(element: SfcElement): Measure {
   }
 }
 
-function measureSequence(sequence: SfcSequence): Measure {
-  const parts = sequence.map(measureElement)
+function measureSequence(sequence: SfcSequence, options: SfcLayoutOptions): Measure {
+  const parts = sequence.map((element) => measureElement(element, options))
   return {
     left: Math.max(0, ...parts.map((part) => part.left)),
     right: Math.max(0, ...parts.map((part) => part.right)),
@@ -146,7 +153,7 @@ function measureSequence(sequence: SfcSequence): Measure {
 }
 
 /** Lays the chart out, with the main sequence's axis `pad + left` from the origin. */
-export function layoutChart(chart: SfcChart): SfcLayout {
+export function layoutChart(chart: SfcChart, options: SfcLayoutOptions = {}): SfcLayout {
   const layout: SfcLayout = {
     width: 0,
     height: 0,
@@ -163,7 +170,7 @@ export function layoutChart(chart: SfcChart): SfcLayout {
     let y = top
     layout.gaps.set(gapKey(ref, 0), { x: axis, y: top - lead / 2 })
     sequence.forEach((element, index) => {
-      const size = measureElement(element)
+      const size = measureElement(element, options)
       if (index > 0) {
         layout.wires.push({ x1: axis, y1: y, x2: axis, y2: y + S.gap })
         layout.gaps.set(gapKey(ref, index), { x: axis, y: y + S.gap / 2 })
@@ -182,7 +189,7 @@ export function layoutChart(chart: SfcChart): SfcLayout {
     }
     const parallel = element.mode === 'parallel'
     const rail = parallel ? S.railGap : 0
-    const lines = element.lines.map(measureSequence)
+    const lines = element.lines.map((line) => measureSequence(line, options))
     const inner = Math.max(...lines.map((line) => line.h))
     const lineTop = y + rail + S.stub
     const bottomRail = lineTop + inner + S.stub
@@ -215,7 +222,7 @@ export function layoutChart(chart: SfcChart): SfcLayout {
     layout.branches.set(element.id, { x: axis - size.left, y, w: size.left + size.right, h: size.h })
   }
 
-  const main = measureSequence(chart.sequence)
+  const main = measureSequence(chart.sequence, options)
   const axis = S.pad + main.left
   const mainRef = { branchId: null, line: 0 }
   const end = placeSequence(chart.sequence, mainRef, axis, S.pad, S.gap)

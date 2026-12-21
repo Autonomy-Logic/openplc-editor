@@ -5,6 +5,7 @@
 
 import type { SystemLibrary } from '../../middleware/shared/ports/library-types'
 import type { DebugEnumMember, PLCDataType, PLCPou, PLCVariable } from '../../middleware/shared/ports/types'
+import { SFC_RUNTIME_TYPE_FIELDS } from '../../middleware/shared/utils/sfc-layout/plan'
 
 /**
  * Variable definition from a POU or library FB.
@@ -203,7 +204,11 @@ export const findStructureVariables = (
     return dataType.derivation === 'structure' ? (dataType.variable as PouVariable[]) : null
   }
   const libraryType = findLibraryType(typeNameLower, systemLibraries)
-  return libraryType?.kind === 'struct' ? libraryType.fields : null
+  if (libraryType) return libraryType.kind === 'struct' ? libraryType.fields : null
+  const sfcFields = SFC_RUNTIME_TYPE_FIELDS[typeName.toUpperCase()]
+  return sfcFields
+    ? sfcFields.map((field) => ({ name: field.name, type: { definition: 'base-type', value: field.type } }))
+    : null
 }
 
 /**

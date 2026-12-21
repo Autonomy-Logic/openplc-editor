@@ -8,7 +8,7 @@
  * 2. Forced variables (currently forced, must stay polled)
  * 3. Graph-listed variables (being plotted in real-time charts)
  * 4. Diagram-visible variables (contacts, coils, variables and block outputs of the LD rungs
- *    or FBD nodes on screen)
+ *    or FBD nodes on screen; steps, actions and inline conditions of the SFC elements on screen)
  * 5. Source-visible variables (ST/IL — regex-matched against the lines on screen)
  * 6. Tags the monitoring screen currently shows
  *
@@ -18,8 +18,10 @@
  */
 
 import type { FbInstanceInfo, PLCPou } from '../../middleware/shared/ports/types'
+import { isSfcChart } from '../../middleware/shared/utils/sfc-layout/model'
 import { pouDebugKey, pouExternalNames } from './debug-pou-key'
 import { edgeTriggerInstanceName, edgeTriggerTypeForVariant } from './PLC/edge-trigger-instance'
+import { sfcDebugTargets } from './sfc-debug'
 
 /**
  * Minimal state shape required by the debug polling filter.
@@ -49,13 +51,15 @@ export interface DebugPollingState {
     name: string
     rung: { nodes: Array<{ id: string; type?: string; data: unknown }> }
   }>
+  /** SFC action and transition blocks: each runs on the variables of the POU that owns its chart. */
+  sfcBlocks?: Array<{ name: string; pou: string }>
 }
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
 
-/** Part of the active POU editor on screen: line ranges (ST/IL) or element ids (LD rungs, FBD nodes). */
+/** Part of the active POU editor on screen: line ranges (ST/IL) or element ids (LD rungs, FBD nodes, SFC elements). */
 export type DebugViewport = { pouName: string; lines?: Array<[number, number]>; elementIds?: string[] }
 
 export type VisibleVarsCache = {
@@ -116,7 +120,14 @@ export function buildActiveIndexSet(
 
   const editorName = editor.meta.name
   const editorLanguage = 'language' in editor.meta ? (editor.meta.language as string) : ''
-  const currentPou = pous.find((p) => p.name === editorName)
+  const openPou = pous.find((p) => p.name === editorName)
+  const ownerName = state.sfcBlocks?.find((block) => block.name === editorName)?.pou
+  const owner = ownerName === undefined ? undefined : pous.find((p) => p.name === ownerName)
+  // A block keeps its own body; its variables, type and instances are the owner's.
+  const currentPou: ScannedPou | undefined =
+    openPou && owner
+      ? { ...owner, body: openPou.body, bodyName: openPou.name }
+      : openPou && { ...openPou, bodyName: openPou.name }
 
   if (currentPou) {
     const fbCtxKey =
@@ -181,13 +192,16 @@ function resolveFbInstance(
   return instances.find((inst) => inst.key === selectedKey) ?? null
 }
 
+/** POU whose variables are polled, with the body on screen and the name its editor reports it under. */
+type ScannedPou = PLCPou & { bodyName: string }
+
 /** Viewport the active editor reports for this POU in the form its language uses; null scans the whole POU. */
-function viewportFor(state: DebugPollingState, currentPou: PLCPou): DebugViewport | null {
+function viewportFor(state: DebugPollingState, currentPou: ScannedPou): DebugViewport | null {
   const viewport = state.workspace.debugEditorViewport
-  if (!viewport || viewport.pouName !== currentPou.name) return null
+  if (!viewport || viewport.pouName !== currentPou.bodyName) return null
   const language = currentPou.body.language
   if (language === 'st' || language === 'il') return viewport.lines ? viewport : null
-  if (language === 'ld' || language === 'fbd') return viewport.elementIds ? viewport : null
+  if (language === 'ld' || language === 'fbd' || language === 'sfc') return viewport.elementIds ? viewport : null
   return null
 }
 
@@ -221,7 +235,7 @@ function leafIndexByKey(allLeaves: Map<number, { compositeKey: string }[]>): Map
  */
 function computeVisibleVariableKeys(
   state: DebugPollingState,
-  currentPou: PLCPou,
+  currentPou: ScannedPou,
   allLeaves: Map<number, { compositeKey: string; type: string }[]>,
   viewport: DebugViewport | null,
 ): Set<string> {
@@ -260,6 +274,16 @@ function computeVisibleVariableKeys(
     collectFbdVisibleKeys(state, elementIds, makeKey, addLeavesWithPrefix, keys)
   } else if (language === 'st' || language === 'il') {
     collectStIlVisibleKeys(currentPou, viewport?.lines ?? null, makeKey, addLeavesWithPrefix, keys)
+  } else if (language === 'sfc' && isSfcChart(currentPou.body.value)) {
+    const targets = sfcDebugTargets(currentPou.body.value, elementIds, currentPou.interface?.variables ?? [])
+    for (const name of targets.names) {
+      const key = makeKey(name)
+      if (key) keys.add(key)
+    }
+    for (const name of targets.expand) {
+      const prefix = makeKey(`${name}.`)
+      if (prefix) addLeavesWithPrefix(prefix)
+    }
   }
 
   return keys

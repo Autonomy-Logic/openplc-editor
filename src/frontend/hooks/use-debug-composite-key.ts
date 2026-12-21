@@ -6,6 +6,7 @@ import { pouDebugKey, pouExternalNames } from '../utils/debug-pou-key'
 /**
  * Hook that returns a memoized function to build composite keys for debug variable lookups.
  * Handles both program POUs (simple `pouName:variableName` format) and function block POUs
+ * (an SFC action or transition block keys under the POU that owns its chart)
  * (resolved to `programName:fbVariableName.variableName` using the selected FB instance context).
  * A name on one of the POU's VAR_EXTERNAL globals resolves to the canonical global key.
  *
@@ -14,12 +15,15 @@ import { pouDebugKey, pouExternalNames } from '../utils/debug-pou-key'
  * unrelated project or workspace mutation.
  */
 export const useDebugCompositeKey = () => {
-  const editorName = useOpenPLCStore(useCallback((s) => s.editor.meta.name, []))
+  // An SFC action or transition block runs on the variables of the POU that owns its chart.
+  const editorName = useOpenPLCStore(
+    useCallback((s) => s.sfcBlocks?.find((block) => block.name === s.editor.meta.name)?.pou ?? s.editor.meta.name, []),
+  )
   const pouType = useOpenPLCStore(
-    useCallback((s) => s.project.data.pous.find((p) => p.name === s.editor.meta.name)?.pouType, []),
+    useCallback((s) => s.project.data.pous.find((p) => p.name === editorName)?.pouType, [editorName]),
   )
   const pouVariables = useOpenPLCStore(
-    useCallback((s) => s.project.data.pous.find((p) => p.name === s.editor.meta.name)?.interface?.variables, []),
+    useCallback((s) => s.project.data.pous.find((p) => p.name === editorName)?.interface?.variables, [editorName]),
   )
   const externals = useMemo(() => pouExternalNames(pouVariables ?? []), [pouVariables])
   const fbSelectedInstance = useOpenPLCStore(useCallback((s) => s.workspace.fbSelectedInstance, []))

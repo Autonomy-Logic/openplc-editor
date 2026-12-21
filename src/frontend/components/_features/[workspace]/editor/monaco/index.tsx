@@ -141,6 +141,8 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
   const [templatesInjected, setTemplatesInjected] = useState<Set<string>>(new Set())
 
   const pou = pous.find((p) => p.name === name)
+  // An SFC block declares nothing: the debugger reads it under the POU that owns its chart.
+  const debugPou = blockChart === undefined ? pou : pous.find((p) => p.name === blockChart)
   const pouVariables = pou?.interface?.variables ?? []
 
   // Sync local text when POU identity changes
@@ -389,13 +391,13 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
   }, [editor.cursorPosition, editorMounted, isActive])
 
   const fbInstanceContext = useMemo(() => {
-    if (!pou || pou.pouType !== 'function-block') return null
-    const fbTypeKey = pou.name.toUpperCase()
+    if (!debugPou || debugPou.pouType !== 'function-block') return null
+    const fbTypeKey = debugPou.name.toUpperCase()
     const selectedKey = fbSelectedInstance.get(fbTypeKey)
     if (!selectedKey) return null
     const instances = fbDebugInstances.get(fbTypeKey) || []
     return instances.find((inst) => inst.key === selectedKey) || null
-  }, [pou, fbSelectedInstance, fbDebugInstances])
+  }, [debugPou, fbSelectedInstance, fbDebugInstances])
 
   const [visibleLines, setVisibleLines] = useState<Array<[number, number]>>([])
 
@@ -444,12 +446,12 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
 
     const prefix = fbInstanceContext
       ? `${fbInstanceContext.programName}:${fbInstanceContext.fbVariableName}.`
-      : `${name}:`
+      : `${debugPou?.name ?? name}:`
 
     const keyOf = pouDebugExpressions(
       [...debugBoolValues.keys(), ...debugNonBoolValues.keys()],
       prefix,
-      pouExternalNames(pouVariables),
+      pouExternalNames(debugPou?.interface?.variables ?? []),
     )
     if (keyOf.size === 0) return null
 
@@ -467,7 +469,7 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
     language,
     name,
     fbInstanceContext,
-    pouVariables,
+    debugPou,
     editorMounted,
     modelVersion,
     visibleLines,

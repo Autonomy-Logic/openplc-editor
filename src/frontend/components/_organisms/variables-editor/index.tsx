@@ -15,6 +15,7 @@ import { createPortal } from 'react-dom'
 
 import type { PLCPou } from '../../../../middleware/shared/ports/types'
 import { PLCVariable } from '../../../../middleware/shared/ports/types'
+import { isSfcChart } from '../../../../middleware/shared/utils/sfc-layout/model'
 import { useIsEditingLocked } from '../../../hooks/use-editing-lock'
 import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../store'
 import type { VariablesTable as VariablesTableType } from '../../../store/slices/editor'
@@ -30,6 +31,7 @@ import {
   syncNodesWithVariables as syncNodesWithVariablesUtil,
   syncNodesWithVariablesFBD as syncNodesWithVariablesFBDUtil,
 } from '../../../utils/graphical/sync-nodes-with-variables'
+import { missingSfcRuntimeVariables, sfcRuntimeVariableRole } from '../../../utils/PLC/sfc-variables'
 import { baseTypes } from '../../../utils/plc-constants/types'
 import {
   findAllReferencesToVariable,
@@ -586,12 +588,16 @@ const VariablesEditor = ({
     const variables = deletePou?.interface?.variables ?? []
     const variableToDelete = variables[selectedRow]
 
+    const deleted = deleteVariable({ scope: 'local', associatedPou: pouName, rowId: selectedRow })
+    if (!deleted.ok) {
+      toast({ title: deleted.title ?? 'Variable not deleted', description: deleted.message, variant: 'fail' })
+      return
+    }
+
     if (variableToDelete) {
       const compositeKey = `${pouName}:${variableToDelete.name}`
       removeDebugVariable(compositeKey)
     }
-
-    deleteVariable({ scope: 'local', associatedPou: pouName, rowId: selectedRow })
 
     if (selectedRow === variables.length - 1) {
       updateModelVariables({
@@ -979,6 +985,20 @@ const VariablesEditor = ({
       if (!validation.ok) {
         const [first] = validation.errors
         throw new Error(`${first.title} ${first.message}`)
+      }
+
+      const chartPouName = variableScope(sfcBlocks ?? [], pouName).pou
+      const chartPou = pous.find((candidate) => candidate.name === chartPouName)
+      if (chartPou?.body.language === 'sfc' && isSfcChart(chartPou.body.value)) {
+        const actionBlocks = (sfcBlocks ?? [])
+          .filter((block) => block.pou === chartPouName && block.kind === 'action')
+          .map((block) => block.name)
+        const [missing] = missingSfcRuntimeVariables(newVariables, chartPou.body.value, actionBlocks)
+        if (missing) {
+          throw new Error(
+            `The chart needs the variable "${missing.name}" of type ${missing.type}: it is the variable of ${sfcRuntimeVariableRole(missing)}.`,
+          )
+        }
       }
 
       const renamedPairs = tableData.flatMap((previousVariable) => {

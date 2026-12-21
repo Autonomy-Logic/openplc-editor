@@ -62,7 +62,7 @@ import { renameGlobalVariableListInPou } from '../../../utils/PLC/global-variabl
 import { serializeGlobalVariableListToText } from '../../../utils/PLC/global-variable-list-serializer'
 import { parseGlobalVariableListFromText } from '../../../utils/PLC/global-variable-list-text-parser'
 import { pouRelativePath } from '../../../utils/PLC/sfc-pou-text'
-import { withSfcRuntimeVariables } from '../../../utils/PLC/sfc-variables'
+import { sfcRuntimeVariableOf, sfcRuntimeVariableRole, withSfcRuntimeVariables } from '../../../utils/PLC/sfc-variables'
 import { parseVariableDeclarations } from '../../../utils/PLC/variable-declarations'
 import { applyVariablesToText } from '../../../utils/variable-text-edits'
 import {
@@ -1051,6 +1051,22 @@ const declaringPou = <T extends string | undefined>(state: ProjectSliceRoot, nam
   return block?.pou ?? name
 }
 
+/** Why `variable` of `pouName` cannot be removed, renamed or retyped: the POU's chart runs on it. Null otherwise. */
+const sfcVariableLock = (
+  state: ProjectSliceRoot,
+  pouName: string | undefined,
+  variable: PLCVariable,
+): string | null => {
+  const pou = state.project.data.pous.find((candidate) => candidate.name === pouName)
+  if (!pou || pou.body.language !== 'sfc' || !isSfcChart(pou.body.value)) return null
+  const actionBlocks = (state.sfcBlocks ?? [])
+    .filter((block) => block.pou === pou.name && block.kind === 'action')
+    .map((block) => block.name)
+  const runtime = sfcRuntimeVariableOf(variable, pou.body.value, actionBlocks)
+  if (!runtime) return null
+  return `"${variable.name}" is the variable of ${sfcRuntimeVariableRole(runtime)}. Change the chart to rename or remove it.`
+}
+
 const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> = (setState, getState) => ({
   project: {
     meta: { name: '', type: 'plc-project', path: '' },
@@ -1466,6 +1482,20 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
             return
           }
 
+          if (scope === 'local') {
+            const current = found.variable
+            const changesIdentity =
+              (updates.name !== undefined && updates.name !== current.name) ||
+              (updates.class !== undefined && updates.class !== current.class) ||
+              (updates.type !== undefined &&
+                (updates.type.definition !== current.type.definition || updates.type.value !== current.type.value))
+            const lock = changesIdentity ? sfcVariableLock(getState(), associatedPou, current) : null
+            if (lock) {
+              response = fail(lock, 'Variable used by the chart')
+              return
+            }
+          }
+
           const validationResponse = updateVariableValidation(variables, updates, found.variable)
           if (!validationResponse.ok) {
             response = validationResponse
@@ -1560,21 +1590,21 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
             return
           }
 
-          if (variableName) {
-            const idx = variables.findIndex((v) => v.name.toLowerCase() === variableName.toLowerCase())
-            if (idx === -1) {
-              response = fail(`Variable "${variableName}" not found`, 'Variable not found')
-              return
-            }
-            variables.splice(idx, 1)
-          } else {
-            const found = getVariableBasedOnRowIdOrVariableId(variables, rowId, variableId)
-            if (!found) {
-              response = fail('Variable not found')
-              return
-            }
-            variables.splice(found.index, 1)
+          const idx = variableName
+            ? variables.findIndex((v) => v.name.toLowerCase() === variableName.toLowerCase())
+            : (getVariableBasedOnRowIdOrVariableId(variables, rowId, variableId)?.index ?? -1)
+          if (idx === -1) {
+            response = variableName
+              ? fail(`Variable "${variableName}" not found`, 'Variable not found')
+              : fail('Variable not found')
+            return
           }
+          const lock = scope === 'local' ? sfcVariableLock(getState(), associatedPou, variables[idx]) : null
+          if (lock) {
+            response = fail(lock, 'Variable used by the chart')
+            return
+          }
+          variables.splice(idx, 1)
 
           if (scope === 'global-variable-list') clearGlobalVariableListText(slice.project.data, associatedList)
 

@@ -14,6 +14,7 @@ import {
 } from 'react'
 import { v4 as uuidv4 } from 'uuid'
 
+import type { PLCVariable } from '../../../../../../../middleware/shared/ports/types'
 import { useCapabilities, useProject } from '../../../../../../../middleware/shared/providers'
 import { layoutChart, placementBox } from '../../../../../../../middleware/shared/utils/sfc-layout/layout'
 import {
@@ -39,10 +40,13 @@ import {
   type SfcTool,
   updateElement,
 } from '../../../../../../../middleware/shared/utils/sfc-layout/model'
+import { useDebugCompositeKey } from '../../../../../../hooks/use-debug-composite-key'
+import { useStableCallback } from '../../../../../../hooks/use-stable-callback'
 import { newVariableTypeForExpected } from '../../../../../../services/graphical-scope'
 import { reloadSfcPouFromExternalChange } from '../../../../../../services/save-actions'
 import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../../../store'
 import { cn } from '../../../../../../utils/cn'
+import { flowViewRect } from '../../../../../../utils/debug-diagram-viewport'
 import {
   isEditableEventTarget,
   isSfcPlacementElement,
@@ -51,6 +55,7 @@ import {
 } from '../../../../../../utils/graphical/placement-elements'
 import { getLiteralType, isLegalIdentifier } from '../../../../../../utils/keywords'
 import { pouRelativePath } from '../../../../../../utils/PLC/sfc-pou-text'
+import { sfcBadgesWidth, sfcConditionParts, sfcElementsInView } from '../../../../../../utils/sfc-debug'
 import { useLadderThemePalette } from '../../../../../_atoms/graphical-editor/ladder/rung-view'
 import { ReactFlowPanel } from '../../../../../_atoms/react-flow'
 import { RungMenu, type RungMenuItem } from '../../../../../_molecules/graphical-editor/ladder/rung/rung-menu'
@@ -102,7 +107,7 @@ const TOOL_HINT: Record<SfcTool, string> = {
 type MenuState = { at: { x: number; y: number }; items: RungMenuItem[] }
 type OptionMenuState = { anchor: { left: number; top: number; bottom: number }; label: string; options: SfcOption[] }
 
-const NO_VARIABLES: readonly { name: string }[] = []
+const NO_VARIABLES: readonly PLCVariable[] = []
 
 const hasOpenDialog = (): boolean => document.querySelector('[role="dialog"][data-state="open"]') !== null
 
@@ -188,7 +193,55 @@ export default function SfcEditor() {
   const armedTool: SfcTool | null = armed !== null && isSfcPlacementElement(armed) ? armed : null
   const tool = readOnly ? null : (armedTool ?? dragTool)
 
-  const layout = useMemo(() => layoutChart(chart), [chart])
+  // A debug session keeps room next to each inline condition for the values it reads.
+  const showsDebug = isDebuggerVisible && isActive
+  const layout = useMemo(
+    () =>
+      layoutChart(
+        chart,
+        showsDebug
+          ? {
+              transitionExtra: (transition) =>
+                transition.type === 'inline'
+                  ? sfcBadgesWidth(sfcConditionParts(transition.condition.trim(), pouVariables))
+                  : 0,
+            }
+          : undefined,
+      ),
+    [chart, showsDebug, pouVariables],
+  )
+
+  // Debug polling reads only the elements on screen.
+  const setDebugEditorViewport = useOpenPLCStore((state) => state.workspaceActions.setDebugEditorViewport)
+  const getCompositeKey = useDebugCompositeKey()
+  const tracksDebugView = isDebuggerVisible && isActive && flow !== null
+  const debugViewFrameRef = useRef(0)
+  const reportDebugView = useStableCallback(() => {
+    debugViewFrameRef.current = 0
+    const pane = canvasRef.current?.querySelector<HTMLElement>('.react-flow')
+    if (!flow || !pane) return
+    const view = flowViewRect(flow.getViewport(), pane.clientWidth, pane.clientHeight)
+    setDebugEditorViewport({ pouName, elementIds: sfcElementsInView(layout, view) })
+  })
+  const scheduleDebugView = useStableCallback(() => {
+    if (debugViewFrameRef.current === 0) debugViewFrameRef.current = requestAnimationFrame(reportDebugView)
+  })
+  useEffect(() => {
+    const pane = canvasRef.current
+    if (!tracksDebugView || !pane) return
+    reportDebugView()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(scheduleDebugView)
+    observer?.observe(pane)
+    return () => {
+      observer?.disconnect()
+      cancelAnimationFrame(debugViewFrameRef.current)
+      debugViewFrameRef.current = 0
+    }
+  }, [tracksDebugView, layout, reportDebugView, scheduleDebugView])
+  const debug = useMemo(
+    () => (showsDebug ? { keyOf: getCompositeKey, variables: pouVariables } : null),
+    [showsDebug, getCompositeKey, pouVariables],
+  )
 
   const targetsOf = useCallback(
     (kind: SfcTool): SfcTarget[] =>
@@ -586,6 +639,7 @@ export default function SfcEditor() {
     hoveredTarget,
     handles,
     readOnly,
+    debug,
     pouName,
     onSelect: setSelection,
     onStartEdit: setEditing,
@@ -686,6 +740,7 @@ export default function SfcEditor() {
             controlsConfig={CONTROLS_CONFIG}
             viewportConfig={{
               onInit: setFlow,
+              onMove: tracksDebugView ? scheduleDebugView : undefined,
               nodeTypes: NODE_TYPES,
               defaultNodes: CHART_NODES,
               defaultEdges: [],
