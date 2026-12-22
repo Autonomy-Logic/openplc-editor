@@ -43,6 +43,10 @@ describe('the agent conversation history list', () => {
     const titles = screen.getAllByText(/^(Timer|Counter)$/).map((node) => node.textContent)
     expect(titles).toEqual(['Counter', 'Timer'])
     for (const button of screen.getAllByRole('button')) expect(button.className).toContain('cursor-pointer')
+    // The title leaves room for the row's controls whenever they show.
+    const titleButton = screen.getByText('Timer').closest('button')
+    expect(titleButton?.className).toContain('group-hover:pr-12')
+    expect(titleButton?.className).toContain('group-focus-within:pr-12')
     fireEvent.click(screen.getByText('Timer'))
     expect(onSelect).toHaveBeenCalledWith('c1')
   })

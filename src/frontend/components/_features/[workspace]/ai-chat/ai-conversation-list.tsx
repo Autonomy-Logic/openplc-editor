@@ -197,7 +197,8 @@ export const AIConversationList = ({
                         <button
                           type='button'
                           onClick={() => handleSelect(c.id)}
-                          className={`flex w-full cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors ${
+                          // The row's rename and delete controls overlay the right end; the title makes room for them.
+                          className={`flex w-full cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors group-focus-within:pr-12 group-hover:pr-12 ${
                             isActive
                               ? 'bg-brand/10 dark:bg-brand/15 text-brand dark:text-brand-light'
                               : 'text-neutral-700 hover:bg-neutral-100 dark:text-neutral-200 dark:hover:bg-white/[0.06]'
