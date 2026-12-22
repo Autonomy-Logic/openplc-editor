@@ -62,7 +62,7 @@ export const AIConversationList = ({ projectId, currentConversationId, onSelect,
       <Popover.Trigger
         aria-label='Conversation history'
         title='Conversation history'
-        className='grid h-[26px] w-[26px] place-items-center rounded text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-800 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-white'
+        className='grid h-[26px] w-[26px] cursor-pointer place-items-center rounded text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-800 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-white'
       >
         <svg
           width='15'
@@ -86,7 +86,7 @@ export const AIConversationList = ({ projectId, currentConversationId, onSelect,
           <button
             type='button'
             onClick={handleNewChat}
-            className='flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12px] font-medium text-neutral-800 transition-colors hover:bg-neutral-100 dark:text-neutral-100 dark:hover:bg-white/[0.06]'
+            className='flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12px] font-medium text-neutral-800 transition-colors hover:bg-neutral-100 dark:text-neutral-100 dark:hover:bg-white/[0.06]'
           >
             <svg
               width='13'
@@ -124,7 +124,7 @@ export const AIConversationList = ({ projectId, currentConversationId, onSelect,
                     <button
                       type='button'
                       onClick={() => handleSelect(c.id)}
-                      className={`flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors ${
+                      className={`flex w-full cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors ${
                         isActive
                           ? 'bg-brand/10 dark:bg-brand/15 text-brand dark:text-brand-light'
                           : 'text-neutral-700 hover:bg-neutral-100 dark:text-neutral-200 dark:hover:bg-white/[0.06]'
@@ -205,7 +205,7 @@ function RowAction({
       type='button'
       title={title}
       onClick={onClick}
-      className='grid h-5 w-5 place-items-center rounded text-neutral-400 hover:bg-neutral-200 hover:text-neutral-700 dark:text-neutral-500 dark:hover:bg-white/[0.08] dark:hover:text-neutral-200'
+      className='grid h-5 w-5 cursor-pointer place-items-center rounded text-neutral-400 hover:bg-neutral-200 hover:text-neutral-700 dark:text-neutral-500 dark:hover:bg-white/[0.08] dark:hover:text-neutral-200'
     >
       {children}
     </button>
