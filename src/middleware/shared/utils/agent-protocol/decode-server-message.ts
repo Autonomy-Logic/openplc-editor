@@ -29,6 +29,8 @@ const AGENT_ERROR_CODES: readonly AgentErrorCode[] = [
   'agent_failed',
   'project_forbidden',
   'transcript_rejected',
+  'too_many_sessions',
+  'queue_full',
 ]
 
 type Fields = Record<string, unknown>

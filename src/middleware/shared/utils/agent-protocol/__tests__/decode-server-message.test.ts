@@ -38,6 +38,8 @@ describe('decodeServerMessage', () => {
         transcript: { sessionId: 's-1', data: 'H4sIAAAAAAAAAw==' },
       },
       { type: 'session.error', error: { message: 'No access', code: 'project_forbidden' } },
+      { type: 'session.error', error: { message: 'Too many', code: 'too_many_sessions' } },
+      { type: 'event', turn: 't1', error: { message: 'Busy', code: 'queue_full' } },
       { type: 'session.error', error: { message: 'Bad transcript', code: 'transcript_rejected' } },
     ]
     for (const message of messages) expect(accepts(message)).toEqual(message)

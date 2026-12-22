@@ -100,6 +100,9 @@ const CODE_MESSAGES: Partial<Record<AgentErrorCode, string>> = {
   project_forbidden: 'Your account cannot use the assistant on this project.',
   transcript_rejected:
     'The stored conversation could not be continued, so the assistant starts without it. Your messages are still here.',
+  queue_full: 'The assistant is too busy to take your message right now. Try again in a few minutes.',
+  too_many_sessions:
+    'The assistant is open in too many windows or editors for your account. Close it in one of them and try again.',
 }
 
 /** Refusals of `session.start` after which the session still opens, without the conversation it asked for. */

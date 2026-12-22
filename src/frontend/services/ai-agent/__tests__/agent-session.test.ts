@@ -530,6 +530,37 @@ describe('the agent session runner', () => {
     expect(errors[3]?.message).toContain('usage limit')
   })
 
+  it('explains a full queue and too many open sessions in plain words', async () => {
+    const { runner } = make()
+    const busy = collect(runner('Hi', turnOptions()))
+    await settle()
+    edge.ready()
+    await settle()
+    edge.emit({ type: 'event', turn: edge.turnId(), error: { message: 'server text', code: 'queue_full' } })
+    edge.emit({ type: 'turn.done', turn: edge.turnId(), usage: { credits: 0, tokens: 0 }, balance: 1 })
+    await busy.done
+    expect(busy.events[0]).toEqual({
+      type: 'error',
+      message: 'The assistant is too busy to take your message right now. Try again in a few minutes.',
+      code: 'queue_full',
+    })
+
+    edge.last.handlers.onClose('transport close')
+    const crowded = collect(runner('Again', turnOptions()))
+    await settle()
+    edge.emit({ type: 'session.error', error: { message: 'server text', code: 'too_many_sessions' } })
+    await crowded.done
+    expect(crowded.events).toEqual([
+      {
+        type: 'error',
+        message:
+          'The assistant is open in too many windows or editors for your account. Close it in one of them and try again.',
+        code: 'too_many_sessions',
+      },
+      { type: 'done' },
+    ])
+  })
+
   it('ends the turn when the runner refuses the protocol', async () => {
     const { runner } = make()
     const turn = collect(runner('Hi', turnOptions()))

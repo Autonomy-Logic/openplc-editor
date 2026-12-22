@@ -125,6 +125,8 @@ export type AgentErrorCode =
   | 'agent_failed'
   | 'project_forbidden'
   | 'transcript_rejected'
+  | 'too_many_sessions'
+  | 'queue_full'
 
 export interface SessionReadyMessage {
   type: 'session.ready'
