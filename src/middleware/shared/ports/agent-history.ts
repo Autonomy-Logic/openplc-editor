@@ -64,9 +64,9 @@ export interface AgentHistoryStore {
   readonly location: AgentHistoryLocation
   /**
    * The project's conversations, newest first. A client store first applies the plan's limits, which count every
-   * project of the user in that storage.
+   * project of the user in that storage; they spare the newest conversation and `keep`, the one on screen.
    */
-  list(): Promise<AgentConversationSummary[]>
+  list(keep?: string): Promise<AgentConversationSummary[]>
   /** One conversation's visible chat; null when it is not stored or cannot be read. */
   get(id: string): Promise<AgentConversation | null>
   /** The stored transcript of a client conversation; null for a cloud store or when there is none. */
@@ -157,7 +157,10 @@ export interface AgentHistoryMechanisms {
    * by its SHA-256, so it must not change while the project stays where it is.
    */
   localProjectLocation: (projectPath: string, projectName: string) => string
-  /** Whether a local project's location still exists; absent where that cannot be known. */
-  locationExists?: (location: string) => Promise<boolean>
+  /**
+   * Whether a local project's location still exists: null when that cannot be told now, such as on a drive that is
+   * not mounted. Absent where it can never be known.
+   */
+  locationExists?: (location: string) => Promise<boolean | null>
   now?: () => number
 }

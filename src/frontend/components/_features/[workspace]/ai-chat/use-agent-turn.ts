@@ -21,6 +21,7 @@ import {
   withEvent,
 } from '../../../../../middleware/shared/utils/agent-history/visible-chat'
 import { agentBillingError } from '../../../../services/ai-agent/agent-billing'
+import { UNSTORABLE_CONVERSATION } from '../../../../services/ai-agent/agent-session'
 import { prepareAttachments, promptWithAttachments } from '../../../../services/ai-shell/attachments'
 import { agentShellSession, cancelAgentCommands } from '../../../../services/ai-shell/session'
 import { type OpenPLCStore, useOpenPLCStoreApi } from '../../../../store'
@@ -136,6 +137,16 @@ function endTurnWithSession(store: OpenPLCStore, entry: TurnEntry): void {
   }
 }
 
+/**
+ * The signed-in account changed: ends the running turn and the conversation, as `endTurnWithSession`, and forgets
+ * the balance, which was the other account's.
+ */
+export function endAgentAccount(store: OpenPLCStore): void {
+  const entry = entryOf(store)
+  endTurnWithSession(store, entry)
+  update(entry, { balance: null })
+}
+
 /** The turn state of `store`'s conversation; the same object until it changes. */
 export function agentTurnState(store: OpenPLCStore): AgentTurnState {
   return entryOf(store).state
@@ -238,6 +249,8 @@ export async function sendAgentTurn(
   entry.commands.set(answerId, commands)
   const continued = fresh ? null : entry.state.conversationId
   let transcript: AgentTurnTranscript | undefined
+  // The runner named the conversation with an id the history cannot hold: the turn is shown but not stored.
+  let unstorable = false
   const show = (event: AgentTurnEvent): void => {
     if (!current()) return
     parts = withEvent(parts, event)
@@ -270,6 +283,7 @@ export async function sendAgentTurn(
       show(event)
       if (event.type === 'error' && event.code !== undefined) {
         errorCode = event.code
+        if (event.code === UNSTORABLE_CONVERSATION) unstorable = true
         const billing = agentBillingError(event.code, event.message)
         if (billing && current()) store.getState().aiActions.setBillingError(billing)
       }
@@ -281,10 +295,14 @@ export async function sendAgentTurn(
         )
       }
       if (event.type === 'done' && event.transcript !== undefined) transcript = event.transcript
+      if (event.type === 'started' && event.conversationId !== undefined) unstorable = false
       if (entry.conversation !== conversation) continue
       if (event.type === 'queued') update(entry, { queuePosition: event.position })
       if (event.type === 'started') {
-        update(entry, { queuePosition: null, conversationId: event.conversationId ?? entry.state.conversationId })
+        update(entry, {
+          queuePosition: null,
+          conversationId: unstorable ? null : (event.conversationId ?? entry.state.conversationId),
+        })
       }
       if (event.type === 'done') {
         const before = entry.state.usage
@@ -310,7 +328,7 @@ export async function sendAgentTurn(
   setAgenticLoopRunning(false)
   setAILoading(false)
   const kept = entry.state.conversationId
-  if (history && kept !== null && entry.conversation === conversation) {
+  if (history && kept !== null && !unstorable && entry.conversation === conversation) {
     await keepConversation(
       history,
       visibleConversation(store, entry, kept, settings.tier),

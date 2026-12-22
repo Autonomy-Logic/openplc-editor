@@ -8,7 +8,7 @@ import type {
 import type { AgentHistoryLocation } from '@root/middleware/shared/ports/agent-history'
 import type { AgentTurnEvent, AgentTurnOptions } from '@root/middleware/shared/ports/agent-turn-runner'
 
-import { type AgentShellResult, createAgentSessionRunner } from '../agent-session'
+import { type AgentShellResult, createAgentSessionRunner, UNSTORABLE_CONVERSATION } from '../agent-session'
 
 interface FakeSocket {
   options: AgentSocketOptions
@@ -98,12 +98,16 @@ describe('the agent session runner', () => {
   let execResult: () => Promise<AgentShellResult>
   let ids: number
   let location: AgentHistoryLocation
+  let project: string
+  let account: string | null
 
   const make = () =>
     createAgentSessionRunner({
       transport: edge.transport,
       editorVersion: '4.4.2',
       location: () => location,
+      project: () => project,
+      account: () => account,
       exec: (command) => {
         commands.push(command)
         return execResult()
@@ -125,6 +129,8 @@ describe('the agent session runner', () => {
     commands = []
     ids = 0
     location = { storage: 'cloud', projectId: 'proj_1' }
+    project = 'proj_1'
+    account = 'user_a'
     execResult = () => Promise.resolve({ stdout: 'BUILD OK', stderr: '', exitCode: 0 })
   })
 
@@ -620,6 +626,183 @@ describe('the agent session runner', () => {
     expect(after.events).toEqual([
       { type: 'error', message: 'The assistant is unavailable.', code: 'assistant_unavailable' },
       { type: 'done' },
+    ])
+  })
+
+  describe('the project and the account a session belongs to', () => {
+    const SESSION_CHANGED = {
+      type: 'error',
+      message: 'The project or the account changed, so the assistant session was closed. Send your message again.',
+      code: 'connection_lost',
+    }
+
+    it("closes the socket of the previous project and never runs its commands against the new project's shell", async () => {
+      const { runner } = make()
+      const first = collect(runner('Hi', turnOptions()))
+      await settle()
+      edge.ready()
+      await settle()
+      const old = edge.last
+      edge.emit({ type: 'turn.started', turn: edge.turnId(), conversationId: 'conv-a' })
+
+      project = 'proj_2'
+      location = { storage: 'cloud', projectId: 'proj_2' }
+      edge.emit({ type: 'rpc.exec', id: 'r1', command: 'rm -rf /project' }, old)
+      await first.done
+      expect(commands).toEqual([])
+      expect(old.closed).toBe(true)
+      expect(first.events.slice(-2)).toEqual([SESSION_CHANGED, { type: 'done' }])
+
+      const second = collect(runner('Hello B', turnOptions({ conversationId: 'conv-a' })))
+      await settle()
+      expect(edge.sockets).toHaveLength(2)
+      expect(edge.sent('session.start')[0]).toMatchObject({ storage: 'cloud', projectId: 'proj_2' })
+      edge.ready('conv-a')
+      await settle()
+      edge.emit({ type: 'turn.done', turn: edge.turnId(), usage: { credits: 0, tokens: 0 }, balance: 1 })
+      await second.done
+    })
+
+    it('opens a new session for a turn after the project changed while idle', async () => {
+      const { runner } = make()
+      const first = collect(runner('Hi', turnOptions({ fresh: true })))
+      await settle()
+      edge.ready()
+      await settle()
+      edge.emit({ type: 'turn.done', turn: edge.turnId(), usage: { credits: 0, tokens: 0 }, balance: 1 })
+      await first.done
+
+      project = '/plc/other'
+      location = { storage: 'client' }
+      const second = collect(runner('Next', turnOptions({ fresh: true })))
+      await settle()
+      expect(edge.sockets).toHaveLength(2)
+      expect(edge.sockets[0]?.closed).toBe(true)
+      expect(edge.sent('session.start')[0]).toEqual(expect.objectContaining({ storage: 'client' }))
+      expect(edge.sent('session.start')[0]?.projectId).toBeUndefined()
+      edge.ready()
+      await settle()
+      edge.emit({ type: 'turn.done', turn: edge.turnId(), usage: { credits: 0, tokens: 0 }, balance: 1 })
+      await second.done
+    })
+
+    it('closes the session when the project session ends', async () => {
+      const { runner, endSession } = make()
+      const turn = collect(runner('Hi', turnOptions()))
+      await settle()
+      edge.ready()
+      await settle()
+      endSession()
+      await turn.done
+      expect(edge.last.closed).toBe(true)
+      expect(turn.events.slice(-2)).toEqual([SESSION_CHANGED, { type: 'done' }])
+    })
+
+    it('never sends a turn on a socket opened for another account', async () => {
+      const { runner } = make()
+      const open = runner.open
+      if (!open) throw new Error('no open')
+      const opened = open()
+      await settle()
+      edge.ready()
+      await opened
+
+      account = 'user_b'
+      const turn = collect(runner('Charge me', turnOptions()))
+      await settle()
+      expect(edge.sockets).toHaveLength(2)
+      expect(edge.sockets[0]?.closed).toBe(true)
+      expect(edge.sent('turn.start', edge.sockets[0])).toEqual([])
+      edge.ready()
+      await settle()
+      expect(edge.sent('turn.start')).toHaveLength(1)
+      edge.emit({ type: 'turn.done', turn: edge.turnId(), usage: { credits: 0, tokens: 0 }, balance: 1 })
+      await turn.done
+    })
+
+    it('drops a session whose account changed while its ticket was requested', async () => {
+      let answer: (response: AgentTicketResponse) => void = () => undefined
+      const ticketFor = edge.ticketAnswer
+      edge.ticketAnswer = () => new Promise((resolve) => (answer = resolve))
+      const { runner } = make()
+      const turn = collect(runner('Hi', turnOptions()))
+      await settle()
+      account = 'user_b'
+      answer(await ticketFor())
+      await turn.done
+      expect(edge.sockets).toHaveLength(0)
+      expect(turn.events).toEqual([SESSION_CHANGED, { type: 'done' }])
+    })
+  })
+
+  it('ends the open turn when the session fails after it was ready', async () => {
+    const { runner } = make()
+    const turn = collect(runner('Hi', turnOptions()))
+    await settle()
+    edge.ready()
+    await settle()
+    edge.emit({ type: 'session.error', error: { message: 'The agent failed.', code: 'agent_failed' } })
+    await turn.done
+    expect(turn.events).toEqual([
+      { type: 'error', message: 'The agent failed.', code: 'agent_failed' },
+      { type: 'done' },
+    ])
+  })
+
+  it('refuses a command that comes when no turn of the session runs', async () => {
+    const { runner } = make()
+    const turn = collect(runner('Hi', turnOptions()))
+    await settle()
+    edge.ready()
+    await settle()
+    edge.emit({ type: 'turn.done', turn: edge.turnId(), usage: { credits: 0, tokens: 0 }, balance: 1 })
+    await turn.done
+    edge.emit({ type: 'rpc.exec', id: 'late', command: 'echo late' })
+    await settle()
+    expect(commands).toEqual([])
+    expect(edge.sent('rpc.result')).toEqual([
+      {
+        type: 'rpc.result',
+        id: 'late',
+        stdout: '',
+        stderr: 'openplc: no turn of this session is running; the command did not run\n',
+        exitCode: 124,
+      },
+    ])
+  })
+
+  it('refuses the commands of a turn it already ended after the stop timed out', async () => {
+    const { runner } = make()
+    const controller = new AbortController()
+    const turn = collect(runner('Hi', turnOptions({ signal: controller.signal })))
+    await settle()
+    edge.ready()
+    await settle()
+    controller.abort()
+    await turn.done
+    edge.emit({ type: 'rpc.exec', id: 'after', command: 'echo after' })
+    await settle()
+    expect(commands).toEqual([])
+    expect(edge.sent('rpc.result')[0]?.exitCode).toBe(124)
+  })
+
+  it('says so, and names no conversation, when the runner gives an id the history cannot store', async () => {
+    const { runner } = make()
+    const turn = collect(runner('Hi', turnOptions()))
+    await settle()
+    edge.ready()
+    await settle()
+    edge.emit({ type: 'turn.started', turn: edge.turnId(), conversationId: '../escape' })
+    edge.emit({ type: 'turn.done', turn: edge.turnId(), usage: { credits: 0, tokens: 0 }, balance: 1 })
+    await turn.done
+    expect(turn.events.slice(0, 2)).toEqual([
+      {
+        type: 'error',
+        message:
+          'The assistant named this conversation with an id the editor cannot store, so it is not kept in the history.',
+        code: UNSTORABLE_CONVERSATION,
+      },
+      { type: 'started' },
     ])
   })
 })

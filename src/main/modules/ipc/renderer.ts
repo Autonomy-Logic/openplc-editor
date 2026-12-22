@@ -363,9 +363,9 @@ const rendererProcessBridge = {
   ): EdgeAiReply<typeof renameConversation> => ipcRenderer.invoke('edge-ai:conversations-rename', conversationId, body),
   edgeAiDeleteConversation: (conversationId: string): EdgeAiReply<typeof deleteConversation> =>
     ipcRenderer.invoke('edge-ai:conversations-delete', conversationId),
-  // A single-use ticket for the agent socket, requested with the session the main process holds.
   edgeAiClearConversations: (options: Record<string, unknown>): EdgeAiReply<typeof clearConversations> =>
     ipcRenderer.invoke('edge-ai:conversations-clear', options),
+  // A single-use ticket for the agent socket, requested with the session the main process holds.
   edgeAiAgentTicket: (): EdgeAiReply<typeof requestAgentTicket> => ipcRenderer.invoke('edge-ai:agent-ticket'),
 
   // Opens a streamed request and returns the id every event below carries.
@@ -931,7 +931,7 @@ const rendererProcessBridge = {
     ipcRenderer.invoke('agent-history:remove-tree', path),
   agentHistoryList: (path: string): Promise<EsiFileOutcome<AgentHistoryFileInfo[]>> =>
     ipcRenderer.invoke('agent-history:list', path),
-  agentHistoryLocationExists: (location: string): Promise<EsiFileOutcome<boolean>> =>
+  agentHistoryLocationExists: (location: string): Promise<EsiFileOutcome<boolean | null>> =>
     ipcRenderer.invoke('agent-history:location-exists', location),
   simulatorLoadFirmware: (hexPath: string): Promise<{ success: boolean; error?: string }> =>
     ipcRenderer.invoke('simulator:load-firmware', hexPath),

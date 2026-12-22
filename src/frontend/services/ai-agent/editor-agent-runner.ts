@@ -6,6 +6,7 @@ import {
   setAgentTurnRunner,
 } from '../../../middleware/shared/ports/agent-turn-runner'
 import type { OpenPLCStore } from '../../store'
+import { onAgentSessionEnd } from '../../store/slices/ai-shell'
 import { newUuid } from '../../utils/new-uuid'
 import { buildAgentPrompt } from '../ai-shell/agent-prompt'
 import { agentShellSession } from '../ai-shell/session'
@@ -17,17 +18,25 @@ export type AgentHistoryLocator = (projectPath: string) => AgentHistoryLocation
 /** Without a history port the editor keeps nothing itself, and Edge is never asked to. */
 const NO_HISTORY: AgentHistoryLocator = () => ({ storage: 'client' })
 
-/** The session runner bound to `store`'s project and agent shell. */
+/** The signed-in account of each store, as the chat panel last saw it. */
+const accounts = new WeakMap<OpenPLCStore, string | null>()
+
+/**
+ * The session runner bound to `store`'s project, account and agent shell. Its session closes when the project's
+ * agent session ends (the project closed or another opened).
+ */
 export function createEditorAgentRunner(
   store: OpenPLCStore,
   transport: AgentSessionTransport,
   editorVersion: string,
   locate: AgentHistoryLocator = NO_HISTORY,
 ): AgentSessionRunner {
-  return createAgentSessionRunner({
+  const created = createAgentSessionRunner({
     transport,
     editorVersion,
     location: () => locate(store.getState().project.meta.path),
+    project: () => store.getState().project.meta.path,
+    account: () => accounts.get(store) ?? null,
     exec: (command) => agentShellSession(store).run(command),
     prompt: ({ web }) => {
       const { skills } = agentShellSession(store).shell
@@ -35,9 +44,17 @@ export function createEditorAgentRunner(
     },
     newId: newUuid,
   })
+  const stopListening = onAgentSessionEnd(store, created.endSession)
+  return {
+    ...created,
+    dispose: () => {
+      stopListening()
+      created.dispose()
+    },
+  }
 }
 
-const registered = new WeakMap<OpenPLCStore, AgentSessionRunner>()
+const registered = new WeakMap<OpenPLCStore, { session: AgentSessionRunner; account: string | null }>()
 const edgeRunners = new WeakSet<AgentTurnRunner>()
 
 /** True when `runner` is the Autonomy Edge session runner of some store, not another runner such as a local one. */
@@ -57,17 +74,41 @@ export function applyAgentEntitlement(
   locate: AgentHistoryLocator = NO_HISTORY,
 ): void {
   const current = getAgentTurnRunner()
-  const own = registered.get(store)
+  const own = registered.get(store)?.session
   if (!allowed) {
-    if (own && current === own.runner) setAgentTurnRunner(null)
-    own?.dispose()
-    registered.delete(store)
+    clearAgentRunner(store)
     return
   }
   if (current !== null && current !== own?.runner) return
   if (own && current === own.runner) return
   const created = own ?? createEditorAgentRunner(store, transport, editorVersion, locate)
-  registered.set(store, created)
+  registered.set(store, { session: created, account: accounts.get(store) ?? null })
   edgeRunners.add(created.runner)
   setAgentTurnRunner(created.runner)
+}
+
+/** Unregisters and closes the Edge runner of `store`, if it has one. */
+function clearAgentRunner(store: OpenPLCStore): void {
+  const own = registered.get(store)?.session
+  if (own && getAgentTurnRunner() === own.runner) setAgentTurnRunner(null)
+  own?.dispose()
+  registered.delete(store)
+}
+
+/**
+ * Records the signed-in account of `store`. When the Edge runner was registered for another account it is closed and
+ * unregistered; an account learned where none was known keeps it. True when the caller must start over: end the
+ * conversation on screen and read the new account's entitlements.
+ */
+export function setAgentAccount(store: OpenPLCStore, account: string | null): boolean {
+  const before = accounts.get(store) ?? null
+  accounts.set(store, account)
+  if (before === account) return false
+  const own = registered.get(store)
+  if (own && own.account === null && before === null) {
+    registered.set(store, { ...own, account })
+    return false
+  }
+  if (own) clearAgentRunner(store)
+  return before !== null || own !== undefined
 }

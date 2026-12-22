@@ -27,7 +27,12 @@ export function fromUtf8(bytes: Uint8Array): string {
 }
 
 /** Lower-case hex SHA-256 of the UTF-8 bytes of `text`. */
-export async function sha256Hex(text: string): Promise<string> {
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', utf8(text)))
+export function sha256Hex(text: string): Promise<string> {
+  return sha256HexOfBytes(utf8(text))
+}
+
+/** Lower-case hex SHA-256 of `bytes`. */
+export async function sha256HexOfBytes(bytes: Uint8Array): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
   return Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('')
 }

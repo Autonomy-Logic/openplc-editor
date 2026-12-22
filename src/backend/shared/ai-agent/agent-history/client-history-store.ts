@@ -21,6 +21,7 @@ import {
   bytesToBase64,
   fromUtf8,
   sha256Hex,
+  sha256HexOfBytes,
   utf8,
 } from '../../../../middleware/shared/utils/agent-history/bytes'
 import { type HistoryIndex, parseHistoryIndex, parseStoredConversation } from './stored-conversation'
@@ -128,7 +129,9 @@ export function createClientAgentHistoryStore(
     if (sweep && exists) {
       for (const [other, entry] of Object.entries(index.projects)) {
         if (other === hash) continue
-        if (await exists(entry.location).catch(() => true)) {
+        const found = await exists(entry.location).catch(() => true)
+        // Present, or cannot be told now (its drive is not mounted): the 30 days count only while it is known gone.
+        if (found !== false) {
           delete entry.missingSince
           continue
         }
@@ -144,13 +147,14 @@ export function createClientAgentHistoryStore(
 
   /**
    * The plan limits over every project of the user in this storage: expired conversations first, then the oldest
-   * while over the count or the size, whichever project holds them. The count and size spare `keep`, else the newest.
+   * while over the count or the size, whichever project holds them. `keep` (this project's) is never removed; with
+   * `spareNewest`, neither is the newest conversation.
    */
-  const enforceLimits = async (keep?: string): Promise<void> => {
+  const enforceLimits = async (keep: string | undefined, spareNewest: boolean): Promise<void> => {
     const { maxConversations, maxMegabytes, retentionDays } = scope.limits
     if (maxConversations === null && maxMegabytes === null && retentionDays === null) return
     const { user, hash } = await folders
-    const kept = keep !== undefined ? `${hash}/conversations/${keep}` : undefined
+    const kept = keep !== undefined && SEGMENT.test(keep) ? `${hash}/conversations/${keep}` : undefined
     const at = now()
     const groups = conversationsOf(await files.list(user), user).sort((a, b) => a.modifiedAt - b.modifiedAt)
     const drop = async (group: StoredConversationGroup): Promise<void> => {
@@ -166,13 +170,14 @@ export function createClientAgentHistoryStore(
     }
     let count = remaining.length
     let bytes = remaining.reduce((sum, group) => sum + group.bytes, 0)
-    const spared = kept ?? remaining[remaining.length - 1]?.key
+    const newest = remaining[remaining.length - 1]?.key
+    const spared = new Set([kept, spareNewest ? newest : undefined])
     const over = (): boolean =>
       (maxConversations !== null && count > maxConversations) ||
       (maxMegabytes !== null && bytes > maxMegabytes * MEGABYTE)
     for (const group of remaining) {
       if (!over()) break
-      if (group.key === spared) continue
+      if (spared.has(group.key)) continue
       await drop(group)
       count -= 1
       bytes -= group.bytes
@@ -180,7 +185,8 @@ export function createClientAgentHistoryStore(
   }
 
   /** The limits only ever delete; a failure leaves the history as it is and never fails a save or a listing. */
-  const applyLimits = (keep?: string): Promise<void> => enforceLimits(keep).catch(() => undefined)
+  const applyLimits = (keep: string | undefined, spareNewest: boolean): Promise<void> =>
+    enforceLimits(keep, spareNewest).catch(() => undefined)
 
   const readConversation = async (id: string): Promise<AgentConversation | null> => {
     const bytes = await files.read(await chatPath(id))
@@ -190,9 +196,9 @@ export function createClientAgentHistoryStore(
   return {
     location: { storage: 'client' },
 
-    async list(): Promise<AgentConversationSummary[]> {
+    async list(keep?: string): Promise<AgentConversationSummary[]> {
       await touchIndex(true)
-      await applyLimits()
+      await applyLimits(keep, true)
       const { conversations } = await folders
       const summaries: AgentConversationSummary[] = []
       for (const file of await files.list(conversations)) {
@@ -206,31 +212,34 @@ export function createClientAgentHistoryStore(
 
     get: readConversation,
 
+    /** Null unless the transcript is the one the chat file names: a save cut short leaves the pair unmatched. */
     async transcript(id: string): Promise<AgentHistoryTranscript | null> {
       const chat = await files.read(await chatPath(id))
       const stored = chat ? parseStoredConversation(fromUtf8(chat)) : null
-      if (!stored?.transcriptSessionId) return null
+      if (!stored?.transcriptSessionId || !stored.transcriptSha256) return null
       const bytes = await files.read(await transcriptPath(id))
-      return bytes && bytes.length > 0 ? { sessionId: stored.transcriptSessionId, data: bytesToBase64(bytes) } : null
+      if (!bytes || bytes.length === 0 || (await sha256HexOfBytes(bytes)) !== stored.transcriptSha256) return null
+      return { sessionId: stored.transcriptSessionId, data: bytesToBase64(bytes) }
     },
 
     async save(conversation: AgentConversation, transcript?: AgentHistoryTranscript): Promise<void> {
       const path = await chatPath(conversation.id)
-      let sessionId = transcript?.sessionId
+      let named: { transcriptSessionId: string; transcriptSha256: string } | null = null
       if (transcript) {
-        await files.write(await transcriptPath(conversation.id), base64ToBytes(transcript.data))
+        const bytes = base64ToBytes(transcript.data)
+        await files.write(await transcriptPath(conversation.id), bytes)
+        named = { transcriptSessionId: transcript.sessionId, transcriptSha256: await sha256HexOfBytes(bytes) }
       } else {
         const previous = await files.read(path)
-        sessionId = previous ? parseStoredConversation(fromUtf8(previous))?.transcriptSessionId : undefined
+        const kept = previous ? parseStoredConversation(fromUtf8(previous)) : null
+        if (kept?.transcriptSessionId && kept.transcriptSha256) {
+          named = { transcriptSessionId: kept.transcriptSessionId, transcriptSha256: kept.transcriptSha256 }
+        }
       }
-      const stored = {
-        version: 1,
-        conversation,
-        ...(sessionId !== undefined ? { transcriptSessionId: sessionId } : {}),
-      }
-      await files.write(path, utf8(JSON.stringify(stored)))
+      // Written after the transcript: the chat file only ever names a transcript that is complete on disk.
+      await files.write(path, utf8(JSON.stringify({ version: 1, conversation, ...named })))
       await touchIndex(false)
-      await applyLimits(conversation.id)
+      await applyLimits(conversation.id, false)
     },
 
     async rename(id: string, title: string): Promise<void> {

@@ -6,11 +6,15 @@ import type {
 } from '../../../../middleware/shared/ports/agent-history'
 import type { AgentTurnTier } from '../../../../middleware/shared/ports/agent-turn-runner'
 
-/** `<id>.json`: the visible chat, and the session id of the transcript stored beside it. */
+/**
+ * `<id>.json`: the visible chat, and the session id and SHA-256 of the transcript stored beside it. The transcript is
+ * written first, so a transcript whose hash differs is one this chat file does not name.
+ */
 export interface StoredConversation {
   version: 1
   conversation: AgentConversation
   transcriptSessionId?: string
+  transcriptSha256?: string
 }
 
 export interface HistoryIndexEntry {
@@ -97,10 +101,11 @@ export function parseStoredConversation(text: string): StoredConversation | null
   if (!isRecord(raw) || raw.version !== 1) return null
   const read = conversation(raw.conversation)
   if (!read) return null
-  const sessionId = raw.transcriptSessionId
-  return typeof sessionId === 'string'
-    ? { version: 1, conversation: read, transcriptSessionId: sessionId }
-    : { version: 1, conversation: read }
+  const { transcriptSessionId, transcriptSha256 } = raw
+  if (typeof transcriptSessionId !== 'string') return { version: 1, conversation: read }
+  return typeof transcriptSha256 === 'string' && /^[0-9a-f]{64}$/.test(transcriptSha256)
+    ? { version: 1, conversation: read, transcriptSessionId, transcriptSha256 }
+    : { version: 1, conversation: read, transcriptSessionId }
 }
 
 /** An unreadable or missing index is an empty one. */

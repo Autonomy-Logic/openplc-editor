@@ -3322,22 +3322,23 @@ class MainProcessBridge implements MainIpcModule {
   handleESIFileList = (_event: IpcMainInvokeEvent, projectPath: string) =>
     this.esiFileCall(() => this.esiFiles.list(projectPath))
 
-  handleAgentHistoryRead = (_event: IpcMainInvokeEvent, path: string) =>
+  // The arguments come from the renderer unchecked; `AgentHistoryFiles` checks their types and sizes.
+  handleAgentHistoryRead = (_event: IpcMainInvokeEvent, path: unknown) =>
     this.esiFileCall(() => this.agentHistoryFiles.read(path))
 
-  handleAgentHistoryWrite = (_event: IpcMainInvokeEvent, path: string, data: Uint8Array) =>
+  handleAgentHistoryWrite = (_event: IpcMainInvokeEvent, path: unknown, data: unknown) =>
     this.esiFileCall(() => this.agentHistoryFiles.write(path, data))
 
-  handleAgentHistoryRemove = (_event: IpcMainInvokeEvent, path: string) =>
+  handleAgentHistoryRemove = (_event: IpcMainInvokeEvent, path: unknown) =>
     this.esiFileCall(() => this.agentHistoryFiles.remove(path))
 
-  handleAgentHistoryRemoveTree = (_event: IpcMainInvokeEvent, path: string) =>
+  handleAgentHistoryRemoveTree = (_event: IpcMainInvokeEvent, path: unknown) =>
     this.esiFileCall(() => this.agentHistoryFiles.removeTree(path))
 
-  handleAgentHistoryList = (_event: IpcMainInvokeEvent, path: string) =>
+  handleAgentHistoryList = (_event: IpcMainInvokeEvent, path: unknown) =>
     this.esiFileCall(() => this.agentHistoryFiles.list(path))
 
-  handleAgentHistoryLocationExists = (_event: IpcMainInvokeEvent, location: string) =>
+  handleAgentHistoryLocationExists = (_event: IpcMainInvokeEvent, location: unknown) =>
     this.esiFileCall(() => this.agentHistoryFiles.locationExists(location))
 
   /** Start the emulator, then open its session. */

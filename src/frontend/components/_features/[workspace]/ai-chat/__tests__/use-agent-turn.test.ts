@@ -416,6 +416,20 @@ describe('a turn of the shell agent', () => {
       expect((await history.list()).map((summary) => summary.id)).toEqual(['conv-new'])
     })
 
+    it('shows the turn but stores nothing when the runner named the conversation with an id the history cannot hold', async () => {
+      const history = clientStore()
+      setAgentTurnRunner(async function* () {
+        yield { type: 'error', message: 'Not kept', code: 'invalid_conversation_id' }
+        yield { type: 'started' }
+        yield { type: 'text', text: 'Answer' }
+        yield { type: 'done', transcript: T1 }
+      })
+      expect(await sendAgentTurn(store, 'first', [], { history })).toEqual({ errorCode: 'invalid_conversation_id' })
+      expect(agentTurnState(store).conversationId).toBeNull()
+      expect(await history.list()).toEqual([])
+      expect(store.getState().ai.messages.at(-1)?.content).toContain('Not kept')
+    })
+
     it('stores nothing itself for an Edge project', async () => {
       const cloud = createMemoryAgentHistoryCloud()
       const history = createCloudAgentHistoryStore(cloud, 'proj_1')

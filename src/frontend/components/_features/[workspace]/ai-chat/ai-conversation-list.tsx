@@ -55,7 +55,8 @@ export const AIConversationList = ({
   // Read on every open: a client store applies the plan's limits when its history is opened.
   const { data: conversations, isLoading } = useQuery({
     queryKey,
-    queryFn: () => history.list(),
+    // The conversation on screen is never removed by the limits.
+    queryFn: () => history.list(currentConversationId ?? undefined),
     enabled: open,
   })
 

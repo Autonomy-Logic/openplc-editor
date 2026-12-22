@@ -16,7 +16,7 @@ import {
   type AgentHistoryFiles as AgentHistoryFilesPort,
   UNLIMITED_AGENT_HISTORY,
 } from '../../../../middleware/shared/ports/agent-history'
-import { AgentHistoryFiles } from '../agent-history-files'
+import { AgentHistoryFiles, MAX_AGENT_HISTORY_FILE_BYTES, volumeRoot } from '../agent-history-files'
 
 describe('the desktop agent history store (files in a temporary settings folder)', () => {
   let root: string
@@ -102,10 +102,59 @@ describe('the desktop agent history store (files in a temporary settings folder)
     expect((await store.list()).map((summary) => summary.id)).toEqual(['c3', 'c2'])
   })
 
-  it('tells whether a project folder is still there', async () => {
+  it('tells whether a project folder the index lists is still there', async () => {
     await promises.mkdir(join(root, 'pump'))
+    await storeOf('pump').save(sampleConversation('c1', 1))
+    await storeOf('gone').save(sampleConversation('c2', 1))
     expect(await files.locationExists(join(root, 'pump'))).toBe(true)
     expect(await files.locationExists(join(root, 'gone'))).toBe(false)
+  })
+
+  it('checks only the locations an index lists', async () => {
+    await storeOf('pump').save(sampleConversation('c1', 1))
+    await expect(files.locationExists('/etc/passwd')).rejects.toThrow('Unknown agent history location')
+    await expect(files.locationExists(`${join(root, 'pump')}/`)).rejects.toThrow('Unknown agent history location')
+    await expect(files.locationExists(42)).rejects.toThrow('Invalid agent history location')
+  })
+
+  it('cannot tell whether a folder is gone while the drive it is on is not mounted', async () => {
+    const unplugged = '/Volumes/openplc-test-drive-that-is-not-mounted/pump'
+    const store = createClientAgentHistoryStore(
+      { files, localProjectLocation: (path) => path },
+      { userId: 'user_1', projectPath: unplugged, projectName: 'pump', limits: UNLIMITED_AGENT_HISTORY },
+    )
+    await store.save(sampleConversation('c1', 1))
+    expect(await files.locationExists(unplugged)).toBeNull()
+  })
+
+  it('finds the drive root of a location', () => {
+    expect(volumeRoot('d:/plc/pump')).toBe('d:/')
+    expect(volumeRoot('//server/share/plc/pump')).toBe('//server/share')
+    expect(volumeRoot('/Volumes/USB/plc/pump')).toBe('/Volumes/USB')
+    expect(volumeRoot('/media/me/USB/pump')).toBe('/media/me/USB')
+    expect(volumeRoot('/run/media/me/USB/pump')).toBe('/run/media/me/USB')
+    expect(volumeRoot('/mnt/data/pump')).toBe('/mnt/data')
+    expect(volumeRoot('/home/me/plc/pump')).toBeNull()
+  })
+
+  it('refuses arguments of the wrong type and files over the size cap', async () => {
+    await expect(files.read(7)).rejects.toThrow('Invalid agent history path')
+    await expect(files.write('user_1/a.json', 'text')).rejects.toThrow('Invalid agent history data')
+    await expect(files.write('user_1/a.json', [1, 2])).rejects.toThrow('Invalid agent history data')
+    await expect(files.write('user_1/a.json', new Uint8Array(MAX_AGENT_HISTORY_FILE_BYTES + 1))).rejects.toThrow(
+      'too large',
+    )
+    await expect(files.list({ path: '' })).rejects.toThrow('Invalid agent history path')
+    expect(await files.read('user_1/a.json')).toBeNull()
+  })
+
+  it('keeps concurrent writes of one file whole, each through its own temporary file', async () => {
+    const payloads = Array.from({ length: 8 }, (_, i) => new Uint8Array(64 * 1024).fill(i + 1))
+    await Promise.all(payloads.map((data) => files.write('user_1/same.json', data)))
+    const written = await files.read('user_1/same.json')
+    expect(written?.length).toBe(64 * 1024)
+    expect(new Set(written).size).toBe(1)
+    expect(await promises.readdir(join(root, 'agent-history', 'user_1'))).toEqual(['same.json'])
   })
 
   it('refuses a path that leaves the history folder', async () => {

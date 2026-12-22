@@ -160,6 +160,43 @@ describe('the client store layout', () => {
   })
 })
 
+describe('a transcript and the chat file that names it', () => {
+  const T2 = { sessionId: 'sess-2', data: btoa('second transcript') }
+  const storeOn = (files: Parameters<typeof createClientAgentHistoryStore>[0]['files']) =>
+    createClientAgentHistoryStore(
+      { files, localProjectLocation: (path) => path },
+      { userId: 'u1', projectPath: '/plc/pump', projectName: 'Pump', limits: UNLIMITED_AGENT_HISTORY },
+    )
+
+  it('continues without the transcript when a save stopped after the transcript and before the chat', async () => {
+    const shared = createMemoryAgentHistoryFiles()
+    await storeOn(shared).save(sampleConversation('c1', 1), SAMPLE_TRANSCRIPT)
+    const crashing = {
+      ...shared,
+      write: (path: string, data: Uint8Array) =>
+        path.endsWith('/c1.json') ? Promise.reject(new Error('crash')) : shared.write(path, data),
+    }
+    await expect(storeOn(crashing).save(sampleConversation('c1', 2), T2)).rejects.toThrow('crash')
+    expect(await storeOn(shared).transcript('c1')).toBeNull()
+    expect((await storeOn(shared).get('c1'))?.updatedAt).toBe(1)
+    await storeOn(shared).save(sampleConversation('c1', 3), T2)
+    expect(await storeOn(shared).transcript('c1')).toEqual(T2)
+  })
+
+  it('reads no transcript from a chat file that names none by its hash', async () => {
+    const shared = createMemoryAgentHistoryFiles()
+    const store = storeOn(shared)
+    await store.save(sampleConversation('c1', 1), SAMPLE_TRANSCRIPT)
+    const path = shared.paths().find((file) => file.endsWith('/c1.json'))
+    if (!path) throw new Error('no chat file')
+    const bytes = await shared.read(path)
+    const stored: Record<string, unknown> = JSON.parse(new TextDecoder().decode(bytes ?? new Uint8Array()))
+    delete stored.transcriptSha256
+    await shared.write(path, new TextEncoder().encode(JSON.stringify(stored)))
+    expect(await store.transcript('c1')).toBeNull()
+  })
+})
+
 describe('the plan limits on a client store', () => {
   let clock: number
   const files = () => createMemoryAgentHistoryFiles(() => clock)
@@ -257,6 +294,17 @@ describe('the plan limits on a client store', () => {
     expect((await storeOn('/plc/a').list()).map((summary) => summary.id)).toEqual(['a1'])
   })
 
+  it('never removes the conversation on screen when the history is listed', async () => {
+    const shared = files()
+    const unlimited = storeOf(shared, {})
+    await unlimited.save(sampleConversation('on-screen', clock))
+    clock += DAY
+    await unlimited.save(sampleConversation('newer', clock))
+    const limited = storeOf(shared, { maxConversations: 1, maxMegabytes: 0 })
+    expect((await limited.list('on-screen')).map((summary) => summary.id)).toEqual(['newer', 'on-screen'])
+    expect((await limited.list()).map((summary) => summary.id)).toEqual(['newer'])
+  })
+
   it('never trims an unlimited history', async () => {
     const shared = files()
     const store = storeOf(shared, {})
@@ -304,5 +352,42 @@ describe('orphan cleanup of a client store', () => {
     )
     expect(Object.keys(index.projects)).toEqual([await projectHash('/plc/a')])
     expect(await storeOf('/plc/a').list()).toHaveLength(1)
+  })
+
+  it('keeps the history of a project on a drive that is not mounted, however long', async () => {
+    let clock = 1_000 * DAY
+    let answer: boolean | null = true
+    const shared = createMemoryAgentHistoryFiles(() => clock)
+    const storeOf = (project: string) =>
+      createClientAgentHistoryStore(
+        {
+          files: shared,
+          localProjectLocation: (path) => path,
+          locationExists: (location) => Promise.resolve(location === '/plc/a' ? true : answer),
+          now: () => clock,
+        },
+        { userId: 'u1', projectPath: project, projectName: project, limits: UNLIMITED_AGENT_HISTORY },
+      )
+    await storeOf('/plc/a').save(sampleConversation('a1', clock))
+    await storeOf('/Volumes/usb/b').save(sampleConversation('b1', clock))
+    const hashB = await projectHash('/Volumes/usb/b')
+
+    answer = false
+    await storeOf('/plc/a').list()
+    answer = null
+    clock += 100 * DAY
+    await storeOf('/plc/a').list()
+    expect(shared.paths().some((path) => path.startsWith(`u1/${hashB}/`))).toBe(true)
+    const index: { projects: Record<string, { missingSince?: number }> } = JSON.parse(
+      new TextDecoder().decode((await shared.read('u1/index.json')) ?? new Uint8Array()),
+    )
+    expect(index.projects[hashB]?.missingSince).toBeUndefined()
+
+    // Mounted again with the folder gone: the 30 days start then.
+    answer = false
+    await storeOf('/plc/a').list()
+    clock += 29 * DAY
+    await storeOf('/plc/a').list()
+    expect(shared.paths().some((path) => path.startsWith(`u1/${hashB}/`))).toBe(true)
   })
 })

@@ -33,6 +33,10 @@ export interface AgentSessionDeps {
   editorVersion: string
   /** Who keeps the open project's conversations: Edge, under its project id, or the editor. */
   location: () => AgentHistoryLocation
+  /** The open project, such as its path; a session belongs to the project it was opened for. */
+  project: () => string
+  /** The signed-in account's id, null when none is known; a session belongs to the account it was opened for. */
+  account: () => string | null
   /** Runs one agent shell command in the editor. */
   exec: (command: string) => Promise<AgentShellResult>
   /** The editor's part of the system prompt and the version of the skills it lists. */
@@ -54,6 +58,26 @@ const STOPPED_COMMAND: AgentShellResult = {
   stdout: '',
   stderr: 'openplc: the turn was stopped; the command did not run\n',
   exitCode: 124,
+}
+
+const NO_TURN_COMMAND: AgentShellResult = {
+  stdout: '',
+  stderr: 'openplc: no turn of this session is running; the command did not run\n',
+  exitCode: 124,
+}
+
+const SESSION_CHANGED: AgentFailure = {
+  code: 'connection_lost',
+  message: 'The project or the account changed, so the assistant session was closed. Send your message again.',
+}
+
+/** The event code of a turn whose conversation the editor cannot store under the id the runner gave it. */
+export const UNSTORABLE_CONVERSATION = 'invalid_conversation_id'
+
+const UNSTORABLE: AgentFailure = {
+  code: UNSTORABLE_CONVERSATION,
+  message:
+    'The assistant named this conversation with an id the editor cannot store, so it is not kept in the history.',
 }
 
 const CONNECTION_LOST: AgentFailure = {
@@ -124,7 +148,7 @@ class TurnEvents {
 
 type Ready = { ok: true; balance: number; notice?: AgentFailure } | { ok: false; failure: AgentFailure }
 
-/** One socket and the turns sent on it. */
+/** One socket and the turns sent on it, for one project and one account. */
 class Connection {
   socket: AgentSocket | null = null
   closed = false
@@ -135,7 +159,11 @@ class Connection {
   private settle: (ready: Ready) => void = () => undefined
   private settled = false
 
-  constructor(conversationId: string | undefined) {
+  constructor(
+    conversationId: string | undefined,
+    /** The project and account the session was opened for. */
+    readonly owner: string,
+  ) {
     this.conversationId = conversationId ?? null
     this.ready = new Promise<Ready>((resolve) => (this.settle = resolve))
   }
@@ -157,7 +185,9 @@ class Connection {
 
 export interface AgentSessionRunner {
   runner: AgentTurnRunner
-  /** Closes the session; turns still open end. */
+  /** Closes the open session, if any; its open turns end. The next turn opens a new one. */
+  endSession: () => void
+  /** Closes the session for good; turns still open end. */
   dispose: () => void
 }
 
@@ -169,6 +199,11 @@ export function createAgentSessionRunner(deps: AgentSessionDeps): AgentSessionRu
   let disposed = false
   /** A refusal that came before `session.ready` and still let the session open, shown with its first turn. */
   const notices = new WeakMap<Connection, AgentFailure>()
+
+  /** The project, where its conversations are kept, and the account a session opened now would belong to. */
+  const ownerNow = (location: AgentHistoryLocation): string =>
+    JSON.stringify([deps.project(), location, deps.account()])
+  const belongsHere = (connection: Connection): boolean => ownerNow(deps.location()) === connection.owner
 
   const endConnection = (connection: Connection, failure: AgentFailure): void => {
     if (connection.closed) return
@@ -183,7 +218,13 @@ export function createAgentSessionRunner(deps: AgentSessionDeps): AgentSessionRu
   const answerCommand = async (connection: Connection, id: string, command: string): Promise<void> => {
     const turns = [...connection.turns.values()]
     let result: AgentShellResult
-    if (turns.length > 0 && turns.every((events) => events.stopping)) {
+    if (connection !== current || !belongsHere(connection)) {
+      endConnection(connection, SESSION_CHANGED)
+      return
+    }
+    if (turns.length === 0) {
+      result = NO_TURN_COMMAND
+    } else if (turns.every((events) => events.stopping)) {
       result = STOPPED_COMMAND
     } else {
       try {
@@ -208,7 +249,12 @@ export function createAgentSessionRunner(deps: AgentSessionDeps): AgentSessionRu
   const onMessage = (connection: Connection, message: ServerToEditorMessage): void => {
     switch (message.type) {
       case 'session.ready':
-        connection.conversationId = message.conversationId ?? null
+        if (message.conversationId !== undefined && !SESSION_ID.test(message.conversationId)) {
+          connection.conversationId = null
+          notices.set(connection, UNSTORABLE)
+        } else {
+          connection.conversationId = message.conversationId ?? null
+        }
         connection.resolve({ ok: true, balance: message.balance })
         return
       case 'session.error': {
@@ -224,9 +270,8 @@ export function createAgentSessionRunner(deps: AgentSessionDeps): AgentSessionRu
           endConnection(connection, failure)
           return
         }
-        for (const events of connection.turns.values()) {
-          events.push({ type: 'error', message: failure.message, code: failure.code })
-        }
+        for (const events of connection.turns.values()) events.fail(failure)
+        connection.turns.clear()
         return
       }
       case 'rpc.exec':
@@ -235,10 +280,18 @@ export function createAgentSessionRunner(deps: AgentSessionDeps): AgentSessionRu
       case 'turn.queued':
         connection.turns.get(message.turn)?.push({ type: 'queued', position: message.position })
         return
-      case 'turn.started':
+      case 'turn.started': {
+        const events = connection.turns.get(message.turn)
+        if (!SESSION_ID.test(message.conversationId)) {
+          connection.conversationId = null
+          events?.push({ type: 'error', message: UNSTORABLE.message, code: UNSTORABLE.code })
+          events?.push({ type: 'started' })
+          return
+        }
         connection.conversationId = message.conversationId
-        connection.turns.get(message.turn)?.push({ type: 'started', conversationId: message.conversationId })
+        events?.push({ type: 'started', conversationId: message.conversationId })
         return
+      }
       case 'event': {
         const events = connection.turns.get(message.turn)
         if (!events) return
@@ -292,7 +345,8 @@ export function createAgentSessionRunner(deps: AgentSessionDeps): AgentSessionRu
     conversationId: string | undefined,
     transcript?: () => Promise<AgentTurnTranscript | null>,
   ): Connection => {
-    const connection = new Connection(conversationId)
+    const location = deps.location()
+    const connection = new Connection(conversationId, ownerNow(location))
     current = connection
     const timer = setTimeout(
       () => endConnection(connection, { code: 'unreachable', message: 'The assistant did not answer. Try again.' }),
@@ -312,7 +366,10 @@ export function createAgentSessionRunner(deps: AgentSessionDeps): AgentSessionRu
         return
       }
       if (connection.closed) return
-      const location = deps.location()
+      if (!belongsHere(connection)) {
+        endConnection(connection, SESSION_CHANGED)
+        return
+      }
       const held =
         location.storage === 'client' && conversationId !== undefined ? await heldTranscript(transcript) : undefined
       if (connection.closed) return
@@ -361,8 +418,9 @@ export function createAgentSessionRunner(deps: AgentSessionDeps): AgentSessionRu
     const open = current
     if (open && !open.closed) {
       const wanted = options.fresh ? undefined : options.conversationId
-      if (wanted === undefined || wanted === open.conversationId) return open
-      if (open.turns.size === 0) endConnection(open, CONNECTION_LOST)
+      if (!belongsHere(open)) endConnection(open, SESSION_CHANGED)
+      else if (wanted === undefined || wanted === open.conversationId) return open
+      else endConnection(open, CONNECTION_LOST)
     }
     return options.fresh ? connect(undefined) : connect(options.conversationId, options.transcript)
   }
@@ -385,6 +443,12 @@ export function createAgentSessionRunner(deps: AgentSessionDeps): AgentSessionRu
     const ready = await Promise.race([connection.ready, aborted])
     if (ready === 'aborted') {
       yield { type: 'done', note: 'Stopped.' }
+      return
+    }
+    if (ready.ok && !connection.closed && !belongsHere(connection)) {
+      endConnection(connection, SESSION_CHANGED)
+      yield { type: 'error', message: SESSION_CHANGED.message, code: SESSION_CHANGED.code }
+      yield { type: 'done' }
       return
     }
     if (!ready.ok || connection.closed) {
@@ -449,6 +513,7 @@ export function createAgentSessionRunner(deps: AgentSessionDeps): AgentSessionRu
 
   const open = async (): Promise<{ balance: number } | null> => {
     if (disposed) return null
+    if (current && !current.closed && !belongsHere(current)) endConnection(current, SESSION_CHANGED)
     const connection = current && !current.closed ? current : connect(undefined)
     const ready = await connection.ready
     return ready.ok ? { balance: ready.balance } : null
@@ -458,6 +523,9 @@ export function createAgentSessionRunner(deps: AgentSessionDeps): AgentSessionRu
 
   return {
     runner,
+    endSession: () => {
+      if (current) endConnection(current, SESSION_CHANGED)
+    },
     dispose: () => {
       disposed = true
       if (current) endConnection(current, { code: 'assistant_unavailable', message: 'The assistant is unavailable.' })

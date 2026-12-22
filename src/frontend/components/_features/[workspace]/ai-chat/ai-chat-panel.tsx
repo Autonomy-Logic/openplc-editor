@@ -17,7 +17,11 @@ import {
 import { readAgentHistoryLimits } from '../../../../../middleware/shared/utils/agent-history/limits'
 import { APP_VERSION } from '../../../../data/constants/app-version'
 import { trackConversationDeleted, trackConversationLoaded } from '../../../../services/ai/telemetry'
-import { applyAgentEntitlement, isEdgeAgentRunner } from '../../../../services/ai-agent/editor-agent-runner'
+import {
+  applyAgentEntitlement,
+  isEdgeAgentRunner,
+  setAgentAccount,
+} from '../../../../services/ai-agent/editor-agent-runner'
 import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../store'
 import { EdgeSignInModal } from '../../../_organisms/edge-sign-in-modal'
 import { AgentChangesList } from './agent-changes-list'
@@ -32,7 +36,7 @@ import { agentHistoryQueryKey, AIConversationList } from './ai-conversation-list
 import { AISettingsPopover } from './ai-settings-popover'
 import { AITierBadge } from './ai-tier-badge'
 import { AIToolStatus } from './ai-tool-status'
-import { useAgentTurn } from './use-agent-turn'
+import { endAgentAccount, useAgentTurn } from './use-agent-turn'
 import { useAssistantAccess } from './use-assistant-access'
 import { useStickToBottom } from './use-stick-to-bottom'
 
@@ -98,6 +102,13 @@ export const AIChatPanel = () => {
 
   // Entitlements decide whether the agent is offered; the plan badge reads them too.
   const didHydrateEntitlementsRef = useRef(false)
+  // Another account closes the runner of the previous one and its conversation, then reads the new entitlements.
+  useEffect(() => {
+    if (!setAgentAccount(store, userId)) return
+    endAgentAccount(store)
+    clearConversation()
+    didHydrateEntitlementsRef.current = false
+  }, [store, userId, clearConversation])
   useEffect(() => {
     if (!ai || !accountReady) return
     if (didHydrateEntitlementsRef.current) return
@@ -116,7 +127,7 @@ export const AIChatPanel = () => {
         didHydrateEntitlementsRef.current = false
       }
     })()
-  }, [ai, accountReady, agentTransport, historyPort, store, setUsage, setSubscription])
+  }, [ai, accountReady, userId, agentTransport, historyPort, store, setUsage, setSubscription])
 
   // The session opens with the panel, so the balance shows before the first turn.
   const { available, balance, open: openSession } = agentTurn
