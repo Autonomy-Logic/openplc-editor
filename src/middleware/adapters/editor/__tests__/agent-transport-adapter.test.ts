@@ -1,9 +1,10 @@
-import { createEditorAgentTransport, openAgentSocket } from '../agent-transport-adapter'
+import { openAgentSocket } from '../../../../backend/shared/ai-agent/agent-socket'
+import { createEditorAgentTransport } from '../agent-transport-adapter'
 
 type Listener = (...args: unknown[]) => void
 
 /** A socket.io client stand-in that records what the adapter does with it. */
-const fakeSocket = {
+const mockSocket = {
   listeners: new Map<string, Listener>(),
   emitted: [] as Array<[string, unknown]>,
   disconnected: false,
@@ -28,20 +29,20 @@ const fakeSocket = {
   },
 }
 
-const ioCalls: unknown[][] = []
+const mockIoCalls: unknown[][] = []
 
 jest.mock('socket.io-client', () => ({
   io: (...args: unknown[]) => {
-    ioCalls.push(args)
-    return fakeSocket
+    mockIoCalls.push(args)
+    return mockSocket
   },
 }))
 
 beforeEach(() => {
-  fakeSocket.listeners.clear()
-  fakeSocket.emitted = []
-  fakeSocket.disconnected = false
-  ioCalls.length = 0
+  mockSocket.listeners.clear()
+  mockSocket.emitted = []
+  mockSocket.disconnected = false
+  mockIoCalls.length = 0
 })
 
 describe('the desktop agent ticket', () => {
@@ -88,7 +89,7 @@ describe('the desktop agent socket', () => {
         onClose: (reason) => events.push(`close ${reason}`),
       },
     )
-    expect(ioCalls).toEqual([
+    expect(mockIoCalls).toEqual([
       [
         'https://api.example.com',
         {
@@ -100,14 +101,14 @@ describe('the desktop agent socket', () => {
         },
       ],
     ])
-    fakeSocket.fire('connect')
-    fakeSocket.fire('agent', { type: 'session.ready' })
+    mockSocket.fire('connect')
+    mockSocket.fire('agent', { type: 'session.ready' })
     socket.send({ type: 'turn.cancel', turn: 't' })
-    fakeSocket.fire('disconnect', 'transport close')
+    mockSocket.fire('disconnect', 'transport close')
     socket.close()
     expect(events).toEqual(['open', 'message {"type":"session.ready"}', 'close transport close'])
-    expect(fakeSocket.emitted).toEqual([['agent', { type: 'turn.cancel', turn: 't' }]])
-    expect(fakeSocket.disconnected).toBe(true)
+    expect(mockSocket.emitted).toEqual([['agent', { type: 'turn.cancel', turn: 't' }]])
+    expect(mockSocket.disconnected).toBe(true)
   })
 
   it('reports a refused connection as an error, not a close', () => {
@@ -121,8 +122,8 @@ describe('the desktop agent socket', () => {
         onClose: () => events.push('close'),
       },
     )
-    fakeSocket.fire('connect_error', new Error('unauthorized'))
-    fakeSocket.fire('disconnect', 'io client disconnect')
+    mockSocket.fire('connect_error', new Error('unauthorized'))
+    mockSocket.fire('disconnect', 'io client disconnect')
     expect(events).toEqual(['error unauthorized'])
   })
 })
