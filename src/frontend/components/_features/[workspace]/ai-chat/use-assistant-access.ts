@@ -26,6 +26,28 @@ export function useAssistantAccess(capabilities: PlatformCapabilities, account?:
   const gated = capabilities.hasEdgeAccount && account !== undefined
   const { status, user, signedOutReason, refresh } = useEdgeAccount(gated, account)
   const [refused, setRefused] = useState(false)
+  const quiet = !gated && account !== undefined && capabilities.hasEdgeSessionWithoutAccountUi === true
+  const [quietUserId, setQuietUserId] = useState<string | null>(null)
+
+  // No account UI here, but a session may exist: its id keys what the assistant keeps per user.
+  useEffect(() => {
+    if (!quiet || !account) {
+      setQuietUserId(null)
+      return
+    }
+
+    let current = true
+    account.fetchUser().then(
+      (read) => {
+        if (current) setQuietUserId(read.status === 'signed-in' ? read.user.id : null)
+      },
+      () => undefined,
+    )
+
+    return () => {
+      current = false
+    }
+  }, [quiet, account])
 
   useEffect(() => {
     if (status === 'signed-in') {
@@ -63,7 +85,7 @@ export function useAssistantAccess(capabilities: PlatformCapabilities, account?:
     needsSignIn: gated && (status === 'signed-out' || refused),
     ready: !gated || status === 'signed-in',
     reason: signedOutReason,
-    userId: user?.id ?? null,
+    userId: user?.id ?? quietUserId,
     noteRefusal,
     signedIn,
   }
