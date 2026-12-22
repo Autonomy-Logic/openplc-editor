@@ -8,11 +8,13 @@ import { createAgentHistoryPort } from '../agent-history-port'
 import { createClientAgentHistoryStore, normaliseLocation, projectHash } from '../client-history-store'
 import { createCloudAgentHistoryStore } from '../cloud-history-store'
 import {
+  agentHistoryLimitsContract,
   agentHistoryStoreContract,
   createMemoryAgentHistoryCloud,
   createMemoryAgentHistoryFiles,
   SAMPLE_TRANSCRIPT,
   sampleConversation,
+  transcriptOfSize,
 } from '../testing'
 
 const DAY = 24 * 60 * 60 * 1000
@@ -215,17 +217,44 @@ describe('the plan limits on a client store', () => {
     expect(shared.paths().some((path) => path.includes('/c1.'))).toBe(false)
   })
 
-  it('applies the limits over every project of the user, and leaves other users alone', async () => {
+  for (const contract of agentHistoryLimitsContract) {
+    it(contract.name, async () => {
+      const shared = files()
+      await contract.run({
+        open: (project, limits, user) => storeOf(shared, limits, `/plc/${project}`, user),
+        now: () => clock,
+        advance: (ms) => {
+          clock += ms
+        },
+      })
+    })
+  }
+
+  it('never refuses a save or the history list when the limits cannot be applied', async () => {
     const shared = files()
-    clock += DAY
-    await storeOf(shared, {}, '/plc/a').save(sampleConversation('a1', clock))
-    clock += DAY
-    await storeOf(shared, {}, '/plc/b', 'user_2').save(sampleConversation('x1', clock))
-    clock += DAY
-    await storeOf(shared, { maxConversations: 1 }, '/plc/b').save(sampleConversation('b1', clock))
-    expect(await ids(storeOf(shared, {}, '/plc/a'))).toEqual([])
-    expect(await ids(storeOf(shared, {}, '/plc/b'))).toEqual(['b1'])
-    expect(await ids(storeOf(shared, {}, '/plc/b', 'user_2'))).toEqual(['x1'])
+    const failing = {
+      ...shared,
+      remove: () => Promise.reject(new Error('disk full')),
+      removeTree: () => Promise.reject(new Error('disk full')),
+    }
+    const storeOn = (project: string) =>
+      createClientAgentHistoryStore(
+        { files: failing, localProjectLocation: (path) => path, now: () => clock },
+        {
+          userId: 'user_1',
+          projectPath: project,
+          projectName: 'P',
+          limits: { maxConversations: 1, maxMegabytes: 1, retentionDays: 1 },
+        },
+      )
+    await storeOn('/plc/a').save(sampleConversation('a1', clock))
+    clock += 2 * DAY
+    await expect(
+      storeOn('/plc/b').save(sampleConversation('b1', clock), transcriptOfSize(2 * 1024 * 1024)),
+    ).resolves.toBeUndefined()
+    expect((await storeOn('/plc/b').list()).map((summary) => summary.id)).toEqual(['b1'])
+    expect(await storeOn('/plc/b').transcript('b1')).not.toBeNull()
+    expect((await storeOn('/plc/a').list()).map((summary) => summary.id)).toEqual(['a1'])
   })
 
   it('never trims an unlimited history', async () => {

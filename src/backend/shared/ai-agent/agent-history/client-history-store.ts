@@ -142,7 +142,10 @@ export function createClientAgentHistoryStore(
     await writeIndex(user, index)
   }
 
-  /** Expired conversations first, then the oldest while the user is over the count or the size; `keep` stays. */
+  /**
+   * The plan limits over every project of the user in this storage: expired conversations first, then the oldest
+   * while over the count or the size, whichever project holds them. The count and size spare `keep`, else the newest.
+   */
   const enforceLimits = async (keep?: string): Promise<void> => {
     const { maxConversations, maxMegabytes, retentionDays } = scope.limits
     if (maxConversations === null && maxMegabytes === null && retentionDays === null) return
@@ -163,17 +166,21 @@ export function createClientAgentHistoryStore(
     }
     let count = remaining.length
     let bytes = remaining.reduce((sum, group) => sum + group.bytes, 0)
+    const spared = kept ?? remaining[remaining.length - 1]?.key
     const over = (): boolean =>
       (maxConversations !== null && count > maxConversations) ||
       (maxMegabytes !== null && bytes > maxMegabytes * MEGABYTE)
     for (const group of remaining) {
       if (!over()) break
-      if (group.key === kept) continue
+      if (group.key === spared) continue
       await drop(group)
       count -= 1
       bytes -= group.bytes
     }
   }
+
+  /** The limits only ever delete; a failure leaves the history as it is and never fails a save or a listing. */
+  const applyLimits = (keep?: string): Promise<void> => enforceLimits(keep).catch(() => undefined)
 
   const readConversation = async (id: string): Promise<AgentConversation | null> => {
     const bytes = await files.read(await chatPath(id))
@@ -185,7 +192,7 @@ export function createClientAgentHistoryStore(
 
     async list(): Promise<AgentConversationSummary[]> {
       await touchIndex(true)
-      await enforceLimits()
+      await applyLimits()
       const { conversations } = await folders
       const summaries: AgentConversationSummary[] = []
       for (const file of await files.list(conversations)) {
@@ -223,7 +230,7 @@ export function createClientAgentHistoryStore(
       }
       await files.write(path, utf8(JSON.stringify(stored)))
       await touchIndex(false)
-      await enforceLimits(conversation.id)
+      await applyLimits(conversation.id)
     },
 
     async rename(id: string, title: string): Promise<void> {

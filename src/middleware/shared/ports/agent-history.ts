@@ -47,7 +47,7 @@ export interface AgentHistoryTranscript {
 /** Who keeps a project's conversations, and under which Edge project when Edge does. */
 export type AgentHistoryLocation = { storage: 'cloud'; projectId: string } | { storage: 'client' }
 
-/** The plan's history limits from `/me/entitlements`; null is unlimited. */
+/** The plan's history limits from `/me/entitlements`, totals per user over all projects; null is unlimited. */
 export interface AgentHistoryLimits {
   maxConversations: number | null
   maxMegabytes: number | null
@@ -62,15 +62,19 @@ export const UNLIMITED_AGENT_HISTORY: AgentHistoryLimits = {
 
 export interface AgentHistoryStore {
   readonly location: AgentHistoryLocation
-  /** The project's conversations, newest first. A client store applies the plan's limits first. */
+  /**
+   * The project's conversations, newest first. A client store first applies the plan's limits, which count every
+   * project of the user in that storage.
+   */
   list(): Promise<AgentConversationSummary[]>
   /** One conversation's visible chat; null when it is not stored or cannot be read. */
   get(id: string): Promise<AgentConversation | null>
   /** The stored transcript of a client conversation; null for a cloud store or when there is none. */
   transcript(id: string): Promise<AgentHistoryTranscript | null>
   /**
-   * Stores the visible chat and, when given, the transcript, then applies the plan's limits (the conversation just
-   * saved is kept). A cloud store does nothing: Edge stores each turn itself.
+   * Stores the visible chat and, when given, the transcript, then applies the plan's limits over every project of the
+   * user: the oldest conversations go, in any project, and the one just saved is kept. The limits never refuse a save.
+   * A cloud store does nothing: Edge stores each turn and applies the same limits itself.
    */
   save(conversation: AgentConversation, transcript?: AgentHistoryTranscript): Promise<void>
   rename(id: string, title: string): Promise<void>

@@ -7,11 +7,15 @@ import { join } from 'path'
 
 import { createClientAgentHistoryStore } from '../../../shared/ai-agent/agent-history/client-history-store'
 import {
+  agentHistoryLimitsContract,
   agentHistoryStoreContract,
   SAMPLE_TRANSCRIPT,
   sampleConversation,
 } from '../../../shared/ai-agent/agent-history/testing'
-import { UNLIMITED_AGENT_HISTORY } from '../../../../middleware/shared/ports/agent-history'
+import {
+  type AgentHistoryFiles as AgentHistoryFilesPort,
+  UNLIMITED_AGENT_HISTORY,
+} from '../../../../middleware/shared/ports/agent-history'
 import { AgentHistoryFiles } from '../agent-history-files'
 
 describe('the desktop agent history store (files in a temporary settings folder)', () => {
@@ -43,6 +47,34 @@ describe('the desktop agent history store (files in a temporary settings folder)
         open: (project) => storeOf(project),
         put: (store, _project, conversation) => store.save(conversation),
         keepsTranscripts: true,
+      })
+    })
+  }
+
+  for (const contract of agentHistoryLimitsContract) {
+    it(`over every project folder: ${contract.name}`, async () => {
+      let clock = Date.UTC(2026, 0, 1)
+      // The real files, each stamped with the test clock as its modification time once written.
+      const stamped: AgentHistoryFilesPort = {
+        read: (path) => files.read(path),
+        write: async (path, data) => {
+          await files.write(path, data)
+          await promises.utimes(join(root, 'agent-history', ...path.split('/')), new Date(clock), new Date(clock))
+        },
+        remove: (path) => files.remove(path),
+        removeTree: (path) => files.removeTree(path),
+        list: (path) => files.list(path),
+      }
+      await contract.run({
+        open: (project, limits, user = 'user_1') =>
+          createClientAgentHistoryStore(
+            { files: stamped, localProjectLocation: (path) => path, now: () => clock },
+            { userId: user, projectPath: join(root, project), projectName: project, limits },
+          ),
+        now: () => clock,
+        advance: (ms) => {
+          clock += ms
+        },
       })
     })
   }

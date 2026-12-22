@@ -1,12 +1,14 @@
 /**
- * Test support for agent history stores: an in-memory `AgentHistoryFiles`, an in-memory Edge, and the contract every
- * store implementation must meet. Framework-free, so Jest and Vitest suites both run the same cases.
+ * Test support for agent history stores: an in-memory `AgentHistoryFiles`, an in-memory Edge, the contract every
+ * store implementation must meet and the plan limits contract of client stores. Framework-free, so Jest and Vitest
+ * suites both run the same cases.
  */
 import type {
   AgentConversation,
   AgentHistoryCloud,
   AgentHistoryFileInfo,
   AgentHistoryFiles,
+  AgentHistoryLimits,
   AgentHistoryStore,
   AgentHistoryTranscript,
 } from '../../../../middleware/shared/ports/agent-history'
@@ -245,6 +247,132 @@ export const agentHistoryStoreContract: ReadonlyArray<{
         (await beta.list()).map((summary) => summary.id),
         ['b1'],
         'beta after',
+      )
+    },
+  },
+]
+
+/** What the limits contract needs of one client storage. */
+export interface AgentHistoryLimitsSubject {
+  /** A client store of `project` for `user` (default `user_1`); every store of one subject shares one storage. */
+  open: (project: string, limits: AgentHistoryLimits, user?: string) => AgentHistoryStore
+  /** The clock the stores and the write times of the storage read. */
+  now: () => number
+  /** Moves that clock forward by `ms`. */
+  advance: (ms: number) => void
+}
+
+const LIMITS_DAY = 24 * 60 * 60 * 1000
+const NO_LIMITS: AgentHistoryLimits = { maxConversations: null, maxMegabytes: null, retentionDays: null }
+
+/** A transcript of `bytes` bytes once decoded. */
+export function transcriptOfSize(bytes: number): AgentHistoryTranscript {
+  return { sessionId: 'sess-big', data: btoa('x'.repeat(bytes)) }
+}
+
+/** The plan limits of a client store: totals per user over all of the user's projects, oldest first, never refusing. */
+export const agentHistoryLimitsContract: ReadonlyArray<{
+  name: string
+  run: (subject: AgentHistoryLimitsSubject) => Promise<void>
+}> = [
+  {
+    name: 'over the count, removes the oldest conversation of the user even when another project holds it',
+    async run({ open, now, advance }) {
+      const limits = { ...NO_LIMITS, maxConversations: 2 }
+      advance(LIMITS_DAY)
+      await open('alpha', NO_LIMITS).save(sampleConversation('a1', now()), SAMPLE_TRANSCRIPT)
+      advance(LIMITS_DAY)
+      await open('beta', NO_LIMITS).save(sampleConversation('b1', now()))
+      advance(LIMITS_DAY)
+      await open('alpha', NO_LIMITS, 'user_2').save(sampleConversation('x1', now()))
+      advance(LIMITS_DAY)
+      await open('beta', limits).save(sampleConversation('b2', now()))
+      const alpha = open('alpha', NO_LIMITS)
+      same(await alpha.list(), [], 'alpha after the save in beta')
+      same(await alpha.get('a1'), null, 'removed chat')
+      same(await alpha.transcript('a1'), null, 'removed transcript')
+      same(
+        (await open('beta', NO_LIMITS).list()).map((summary) => summary.id),
+        ['b2', 'b1'],
+        'beta',
+      )
+      same(
+        (await open('alpha', NO_LIMITS, 'user_2').list()).map((summary) => summary.id),
+        ['x1'],
+        'another user',
+      )
+    },
+  },
+  {
+    name: 'over the size, removes the oldest conversation of the user even when another project holds it',
+    async run({ open, now, advance }) {
+      const limits = { ...NO_LIMITS, maxMegabytes: 1 }
+      const big = transcriptOfSize(400 * 1024)
+      advance(LIMITS_DAY)
+      await open('alpha', NO_LIMITS).save(sampleConversation('a1', now()), big)
+      advance(LIMITS_DAY)
+      await open('beta', NO_LIMITS).save(sampleConversation('b1', now()), big)
+      advance(LIMITS_DAY)
+      await open('beta', limits).save(sampleConversation('b2', now()), big)
+      same(await open('alpha', NO_LIMITS).list(), [], 'alpha')
+      same(await open('alpha', NO_LIMITS).transcript('a1'), null, 'removed transcript')
+      same(
+        (await open('beta', NO_LIMITS).list()).map((summary) => summary.id),
+        ['b2', 'b1'],
+        'beta',
+      )
+    },
+  },
+  {
+    name: 'removes the expired conversations of every project when any project saves or opens its history',
+    async run({ open, now, advance }) {
+      const limits = { ...NO_LIMITS, retentionDays: 30 }
+      await open('alpha', NO_LIMITS).save(sampleConversation('a1', now()))
+      advance(10 * LIMITS_DAY)
+      await open('beta', NO_LIMITS).save(sampleConversation('b1', now()))
+      advance(25 * LIMITS_DAY)
+      same(await open('gamma', limits).list(), [], 'gamma opened')
+      same(await open('alpha', NO_LIMITS).list(), [], 'alpha expired')
+      same(
+        (await open('beta', NO_LIMITS).list()).map((summary) => summary.id),
+        ['b1'],
+        'beta within the retention',
+      )
+      advance(10 * LIMITS_DAY)
+      await open('gamma', limits).save(sampleConversation('g1', now()))
+      same(await open('beta', NO_LIMITS).list(), [], 'beta expired')
+      same(
+        (await open('gamma', NO_LIMITS).list()).map((summary) => summary.id),
+        ['g1'],
+        'gamma',
+      )
+    },
+  },
+  {
+    name: 'keeps a single conversation larger than the whole size limit and never refuses its save',
+    async run({ open, now, advance }) {
+      const limits = { ...NO_LIMITS, maxMegabytes: 1 }
+      const huge = transcriptOfSize(1536 * 1024)
+      advance(LIMITS_DAY)
+      await open('alpha', NO_LIMITS).save(sampleConversation('a1', now()))
+      advance(LIMITS_DAY)
+      await open('beta', limits).save(sampleConversation('b1', now()), huge)
+      same(await open('alpha', NO_LIMITS).list(), [], 'the older one in alpha')
+      advance(LIMITS_DAY)
+      const beta = open('beta', limits)
+      same(
+        (await beta.list()).map((summary) => summary.id),
+        ['b1'],
+        'kept when the history is opened',
+      )
+      same(await beta.transcript('b1'), huge, 'its transcript')
+      advance(LIMITS_DAY)
+      await open('alpha', limits).save(sampleConversation('a2', now()))
+      same(await open('beta', NO_LIMITS).list(), [], 'the oversized one goes once a newer one is saved')
+      same(
+        (await open('alpha', NO_LIMITS).list()).map((summary) => summary.id),
+        ['a2'],
+        'alpha',
       )
     },
   },
