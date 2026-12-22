@@ -1,6 +1,6 @@
 /**
- * The agent session socket: one socket.io connection to the agent gateway, opened with a ticket. It never
- * reconnects by itself, because every connection needs a new single-use ticket.
+ * The agent session socket: one socket.io connection to the agent gateway, opened with a ticket in the query string of
+ * the WebSocket handshake. It never reconnects by itself, because every connection needs a new single-use ticket.
  */
 import { io } from 'socket.io-client'
 
@@ -14,7 +14,7 @@ import { AGENT_SOCKET_EVENT } from '../../../middleware/shared/utils/agent-proto
 export function openAgentSocket(options: AgentSocketOptions, handlers: AgentSocketHandlers): AgentSocket {
   const socket = io(options.url, {
     path: options.path,
-    auth: { ticket: options.ticket },
+    query: { ticket: options.ticket },
     transports: ['websocket'],
     reconnection: false,
     forceNew: true,

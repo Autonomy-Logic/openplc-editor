@@ -33,6 +33,8 @@ class FakeEdge {
     })
   /** Refuses the connection with this message instead of opening it. */
   refuse: string | null = null
+  /** Refusals of the next sockets, in order, before `refuse` applies. */
+  refusals: Array<string | null> = []
 
   readonly transport: AgentSessionTransport = {
     editorKind: 'web',
@@ -40,7 +42,7 @@ class FakeEdge {
     openSocket: (options, handlers) => {
       const socket: FakeSocket = { options, handlers, sent: [], closed: false }
       this.sockets.push(socket)
-      const refusal = this.refuse
+      const refusal = this.refusals.length > 0 ? (this.refusals.shift() ?? null) : this.refuse
       setTimeout(() => (refusal === null ? handlers.onOpen() : handlers.onError(refusal)), 0)
       return {
         send: (message) => {
@@ -617,7 +619,43 @@ describe('the agent session runner', () => {
     }
   })
 
-  it('reports a refused ticket on the socket', async () => {
+  it('tries a failed handshake once more with a new ticket, and the turn runs on the second socket', async () => {
+    edge.refusals = ['websocket error']
+    const { runner } = make()
+    const turn = collect(runner('Hi', turnOptions()))
+    await settle(10)
+    expect(edge.sockets).toHaveLength(2)
+    const [first, second] = edge.sockets
+    expect(first?.closed).toBe(true)
+    expect(first?.sent).toEqual([])
+    expect(second?.options.ticket).toBe('ticket-2')
+    expect(edge.sent('session.start')).toHaveLength(1)
+    edge.ready()
+    await settle()
+    edge.emit({ type: 'turn.done', turn: edge.turnId(), usage: { credits: 0, tokens: 0 }, balance: 10 })
+    await turn.done
+    expect(turn.events).toEqual([{ type: 'done', usage: { credits: 0, tokens: 0 }, balance: 10 }])
+  })
+
+  it('ends the turn when the handshake fails again after one new ticket', async () => {
+    edge.refuse = 'websocket error'
+    const { runner } = make()
+    const turn = collect(runner('Hi', turnOptions()))
+    await turn.done
+    expect(turn.events).toEqual([
+      {
+        type: 'error',
+        message: 'Could not connect to the assistant. Check your connection and try again.',
+        code: 'unreachable',
+      },
+      { type: 'done' },
+    ])
+    expect(edge.tickets).toBe(2)
+    expect(edge.sockets).toHaveLength(2)
+    expect(edge.sockets.every((socket) => socket.closed)).toBe(true)
+  })
+
+  it('reports an account refused at connect after one new ticket', async () => {
     edge.refuse = 'unauthorized'
     const { runner } = make()
     const turn = collect(runner('Hi', turnOptions()))
@@ -626,6 +664,7 @@ describe('the agent session runner', () => {
       { type: 'error', message: 'The assistant refused the session. Try again.', code: 'assistant_unavailable' },
       { type: 'done' },
     ])
+    expect(edge.tickets).toBe(2)
   })
 
   it('opens the session ahead of a turn for the balance, and the turn reuses it', async () => {

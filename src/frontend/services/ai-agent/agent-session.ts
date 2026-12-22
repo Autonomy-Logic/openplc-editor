@@ -85,6 +85,19 @@ const CONNECTION_LOST: AgentFailure = {
   message: 'The connection to the assistant was lost. Send your message again to continue the conversation.',
 }
 
+const CANNOT_CONNECT: AgentFailure = {
+  code: 'unreachable',
+  message: 'Could not connect to the assistant. Check your connection and try again.',
+}
+
+const REFUSED: AgentFailure = {
+  code: 'assistant_unavailable',
+  message: 'The assistant refused the session. Try again.',
+}
+
+/** How many times a failed handshake is tried again, each time with a new ticket. */
+const HANDSHAKE_RETRIES = 1
+
 const UNREADABLE: AgentFailure = {
   code: 'invalid_message',
   message: 'The assistant sent a message this editor cannot read. Update the editor if this keeps happening.',
@@ -356,7 +369,8 @@ export function createAgentSessionRunner(deps: AgentSessionDeps): AgentSessionRu
       connectTimeoutMs,
     )
     void connection.ready.then(() => clearTimeout(timer))
-    void (async () => {
+    /** Opens the socket with a new ticket; a failed handshake is tried again `retries` more times. */
+    const attempt = async (retries: number): Promise<void> => {
       let ticket: AgentTicket
       try {
         ticket = readAgentTicket(await deps.transport.requestTicket())
@@ -376,10 +390,14 @@ export function createAgentSessionRunner(deps: AgentSessionDeps): AgentSessionRu
       const held =
         location.storage === 'client' && conversationId !== undefined ? await heldTranscript(transcript) : undefined
       if (connection.closed) return
-      connection.socket = deps.transport.openSocket(
+      let socket: AgentSocket | null = null
+      let failed = false
+      const live = (): boolean => !failed && !connection.closed
+      socket = deps.transport.openSocket(
         { url: ticket.url, path: ticket.path, ticket: ticket.ticket },
         {
-          onOpen: () =>
+          onOpen: () => {
+            if (!live()) return
             connection.send({
               type: 'session.start',
               protocol: AGENT_PROTOCOL_VERSION,
@@ -391,9 +409,10 @@ export function createAgentSessionRunner(deps: AgentSessionDeps): AgentSessionRu
               ...(location.storage === 'cloud' ? { projectId: location.projectId } : {}),
               ...(conversationId !== undefined ? { conversationId } : {}),
               ...(held !== undefined ? { transcript: held } : {}),
-            }),
+            })
+          },
           onMessage: (payload) => {
-            if (connection.closed) return
+            if (!live()) return
             const decoded = decodeServerMessage(payload)
             if (!decoded.ok) {
               endConnection(connection, UNREADABLE)
@@ -401,18 +420,27 @@ export function createAgentSessionRunner(deps: AgentSessionDeps): AgentSessionRu
             }
             onMessage(connection, decoded.message)
           },
-          onError: (message) =>
-            endConnection(
-              connection,
-              message === 'unauthorized'
-                ? { code: 'assistant_unavailable', message: 'The assistant refused the session. Try again.' }
-                : UNREACHABLE,
-            ),
-          onClose: () => endConnection(connection, CONNECTION_LOST),
+          onError: (message) => {
+            if (!live()) return
+            failed = true
+            socket?.close()
+            if (connection.socket === socket) connection.socket = null
+            if (retries > 0) {
+              void attempt(retries - 1)
+              return
+            }
+            endConnection(connection, message === 'unauthorized' ? REFUSED : CANNOT_CONNECT)
+          },
+          onClose: () => {
+            if (live()) endConnection(connection, CONNECTION_LOST)
+          },
         },
       )
-      if (connection.closed) connection.socket.close()
-    })()
+      if (failed) socket.close()
+      else connection.socket = socket
+      if (connection.closed) socket.close()
+    }
+    void attempt(HANDSHAKE_RETRIES)
     return connection
   }
 

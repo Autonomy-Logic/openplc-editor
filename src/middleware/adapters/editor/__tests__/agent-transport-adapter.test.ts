@@ -78,7 +78,7 @@ describe('the desktop agent ticket', () => {
 })
 
 describe('the desktop agent socket', () => {
-  it('connects once with the ticket over websocket and carries messages on the protocol event', () => {
+  it('connects once with the ticket in the handshake query over websocket and carries messages on the protocol event', () => {
     const events: string[] = []
     const socket = openAgentSocket(
       { url: 'https://api.example.com', path: '/agent-socket', ticket: 'tk' },
@@ -94,7 +94,7 @@ describe('the desktop agent socket', () => {
         'https://api.example.com',
         {
           path: '/agent-socket',
-          auth: { ticket: 'tk' },
+          query: { ticket: 'tk' },
           transports: ['websocket'],
           reconnection: false,
           forceNew: true,
@@ -122,8 +122,8 @@ describe('the desktop agent socket', () => {
         onClose: () => events.push('close'),
       },
     )
-    mockSocket.fire('connect_error', new Error('unauthorized'))
+    mockSocket.fire('connect_error', new Error('websocket error'))
     mockSocket.fire('disconnect', 'io client disconnect')
-    expect(events).toEqual(['error unauthorized'])
+    expect(events).toEqual(['error websocket error'])
   })
 })

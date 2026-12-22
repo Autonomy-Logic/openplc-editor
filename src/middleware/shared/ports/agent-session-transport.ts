@@ -24,7 +24,10 @@ export interface AgentSocketHandlers {
   onOpen: () => void
   /** One message arrived on the protocol event, as received. */
   onMessage: (payload: unknown) => void
-  /** The connection was refused or could not be made; `message` is `unauthorized` for a refused ticket. */
+  /**
+   * The connection was refused or could not be made. A refused ticket fails the handshake itself, so `message` is the
+   * transport's, such as `websocket error`; it is `unauthorized` when the account check at connect fails.
+   */
   onError: (message: string) => void
   /** An open connection closed. */
   onClose: (reason: string) => void
