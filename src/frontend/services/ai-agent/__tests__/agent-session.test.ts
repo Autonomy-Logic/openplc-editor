@@ -5,6 +5,7 @@ import type {
   AgentSocketOptions,
   AgentTicketResponse,
 } from '@root/middleware/shared/ports/agent-session-transport'
+import type { AgentHistoryLocation } from '@root/middleware/shared/ports/agent-history'
 import type { AgentTurnEvent, AgentTurnOptions } from '@root/middleware/shared/ports/agent-turn-runner'
 
 import { type AgentShellResult, createAgentSessionRunner } from '../agent-session'
@@ -96,12 +97,13 @@ describe('the agent session runner', () => {
   let commands: string[]
   let execResult: () => Promise<AgentShellResult>
   let ids: number
+  let location: AgentHistoryLocation
 
   const make = () =>
     createAgentSessionRunner({
       transport: edge.transport,
       editorVersion: '4.4.2',
-      projectId: () => 'proj_1',
+      location: () => location,
       exec: (command) => {
         commands.push(command)
         return execResult()
@@ -122,6 +124,7 @@ describe('the agent session runner', () => {
     edge = new FakeEdge()
     commands = []
     ids = 0
+    location = { storage: 'cloud', projectId: 'proj_1' }
     execResult = () => Promise.resolve({ stdout: 'BUILD OK', stderr: '', exitCode: 0 })
   })
 
@@ -131,7 +134,13 @@ describe('the agent session runner', () => {
     await settle()
     expect(edge.last.options).toEqual({ url: 'http://edge.test', path: '/agent-socket', ticket: 'ticket-1' })
     expect(edge.sent('session.start')).toEqual([
-      { type: 'session.start', protocol: 1, editor: { kind: 'web', version: '4.4.2' }, projectId: 'proj_1' },
+      {
+        type: 'session.start',
+        protocol: 1,
+        editor: { kind: 'web', version: '4.4.2' },
+        storage: 'cloud',
+        projectId: 'proj_1',
+      },
     ])
     expect(edge.sent('turn.start')).toEqual([])
     edge.ready()
@@ -372,6 +381,127 @@ describe('the agent session runner', () => {
       message: 'The conversation was not found.',
       code: 'conversation_not_found',
     })
+  })
+
+  describe('a conversation the editor keeps itself', () => {
+    const TRANSCRIPT = { sessionId: 'sess-1', data: 'H4sIAAAAAAAAAw==' }
+
+    beforeEach(() => {
+      location = { storage: 'client' }
+    })
+
+    it('starts the session with client storage and no project id', async () => {
+      const { runner } = make()
+      const turn = collect(runner('Hi', turnOptions({ fresh: true, transcript: () => Promise.resolve(TRANSCRIPT) })))
+      await settle()
+      expect(edge.sent('session.start')).toEqual([
+        { type: 'session.start', protocol: 1, editor: { kind: 'web', version: '4.4.2' }, storage: 'client' },
+      ])
+      edge.ready()
+      await settle()
+      edge.emit({ type: 'turn.done', turn: edge.turnId(), usage: { credits: 0, tokens: 0 }, balance: 1 })
+      await turn.done
+    })
+
+    it('sends the stored transcript to continue a conversation, and hands back the new one', async () => {
+      const { runner } = make()
+      let reads = 0
+      const read = () => {
+        reads++
+        return Promise.resolve(TRANSCRIPT)
+      }
+      const turn = collect(runner('Again', turnOptions({ conversationId: 'conv-7', transcript: read })))
+      await settle()
+      expect(edge.sent('session.start')).toEqual([
+        {
+          type: 'session.start',
+          protocol: 1,
+          editor: { kind: 'web', version: '4.4.2' },
+          storage: 'client',
+          conversationId: 'conv-7',
+          transcript: TRANSCRIPT,
+        },
+      ])
+      edge.ready('conv-7')
+      await settle()
+      const after = { sessionId: 'sess-2', data: 'H4sIAAAAAAAAA0s=' }
+      edge.emit({ type: 'turn.started', turn: edge.turnId(), conversationId: 'conv-7' })
+      edge.emit({
+        type: 'turn.done',
+        turn: edge.turnId(),
+        usage: { credits: 0.1, tokens: 9 },
+        balance: 1,
+        transcript: after,
+      })
+      await turn.done
+      expect(turn.events.at(-1)).toEqual({
+        type: 'done',
+        usage: { credits: 0.1, tokens: 9 },
+        balance: 1,
+        transcript: after,
+      })
+      // The open session holds the conversation: the next turn neither reconnects nor reads the store again.
+      const next = collect(runner('More', turnOptions({ conversationId: 'conv-7', transcript: read })))
+      await settle()
+      expect(edge.sockets).toHaveLength(1)
+      expect(reads).toBe(1)
+      edge.emit({ type: 'turn.done', turn: 'turn-2', usage: { credits: 0, tokens: 0 }, balance: 1 })
+      await next.done
+    })
+
+    it('continues without a transcript it cannot send', async () => {
+      for (const held of [null, { sessionId: 'bad id', data: 'AAAA' }, { sessionId: 's1', data: 'not base64!' }]) {
+        edge = new FakeEdge()
+        const { runner, dispose } = make()
+        const turn = collect(
+          runner('Hi', turnOptions({ conversationId: 'conv-1', transcript: () => Promise.resolve(held) })),
+        )
+        await settle()
+        expect(edge.sent('session.start')[0]).toEqual({
+          type: 'session.start',
+          protocol: 1,
+          editor: { kind: 'web', version: '4.4.2' },
+          storage: 'client',
+          conversationId: 'conv-1',
+        })
+        dispose()
+        await turn.done
+      }
+    })
+
+    it('says so when the server refuses the stored transcript, and goes on without it', async () => {
+      const { runner } = make()
+      const turn = collect(
+        runner('Hi', turnOptions({ conversationId: 'conv-1', transcript: () => Promise.resolve(TRANSCRIPT) })),
+      )
+      await settle()
+      edge.emit({ type: 'session.error', error: { message: 'bad gzip', code: 'transcript_rejected' } })
+      edge.ready()
+      await settle()
+      expect(edge.sent('turn.start')).toHaveLength(1)
+      edge.emit({ type: 'turn.done', turn: edge.turnId(), usage: { credits: 0, tokens: 0 }, balance: 1 })
+      await turn.done
+      expect(turn.events[0]).toEqual({
+        type: 'error',
+        message:
+          'The stored conversation could not be continued, so the assistant starts without it. Your messages are still here.',
+        code: 'transcript_rejected',
+      })
+      expect(turn.events.at(-1)?.type).toBe('done')
+    })
+  })
+
+  it('ends the turn when the account may not use the project', async () => {
+    const { runner } = make()
+    const turn = collect(runner('Hi', turnOptions()))
+    await settle()
+    edge.emit({ type: 'session.error', error: { message: 'Forbidden', code: 'project_forbidden' } })
+    await turn.done
+    expect(turn.events).toEqual([
+      { type: 'error', message: 'Your account cannot use the assistant on this project.', code: 'project_forbidden' },
+      { type: 'done' },
+    ])
+    expect(edge.last.closed).toBe(true)
   })
 
   it('explains billing refusals in plain words', async () => {

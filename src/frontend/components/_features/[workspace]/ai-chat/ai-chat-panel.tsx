@@ -1,30 +1,34 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
-import { getAgentTurnRunner } from '../../../../../middleware/shared/ports/agent-turn-runner'
-import { isRemoteProjectPath } from '../../../../../middleware/shared/ports/types'
 import {
+  type AgentHistoryLimits,
+  type AgentHistoryStore,
+  UNLIMITED_AGENT_HISTORY,
+} from '../../../../../middleware/shared/ports/agent-history'
+import { getAgentTurnRunner } from '../../../../../middleware/shared/ports/agent-turn-runner'
+import {
+  useAgentHistory,
   useAgentTransport,
   useAI,
   useCapabilities,
   useEdgeAccountPort,
 } from '../../../../../middleware/shared/providers'
+import { readAgentHistoryLimits } from '../../../../../middleware/shared/utils/agent-history/limits'
 import { APP_VERSION } from '../../../../data/constants/app-version'
-import { useConversation } from '../../../../services/ai/conversations'
-import { trackConversationLoaded } from '../../../../services/ai/telemetry'
+import { trackConversationDeleted, trackConversationLoaded } from '../../../../services/ai/telemetry'
 import { applyAgentEntitlement, isEdgeAgentRunner } from '../../../../services/ai-agent/editor-agent-runner'
 import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../store'
 import { EdgeSignInModal } from '../../../_organisms/edge-sign-in-modal'
 import { AgentChangesList } from './agent-changes-list'
 import { AgentControls } from './agent-controls'
 import { useAgentSettings } from './agent-settings'
-import { agentTranscriptText } from './agent-transcript'
 import { AgentUsage } from './agent-usage'
 import { AIChatInput } from './ai-chat-input'
 import { AIChatTurn } from './ai-chat-message'
 import { AIChatSignInNotice } from './ai-chat-sign-in'
 import { groupMessagesIntoTurns } from './ai-chat-turns'
-import { AIConversationList } from './ai-conversation-list'
+import { agentHistoryQueryKey, AIConversationList } from './ai-conversation-list'
 import { AISettingsPopover } from './ai-settings-popover'
 import { AITierBadge } from './ai-tier-badge'
 import { AIToolStatus } from './ai-tool-status'
@@ -53,6 +57,7 @@ export const AIChatPanel = () => {
   const capabilities = useCapabilities()
   const ai = useAI()
   const agentTransport = useAgentTransport()
+  const historyPort = useAgentHistory()
   const edgeAccount = useEdgeAccountPort()
   const {
     needsSignIn,
@@ -64,9 +69,18 @@ export const AIChatPanel = () => {
   } = useAssistantAccess(capabilities, edgeAccount)
   const [signInOpen, setSignInOpen] = useState(false)
   const queryClient = useQueryClient()
-  // A local project's path is not an Edge project id.
   const projectPath = useOpenPLCStore((s) => s.project.meta.path)
-  const projectId = isRemoteProjectPath(projectPath) ? projectPath : undefined
+  const projectName = useOpenPLCStore((s) => s.project.meta.name)
+  const [historyLimits, setHistoryLimits] = useState<AgentHistoryLimits>(UNLIMITED_AGENT_HISTORY)
+  // Edge keeps an Edge project's conversations; the editor keeps a local project's, with their transcripts.
+  const history = useMemo<AgentHistoryStore | null>(
+    () =>
+      historyPort && projectPath !== ''
+        ? historyPort.open({ userId, projectPath, projectName, limits: historyLimits })
+        : null,
+    [historyPort, userId, projectPath, projectName, historyLimits],
+  )
+  const historyKey = JSON.stringify([history?.location ?? null, userId, projectPath, projectName])
   const agentTurn = useAgentTurn()
   const [settings, changeSettings] = useAgentSettings(userId)
   const streamingMessageId = agentTurn.streamingMessageId
@@ -93,13 +107,16 @@ export const AIChatPanel = () => {
         const [usage, entitlements] = await Promise.all([ai.fetchUsage(), ai.fetchEntitlements()])
         setUsage(usage.acu.used, usage.acu.monthlyLimit)
         setSubscription(entitlements.source.subscriptionStatus, null, entitlements.source.planSlug)
-        if (agentTransport) applyAgentEntitlement(store, agentTransport, entitlements.aiAgent === true, APP_VERSION)
+        setHistoryLimits(readAgentHistoryLimits(entitlements.agentHistory))
+        if (agentTransport) {
+          applyAgentEntitlement(store, agentTransport, entitlements.aiAgent === true, APP_VERSION, historyPort?.locate)
+        }
       } catch {
         // Retried on the next open of the panel.
         didHydrateEntitlementsRef.current = false
       }
     })()
-  }, [ai, accountReady, agentTransport, store, setUsage, setSubscription])
+  }, [ai, accountReady, agentTransport, historyPort, store, setUsage, setSubscription])
 
   // The session opens with the panel, so the balance shows before the first turn.
   const { available, balance, open: openSession } = agentTurn
@@ -120,47 +137,36 @@ export const AIChatPanel = () => {
     pin()
   }, [messages, streamingMessageId, aiState.isAgenticLoopRunning, pin])
 
-  // Only a conversation picked from the history replaces the messages; refetches must not.
-  const lastLoadedConversationRef = useRef<string | null>(null)
-  const { data: loadedConversation, isLoading: isLoadingConversationData } = useConversation(aiState.conversationId)
-  useEffect(() => {
-    if (
-      loadedConversation &&
-      lastLoadedConversationRef.current !== loadedConversation.id &&
-      loadedConversation.id === aiState.conversationId
-    ) {
-      replaceMessages(
-        loadedConversation.messages
-          .map((m) => ({
-            id: m.id,
-            role: m.role,
-            content: agentTranscriptText(m.role, m.content),
-            timestamp: new Date(m.createdAt).getTime(),
-            conversationId: loadedConversation.id,
-          }))
-          .filter((m) => m.content !== ''),
-      )
-      lastLoadedConversationRef.current = loadedConversation.id
-    }
-  }, [loadedConversation, aiState.conversationId, replaceMessages])
-  useEffect(() => {
-    if (aiState.conversationId === null) {
-      lastLoadedConversationRef.current = null
-    }
-  }, [aiState.conversationId])
-  useEffect(() => {
-    setLoadingConversation(isLoadingConversationData && !!aiState.conversationId)
-  }, [isLoadingConversationData, aiState.conversationId, setLoadingConversation])
-
   const { resume: resumeConversation, reset: resetConversation } = agentTurn
+  /** The last conversation picked from the history; a slower load of an earlier pick is dropped. */
+  const pickedRef = useRef<string | null>(null)
   const handleSelectConversation = useCallback(
     (id: string) => {
-      resumeConversation(id)
-      setConversationId(id)
-      replaceMessages([])
-      if (ai) trackConversationLoaded(ai, { conversationId: id })
+      if (!history) return
+      pickedRef.current = id
+      setLoadingConversation(true)
+      void history
+        .get(id)
+        .catch(() => null)
+        .then((stored) => {
+          if (pickedRef.current !== id) return
+          setLoadingConversation(false)
+          if (!stored) return
+          resumeConversation(id, stored)
+          setConversationId(id)
+          replaceMessages(
+            stored.messages.map((m) => ({
+              id: m.id,
+              role: m.role,
+              content: m.content,
+              timestamp: m.timestamp,
+              conversationId: id,
+            })),
+          )
+          if (ai) trackConversationLoaded(ai, { conversationId: id })
+        })
     },
-    [ai, resumeConversation, setConversationId, replaceMessages],
+    [ai, history, resumeConversation, setConversationId, replaceMessages, setLoadingConversation],
   )
 
   const handleInsertAtCursor = useCallback((code: string) => {
@@ -172,18 +178,28 @@ export const AIChatPanel = () => {
     async (userMessage: string, files: readonly File[] = []) => {
       if (!available) return
       followTail()
-      const startedIn = agentConversationId
-      const outcome = await sendTurn(userMessage, files, { tier: settings.tier, web: settings.web })
+      const outcome = await sendTurn(userMessage, files, { tier: settings.tier, web: settings.web, history })
       if (outcome.errorCode === 'signed_out') noteRefusal(401)
-      if (startedIn === null) void queryClient.invalidateQueries({ queryKey: ['ai-conversations'] })
+      void queryClient.invalidateQueries({ queryKey: agentHistoryQueryKey(historyKey) })
     },
-    [available, agentConversationId, sendTurn, settings, followTail, noteRefusal, queryClient],
+    [available, sendTurn, settings, history, historyKey, followTail, noteRefusal, queryClient],
   )
 
   const handleClear = useCallback(() => {
+    pickedRef.current = null
     resetConversation()
     clearConversation()
   }, [resetConversation, clearConversation])
+
+  // A conversation removed from the history while it is on screen ends: the next message starts a new one.
+  const handleRemoved = useCallback(
+    (id: string | null) => {
+      if (id !== null && ai) trackConversationDeleted(ai, { conversationId: id })
+      const shown = agentConversationId ?? aiState.conversationId
+      if (shown !== null && (id === null || id === shown)) handleClear()
+    },
+    [ai, agentConversationId, aiState.conversationId, handleClear],
+  )
 
   const showSignIn = needsSignIn && usesEdge
   const inputDisabledReason = showSignIn ? SIGN_IN_TEXT : !available ? UNAVAILABLE_TEXT : undefined
@@ -204,12 +220,14 @@ export const AIChatPanel = () => {
             New chat
           </button>
         )}
-        {ai?.conversations && available && usesEdge && (
+        {history && available && usesEdge && (
           <AIConversationList
-            projectId={projectId}
+            history={history}
+            historyKey={historyKey}
             currentConversationId={agentConversationId ?? aiState.conversationId}
             onSelect={handleSelectConversation}
             onNewChat={handleClear}
+            onRemoved={handleRemoved}
           />
         )}
         <AISettingsPopover />

@@ -113,11 +113,13 @@ export interface AIPort extends AIFeatureConfig {
 
   /** A build with no conversation store still chats, but hides the history list. */
   conversations?: {
-    /** With `projectId`, that project's conversations; without it, the account's conversations of `kind` (default agent). */
+    /** The user's conversations of `kind` in the project `projectId`. */
     list(options?: AIConversationListOptions): Promise<AIConversationSummary[]>
     get(id: string): Promise<AIConversationDetail>
     create(input: { projectId?: string; title?: string }): Promise<AIConversationDetail>
     rename(id: string, title: string): Promise<{ id: string; title: string }>
     remove(id: string): Promise<void>
+    /** Removes every conversation of `kind` the user has in the project. */
+    clear(options: { projectId: string; kind: AIConversationKind }): Promise<void>
   }
 }

@@ -36,6 +36,8 @@ export type AcuExhaustionModalProps = {
    * left undefined in contexts (tests, future surfaces) that don't need it.
    */
   onUpgradeClick?: () => void
+  /** The Edge page where credits are bought; offered with the out-of-credits variant when set. */
+  buyCreditsUrl?: string
 }
 
 /**
@@ -50,14 +52,23 @@ export const AcuExhaustionModal = ({
   onDismiss,
   upgradeUrl,
   onUpgradeClick,
+  buyCreditsUrl,
 }: AcuExhaustionModalProps) => {
   if (!billingError) return null
 
   const isInactive = billingError.code === 'subscription_inactive'
+  const isPastDue = billingError.code === 'subscription_past_due'
   const isRateLimit = billingError.code === 'rate_limit_exceeded'
+  const isOutOfCredits = billingError.code === 'insufficient_acu'
   const resetLabel = isRateLimit ? formatResetTime(billingError.resetsAt) : null
 
-  const title = isRateLimit ? 'AI usage limit reached' : isInactive ? 'Subscription required' : "You're out of ACU"
+  const title = isRateLimit
+    ? 'AI usage limit reached'
+    : isInactive
+      ? 'Subscription required'
+      : isPastDue
+        ? 'Payment past due'
+        : "You're out of credits"
   // Frontend-controlled copy: the backend `CreditGuard` message is geared
   // toward operators/logs and still references the (now-descoped) Haiku
   // model quick-switch from DOPE-288. We pull only the structured fields
@@ -67,12 +78,14 @@ export const AcuExhaustionModal = ({
     ? 'You’ve reached the AI usage limit for the current window. Wait until it resets, or upgrade your plan for a higher limit and a larger context window.'
     : isInactive
       ? `Your subscription is ${billingError.subscriptionStatus ?? 'inactive'}. Reactivate it to keep using AI features.`
-      : billingError.monthlyLimit != null
-        ? `You've used all ${Math.round(billingError.monthlyLimit)} ACU for this billing period. Buy more ACU or upgrade your plan to keep going.`
-        : "You're out of ACU for this billing period. Buy more ACU or upgrade your plan to keep going."
-  const ctaLabel = isInactive ? 'Reactivate subscription' : 'Upgrade plan'
-  // subscription_inactive carries its own reactivation URL; the other variants don't.
-  const ctaUrl = isInactive && billingError.reactivateUrl ? billingError.reactivateUrl : upgradeUrl
+      : isPastDue
+        ? 'Your subscription payment is past due. Update your payment details to keep using AI features.'
+        : billingError.monthlyLimit != null
+          ? `You've used all ${Math.round(billingError.monthlyLimit)} credits for this billing period. Buy more credits or upgrade your plan to keep going.`
+          : "You're out of credits for this billing period. Buy more credits or upgrade your plan to keep going."
+  const ctaLabel = isInactive ? 'Reactivate subscription' : isPastDue ? 'Update payment details' : 'Upgrade plan'
+  // The subscription variants may carry their own billing URL; the others don't.
+  const ctaUrl = (isInactive || isPastDue) && billingError.reactivateUrl ? billingError.reactivateUrl : upgradeUrl
 
   return (
     <Modal open onOpenChange={(open) => !open && onDismiss()}>
@@ -93,7 +106,7 @@ export const AcuExhaustionModal = ({
           typeof billingError.remaining === 'number' &&
           typeof billingError.required === 'number' && (
             <p className='text-[12px] text-neutral-500 dark:text-neutral-400'>
-              This request needed {Math.round(billingError.required)} ACU; only {Math.round(billingError.remaining)}{' '}
+              This request needed {Math.round(billingError.required)} credits; only {Math.round(billingError.remaining)}{' '}
               remaining.
             </p>
           )}
@@ -106,10 +119,22 @@ export const AcuExhaustionModal = ({
           <button
             type='button'
             onClick={onDismiss}
-            className='rounded px-3 py-1.5 text-[13px] text-neutral-600 transition-colors hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-300 dark:hover:bg-white/[0.06] dark:hover:text-white'
+            className='cursor-pointer rounded px-3 py-1.5 text-[13px] text-neutral-600 transition-colors hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-300 dark:hover:bg-white/[0.06] dark:hover:text-white'
           >
             Dismiss
           </button>
+          {isOutOfCredits && buyCreditsUrl && (
+            <a
+              href={buyCreditsUrl}
+              target='_blank'
+              rel='noreferrer'
+              onClick={onDismiss}
+              data-testid='acu-exhaustion-buy-credits'
+              className='hover:bg-brand/10 cursor-pointer rounded border border-brand px-3 py-1.5 text-[13px] font-medium text-brand transition-colors'
+            >
+              Buy credits
+            </a>
+          )}
           <a
             href={ctaUrl}
             target='_blank'

@@ -2,16 +2,19 @@
  * The agent session with Autonomy Edge: one socket per chat session, opened with a single-use ticket. Sends the chat's
  * turns, answers the agent's shell commands from the editor and turns the runner's messages into the chat's events.
  */
+import type { AgentHistoryLocation } from '../../../middleware/shared/ports/agent-history'
 import type { AgentSessionTransport, AgentSocket } from '../../../middleware/shared/ports/agent-session-transport'
 import type {
   AgentTurnEvent,
   AgentTurnOptions,
   AgentTurnRunner,
+  AgentTurnTranscript,
 } from '../../../middleware/shared/ports/agent-turn-runner'
 import {
   AGENT_LIMITS,
   AGENT_PROTOCOL_VERSION,
   type AgentErrorCode,
+  base64DecodedBytes,
   DEFAULT_AGENT_TIER,
   type ServerToEditorMessage,
 } from '../../../middleware/shared/utils/agent-protocol/agent-protocol'
@@ -28,8 +31,8 @@ export interface AgentSessionDeps {
   transport: AgentSessionTransport
   /** The editor's version, sent when the session starts. */
   editorVersion: string
-  /** The Edge project the open project is, when it is one. */
-  projectId: () => string | undefined
+  /** Who keeps the open project's conversations: Edge, under its project id, or the editor. */
+  location: () => AgentHistoryLocation
   /** Runs one agent shell command in the editor. */
   exec: (command: string) => Promise<AgentShellResult>
   /** The editor's part of the system prompt and the version of the skills it lists. */
@@ -43,9 +46,9 @@ export interface AgentSessionDeps {
 }
 
 const STOP_REPORT_MS = 8000
+const SESSION_ID = /^[A-Za-z0-9_-]{1,64}$/
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/
 const CONNECT_TIMEOUT_MS = 20_000
-
-const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
 
 const STOPPED_COMMAND: AgentShellResult = {
   stdout: '',
@@ -70,7 +73,13 @@ const CODE_MESSAGES: Partial<Record<AgentErrorCode, string>> = {
     'Your subscription payment is past due. Update your payment details to keep using the assistant.',
   rate_limit_exceeded: 'You have reached the AI usage limit for now. Wait until it resets, or upgrade your plan.',
   unsupported_protocol: 'This editor is out of date. Update it to use the assistant.',
+  project_forbidden: 'Your account cannot use the assistant on this project.',
+  transcript_rejected:
+    'The stored conversation could not be continued, so the assistant starts without it. Your messages are still here.',
 }
+
+/** Refusals of `session.start` after which the session still opens, without the conversation it asked for. */
+const NOTICE_CODES: readonly AgentErrorCode[] = ['conversation_not_found', 'transcript_rejected']
 
 /** The message the chat shows for an error from the runner. */
 export function agentErrorMessage(message: string, code?: AgentErrorCode): string {
@@ -158,7 +167,7 @@ export function createAgentSessionRunner(deps: AgentSessionDeps): AgentSessionRu
   const connectTimeoutMs = deps.connectTimeoutMs ?? CONNECT_TIMEOUT_MS
   let current: Connection | null = null
   let disposed = false
-  /** A `conversation_not_found` refusal that came before `session.ready`, shown with the connection's first turn. */
+  /** A refusal that came before `session.ready` and still let the session open, shown with its first turn. */
   const notices = new WeakMap<Connection, AgentFailure>()
 
   const endConnection = (connection: Connection, failure: AgentFailure): void => {
@@ -208,7 +217,7 @@ export function createAgentSessionRunner(deps: AgentSessionDeps): AgentSessionRu
           message: agentErrorMessage(message.error.message, message.error.code),
         }
         if (!connection.isReady) {
-          if (message.error.code === 'conversation_not_found') {
+          if (NOTICE_CODES.includes(message.error.code)) {
             notices.set(connection, failure)
             return
           }
@@ -256,6 +265,9 @@ export function createAgentSessionRunner(deps: AgentSessionDeps): AgentSessionRu
           ...(message.note !== undefined ? { note: message.note } : {}),
           usage: { credits: message.usage.credits, tokens: message.usage.tokens },
           balance: message.balance,
+          ...(message.transcript !== undefined
+            ? { transcript: { sessionId: message.transcript.sessionId, data: message.transcript.data } }
+            : {}),
         })
         return
       }
@@ -266,7 +278,20 @@ export function createAgentSessionRunner(deps: AgentSessionDeps): AgentSessionRu
     }
   }
 
-  const connect = (conversationId: string | undefined): Connection => {
+  /** The stored transcript a client conversation continues from; none when it cannot be read or is too large. */
+  const heldTranscript = async (
+    load: (() => Promise<AgentTurnTranscript | null>) | undefined,
+  ): Promise<AgentTurnTranscript | undefined> => {
+    const held = await load?.().catch(() => null)
+    if (!held || !SESSION_ID.test(held.sessionId) || held.data.length === 0) return undefined
+    if (held.data.length % 4 !== 0 || !BASE64.test(held.data)) return undefined
+    return base64DecodedBytes(held.data) > AGENT_LIMITS.maxTranscriptBytes ? undefined : held
+  }
+
+  const connect = (
+    conversationId: string | undefined,
+    transcript?: () => Promise<AgentTurnTranscript | null>,
+  ): Connection => {
     const connection = new Connection(conversationId)
     current = connection
     const timer = setTimeout(
@@ -287,7 +312,10 @@ export function createAgentSessionRunner(deps: AgentSessionDeps): AgentSessionRu
         return
       }
       if (connection.closed) return
-      const projectId = deps.projectId()
+      const location = deps.location()
+      const held =
+        location.storage === 'client' && conversationId !== undefined ? await heldTranscript(transcript) : undefined
+      if (connection.closed) return
       connection.socket = deps.transport.openSocket(
         { url: ticket.url, path: ticket.path, ticket: ticket.ticket },
         {
@@ -299,8 +327,10 @@ export function createAgentSessionRunner(deps: AgentSessionDeps): AgentSessionRu
                 kind: deps.transport.editorKind,
                 version: deps.editorVersion.slice(0, AGENT_LIMITS.maxVersionLength),
               },
-              ...(projectId !== undefined && ID_PATTERN.test(projectId) ? { projectId } : {}),
+              storage: location.storage,
+              ...(location.storage === 'cloud' ? { projectId: location.projectId } : {}),
               ...(conversationId !== undefined ? { conversationId } : {}),
+              ...(held !== undefined ? { transcript: held } : {}),
             }),
           onMessage: (payload) => {
             if (connection.closed) return
@@ -327,14 +357,14 @@ export function createAgentSessionRunner(deps: AgentSessionDeps): AgentSessionRu
   }
 
   /** The connection a turn uses: the open one when it continues the same conversation, else a new one. */
-  const connectionFor = (options: Pick<AgentTurnOptions, 'fresh' | 'conversationId'>): Connection => {
+  const connectionFor = (options: Pick<AgentTurnOptions, 'fresh' | 'conversationId' | 'transcript'>): Connection => {
     const open = current
     if (open && !open.closed) {
       const wanted = options.fresh ? undefined : options.conversationId
       if (wanted === undefined || wanted === open.conversationId) return open
       if (open.turns.size === 0) endConnection(open, CONNECTION_LOST)
     }
-    return connect(options.fresh ? undefined : options.conversationId)
+    return options.fresh ? connect(undefined) : connect(options.conversationId, options.transcript)
   }
 
   async function* run(prompt: string, options: AgentTurnOptions): AsyncGenerator<AgentTurnEvent, void, unknown> {

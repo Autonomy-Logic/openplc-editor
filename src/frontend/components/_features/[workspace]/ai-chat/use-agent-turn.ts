@@ -1,47 +1,30 @@
 import { useCallback, useSyncExternalStore } from 'react'
 import { v4 as uuidv4 } from 'uuid'
 
+import type {
+  AgentConversation,
+  AgentHistoryCommand,
+  AgentHistoryStore,
+} from '../../../../../middleware/shared/ports/agent-history'
 import {
   type AgentTurnEvent,
   type AgentTurnTier,
+  type AgentTurnTranscript,
   type AgentTurnUsage,
   getAgentTurnRunner,
   subscribeAgentTurnRunner,
 } from '../../../../../middleware/shared/ports/agent-turn-runner'
+import {
+  agentTranscriptText,
+  type AnswerPart,
+  renderAnswer,
+  withEvent,
+} from '../../../../../middleware/shared/utils/agent-history/visible-chat'
+import { agentBillingError } from '../../../../services/ai-agent/agent-billing'
 import { prepareAttachments, promptWithAttachments } from '../../../../services/ai-shell/attachments'
 import { agentShellSession, cancelAgentCommands } from '../../../../services/ai-shell/session'
 import { type OpenPLCStore, useOpenPLCStoreApi } from '../../../../store'
 import { onAgentSessionEnd } from '../../../../store/slices/ai-shell'
-
-const STEP_PREVIEW = 120
-
-/** What the answer shows of one turn, in order: the agent's text, and runs of the steps it took between texts. */
-export type AnswerPart = { kind: 'text'; text: string } | { kind: 'steps'; steps: string[] }
-
-/** A command or other action as one step of the answer: what it is for, or a plain label when the agent did not say. */
-function stepOf(event: Extract<AgentTurnEvent, { type: 'command' | 'activity' }>): string {
-  const description = event.description?.trim().replace(/\s+/g, ' ') ?? ''
-  if (description === '') return event.type === 'command' ? 'Ran a shell command' : 'Worked outside the shell'
-  return description.length > STEP_PREVIEW ? `${description.slice(0, STEP_PREVIEW)}…` : description
-}
-
-/** The answer as Markdown: each run of steps is a list, in a lighter voice than the agent's own text. */
-export function renderAnswer(parts: readonly AnswerPart[]): string {
-  return parts
-    .map((part) => (part.kind === 'text' ? part.text : part.steps.map((step) => `- _${step}_`).join('\n')))
-    .join('\n\n')
-}
-
-/** Adds one event to the answer's parts; consecutive commands join one run of steps. */
-export function withEvent(parts: readonly AnswerPart[], event: AgentTurnEvent): AnswerPart[] {
-  if (event.type === 'text') return [...parts, { kind: 'text', text: event.text }]
-  if (event.type === 'error') return [...parts, { kind: 'text', text: `Error: ${event.message}` }]
-  if (event.type === 'done') return event.note ? [...parts, { kind: 'text', text: `_${event.note}_` }] : [...parts]
-  if (event.type === 'queued' || event.type === 'started') return [...parts]
-  const last = parts[parts.length - 1]
-  if (last?.kind === 'steps') return [...parts.slice(0, -1), { kind: 'steps', steps: [...last.steps, stepOf(event)] }]
-  return [...parts, { kind: 'steps', steps: [stepOf(event)] }]
-}
 
 const ATTACHMENTS_ONLY_PROMPT = 'Look at the attached files.'
 
@@ -73,6 +56,8 @@ export interface AgentTurnState {
 export interface AgentTurnSettings {
   tier?: AgentTurnTier
   web?: boolean
+  /** Where the conversation is kept; a client store also gets the transcript the turn ends with. */
+  history?: AgentHistoryStore | null
 }
 
 /** How a turn ended: `errorCode` is the code of the last error it reported, if any. */
@@ -86,6 +71,10 @@ interface TurnEntry {
   /** Counts the conversations: a turn adds its usage only to the conversation it began in. */
   conversation: number
   listeners: Set<() => void>
+  /** The shell commands of each answer of the conversation, by message id, for the stored chat. */
+  commands: Map<string, AgentHistoryCommand[]>
+  /** When the conversation began; null before its first turn. */
+  createdAt: number | null
 }
 
 const IDLE: AgentTurnState = {
@@ -102,7 +91,14 @@ const entries = new WeakMap<OpenPLCStore, TurnEntry>()
 function entryOf(store: OpenPLCStore): TurnEntry {
   let entry = entries.get(store)
   if (!entry) {
-    const created: TurnEntry = { state: IDLE, controller: null, conversation: 0, listeners: new Set() }
+    const created: TurnEntry = {
+      state: IDLE,
+      controller: null,
+      conversation: 0,
+      listeners: new Set(),
+      commands: new Map(),
+      createdAt: null,
+    }
     entries.set(store, created)
     onAgentSessionEnd(store, () => endTurnWithSession(store, created))
     entry = created
@@ -124,6 +120,8 @@ function endTurnWithSession(store: OpenPLCStore, entry: TurnEntry): void {
   entry.controller?.abort()
   entry.controller = null
   entry.conversation++
+  entry.commands = new Map()
+  entry.createdAt = null
   update(entry, {
     running: false,
     streamingMessageId: null,
@@ -152,6 +150,53 @@ export function subscribeAgentTurn(store: OpenPLCStore, listener: () => void): (
   }
 }
 
+const TITLE_LENGTH = 80
+
+/** The chat of `store` as a stored conversation. */
+function visibleConversation(
+  store: OpenPLCStore,
+  entry: TurnEntry,
+  id: string,
+  tier: AgentTurnTier | undefined,
+): AgentConversation {
+  const messages = store.getState().ai.messages.map((message) => {
+    const commands = entry.commands.get(message.id)
+    return {
+      id: message.id,
+      role: message.role,
+      content: agentTranscriptText(message.role, message.content),
+      timestamp: message.timestamp,
+      ...(commands && commands.length > 0 ? { commands } : {}),
+    }
+  })
+  const firstPrompt =
+    messages
+      .find((message) => message.role === 'user')
+      ?.content.replace(/\s+/g, ' ')
+      .trim() ?? ''
+  const updatedAt = Date.now()
+  return {
+    id,
+    title: firstPrompt.length > TITLE_LENGTH ? `${firstPrompt.slice(0, TITLE_LENGTH - 1)}…` : firstPrompt || 'Chat',
+    createdAt: entry.createdAt ?? messages[0]?.timestamp ?? updatedAt,
+    updatedAt,
+    tier: tier ?? null,
+    messages,
+  }
+}
+
+/** Stores the chat and the transcript in a client history; the id the conversation had before is replaced. */
+async function keepConversation(
+  history: AgentHistoryStore,
+  conversation: AgentConversation,
+  transcript: AgentTurnTranscript | undefined,
+  previousId: string | null,
+): Promise<void> {
+  if (history.location.storage !== 'client') return
+  await history.save(conversation, transcript)
+  if (previousId !== null && previousId !== conversation.id) await history.remove(previousId)
+}
+
 /**
  * Sends a turn to the registered runner and writes its answer, and the steps it takes, to one chat message. Does
  * nothing where no runner is registered or while another turn of `store` runs. Resolves when the turn has ended.
@@ -171,6 +216,11 @@ export async function sendAgentTurn(
   const { addMessage, updateMessageContent, setAgenticLoopRunning, setAILoading, setAIError } =
     store.getState().aiActions
   const fresh = store.getState().ai.messages.length === 0
+  if (fresh) {
+    entry.commands = new Map()
+    entry.createdAt = Date.now()
+  }
+  const history = settings.history ?? null
   const text = typed.trim() === '' ? ATTACHMENTS_ONLY_PROMPT : typed
   addMessage({ id: uuidv4(), role: 'user', content: userMessageText(text, files), timestamp: Date.now() })
   const answerId = uuidv4()
@@ -184,6 +234,10 @@ export async function sendAgentTurn(
   const current = (): boolean => entry.controller === controller
   let parts: AnswerPart[] = []
   let errorCode: string | undefined
+  const commands: AgentHistoryCommand[] = []
+  entry.commands.set(answerId, commands)
+  const continued = fresh ? null : entry.state.conversationId
+  let transcript: AgentTurnTranscript | undefined
   const show = (event: AgentTurnEvent): void => {
     if (!current()) return
     parts = withEvent(parts, event)
@@ -201,7 +255,6 @@ export async function sendAgentTurn(
     if (prepared.shellFiles.length > 0) await agentShellSession(store).shell.putFiles(prepared.shellFiles)
     if (controller.signal.aborted) throw new Error('stopped')
     const prompt = promptWithAttachments(text, prepared.notes)
-    const continued = fresh ? null : entry.state.conversationId
     const options = {
       signal: controller.signal,
       fresh,
@@ -209,10 +262,25 @@ export async function sendAgentTurn(
       ...(settings.tier !== undefined ? { tier: settings.tier } : {}),
       ...(settings.web !== undefined ? { web: settings.web } : {}),
       ...(continued !== null ? { conversationId: continued } : {}),
+      ...(continued !== null && history?.location.storage === 'client'
+        ? { transcript: () => history.transcript(continued) }
+        : {}),
     }
     for await (const event of runner(prompt, options)) {
       show(event)
-      if (event.type === 'error' && event.code !== undefined) errorCode = event.code
+      if (event.type === 'error' && event.code !== undefined) {
+        errorCode = event.code
+        const billing = agentBillingError(event.code, event.message)
+        if (billing && current()) store.getState().aiActions.setBillingError(billing)
+      }
+      if (event.type === 'command') {
+        commands.push(
+          event.description !== undefined
+            ? { command: event.command, description: event.description }
+            : { command: event.command },
+        )
+      }
+      if (event.type === 'done' && event.transcript !== undefined) transcript = event.transcript
       if (entry.conversation !== conversation) continue
       if (event.type === 'queued') update(entry, { queuePosition: event.position })
       if (event.type === 'started') {
@@ -241,6 +309,15 @@ export async function sendAgentTurn(
   update(entry, { running: false, streamingMessageId: null, queuePosition: null })
   setAgenticLoopRunning(false)
   setAILoading(false)
+  const kept = entry.state.conversationId
+  if (history && kept !== null && entry.conversation === conversation) {
+    await keepConversation(
+      history,
+      visibleConversation(store, entry, kept, settings.tier),
+      transcript,
+      continued,
+    ).catch(() => undefined)
+  }
   return errorCode !== undefined ? { errorCode } : {}
 }
 
@@ -255,14 +332,26 @@ export function resetAgentTurns(store: OpenPLCStore): void {
   const entry = entryOf(store)
   cancelAgentTurn(store)
   entry.conversation++
+  entry.commands = new Map()
+  entry.createdAt = null
   update(entry, { usage: NO_USAGE, queuePosition: null, conversationId: null })
   void agentShellSession(store).clearWorkFiles()
 }
 
-/** Continues a stored conversation with the next turn: a new conversation for the usage count, as `resetAgentTurns`. */
-export function resumeAgentConversation(store: OpenPLCStore, conversationId: string): void {
+/**
+ * Continues a stored conversation with the next turn: a new conversation for the usage count, as `resetAgentTurns`.
+ * `stored` is its chat as kept, which the next save of the conversation starts from.
+ */
+export function resumeAgentConversation(store: OpenPLCStore, conversationId: string, stored?: AgentConversation): void {
   resetAgentTurns(store)
-  update(entryOf(store), { conversationId })
+  const entry = entryOf(store)
+  if (stored) {
+    entry.createdAt = stored.createdAt
+    for (const message of stored.messages) {
+      if (message.commands) entry.commands.set(message.id, message.commands)
+    }
+  }
+  update(entry, { conversationId })
 }
 
 /** Opens the runner's session ahead of the first turn, for the balance it reports. */
@@ -281,8 +370,8 @@ export interface AgentTurn extends AgentTurnState {
   cancel: () => void
   /** Ends the running turn, starts the usage count again and empties the agent's own folders: a new conversation. */
   reset: () => void
-  /** Continues a stored conversation with the next turn. */
-  resume: (conversationId: string) => void
+  /** Continues a stored conversation with the next turn; `stored` is its chat as kept. */
+  resume: (conversationId: string, stored?: AgentConversation) => void
   /** Opens the runner's session, for the balance it reports. */
   open: () => Promise<void>
 }
@@ -304,7 +393,10 @@ export function useAgentTurn(): AgentTurn {
   )
   const cancel = useCallback(() => cancelAgentTurn(store), [store])
   const reset = useCallback(() => resetAgentTurns(store), [store])
-  const resume = useCallback((conversationId: string) => resumeAgentConversation(store, conversationId), [store])
+  const resume = useCallback(
+    (conversationId: string, stored?: AgentConversation) => resumeAgentConversation(store, conversationId, stored),
+    [store],
+  )
   const open = useCallback(() => openAgentSession(store), [store])
 
   return { ...state, available, send, cancel, reset, resume, open }

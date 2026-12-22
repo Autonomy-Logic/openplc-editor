@@ -30,6 +30,10 @@ export type AgentAttachmentMediaType = (typeof AGENT_ATTACHMENT_MEDIA_TYPES)[num
 export const AGENT_EDITOR_KINDS = ['web', 'desktop'] as const
 export type AgentEditorKind = (typeof AGENT_EDITOR_KINDS)[number]
 
+/** Who keeps the history: the Edge backend (`cloud`) or the editor (`client`). */
+export const AGENT_STORAGE_MODES = ['cloud', 'client'] as const
+export type AgentStorage = (typeof AGENT_STORAGE_MODES)[number]
+
 /** Limits the server enforces on inbound messages. */
 export const AGENT_LIMITS = {
   maxAttachments: 5,
@@ -41,6 +45,10 @@ export const AGENT_LIMITS = {
   maxVersionLength: 64,
   /** Each of stdout and stderr of an rpc.result; the agent sees at most 30,000 characters of each. */
   maxRpcOutputLength: 2_000_000,
+  /** Gzip-compressed transcript, decoded from base64. */
+  maxTranscriptBytes: 8 * 1024 * 1024,
+  /** The same transcript once decompressed. */
+  maxTranscriptDecompressedBytes: 64 * 1024 * 1024,
 } as const
 
 /** A file the model reads itself, base64 encoded. */
@@ -50,15 +58,25 @@ export interface AgentAttachment {
   data: string
 }
 
+/** An agent transcript held by the editor: base64 of the gzip-compressed JSONL. */
+export interface AgentTranscript {
+  sessionId: string
+  data: string
+}
+
 // ---------------------------------------------------------------- editor to server
 
 export interface SessionStartMessage {
   type: 'session.start'
   protocol: number
   editor: { kind: AgentEditorKind; version: string }
+  storage: AgentStorage
+  /** Edge project id; required for `cloud`, absent for `client`. */
   projectId?: string
-  /** Continues a stored agent conversation. */
+  /** Continues an agent conversation. */
   conversationId?: string
+  /** `client` only, with `conversationId`: the transcript the editor stored. */
+  transcript?: AgentTranscript
 }
 
 export interface TurnStartMessage {
@@ -105,6 +123,8 @@ export type AgentErrorCode =
   | 'conversation_not_found'
   | 'assistant_unavailable'
   | 'agent_failed'
+  | 'project_forbidden'
+  | 'transcript_rejected'
 
 export interface SessionReadyMessage {
   type: 'session.ready'
@@ -155,6 +175,8 @@ export interface TurnDoneMessage {
   note?: string
   usage: { credits: number; tokens: number }
   balance: number
+  /** `client` storage: the transcript after the turn, to store with the chat. */
+  transcript?: AgentTranscript
 }
 
 export type ServerToEditorMessage =
@@ -196,12 +218,6 @@ function str(value: Fields, key: string, max: number, opts: { min?: number } = {
   return field
 }
 
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- unused here; kept identical to the server copy
-function optionalStr(value: Fields, key: string, max: number): string | undefined {
-  if (value[key] === undefined) return undefined
-  return str(value, key, max, { min: 1 })
-}
-
 function bool(value: Fields, key: string): boolean {
   const field = value[key]
   if (typeof field !== 'boolean') fail(`${key} must be a boolean`)
@@ -235,6 +251,27 @@ export function base64DecodedBytes(data: string): number {
   return Math.floor((data.length * 3) / 4) - padding
 }
 
+function base64(value: Fields, key: string, maxBytes: number, where: string): string {
+  const maxChars = Math.ceil(maxBytes / 3) * 4
+  const data = str(value, key, maxChars, { min: 1 })
+  if (data.length % 4 !== 0 || !BASE64_PATTERN.test(data)) {
+    fail(`${where} is not base64`)
+  }
+  if (base64DecodedBytes(data) > maxBytes) {
+    fail(`${where} is larger than ${maxBytes} bytes`)
+  }
+  return data
+}
+
+function transcript(raw: unknown): AgentTranscript {
+  if (!isRecord(raw)) fail('transcript must be an object')
+  onlyKeys(raw, ['sessionId', 'data'], 'transcript')
+  return {
+    sessionId: id(raw, 'sessionId'),
+    data: base64(raw, 'data', AGENT_LIMITS.maxTranscriptBytes, 'transcript.data'),
+  }
+}
+
 function attachment(raw: unknown, index: number): AgentAttachment {
   if (!isRecord(raw)) fail(`attachments[${index}] must be an object`)
   onlyKeys(raw, ['name', 'mediaType', 'data'], `attachments[${index}]`)
@@ -242,19 +279,12 @@ function attachment(raw: unknown, index: number): AgentAttachment {
     min: 1,
   })
   const mediaType = oneOf(raw, 'mediaType', AGENT_ATTACHMENT_MEDIA_TYPES)
-  const maxChars = Math.ceil(AGENT_LIMITS.maxAttachmentBytes / 3) * 4
-  const data = str(raw, 'data', maxChars, { min: 1 })
-  if (data.length % 4 !== 0 || !BASE64_PATTERN.test(data)) {
-    fail(`attachments[${index}].data is not base64`)
-  }
-  if (base64DecodedBytes(data) > AGENT_LIMITS.maxAttachmentBytes) {
-    fail(`attachments[${index}] is larger than ${AGENT_LIMITS.maxAttachmentBytes} bytes`)
-  }
+  const data = base64(raw, 'data', AGENT_LIMITS.maxAttachmentBytes, `attachments[${index}].data`)
   return { name, mediaType, data }
 }
 
 function decodeSessionStart(raw: Fields): SessionStartMessage {
-  onlyKeys(raw, ['type', 'protocol', 'editor', 'projectId', 'conversationId'], 'session.start')
+  onlyKeys(raw, ['type', 'protocol', 'editor', 'storage', 'projectId', 'conversationId', 'transcript'], 'session.start')
   const protocol = raw.protocol
   if (typeof protocol !== 'number' || !Number.isInteger(protocol)) fail('protocol must be an integer')
   const editorRaw = raw.editor
@@ -269,11 +299,23 @@ function decodeSessionStart(raw: Fields): SessionStartMessage {
         min: 1,
       }),
     },
+    storage: oneOf(raw, 'storage', AGENT_STORAGE_MODES),
   }
   const projectId = optionalId(raw, 'projectId')
   const conversationId = optionalId(raw, 'conversationId')
+  const held = raw.transcript === undefined ? undefined : transcript(raw.transcript)
+  if (message.storage === 'cloud') {
+    if (projectId === undefined) fail('cloud storage needs projectId')
+    if (held !== undefined) fail('cloud storage takes no transcript')
+  } else if (projectId !== undefined) {
+    fail('client storage takes no projectId')
+  }
+  if (held !== undefined && conversationId === undefined) {
+    fail('transcript needs conversationId')
+  }
   if (projectId !== undefined) message.projectId = projectId
   if (conversationId !== undefined) message.conversationId = conversationId
+  if (held !== undefined) message.transcript = held
   return message
 }
 

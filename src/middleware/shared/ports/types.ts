@@ -1376,6 +1376,12 @@ export interface AIEntitlements {
   features: PlanFeatures
   /** True when the account may use the AI assistant agent; absent from servers that predate it. */
   aiAgent?: boolean
+  /** The plan's agent history limits, null meaning unlimited; absent from servers that predate them. */
+  agentHistory?: {
+    maxConversations: number | null
+    maxMegabytes: number | null
+    retentionDays: number | null
+  }
 }
 
 /** Response shape of `GET /me/usage`. */

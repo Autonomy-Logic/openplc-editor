@@ -1,29 +1,33 @@
+import type { AgentHistoryLocation } from '../../../middleware/shared/ports/agent-history'
 import type { AgentSessionTransport } from '../../../middleware/shared/ports/agent-session-transport'
 import {
   type AgentTurnRunner,
   getAgentTurnRunner,
   setAgentTurnRunner,
 } from '../../../middleware/shared/ports/agent-turn-runner'
-import { isRemoteProjectPath } from '../../../middleware/shared/ports/types'
 import type { OpenPLCStore } from '../../store'
 import { newUuid } from '../../utils/new-uuid'
 import { buildAgentPrompt } from '../ai-shell/agent-prompt'
 import { agentShellSession } from '../ai-shell/session'
 import { type AgentSessionRunner, createAgentSessionRunner } from './agent-session'
 
+/** Where a project's agent conversations are kept, by its `project.meta.path`. */
+export type AgentHistoryLocator = (projectPath: string) => AgentHistoryLocation
+
+/** Without a history port the editor keeps nothing itself, and Edge is never asked to. */
+const NO_HISTORY: AgentHistoryLocator = () => ({ storage: 'client' })
+
 /** The session runner bound to `store`'s project and agent shell. */
 export function createEditorAgentRunner(
   store: OpenPLCStore,
   transport: AgentSessionTransport,
   editorVersion: string,
+  locate: AgentHistoryLocator = NO_HISTORY,
 ): AgentSessionRunner {
   return createAgentSessionRunner({
     transport,
     editorVersion,
-    projectId: () => {
-      const path = store.getState().project.meta.path
-      return isRemoteProjectPath(path) ? path : undefined
-    },
+    location: () => locate(store.getState().project.meta.path),
     exec: (command) => agentShellSession(store).run(command),
     prompt: ({ web }) => {
       const { skills } = agentShellSession(store).shell
@@ -50,6 +54,7 @@ export function applyAgentEntitlement(
   transport: AgentSessionTransport,
   allowed: boolean,
   editorVersion: string,
+  locate: AgentHistoryLocator = NO_HISTORY,
 ): void {
   const current = getAgentTurnRunner()
   const own = registered.get(store)
@@ -61,7 +66,7 @@ export function applyAgentEntitlement(
   }
   if (current !== null && current !== own?.runner) return
   if (own && current === own.runner) return
-  const created = own ?? createEditorAgentRunner(store, transport, editorVersion)
+  const created = own ?? createEditorAgentRunner(store, transport, editorVersion, locate)
   registered.set(store, created)
   edgeRunners.add(created.runner)
   setAgentTurnRunner(created.runner)

@@ -40,6 +40,7 @@ function installBridge(): Bridge {
     edgeAiCreateConversation: jest.fn(),
     edgeAiRenameConversation: jest.fn(),
     edgeAiDeleteConversation: jest.fn().mockResolvedValue({ ok: true, data: null }),
+    edgeAiClearConversations: jest.fn().mockResolvedValue({ ok: true, data: null }),
     edgeAiStreamStart: jest.fn().mockResolvedValue({ ok: true, data: { streamId: 'stream-1' } }),
     edgeAiStreamAbort: jest.fn().mockResolvedValue({ ok: true, data: null }),
     onEdgeAiStreamEvent: jest.fn((callback: (payload: EventPayload) => void) => {
@@ -582,6 +583,11 @@ describe('stored conversations', () => {
   it('deletes one and answers nothing at all', async () => {
     await expect(adapter().conversations?.remove('c1')).resolves.toBeUndefined()
     expect(bridge.edgeAiDeleteConversation).toHaveBeenCalledWith('c1')
+  })
+
+  it("clears a project's agent conversations, passing the options through", async () => {
+    await expect(adapter().conversations?.clear({ projectId: 'p1', kind: 'agent' })).resolves.toBeUndefined()
+    expect(bridge.edgeAiClearConversations).toHaveBeenCalledWith({ projectId: 'p1', kind: 'agent' })
   })
 })
 

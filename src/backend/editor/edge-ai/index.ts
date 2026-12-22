@@ -66,6 +66,14 @@ const AiEntitlementsSchema = z.object({
   }),
   features: PlanFeaturesSchema,
   aiAgent: z.boolean().optional().catch(undefined),
+  agentHistory: z
+    .object({
+      maxConversations: z.number().nullable(),
+      maxMegabytes: z.number().nullable(),
+      retentionDays: z.number().nullable(),
+    })
+    .optional()
+    .catch(undefined),
 })
 // No `satisfies z.ZodType<AIEntitlements>`: `PlanFeatures`' `boolean | undefined` index signature cannot round-trip.
 
@@ -603,6 +611,13 @@ export function renameConversation(
 
 export function deleteConversation(id: string): Promise<EdgeAiResult<null>> {
   return callVoid(`/ai/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+
+/** Removes every conversation of `kind` the user has in the project. */
+export function clearConversations(options: { projectId: string; kind: 'agent' }): Promise<EdgeAiResult<null>> {
+  const params = new URLSearchParams({ projectId: options.projectId, kind: options.kind })
+
+  return callVoid(`/ai/conversations?${params.toString()}`, { method: 'DELETE' })
 }
 
 /** Origin of the agent socket: `OPENPLC_EDGE_AGENT_SOCKET_URL`, else the API's origin. */

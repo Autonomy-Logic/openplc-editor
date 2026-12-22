@@ -11,6 +11,7 @@ import { EdgeStreamHttpError, edgeStreamRequest } from '../../edge-account/edge-
 import type { AiStreamSink, EdgeAiFailure } from '..'
 import {
   createConversation,
+  clearConversations,
   deleteConversation,
   fetchAiCredits,
   fetchAiEntitlements,
@@ -718,6 +719,13 @@ describe('conversations', () => {
 
     await expect(deleteConversation('c1')).resolves.toEqual({ ok: true, data: null })
     expect(request).toHaveBeenCalledWith('/ai/conversations/c1', { method: 'DELETE' })
+  })
+
+  it("clears a project's agent conversations with one DELETE", async () => {
+    request.mockResolvedValueOnce({ status: 204, body: '' })
+
+    await expect(clearConversations({ projectId: 'p 1', kind: 'agent' })).resolves.toEqual({ ok: true, data: null })
+    expect(request).toHaveBeenCalledWith('/ai/conversations?projectId=p+1&kind=agent', { method: 'DELETE' })
   })
 
   it('still reports a real failure on a delete', async () => {

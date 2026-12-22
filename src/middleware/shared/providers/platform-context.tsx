@@ -92,6 +92,11 @@ export function useAgentTransport() {
   return usePlatform().agentTransport
 }
 
+/** The agent conversation history, or undefined where the platform keeps none. */
+export function useAgentHistory() {
+  return usePlatform().agentHistory
+}
+
 export function usePackages() {
   return usePlatform().packages
 }

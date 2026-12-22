@@ -9,6 +9,7 @@ import { z } from 'zod'
 import type {
   AICompleteParams,
   AIConversationDetail,
+  AIConversationKind,
   AIConversationListOptions,
   AIConversationSummary,
   AIPort,
@@ -425,6 +426,7 @@ export function createEditorAIAdapter(config: EditorAIAdapterConfig): AIPort {
   const createConversation = channel(bridge.edgeAiCreateConversation, 'edge-ai:conversations-create')
   const renameConversation = channel(bridge.edgeAiRenameConversation, 'edge-ai:conversations-rename')
   const deleteConversation = channel(bridge.edgeAiDeleteConversation, 'edge-ai:conversations-delete')
+  const clearConversations = channel(bridge.edgeAiClearConversations, 'edge-ai:conversations-clear')
 
   return {
     isFeatureEnabled: config.isFeatureEnabled,
@@ -489,6 +491,10 @@ export function createEditorAIAdapter(config: EditorAIAdapterConfig): AIPort {
 
       async remove(id: string): Promise<void> {
         await deleteConversation(id)
+      },
+
+      async clear(options: { projectId: string; kind: AIConversationKind }): Promise<void> {
+        await clearConversations({ ...options })
       },
     },
   }

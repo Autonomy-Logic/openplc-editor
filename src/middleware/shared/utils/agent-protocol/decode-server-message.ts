@@ -3,8 +3,10 @@
  * unknown fields and values of the wrong type are refused.
  */
 import {
+  AGENT_LIMITS,
   AGENT_TIERS,
   type AgentErrorCode,
+  type AgentTranscript,
   type DecodeResult,
   type ServerToEditorMessage,
   type SessionErrorMessage,
@@ -25,6 +27,8 @@ const AGENT_ERROR_CODES: readonly AgentErrorCode[] = [
   'conversation_not_found',
   'assistant_unavailable',
   'agent_failed',
+  'project_forbidden',
+  'transcript_rejected',
 ]
 
 type Fields = Record<string, unknown>
@@ -77,6 +81,20 @@ function errorCode(value: Fields, key: string): AgentErrorCode {
   const match = AGENT_ERROR_CODES.find((code) => code === field)
   if (match === undefined) fail(`${key} is not a known error code`)
   return match
+}
+
+const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
+const BASE64_PATTERN = /^[A-Za-z0-9+/]*={0,2}$/
+
+function decodeTranscript(raw: unknown): AgentTranscript {
+  const transcript = record(raw, 'transcript')
+  onlyKeys(transcript, ['sessionId', 'data'], 'transcript')
+  const sessionId = text(transcript, 'sessionId')
+  if (!ID_PATTERN.test(sessionId)) fail('transcript.sessionId is not an id')
+  const data = nonEmpty(transcript, 'data')
+  if (data.length % 4 !== 0 || !BASE64_PATTERN.test(data)) fail('transcript.data is not base64')
+  if (data.length > Math.ceil(AGENT_LIMITS.maxTranscriptBytes / 3) * 4) fail('transcript.data is too large')
+  return { sessionId, data }
 }
 
 function decodeSessionReady(raw: Fields): SessionReadyMessage {
@@ -135,7 +153,7 @@ function decodeEvent(raw: Fields): TurnEventMessage {
 }
 
 function decodeTurnDone(raw: Fields): TurnDoneMessage {
-  onlyKeys(raw, ['type', 'turn', 'note', 'usage', 'balance'], 'turn.done')
+  onlyKeys(raw, ['type', 'turn', 'note', 'usage', 'balance', 'transcript'], 'turn.done')
   const usage = record(raw.usage, 'usage')
   onlyKeys(usage, ['credits', 'tokens'], 'usage')
   const note = optionalText(raw, 'note')
@@ -145,6 +163,7 @@ function decodeTurnDone(raw: Fields): TurnDoneMessage {
     ...(note !== undefined ? { note } : {}),
     usage: { credits: finite(usage, 'credits'), tokens: finite(usage, 'tokens') },
     balance: finite(raw, 'balance'),
+    ...(raw.transcript !== undefined ? { transcript: decodeTranscript(raw.transcript) } : {}),
   }
 }
 

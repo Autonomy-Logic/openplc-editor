@@ -27,8 +27,17 @@ export type AgentTurnEvent =
   | { type: 'queued'; position: number }
   /** The agent started on the turn; `conversationId` names the stored conversation it belongs to. */
   | { type: 'started'; conversationId?: string }
-  /** The turn ended; `note` says how. `balance` is the account's credit balance after it, when the runner knows it. */
-  | { type: 'done'; note?: string; usage?: AgentTurnUsage; balance?: number }
+  /**
+   * The turn ended; `note` says how. `balance` is the account's credit balance after it, when the runner knows it.
+   * `transcript` is the agent's transcript after the turn when the editor keeps the conversation itself.
+   */
+  | { type: 'done'; note?: string; usage?: AgentTurnUsage; balance?: number; transcript?: AgentTurnTranscript }
+
+/** An agent transcript the editor keeps: base64 of the gzip-compressed JSONL, and its session id. */
+export interface AgentTurnTranscript {
+  sessionId: string
+  data: string
+}
 
 /** A file the model reads itself, as base64: an image or a PDF. `name` tells the model which file it is. */
 export interface AgentAttachment {
@@ -53,6 +62,11 @@ export interface AgentTurnOptions {
   web?: boolean
   /** The stored conversation the turn continues, when it is not `fresh`. */
   conversationId?: string
+  /**
+   * The stored transcript of `conversationId` when the editor keeps the conversation itself; read only when the runner
+   * opens a new session to continue it.
+   */
+  transcript?: () => Promise<AgentTurnTranscript | null>
 }
 
 /** What a runner reports when its session opens, ahead of any turn. */

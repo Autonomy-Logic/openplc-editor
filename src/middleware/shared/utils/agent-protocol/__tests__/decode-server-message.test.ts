@@ -30,6 +30,15 @@ describe('decodeServerMessage', () => {
       { type: 'event', turn: 't1', error: { message: 'Failed' } },
       { type: 'turn.done', turn: 't1', usage: { credits: 0.01, tokens: 300 }, balance: 4 },
       { type: 'turn.done', turn: 't1', note: 'Stopped.', usage: { credits: 0, tokens: 0 }, balance: 4 },
+      {
+        type: 'turn.done',
+        turn: 't1',
+        usage: { credits: 0.01, tokens: 300 },
+        balance: 4,
+        transcript: { sessionId: 's-1', data: 'H4sIAAAAAAAAAw==' },
+      },
+      { type: 'session.error', error: { message: 'No access', code: 'project_forbidden' } },
+      { type: 'session.error', error: { message: 'Bad transcript', code: 'transcript_rejected' } },
     ]
     for (const message of messages) expect(accepts(message)).toEqual(message)
   })
@@ -59,6 +68,21 @@ describe('decodeServerMessage', () => {
     expect(refuses({ type: 'session.error', error: { message: 'x', code: 'teapot' } })).toBe(
       'code is not a known error code',
     )
+  })
+
+  it('refuses a transcript that is not an id and base64', () => {
+    const done = (transcript: unknown) => ({
+      type: 'turn.done',
+      turn: 't1',
+      usage: { credits: 0, tokens: 0 },
+      balance: 0,
+      transcript,
+    })
+    expect(refuses(done({ sessionId: 's 1', data: 'AAAA' }))).toBe('transcript.sessionId is not an id')
+    expect(refuses(done({ sessionId: 's1', data: 'A*AA' }))).toBe('transcript.data is not base64')
+    expect(refuses(done({ sessionId: 's1', data: '' }))).toBe('data must not be empty')
+    expect(refuses(done({ sessionId: 's1', data: 'AAAA', size: 3 }))).toContain('unknown field "size"')
+    expect(refuses(done('AAAA'))).toBe('transcript must be an object')
   })
 
   it('refuses an event that carries none, or more than one, of its parts', () => {

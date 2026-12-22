@@ -103,10 +103,10 @@ if (editorPorts.edgeAccount) {
 /**
  * One client for the whole app, created at module scope.
  *
- * Only the conversation hooks (`frontend/services/ai/conversations`) use react-query in
- * this build, so the provider below wraps nothing but the chat panel. Creating the
- * client inside a component instead would throw the conversation list away every time
- * the panel remounted — which it does on every open and close.
+ * Only the chat panel's agent history list uses react-query in this build, so the
+ * provider below wraps nothing but the chat panel. Creating the client inside a component
+ * instead would throw the conversation list away every time the panel remounted — which
+ * it does on every open and close.
  */
 const aiQueryClient = new QueryClient()
 
@@ -118,7 +118,7 @@ const aiQueryClient = new QueryClient()
  * the whole conversation each time.
  *
  * The `QueryClientProvider` sits HERE rather than at the app root deliberately. Nothing
- * outside the AI conversation hooks uses react-query, the panel is the only subtree that
+ * outside the agent history list uses react-query, the panel is the only subtree that
  * calls them, and it only mounts once the user opens the chat — so the narrowest scope
  * that works is also the one that costs a user who never opens the panel nothing.
  */
@@ -179,6 +179,7 @@ const AiBillingNotice = () => {
       billingError={billingError}
       onDismiss={dismiss}
       upgradeUrl={`${getEdgeWebUrl()}/profile/settings?tab=usage`}
+      buyCreditsUrl={`${getEdgeWebUrl()}/profile/settings/buy-credits`}
       onUpgradeClick={onUpgradeClick}
     />
   )

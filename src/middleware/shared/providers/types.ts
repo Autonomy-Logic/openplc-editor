@@ -1,4 +1,5 @@
 import type { AcceleratorPort } from '../ports/accelerator-port'
+import type { AgentHistoryPort } from '../ports/agent-history'
 import type { AgentSessionTransport } from '../ports/agent-session-transport'
 import type { AIPort } from '../ports/ai-port'
 import type { AppUpdatePort } from '../ports/app-update-port'
@@ -53,6 +54,8 @@ export interface PlatformPorts {
   ai?: AIPort
   /** Ticket and socket of the agent session with Autonomy Edge; absent where the agent is not offered. */
   agentTransport?: AgentSessionTransport
+  /** Where the agent conversations are kept: Edge for an Edge project, the editor itself otherwise. */
+  agentHistory?: AgentHistoryPort
   // Gate on `capabilities.hasEdgeAccount`, not on presence: autonomy-node has no Edge account API.
   edgeAccount?: EdgeAccountPort
   editSession?: EditSessionPort

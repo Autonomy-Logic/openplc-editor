@@ -1,4 +1,5 @@
 import type {
+  clearConversations,
   createConversation,
   deleteConversation,
   EdgeAiFailure,
@@ -18,6 +19,7 @@ import type {
   RuntimeLogEntry,
   RuntimeProjectSnapshotMetadata,
 } from '@root/middleware/shared/ports'
+import type { AgentHistoryFileInfo } from '@root/middleware/shared/ports/agent-history'
 import type { AISSEEvent, AITelemetryEventName } from '@root/middleware/shared/ports/ai-port'
 import type {
   DeviceConnectionStatusPayload,
@@ -362,6 +364,8 @@ const rendererProcessBridge = {
   edgeAiDeleteConversation: (conversationId: string): EdgeAiReply<typeof deleteConversation> =>
     ipcRenderer.invoke('edge-ai:conversations-delete', conversationId),
   // A single-use ticket for the agent socket, requested with the session the main process holds.
+  edgeAiClearConversations: (options: Record<string, unknown>): EdgeAiReply<typeof clearConversations> =>
+    ipcRenderer.invoke('edge-ai:conversations-clear', options),
   edgeAiAgentTicket: (): EdgeAiReply<typeof requestAgentTicket> => ipcRenderer.invoke('edge-ai:agent-ticket'),
 
   // Opens a streamed request and returns the id every event below carries.
@@ -918,6 +922,17 @@ const rendererProcessBridge = {
   esiFileList: (projectPath: string): Promise<EsiFileOutcome<string[]>> =>
     ipcRenderer.invoke('esi:file-list', projectPath),
 
+  agentHistoryRead: (path: string): Promise<EsiFileOutcome<Uint8Array | null>> =>
+    ipcRenderer.invoke('agent-history:read', path),
+  agentHistoryWrite: (path: string, data: Uint8Array): Promise<EsiFileOutcome<void>> =>
+    ipcRenderer.invoke('agent-history:write', path, data),
+  agentHistoryRemove: (path: string): Promise<EsiFileOutcome<void>> => ipcRenderer.invoke('agent-history:remove', path),
+  agentHistoryRemoveTree: (path: string): Promise<EsiFileOutcome<void>> =>
+    ipcRenderer.invoke('agent-history:remove-tree', path),
+  agentHistoryList: (path: string): Promise<EsiFileOutcome<AgentHistoryFileInfo[]>> =>
+    ipcRenderer.invoke('agent-history:list', path),
+  agentHistoryLocationExists: (location: string): Promise<EsiFileOutcome<boolean>> =>
+    ipcRenderer.invoke('agent-history:location-exists', location),
   simulatorLoadFirmware: (hexPath: string): Promise<{ success: boolean; error?: string }> =>
     ipcRenderer.invoke('simulator:load-firmware', hexPath),
   simulatorStop: (): Promise<{ success: boolean }> => ipcRenderer.invoke('simulator:stop'),

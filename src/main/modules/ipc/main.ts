@@ -1,3 +1,4 @@
+import { AgentHistoryFiles } from '@root/backend/editor/agent-history/agent-history-files'
 import {
   fetchPlanCaption as fetchEdgePlanCaption,
   fetchUser as fetchEdgeUser,
@@ -8,6 +9,7 @@ import {
 import {
   type AiStreamHandle,
   type AiStreamSink,
+  clearConversations,
   createConversation,
   deleteConversation,
   type EdgeAiResult,
@@ -389,6 +391,12 @@ class MainProcessBridge implements MainIpcModule {
   private catalogTransport = createDesktopCatalogTransport()
   // ESI repository service for EtherCAT device descriptions
   private esiFiles = new EsiProjectFiles()
+  private agentHistoryFilesInstance: AgentHistoryFiles | null = null
+  /** The agent history folder in the settings folder, made on first use. */
+  private get agentHistoryFiles(): AgentHistoryFiles {
+    this.agentHistoryFilesInstance ??= new AgentHistoryFiles(join(app.getPath('userData'), 'agent-history'))
+    return this.agentHistoryFilesInstance
+  }
 
   constructor({
     ipcMain,
@@ -987,6 +995,7 @@ class MainProcessBridge implements MainIpcModule {
     this.registerHandle('edge-ai:conversations-create', this.handleEdgeAiConversationsCreate)
     this.registerHandle('edge-ai:conversations-rename', this.handleEdgeAiConversationsRename)
     this.registerHandle('edge-ai:conversations-delete', this.handleEdgeAiConversationsDelete)
+    this.registerHandle('edge-ai:conversations-clear', this.handleEdgeAiConversationsClear)
     this.registerHandle('edge-ai:agent-ticket', this.handleEdgeAiAgentTicket)
     this.registerHandle('edge-ai:stream-start', this.handleEdgeAiStreamStart)
     this.registerHandle('edge-ai:stream-abort', this.handleEdgeAiStreamAbort)
@@ -1108,6 +1117,12 @@ class MainProcessBridge implements MainIpcModule {
     this.registerHandle('esi:file-write', this.handleESIFileWrite)
     this.registerHandle('esi:file-remove', this.handleESIFileRemove)
     this.registerHandle('esi:file-list', this.handleESIFileList)
+    this.registerHandle('agent-history:read', this.handleAgentHistoryRead)
+    this.registerHandle('agent-history:write', this.handleAgentHistoryWrite)
+    this.registerHandle('agent-history:remove', this.handleAgentHistoryRemove)
+    this.registerHandle('agent-history:remove-tree', this.handleAgentHistoryRemoveTree)
+    this.registerHandle('agent-history:list', this.handleAgentHistoryList)
+    this.registerHandle('agent-history:location-exists', this.handleAgentHistoryLocationExists)
 
     this.registerHandle('simulator:load-firmware', this.handleSimulatorLoadFirmware)
     this.registerHandle('simulator:stop', this.handleSimulatorStop)
@@ -1917,6 +1932,16 @@ class MainProcessBridge implements MainIpcModule {
     const id = MainProcessBridge.vcString(conversationId)
 
     return id ? deleteConversation(id) : Promise.resolve(MainProcessBridge.AI_BAD_REQUEST)
+  }
+
+  /** Clears a project's agent conversations; only the agent kind can be cleared. */
+  handleEdgeAiConversationsClear = (_event: IpcMainInvokeEvent, options: unknown) => {
+    const source = MainProcessBridge.vcRecord(options)
+    const projectId = MainProcessBridge.vcString(source.projectId)
+
+    return projectId && source.kind === 'agent'
+      ? clearConversations({ projectId, kind: 'agent' })
+      : Promise.resolve(MainProcessBridge.AI_BAD_REQUEST)
   }
 
   handleEdgeAiAgentTicket = () => requestAgentTicket()
@@ -3296,6 +3321,24 @@ class MainProcessBridge implements MainIpcModule {
 
   handleESIFileList = (_event: IpcMainInvokeEvent, projectPath: string) =>
     this.esiFileCall(() => this.esiFiles.list(projectPath))
+
+  handleAgentHistoryRead = (_event: IpcMainInvokeEvent, path: string) =>
+    this.esiFileCall(() => this.agentHistoryFiles.read(path))
+
+  handleAgentHistoryWrite = (_event: IpcMainInvokeEvent, path: string, data: Uint8Array) =>
+    this.esiFileCall(() => this.agentHistoryFiles.write(path, data))
+
+  handleAgentHistoryRemove = (_event: IpcMainInvokeEvent, path: string) =>
+    this.esiFileCall(() => this.agentHistoryFiles.remove(path))
+
+  handleAgentHistoryRemoveTree = (_event: IpcMainInvokeEvent, path: string) =>
+    this.esiFileCall(() => this.agentHistoryFiles.removeTree(path))
+
+  handleAgentHistoryList = (_event: IpcMainInvokeEvent, path: string) =>
+    this.esiFileCall(() => this.agentHistoryFiles.list(path))
+
+  handleAgentHistoryLocationExists = (_event: IpcMainInvokeEvent, location: string) =>
+    this.esiFileCall(() => this.agentHistoryFiles.locationExists(location))
 
   /** Start the emulator, then open its session. */
   handleSimulatorLoadFirmware = async (

@@ -1,9 +1,9 @@
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react'
 
 import type { AgentTurnTier } from '../../../../../../middleware/shared/ports/agent-turn-runner'
+import { agentTranscriptText } from '../../../../../../middleware/shared/utils/agent-history/visible-chat'
 import { AgentControls } from '../agent-controls'
 import { DEFAULT_AGENT_SETTINGS, readAgentSettings, useAgentSettings, writeAgentSettings } from '../agent-settings'
-import { agentTranscriptText } from '../agent-transcript'
 import { AgentUsage, formatCredits } from '../agent-usage'
 import { AIToolStatus } from '../ai-tool-status'
 

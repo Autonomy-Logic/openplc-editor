@@ -1,26 +1,32 @@
 // @vitest-environment node
+import { createClientAgentHistoryStore } from '@root/backend/shared/ai-agent/agent-history/client-history-store'
+import { createCloudAgentHistoryStore } from '@root/backend/shared/ai-agent/agent-history/cloud-history-store'
+import {
+  createMemoryAgentHistoryCloud,
+  createMemoryAgentHistoryFiles,
+} from '@root/backend/shared/ai-agent/agent-history/testing'
 import { agentShellSession, endAgentShellSession } from '@root/frontend/services/ai-shell/session'
 import type { OpenPLCStore } from '@root/frontend/store'
 import { createTestStore } from '@root/frontend/store/testing'
+import { UNLIMITED_AGENT_HISTORY } from '@root/middleware/shared/ports/agent-history'
 import {
   type AgentTurnEvent,
   type AgentTurnOptions,
   type AgentTurnRunner,
+  type AgentTurnTranscript,
   setAgentTurnRunner,
 } from '@root/middleware/shared/ports/agent-turn-runner'
+import { type AnswerPart, renderAnswer, withEvent } from '@root/middleware/shared/utils/agent-history/visible-chat'
 
 import {
   agentTurnState,
-  type AnswerPart,
   cancelAgentTurn,
   openAgentSession,
-  renderAnswer,
   resetAgentTurns,
   resumeAgentConversation,
   sendAgentTurn,
   subscribeAgentTurn,
   userMessageText,
-  withEvent,
 } from '../use-agent-turn'
 
 const answer = (events: AgentTurnEvent[]): string =>
@@ -328,6 +334,128 @@ describe('a turn of the shell agent', () => {
       yield { type: 'done' }
     })
     expect(await sendAgentTurn(store, 'first')).toEqual({ errorCode: 'signed_out' })
+  })
+
+  describe('the history the editor keeps itself', () => {
+    const T1: AgentTurnTranscript = { sessionId: 's1', data: 'H4sIAAAAAAAAA0s=' }
+    const T2: AgentTurnTranscript = { sessionId: 's2', data: 'H4sIAAAAAAAAA0tMSgYAwkEkNQMAAAA=' }
+    const clientStore = () =>
+      createClientAgentHistoryStore(
+        { files: createMemoryAgentHistoryFiles(), localProjectLocation: (path) => path },
+        { userId: 'u1', projectPath: '/plc/pump', projectName: 'Pump', limits: UNLIMITED_AGENT_HISTORY },
+      )
+
+    it('stores the visible chat, its commands, the tier and the transcript after each turn', async () => {
+      const history = clientStore()
+      setAgentTurnRunner(async function* () {
+        yield { type: 'started', conversationId: 'conv-1' }
+        yield { type: 'command', command: 'ls /project', description: 'Listing the project' }
+        yield { type: 'text', text: 'There is one POU.' }
+        yield { type: 'done', transcript: T1 }
+      })
+      await sendAgentTurn(store, 'What is in the project?', [], { tier: 'advanced', history })
+      const stored = await history.get('conv-1')
+      expect(stored).toMatchObject({ id: 'conv-1', title: 'What is in the project?', tier: 'advanced' })
+      expect(stored?.messages.map(({ role, content, commands }) => ({ role, content, commands }))).toEqual([
+        { role: 'user', content: 'What is in the project?', commands: undefined },
+        {
+          role: 'assistant',
+          content: '- _Listing the project_\n\nThere is one POU.',
+          commands: [{ command: 'ls /project', description: 'Listing the project' }],
+        },
+      ])
+      expect(await history.transcript('conv-1')).toEqual(T1)
+    })
+
+    it('hands the stored transcript to the runner when a picked conversation continues, and keeps the new one', async () => {
+      const history = clientStore()
+      setAgentTurnRunner(async function* () {
+        yield { type: 'started', conversationId: 'conv-1' }
+        yield { type: 'done', transcript: T1 }
+      })
+      await sendAgentTurn(store, 'first', [], { history })
+      const stored = await history.get('conv-1')
+      if (!stored) throw new Error('not stored')
+
+      resetAgentTurns(store)
+      store.getState().aiActions.replaceMessages(stored.messages)
+      resumeAgentConversation(store, 'conv-1', stored)
+      const handed: Array<AgentTurnTranscript | null> = []
+      setAgentTurnRunner(async function* (_prompt, options) {
+        handed.push((await options.transcript?.()) ?? null)
+        yield { type: 'started', conversationId: 'conv-1' }
+        yield { type: 'done', transcript: T2 }
+      })
+      await sendAgentTurn(store, 'second', [], { history })
+      expect(handed).toEqual([T1])
+      expect(await history.transcript('conv-1')).toEqual(T2)
+      expect((await history.get('conv-1'))?.messages.filter((m) => m.role === 'user').map((m) => m.content)).toEqual([
+        'first',
+        'second',
+      ])
+    })
+
+    it('moves the chat to the new conversation when the runner could not continue the stored one', async () => {
+      const history = clientStore()
+      await history.save({
+        id: 'conv-old',
+        title: 'old',
+        createdAt: 1,
+        updatedAt: 1,
+        tier: 'basic',
+        messages: [{ id: 'm1', role: 'user', content: 'old', timestamp: 1 }],
+      })
+      store.getState().aiActions.addMessage({ id: 'm1', role: 'user', content: 'old', timestamp: 1 })
+      resumeAgentConversation(store, 'conv-old')
+      setAgentTurnRunner(async function* () {
+        yield { type: 'error', message: 'Gone', code: 'transcript_rejected' }
+        yield { type: 'started', conversationId: 'conv-new' }
+        yield { type: 'done', transcript: T1 }
+      })
+      await sendAgentTurn(store, 'again', [], { history })
+      expect((await history.list()).map((summary) => summary.id)).toEqual(['conv-new'])
+    })
+
+    it('stores nothing itself for an Edge project', async () => {
+      const cloud = createMemoryAgentHistoryCloud()
+      const history = createCloudAgentHistoryStore(cloud, 'proj_1')
+      const seen: Array<AgentTurnOptions['transcript']> = []
+      setAgentTurnRunner(async function* (_prompt, options) {
+        seen.push(options.transcript)
+        yield { type: 'started', conversationId: 'conv-1' }
+        yield { type: 'done' }
+      })
+      await sendAgentTurn(store, 'first', [], { history })
+      await sendAgentTurn(store, 'second', [], { history })
+      expect(seen).toEqual([undefined, undefined])
+      expect(await history.list()).toEqual([])
+    })
+  })
+
+  describe('a billing refusal', () => {
+    it.each([
+      ['insufficient_credits', 'insufficient_acu'],
+      ['subscription_inactive', 'subscription_inactive'],
+      ['subscription_past_due', 'subscription_past_due'],
+    ])('%s opens the billing dialog and still ends the turn', async (code, dialogCode) => {
+      setAgentTurnRunner(async function* () {
+        yield { type: 'error', message: 'Refused', code }
+        yield { type: 'done' }
+      })
+      expect(await sendAgentTurn(store, 'first')).toEqual({ errorCode: code })
+      expect(store.getState().ai.billingError).toMatchObject({ code: dialogCode })
+      expect(agentTurnState(store).running).toBe(false)
+      expect(store.getState().ai.isAgenticLoopRunning).toBe(false)
+    })
+
+    it('leaves the dialog closed for other refusals', async () => {
+      setAgentTurnRunner(async function* () {
+        yield { type: 'error', message: 'Busy', code: 'turn_in_progress' }
+        yield { type: 'done' }
+      })
+      await sendAgentTurn(store, 'first')
+      expect(store.getState().ai.billingError).toBeNull()
+    })
   })
 
   it('reads the balance from a runner that opens its session ahead of a turn', async () => {
