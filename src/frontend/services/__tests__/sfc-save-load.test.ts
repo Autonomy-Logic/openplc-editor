@@ -504,6 +504,36 @@ describe('saving and opening projects with SFC POUs', () => {
     expect(body('HotEnough')).toBe('HotEnough := Temperature >= 80.0;')
   })
 
+  it('renames the result node of an LD or FBD transition block', () => {
+    const store = buildProject()
+    const resultNode = (name: string) => ({
+      id: `${name}-coil`,
+      type: 'coil',
+      position: { x: 0, y: 0 },
+      data: { variable: { name } },
+    })
+    const variableName = (node: { data: unknown } | undefined): unknown => {
+      const data = node?.data
+      if (typeof data !== 'object' || data === null) return undefined
+      const variable: unknown = Reflect.get(data, 'variable')
+      return typeof variable === 'object' && variable !== null ? Reflect.get(variable, 'name') : undefined
+    }
+    createBlock(store, { kind: 'transition', name: 'LdReady', language: 'ld', pou: 'Mixer' })
+    createBlock(store, { kind: 'transition', name: 'FbdReady', language: 'fbd', pou: 'Mixer' })
+    const state = store.getState()
+    state.ladderFlowActions.startLadderRung({ editorName: 'LdReady', rungId: 'rung-1', defaultBounds: [600, 200] })
+    state.ladderFlowActions.setNodes({ editorName: 'LdReady', rungId: 'rung-1', nodes: [resultNode('LdReady')] })
+    state.fbdFlowActions.setNodes({ editorName: 'FbdReady', nodes: [resultNode('FbdReady')] })
+
+    expect(store.getState().pouActions.rename('LdReady', 'LdGo').ok).toBe(true)
+    expect(store.getState().pouActions.rename('FbdReady', 'FbdGo').ok).toBe(true)
+
+    const ld = store.getState().ladderFlows.find((flow) => flow.name === 'LdGo')
+    const fbd = store.getState().fbdFlows.find((flow) => flow.name === 'FbdGo')
+    expect(variableName(ld?.rungs[0]?.nodes[0])).toBe('LdGo')
+    expect(variableName(fbd?.rung.nodes[0])).toBe('FbdGo')
+  })
+
   it('marks the chart unsaved when adding an action block changes its declarations', async () => {
     const store = open((await save(buildProject())).write)
     expect(store.getState().fileActions.getSavedState({ name: 'Mixer' })).toBe(true)
