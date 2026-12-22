@@ -9,6 +9,7 @@ import type {
   getConversation,
   listConversations,
   renameConversation,
+  requestAgentTicket,
 } from '@root/backend/editor/edge-ai'
 import type { CompileProgramIpcArgs } from '@root/middleware/adapters/editor/compile-program-flow'
 import type { CompileLibraryIpcArgs } from '@root/middleware/adapters/editor/compiler-adapter'
@@ -348,7 +349,7 @@ const rendererProcessBridge = {
   edgeAiSendTelemetry: (event: AITelemetryEventName, data: Record<string, unknown>): Promise<EdgeAiResult<null>> =>
     ipcRenderer.invoke('edge-ai:telemetry', event, data),
   edgeAiListConversations: (
-    options: { projectId?: string; limit?: number; offset?: number } = {},
+    options: { projectId?: string; kind?: 'assistant' | 'agent'; limit?: number; offset?: number } = {},
   ): EdgeAiReply<typeof listConversations> => ipcRenderer.invoke('edge-ai:conversations-list', options),
   edgeAiGetConversation: (conversationId: string): EdgeAiReply<typeof getConversation> =>
     ipcRenderer.invoke('edge-ai:conversations-get', conversationId),
@@ -360,16 +361,18 @@ const rendererProcessBridge = {
   ): EdgeAiReply<typeof renameConversation> => ipcRenderer.invoke('edge-ai:conversations-rename', conversationId, body),
   edgeAiDeleteConversation: (conversationId: string): EdgeAiReply<typeof deleteConversation> =>
     ipcRenderer.invoke('edge-ai:conversations-delete', conversationId),
+  // A single-use ticket for the agent socket, requested with the session the main process holds.
+  edgeAiAgentTicket: (): EdgeAiReply<typeof requestAgentTicket> => ipcRenderer.invoke('edge-ai:agent-ticket'),
 
   // Opens a streamed request and returns the id every event below carries.
   edgeAiStreamStart: (request: {
-    kind: 'chat' | 'completion'
+    kind: 'completion'
     body: Record<string, unknown>
   }): Promise<EdgeAiResult<{ streamId: string }>> => ipcRenderer.invoke('edge-ai:stream-start', request),
   /** Cancels the upstream request. No further event follows, and aborting a finished stream is a no-op. */
   edgeAiStreamAbort: (streamId: string): Promise<EdgeAiResult<null>> =>
     ipcRenderer.invoke('edge-ai:stream-abort', streamId),
-  // One structured frame of the answer, `tool_use` frames included.
+  // One structured frame of the answer.
   onEdgeAiStreamEvent: (callback: (payload: { streamId: string; event: AISSEEvent }) => void): (() => void) => {
     const listener = (_event: unknown, payload: { streamId: string; event: AISSEEvent }) => callback(payload)
     ipcRenderer.on('edge-ai:event', listener)

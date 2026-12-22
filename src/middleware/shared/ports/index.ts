@@ -45,15 +45,7 @@
 
 // --- Port interfaces ---
 export type { AcceleratorPort } from './accelerator-port'
-export type {
-  AIChatLanguage,
-  AIChatParams,
-  AICompleteParams,
-  AICompletionLanguage,
-  AICreditStatus,
-  AIPort,
-  AITelemetryEventName,
-} from './ai-port'
+export type { AICompleteParams, AICompletionLanguage, AICreditStatus, AIPort, AITelemetryEventName } from './ai-port'
 export type { CompilerPort } from './compiler-port'
 export type { ConfiguratorPort, ConfiguratorSnapshot } from './configurator-port'
 export type { DebuggerPort } from './debugger-port'

@@ -5,10 +5,14 @@
 
 /** What a turn used, as its runner measured it. */
 export interface AgentTurnUsage {
-  costUsd: number
+  /** Credits charged for the turn. */
+  credits: number
   /** Input and output tokens of every model call of the turn, cached input included. */
   tokens: number
 }
+
+/** The model tiers the user picks from, shown as Basic, Medium and Advanced. */
+export type AgentTurnTier = 'basic' | 'medium' | 'advanced'
 
 export type AgentTurnEvent =
   /** A block of the agent's answer. */
@@ -17,9 +21,14 @@ export type AgentTurnEvent =
   | { type: 'command'; command: string; description?: string }
   /** Something the agent did outside the shell, such as a web search, in plain words. */
   | { type: 'activity'; description: string }
-  | { type: 'error'; message: string }
-  /** The turn ended; `note` says how. */
-  | { type: 'done'; note?: string; usage?: AgentTurnUsage }
+  /** `code` names the reason when the runner knows it, such as `insufficient_credits` or `signed_out`. */
+  | { type: 'error'; message: string; code?: string }
+  /** The turn waits for a free agent; `position` 1 is the next to start. Sent again when it changes. */
+  | { type: 'queued'; position: number }
+  /** The agent started on the turn; `conversationId` names the stored conversation it belongs to. */
+  | { type: 'started'; conversationId?: string }
+  /** The turn ended; `note` says how. `balance` is the account's credit balance after it, when the runner knows it. */
+  | { type: 'done'; note?: string; usage?: AgentTurnUsage; balance?: number }
 
 /** A file the model reads itself, as base64: an image or a PDF. `name` tells the model which file it is. */
 export interface AgentAttachment {
@@ -38,9 +47,24 @@ export interface AgentTurnOptions {
   fresh: boolean
   /** The files attached to this turn that the model reads itself. */
   attachments?: readonly AgentAttachment[]
+  /** The model tier; the runner's default when absent. */
+  tier?: AgentTurnTier
+  /** True when the agent may search and read the web. */
+  web?: boolean
+  /** The stored conversation the turn continues, when it is not `fresh`. */
+  conversationId?: string
 }
 
-export type AgentTurnRunner = (prompt: string, options: AgentTurnOptions) => AsyncIterable<AgentTurnEvent>
+/** What a runner reports when its session opens, ahead of any turn. */
+export interface AgentSessionInfo {
+  /** The account's credit balance. */
+  balance: number
+}
+
+export type AgentTurnRunner = ((prompt: string, options: AgentTurnOptions) => AsyncIterable<AgentTurnEvent>) & {
+  /** Opens the runner's session ahead of the first turn; null when it cannot be opened now. */
+  open?: () => Promise<AgentSessionInfo | null>
+}
 
 let runner: AgentTurnRunner | null = null
 const listeners = new Set<() => void>()

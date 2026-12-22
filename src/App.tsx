@@ -36,7 +36,6 @@ import { OpenPLCStoreProvider, useOpenPLCStore } from './frontend/store'
 import { selectIsEditingLocked } from './frontend/store/slices/workspace/selectors'
 import { listenForProviderSignIns } from './middleware/adapters/editor/edge-account-adapter'
 import { getEdgeWebUrl } from './middleware/adapters/editor/system-adapter'
-import { transpileProjectStInProcess } from './middleware/adapters/editor/transpile-project-st'
 import { setMenuDebuggerActive, setMenuProjectOpen } from './middleware/adapters/editor/window-adapter'
 import { packageUpdateNotifier, setProjectPath, setRuntimeIpAddress } from './middleware/editor-platform'
 import { ExtensionPanelProvider, PlatformProvider } from './middleware/shared/providers'
@@ -112,15 +111,11 @@ if (editorPorts.edgeAccount) {
 const aiQueryClient = new QueryClient()
 
 /**
- * The chat panel, with the desktop's ST transpiler and its react-query scope bound in.
+ * The chat panel, with its react-query scope bound in.
  *
  * Declared at module scope so the component keeps its identity across renders of `App`:
  * an inline arrow would be a new component type every render, and React would remount
  * the whole conversation each time.
- *
- * The transpiler is the reason a graphical POU reaches the model as Structured Text
- * rather than as a bag of React Flow nodes. Omit it and LD / FBD questions get answered
- * against a program the assistant cannot actually read.
  *
  * The `QueryClientProvider` sits HERE rather than at the app root deliberately. Nothing
  * outside the AI conversation hooks uses react-query, the panel is the only subtree that
@@ -129,7 +124,7 @@ const aiQueryClient = new QueryClient()
  */
 const EditorChatPanel = () => (
   <QueryClientProvider client={aiQueryClient}>
-    <AIChatPanel transpileProject={transpileProjectStInProcess} />
+    <AIChatPanel />
   </QueryClientProvider>
 )
 

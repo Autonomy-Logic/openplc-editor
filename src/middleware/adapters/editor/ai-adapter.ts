@@ -7,9 +7,9 @@
 import { z } from 'zod'
 
 import type {
-  AIChatParams,
   AICompleteParams,
   AIConversationDetail,
+  AIConversationListOptions,
   AIConversationSummary,
   AIPort,
   AISSEEvent,
@@ -52,32 +52,20 @@ const AiEnvelopeSchema = z.object({ ok: z.boolean() })
 // thrown, so one bad frame doesn't cost the whole answer.
 const AiSseEventSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('content_block_delta'), delta: z.string() }),
-  z.object({ type: z.literal('tool_use'), id: z.string(), name: z.string(), input: z.unknown().optional() }),
   z.object({ type: z.literal('message_stop'), stopReason: z.string().optional() }),
   z.object({ type: z.literal('error'), error: z.string() }),
-  z.object({ type: z.literal('conversation_started'), conversationId: z.string(), conversationTitle: z.string() }),
 ])
 
 type ParsedSseEvent = z.infer<typeof AiSseEventSchema>
 
-// Rebuilt field by field, not passed through: zod infers `input: z.unknown()` as optional, while
-// the contract says the key is always present.
 function toWireEvent(event: ParsedSseEvent): AISSEEvent {
   switch (event.type) {
     case 'content_block_delta':
       return { type: 'content_block_delta', delta: event.delta }
-    case 'tool_use':
-      return { type: 'tool_use', id: event.id, name: event.name, input: event.input }
     case 'message_stop':
       return { type: 'message_stop', stopReason: event.stopReason }
     case 'error':
       return { type: 'error', error: event.error }
-    case 'conversation_started':
-      return {
-        type: 'conversation_started',
-        conversationId: event.conversationId,
-        conversationTitle: event.conversationTitle,
-      }
   }
 }
 
@@ -168,7 +156,7 @@ function abortable<T>(read: () => Promise<T>, signal?: AbortSignal): Promise<T> 
 }
 
 // One queue, not three: order between event/end/failure is the contract — an `end` that overtook
-// a `tool_use` would stop the agentic loop before it learned it had work to do.
+// the last delta would cut the completion short.
 type StreamFrame =
   | { streamId: string; kind: 'event'; event: AISSEEvent }
   | { streamId: string; kind: 'end' }
@@ -186,7 +174,7 @@ const StreamStartSchema = z.object({ streamId: z.string().min(1) })
  * Every exit path aborts upstream, since the server bills unread tokens until the socket goes.
  */
 async function* streamFrames(
-  kind: 'chat' | 'completion',
+  kind: 'completion',
   body: StreamBody,
   signal?: AbortSignal,
 ): AsyncGenerator<AISSEEvent, void, unknown> {
@@ -324,7 +312,7 @@ async function* streamFrames(
       const wire = toWireEvent(event.data)
 
       if (wire.type === 'error') {
-        // Thrown, not yielded, as on web: the agentic loop has no branch for an `error` event.
+        // Thrown, not yielded, as on web.
         // Status 0 — the request succeeded, the model failed mid-generation.
         finished = true
 
@@ -357,6 +345,7 @@ const StoredConversationSchema = z.object({
   id: z.string(),
   title: z.string(),
   projectId: z.string().nullish(),
+  kind: z.enum(['assistant', 'agent']).optional().catch(undefined),
   updatedAt: z.string(),
   messages: z
     .array(
@@ -376,6 +365,7 @@ const ConversationSummarySchema = z.object({
   id: z.string(),
   title: z.string(),
   projectId: z.string().nullish(),
+  kind: z.enum(['assistant', 'agent']).optional().catch(undefined),
   updatedAt: z.string(),
 })
 
@@ -399,6 +389,7 @@ function toSummary(conversation: z.infer<typeof ConversationSummarySchema>): AIC
     title: conversation.title,
     updatedAt: conversation.updatedAt,
     projectId: conversation.projectId,
+    ...(conversation.kind !== undefined ? { kind: conversation.kind } : {}),
   }
 }
 
@@ -406,7 +397,7 @@ function toDetail(conversation: z.infer<typeof StoredConversationSchema>): AICon
   return {
     ...toSummary(conversation),
     // An absent transcript is an empty one: `create` answers a conversation with nothing in it yet.
-    // Rebuilt field by field for the same optional-key reason as `toWireEvent`.
+    // Rebuilt field by field: zod infers `content: z.unknown()` as optional.
     messages: (conversation.messages ?? []).map((message) => ({
       id: message.id,
       role: message.role,
@@ -435,11 +426,6 @@ export function createEditorAIAdapter(config: EditorAIAdapterConfig): AIPort {
   const renameConversation = channel(bridge.edgeAiRenameConversation, 'edge-ai:conversations-rename')
   const deleteConversation = channel(bridge.edgeAiDeleteConversation, 'edge-ai:conversations-delete')
 
-  // The one chat call; both prose methods below are derived from it so the flattened and
-  // structured views can never disagree about what the model said.
-  const chatEvents = (params: AIChatParams, signal?: AbortSignal): AsyncGenerator<AISSEEvent, void, unknown> =>
-    streamFrames('chat', { ...params }, signal)
-
   return {
     isFeatureEnabled: config.isFeatureEnabled,
     hasUserConsented: config.hasUserConsented,
@@ -452,16 +438,6 @@ export function createEditorAIAdapter(config: EditorAIAdapterConfig): AIPort {
         }
       }
     },
-
-    async *streamChat(params: AIChatParams, signal?: AbortSignal) {
-      for await (const event of chatEvents(params, signal)) {
-        if (event.type === 'content_block_delta') {
-          yield event.delta
-        }
-      }
-    },
-
-    streamChatEvents: chatEvents,
 
     // The main process already validated these payloads against the route's schema.
     fetchEntitlements: (signal?: AbortSignal) => abortable(() => fetchEntitlements(), signal),
@@ -493,7 +469,7 @@ export function createEditorAIAdapter(config: EditorAIAdapterConfig): AIPort {
     },
 
     conversations: {
-      async list(options?: { projectId?: string; limit?: number; offset?: number }): Promise<AIConversationSummary[]> {
+      async list(options?: AIConversationListOptions): Promise<AIConversationSummary[]> {
         const payload = await listConversations(options ?? {})
 
         return readPayload(ConversationListSchema, payload).conversations.map(toSummary)

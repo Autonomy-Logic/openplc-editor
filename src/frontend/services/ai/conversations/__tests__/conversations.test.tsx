@@ -87,11 +87,20 @@ describe('toChatMessageContent', () => {
 })
 
 describe('useConversations', () => {
-  it('lists the project’s conversations through the port', async () => {
-    const { wrapper } = makeWrapper(makeConversations())
+  it('lists the project’s agent conversations through the port', async () => {
+    const calls: unknown[] = []
+    const { wrapper } = makeWrapper(
+      makeConversations({
+        list: (options) => {
+          calls.push(options)
+          return Promise.resolve([summary])
+        },
+      }),
+    )
     const { result } = renderHook(() => useConversations('p1'), { wrapper })
 
     await waitFor(() => expect(result.current.data).toEqual([summary]))
+    expect(calls).toEqual([{ projectId: 'p1', kind: 'agent' }])
   })
 
   it('stays disabled when the platform has no conversation store', () => {
@@ -102,11 +111,20 @@ describe('useConversations', () => {
     expect(result.current.data).toBeUndefined()
   })
 
-  it('stays disabled with no project id', () => {
-    const { wrapper } = makeWrapper(makeConversations())
+  it("lists the account's agent conversations with no project id", async () => {
+    const calls: unknown[] = []
+    const { wrapper } = makeWrapper(
+      makeConversations({
+        list: (options) => {
+          calls.push(options)
+          return Promise.resolve([summary])
+        },
+      }),
+    )
     const { result } = renderHook(() => useConversations(null), { wrapper })
 
-    expect(result.current.fetchStatus).toBe('idle')
+    await waitFor(() => expect(result.current.data).toEqual([summary]))
+    expect(calls).toEqual([{ kind: 'agent' }])
   })
 })
 

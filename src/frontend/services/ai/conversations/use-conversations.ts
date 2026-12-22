@@ -5,16 +5,16 @@ import { useAI } from '../../../../middleware/shared/providers'
 
 export type { AIConversationSummary as ConversationSummary }
 
-/** Disabled when the platform has no conversation store. */
+/** The agent conversations of the project, or of the account where the project is not an Edge one. */
 export function useConversations(projectId: string | null | undefined) {
   const conversations = useAI()?.conversations
 
   return useQuery({
     queryKey: ['ai-conversations', projectId],
     queryFn: (): Promise<AIConversationSummary[]> => {
-      if (!conversations || !projectId) return Promise.resolve([])
-      return conversations.list({ projectId })
+      if (!conversations) return Promise.resolve([])
+      return conversations.list(projectId ? { projectId, kind: 'agent' } : { kind: 'agent' })
     },
-    enabled: !!projectId && !!conversations,
+    enabled: !!conversations,
   })
 }

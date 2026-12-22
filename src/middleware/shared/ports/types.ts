@@ -1374,6 +1374,8 @@ export interface AIEntitlements {
     marginPercent: number | null
   }
   features: PlanFeatures
+  /** True when the account may use the AI assistant agent; absent from servers that predate it. */
+  aiAgent?: boolean
 }
 
 /** Response shape of `GET /me/usage`. */

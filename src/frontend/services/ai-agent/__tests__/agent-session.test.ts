@@ -1,0 +1,495 @@
+// @vitest-environment node
+import type {
+  AgentSessionTransport,
+  AgentSocketHandlers,
+  AgentSocketOptions,
+  AgentTicketResponse,
+} from '@root/middleware/shared/ports/agent-session-transport'
+import type { AgentTurnEvent, AgentTurnOptions } from '@root/middleware/shared/ports/agent-turn-runner'
+
+import { type AgentShellResult, createAgentSessionRunner } from '../agent-session'
+
+interface FakeSocket {
+  options: AgentSocketOptions
+  handlers: AgentSocketHandlers
+  sent: Array<Record<string, unknown>>
+  closed: boolean
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
+/** A stand-in for Edge: hands out tickets and records every socket the session opens. */
+class FakeEdge {
+  sockets: FakeSocket[] = []
+  tickets = 0
+  ticketAnswer: () => Promise<AgentTicketResponse> = () =>
+    Promise.resolve({
+      status: 201,
+      body: { data: { ticket: `ticket-${++this.tickets}`, expiresIn: 60, socketPath: '/agent-socket', protocol: 1 } },
+      socketUrl: 'http://edge.test',
+    })
+  /** Refuses the connection with this message instead of opening it. */
+  refuse: string | null = null
+
+  readonly transport: AgentSessionTransport = {
+    editorKind: 'web',
+    requestTicket: () => this.ticketAnswer(),
+    openSocket: (options, handlers) => {
+      const socket: FakeSocket = { options, handlers, sent: [], closed: false }
+      this.sockets.push(socket)
+      const refusal = this.refuse
+      setTimeout(() => (refusal === null ? handlers.onOpen() : handlers.onError(refusal)), 0)
+      return {
+        send: (message) => {
+          if (isRecord(message)) socket.sent.push({ ...message })
+        },
+        close: () => {
+          socket.closed = true
+        },
+      }
+    },
+  }
+
+  get last(): FakeSocket {
+    const socket = this.sockets[this.sockets.length - 1]
+    if (!socket) throw new Error('no socket')
+    return socket
+  }
+
+  sent(type: string, socket = this.last): Array<Record<string, unknown>> {
+    return socket.sent.filter((message) => message.type === type)
+  }
+
+  emit(message: object, socket = this.last): void {
+    socket.handlers.onMessage(message)
+  }
+
+  ready(conversationId?: string, socket = this.last): void {
+    this.emit({ type: 'session.ready', ...(conversationId ? { conversationId } : {}), balance: 10, models: [] }, socket)
+  }
+
+  turnId(socket = this.last): string {
+    const start = this.sent('turn.start', socket)[0]
+    const turn = start?.turn
+    if (typeof turn !== 'string') throw new Error('no turn.start')
+    return turn
+  }
+}
+
+const settle = async (rounds = 5): Promise<void> => {
+  for (let i = 0; i < rounds; i++) await new Promise((resolve) => setTimeout(resolve, 0))
+}
+
+/** Runs a turn in the background and collects its events. */
+function collect(iterable: AsyncIterable<AgentTurnEvent>) {
+  const events: AgentTurnEvent[] = []
+  const done = (async () => {
+    for await (const event of iterable) events.push(event)
+  })()
+  return { events, done }
+}
+
+describe('the agent session runner', () => {
+  let edge: FakeEdge
+  let commands: string[]
+  let execResult: () => Promise<AgentShellResult>
+  let ids: number
+
+  const make = () =>
+    createAgentSessionRunner({
+      transport: edge.transport,
+      editorVersion: '4.4.2',
+      projectId: () => 'proj_1',
+      exec: (command) => {
+        commands.push(command)
+        return execResult()
+      },
+      prompt: ({ web }) => ({ systemPrompt: `prompt web=${String(web)}`, skillsVersion: '7' }),
+      newId: () => `turn-${++ids}`,
+      stopReportMs: 30,
+      connectTimeoutMs: 1000,
+    })
+
+  const turnOptions = (overrides: Partial<AgentTurnOptions> = {}): AgentTurnOptions => ({
+    signal: new AbortController().signal,
+    fresh: false,
+    ...overrides,
+  })
+
+  beforeEach(() => {
+    edge = new FakeEdge()
+    commands = []
+    ids = 0
+    execResult = () => Promise.resolve({ stdout: 'BUILD OK', stderr: '', exitCode: 0 })
+  })
+
+  it('opens the socket with a ticket, starts the session and sends the turn', async () => {
+    const { runner } = make()
+    const turn = collect(runner('Compile it', turnOptions({ tier: 'advanced', web: true, fresh: true })))
+    await settle()
+    expect(edge.last.options).toEqual({ url: 'http://edge.test', path: '/agent-socket', ticket: 'ticket-1' })
+    expect(edge.sent('session.start')).toEqual([
+      { type: 'session.start', protocol: 1, editor: { kind: 'web', version: '4.4.2' }, projectId: 'proj_1' },
+    ])
+    expect(edge.sent('turn.start')).toEqual([])
+    edge.ready()
+    await settle()
+    expect(edge.sent('turn.start')).toEqual([
+      {
+        type: 'turn.start',
+        turn: 'turn-1',
+        prompt: 'Compile it',
+        systemPrompt: 'prompt web=true',
+        skillsVersion: '7',
+        model: 'advanced',
+        web: true,
+        fresh: true,
+        attachments: [],
+      },
+    ])
+    edge.emit({ type: 'turn.done', turn: 'turn-1', usage: { credits: 0, tokens: 0 }, balance: 10 })
+    await turn.done
+  })
+
+  it('turns every runner message of the turn into the chat event', async () => {
+    const { runner } = make()
+    const turn = collect(runner('Hi', turnOptions()))
+    await settle()
+    edge.ready()
+    await settle()
+    expect(edge.sent('turn.start')[0]?.model).toBe('medium')
+    const id = edge.turnId()
+    edge.emit({ type: 'turn.queued', turn: id, position: 3 })
+    edge.emit({ type: 'turn.queued', turn: id, position: 1 })
+    edge.emit({ type: 'turn.started', turn: id, conversationId: 'conv-1' })
+    edge.emit({ type: 'event', turn: id, text: 'Looking.' })
+    edge.emit({ type: 'event', turn: id, command: { command: 'ls', description: 'Listing files' } })
+    edge.emit({ type: 'event', turn: id, command: { command: 'pwd' } })
+    edge.emit({ type: 'event', turn: id, activity: { description: 'Searching the web' } })
+    edge.emit({ type: 'event', turn: id, error: { message: 'Something failed' } })
+    edge.emit({ type: 'event', turn: 'other-turn', text: 'not mine' })
+    edge.emit({ type: 'turn.done', turn: id, note: 'Done.', usage: { credits: 0.0123, tokens: 456 }, balance: 9.98 })
+    await turn.done
+    expect(turn.events).toEqual([
+      { type: 'queued', position: 3 },
+      { type: 'queued', position: 1 },
+      { type: 'started', conversationId: 'conv-1' },
+      { type: 'text', text: 'Looking.' },
+      { type: 'command', command: 'ls', description: 'Listing files' },
+      { type: 'command', command: 'pwd' },
+      { type: 'activity', description: 'Searching the web' },
+      { type: 'error', message: 'Something failed' },
+      { type: 'done', note: 'Done.', usage: { credits: 0.0123, tokens: 456 }, balance: 9.98 },
+    ])
+  })
+
+  it('answers the agent shell commands from the editor', async () => {
+    const { runner } = make()
+    const turn = collect(runner('Hi', turnOptions()))
+    await settle()
+    edge.ready()
+    await settle()
+    edge.emit({ type: 'rpc.exec', id: 'r1', command: 'openplc build' })
+    await settle()
+    execResult = () => Promise.reject(new Error('shell gone'))
+    edge.emit({ type: 'rpc.exec', id: 'r2', command: 'ls' })
+    await settle()
+    execResult = () => Promise.resolve({ stdout: 'x'.repeat(2_000_010), stderr: '', exitCode: 2.5 })
+    edge.emit({ type: 'rpc.exec', id: 'r3', command: 'cat big' })
+    await settle()
+    expect(commands).toEqual(['openplc build', 'ls', 'cat big'])
+    const results = edge.sent('rpc.result')
+    expect(results[0]).toEqual({ type: 'rpc.result', id: 'r1', stdout: 'BUILD OK', stderr: '', exitCode: 0 })
+    expect(results[1]).toEqual({
+      type: 'rpc.result',
+      id: 'r2',
+      stdout: '',
+      stderr: 'openplc: shell gone\n',
+      exitCode: 1,
+    })
+    expect(String(results[2]?.stdout)).toHaveLength(2_000_000)
+    expect(results[2]?.exitCode).toBe(1)
+    edge.emit({ type: 'turn.done', turn: edge.turnId(), usage: { credits: 0, tokens: 0 }, balance: 1 })
+    await turn.done
+  })
+
+  describe('cancel', () => {
+    it('ends at once a turn stopped before it was sent', async () => {
+      const { runner } = make()
+      const controller = new AbortController()
+      controller.abort()
+      const turn = collect(runner('Hi', turnOptions({ signal: controller.signal })))
+      await turn.done
+      expect(turn.events).toEqual([{ type: 'done', note: 'Stopped.' }])
+      expect(edge.sockets).toHaveLength(0)
+    })
+
+    it('ends a turn stopped while the session opens, without sending it', async () => {
+      const { runner } = make()
+      const controller = new AbortController()
+      const turn = collect(runner('Hi', turnOptions({ signal: controller.signal })))
+      await settle()
+      controller.abort()
+      await turn.done
+      expect(turn.events).toEqual([{ type: 'done', note: 'Stopped.' }])
+      edge.ready()
+      await settle()
+      expect(edge.sent('turn.start')).toEqual([])
+    })
+
+    it('cancels a queued turn and shows how the runner ended it', async () => {
+      const { runner } = make()
+      const controller = new AbortController()
+      const turn = collect(runner('Hi', turnOptions({ signal: controller.signal })))
+      await settle()
+      edge.ready()
+      await settle()
+      const id = edge.turnId()
+      edge.emit({ type: 'turn.queued', turn: id, position: 1 })
+      controller.abort()
+      expect(edge.sent('turn.cancel')).toEqual([{ type: 'turn.cancel', turn: id }])
+      edge.emit({
+        type: 'turn.done',
+        turn: id,
+        note: 'Cancelled before it started.',
+        usage: { credits: 0, tokens: 0 },
+        balance: 10,
+      })
+      await turn.done
+      expect(turn.events.at(-1)).toEqual({
+        type: 'done',
+        note: 'Cancelled before it started.',
+        usage: { credits: 0, tokens: 0 },
+        balance: 10,
+      })
+    })
+
+    it('ends a running turn by itself when the runner does not report the stop in time', async () => {
+      const { runner } = make()
+      const controller = new AbortController()
+      const turn = collect(runner('Hi', turnOptions({ signal: controller.signal })))
+      await settle()
+      edge.ready()
+      await settle()
+      edge.emit({ type: 'turn.started', turn: edge.turnId(), conversationId: 'c1' })
+      controller.abort()
+      await turn.done
+      expect(turn.events.at(-1)).toEqual({ type: 'done', note: 'Stopped.' })
+    })
+
+    it('refuses the commands of a stopped turn', async () => {
+      const { runner } = make()
+      const controller = new AbortController()
+      const turn = collect(runner('Hi', turnOptions({ signal: controller.signal })))
+      await settle()
+      edge.ready()
+      await settle()
+      const id = edge.turnId()
+      controller.abort()
+      edge.emit({ type: 'rpc.exec', id: 'r1', command: 'rm -rf /project' })
+      await settle()
+      expect(commands).toEqual([])
+      expect(edge.sent('rpc.result')[0]?.exitCode).toBe(124)
+      edge.emit({ type: 'turn.done', turn: id, note: 'Stopped.', usage: { credits: 0.1, tokens: 5 }, balance: 9.9 })
+      await turn.done
+    })
+  })
+
+  it('ends the turn when the socket drops, then reconnects with a new ticket and continues the conversation', async () => {
+    const { runner } = make()
+    const first = collect(runner('Hi', turnOptions()))
+    await settle()
+    edge.ready()
+    await settle()
+    edge.emit({ type: 'turn.started', turn: edge.turnId(), conversationId: 'conv-9' })
+    edge.last.handlers.onClose('transport close')
+    await first.done
+    expect(first.events.slice(-2)).toEqual([
+      {
+        type: 'error',
+        message: 'The connection to the assistant was lost. Send your message again to continue the conversation.',
+        code: 'connection_lost',
+      },
+      { type: 'done' },
+    ])
+
+    const second = collect(runner('Again', turnOptions({ conversationId: 'conv-9' })))
+    await settle()
+    expect(edge.sockets).toHaveLength(2)
+    expect(edge.last.options.ticket).toBe('ticket-2')
+    expect(edge.sent('session.start')[0]?.conversationId).toBe('conv-9')
+    edge.ready('conv-9')
+    await settle()
+    expect(edge.sent('turn.start')[0]?.fresh).toBe(false)
+    edge.emit({ type: 'turn.done', turn: edge.turnId(), usage: { credits: 0, tokens: 0 }, balance: 1 })
+    await second.done
+  })
+
+  it('keeps one socket for the turns of one conversation, and opens another to continue a picked one', async () => {
+    const { runner } = make()
+    const first = collect(runner('One', turnOptions({ fresh: true })))
+    await settle()
+    edge.ready()
+    await settle()
+    edge.emit({ type: 'turn.started', turn: edge.turnId(), conversationId: 'conv-1' })
+    edge.emit({ type: 'turn.done', turn: edge.turnId(), usage: { credits: 0, tokens: 0 }, balance: 1 })
+    await first.done
+
+    const second = collect(runner('Two', turnOptions({ conversationId: 'conv-1' })))
+    await settle()
+    expect(edge.sockets).toHaveLength(1)
+    const secondTurn = edge.sent('turn.start').at(-1)?.turn
+    edge.emit({ type: 'turn.done', turn: secondTurn, usage: { credits: 0, tokens: 0 }, balance: 1 })
+    await second.done
+
+    const third = collect(runner('Three', turnOptions({ conversationId: 'conv-old' })))
+    await settle()
+    expect(edge.sockets).toHaveLength(2)
+    expect(edge.sockets[0]?.closed).toBe(true)
+    expect(edge.sent('session.start')[0]?.conversationId).toBe('conv-old')
+    edge.ready('conv-old')
+    await settle()
+    edge.emit({ type: 'turn.done', turn: edge.turnId(), usage: { credits: 0, tokens: 0 }, balance: 1 })
+    await third.done
+  })
+
+  it('says so when the earlier conversation is gone, and goes on with a new one', async () => {
+    const { runner } = make()
+    const turn = collect(runner('Hi', turnOptions({ conversationId: 'conv-gone' })))
+    await settle()
+    edge.emit({
+      type: 'session.error',
+      error: { message: 'The conversation was not found.', code: 'conversation_not_found' },
+    })
+    edge.ready()
+    await settle()
+    edge.emit({ type: 'turn.done', turn: edge.turnId(), usage: { credits: 0, tokens: 0 }, balance: 1 })
+    await turn.done
+    expect(turn.events[0]).toEqual({
+      type: 'error',
+      message: 'The conversation was not found.',
+      code: 'conversation_not_found',
+    })
+  })
+
+  it('explains billing refusals in plain words', async () => {
+    const codes = ['insufficient_credits', 'subscription_inactive', 'subscription_past_due', 'rate_limit_exceeded']
+    const { runner } = make()
+    const turn = collect(runner('Hi', turnOptions()))
+    await settle()
+    edge.ready()
+    await settle()
+    for (const code of codes) edge.emit({ type: 'event', turn: edge.turnId(), error: { message: 'server text', code } })
+    edge.emit({ type: 'turn.done', turn: edge.turnId(), usage: { credits: 0, tokens: 0 }, balance: 0 })
+    await turn.done
+    const errors = turn.events.flatMap((event) => (event.type === 'error' ? [event] : []))
+    expect(errors.map((event) => event.code)).toEqual(codes)
+    expect(errors[0]?.message).toBe(
+      'You are out of credits. Buy more credits or upgrade your plan to keep using the assistant.',
+    )
+    expect(errors[1]?.message).toContain('subscription is no longer active')
+    expect(errors[2]?.message).toContain('past due')
+    expect(errors[3]?.message).toContain('usage limit')
+  })
+
+  it('ends the turn when the runner refuses the protocol', async () => {
+    const { runner } = make()
+    const turn = collect(runner('Hi', turnOptions()))
+    await settle()
+    edge.emit({ type: 'session.error', error: { message: 'Speak 2', code: 'unsupported_protocol' } })
+    await turn.done
+    expect(turn.events).toEqual([
+      {
+        type: 'error',
+        message: 'This editor is out of date. Update it to use the assistant.',
+        code: 'unsupported_protocol',
+      },
+      { type: 'done' },
+    ])
+    expect(edge.last.closed).toBe(true)
+  })
+
+  it('ends the turn and closes the socket on a message it cannot read', async () => {
+    const { runner } = make()
+    const turn = collect(runner('Hi', turnOptions()))
+    await settle()
+    edge.ready()
+    await settle()
+    edge.emit({ type: 'turn.done', turn: edge.turnId(), usage: { credits: 'free', tokens: 0 }, balance: 0 })
+    await turn.done
+    expect(turn.events.at(-2)).toMatchObject({ type: 'error', code: 'invalid_message' })
+    expect(turn.events.at(-1)).toEqual({ type: 'done' })
+    expect(edge.last.closed).toBe(true)
+  })
+
+  it('reports why a session could not open', async () => {
+    const cases: Array<[() => Promise<AgentTicketResponse>, string]> = [
+      [() => Promise.resolve({ status: 401, body: null, socketUrl: 'x' }), 'signed_out'],
+      [() => Promise.resolve({ status: 403, body: null, socketUrl: 'x' }), 'assistant_unavailable'],
+      [() => Promise.resolve({ status: 503, body: null, socketUrl: 'x' }), 'assistant_unavailable'],
+      [() => Promise.reject(new Error('offline')), 'unreachable'],
+      [
+        () =>
+          Promise.resolve({
+            status: 201,
+            body: { ticket: 't', socketPath: '/agent-socket', protocol: 2 },
+            socketUrl: 'x',
+          }),
+        'unsupported_protocol',
+      ],
+    ]
+    for (const [answer, code] of cases) {
+      edge = new FakeEdge()
+      edge.ticketAnswer = answer
+      const { runner } = make()
+      const turn = collect(runner('Hi', turnOptions()))
+      await turn.done
+      expect(turn.events).toEqual([expect.objectContaining({ type: 'error', code }), { type: 'done' }])
+    }
+  })
+
+  it('reports a refused ticket on the socket', async () => {
+    edge.refuse = 'unauthorized'
+    const { runner } = make()
+    const turn = collect(runner('Hi', turnOptions()))
+    await turn.done
+    expect(turn.events).toEqual([
+      { type: 'error', message: 'The assistant refused the session. Try again.', code: 'assistant_unavailable' },
+      { type: 'done' },
+    ])
+  })
+
+  it('opens the session ahead of a turn for the balance, and the turn reuses it', async () => {
+    const { runner } = make()
+    const open = runner.open
+    if (!open) throw new Error('no open')
+    const opened = open()
+    await settle()
+    edge.ready()
+    expect(await opened).toEqual({ balance: 10 })
+    const turn = collect(runner('Hi', turnOptions()))
+    await settle()
+    expect(edge.sockets).toHaveLength(1)
+    edge.emit({ type: 'turn.done', turn: edge.turnId(), usage: { credits: 0, tokens: 0 }, balance: 10 })
+    await turn.done
+  })
+
+  it('ends open turns and refuses new ones once disposed', async () => {
+    const { runner, dispose } = make()
+    const turn = collect(runner('Hi', turnOptions()))
+    await settle()
+    edge.ready()
+    await settle()
+    dispose()
+    await turn.done
+    expect(turn.events.at(-1)).toEqual({ type: 'done' })
+    const after = collect(runner('Again', turnOptions()))
+    await after.done
+    expect(after.events).toEqual([
+      { type: 'error', message: 'The assistant is unavailable.', code: 'assistant_unavailable' },
+      { type: 'done' },
+    ])
+  })
+})

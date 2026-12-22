@@ -1,6 +1,7 @@
 import { APP_VERSION } from '../frontend/data/constants/app-version'
 import type { OpenPLCStore } from '../frontend/store'
 import { createEditorAcceleratorAdapter } from './adapters/editor/accelerator-adapter'
+import { createEditorAgentTransport } from './adapters/editor/agent-transport-adapter'
 import { createEditorAIAdapter } from './adapters/editor/ai-adapter'
 import { createEditorAppUpdateAdapter } from './adapters/editor/app-update-adapter'
 import { createEditorCompilerAdapter } from './adapters/editor/compiler-adapter'
@@ -95,6 +96,7 @@ export function createEditorPorts(store: OpenPLCStore): PlatformPorts {
       hasUserConsented: hasAiConsent(),
       inlineCompletionsEnabled: readInlineCompletionsPreference(),
     }),
+    agentTransport: createEditorAgentTransport(),
     capabilities: { ...EDITOR_CAPABILITIES, isDevMode: process.env.NODE_ENV === 'development' },
   }
 }

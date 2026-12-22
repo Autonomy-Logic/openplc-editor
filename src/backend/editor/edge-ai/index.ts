@@ -7,7 +7,14 @@ import type { AICreditStatus, AISSEEvent, AITelemetryEventName } from '../../../
 import type { AIEntitlements, AIUsage, BillingErrorPayload } from '../../../middleware/shared/ports/types'
 import { edgeAccessToken, edgeAuthedRequest } from '../edge-account/edge-account-service'
 import type { EdgeStreamHandle } from '../edge-account/edge-http'
-import { EdgeStreamHttpError, edgeStreamRequest, parseJsonBody, parseJsonBodyAs } from '../edge-account/edge-http'
+import {
+  assertTransportIsConfidential,
+  EdgeStreamHttpError,
+  edgeStreamRequest,
+  getEdgeApiBaseUrl,
+  parseJsonBody,
+  parseJsonBodyAs,
+} from '../edge-account/edge-http'
 
 /** `unreachable` means no answer at all, and must never be shown to the user as a denial. */
 export type EdgeAiFailure =
@@ -58,6 +65,7 @@ const AiEntitlementsSchema = z.object({
     marginPercent: z.number().nullable(),
   }),
   features: PlanFeaturesSchema,
+  aiAgent: z.boolean().optional().catch(undefined),
 })
 // No `satisfies z.ZodType<AIEntitlements>`: `PlanFeatures`' `boolean | undefined` index signature cannot round-trip.
 
@@ -93,7 +101,9 @@ const AiCreditStatusSchema = z.object({
 const ConversationSummarySchema = z.object({
   id: z.string(),
   title: z.string(),
-  lastModel: z.enum(['haiku', 'sonnet']).nullable(),
+  kind: z.enum(['assistant', 'agent']).optional().catch(undefined),
+  projectId: z.string().nullish(),
+  lastModel: z.string().nullish(),
   createdAt: z.string(),
   updatedAt: z.string(),
 })
@@ -111,9 +121,9 @@ const ConversationMessageSchema = z.object({
 const ConversationDetailSchema = z.object({
   id: z.string(),
   userId: z.string(),
-  projectId: z.string(),
+  projectId: z.string().nullable(),
   title: z.string(),
-  lastModel: z.enum(['haiku', 'sonnet']).nullable(),
+  lastModel: z.string().nullish(),
   messages: z.array(ConversationMessageSchema),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -249,40 +259,30 @@ async function beacon(path: string, json?: unknown): Promise<void> {
   }
 }
 
-/** Every `/ai/chat` and `/ai/complete` frame. Validated: an object `delta` would render as `[object Object]`. */
+/** Every `/ai/complete` frame. Validated: an object `delta` would render as `[object Object]`. */
 const SseEventSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('content_block_delta'), delta: z.string() }),
-  z.object({ type: z.literal('tool_use'), id: z.string(), name: z.string(), input: z.unknown().optional() }),
   z.object({ type: z.literal('message_stop'), stopReason: z.string().optional() }),
   z.object({ type: z.literal('error'), error: z.string() }),
-  z.object({ type: z.literal('conversation_started'), conversationId: z.string(), conversationTitle: z.string() }),
 ])
 
 type AiSseEvent = z.infer<typeof SseEventSchema>
 
-// Field by field: zod infers `input: z.unknown()` as optional, and the exhaustive switch catches new frames.
+// Field by field; the exhaustive switch catches new frames.
 function toWireEvent(event: AiSseEvent): AISSEEvent {
   switch (event.type) {
     case 'content_block_delta':
       return { type: 'content_block_delta', delta: event.delta }
-    case 'tool_use':
-      return { type: 'tool_use', id: event.id, name: event.name, input: event.input }
     case 'message_stop':
       return { type: 'message_stop', stopReason: event.stopReason }
     case 'error':
       return { type: 'error', error: event.error }
-    case 'conversation_started':
-      return {
-        type: 'conversation_started',
-        conversationId: event.conversationId,
-        conversationTitle: event.conversationTitle,
-      }
   }
 }
 
 /** Exactly one of `onEnd` / `onFailure` is called, once; cancelling calls neither. */
 export interface AiStreamSink {
-  /** One structured frame, in order. `tool_use` must survive: flattening to text is the adapter's job. */
+  /** One structured frame, in order; flattening to text is the adapter's job. */
   onEvent(event: AISSEEvent): void
   onStatus?(status: number): void
   onEnd(): void
@@ -367,10 +367,6 @@ function applyEvent(event: AiSseEvent, sink: AiStreamSink): StreamOutcome | null
 
     case 'message_stop':
       return { kind: 'done' }
-
-    case 'tool_use':
-    case 'conversation_started':
-      return null
   }
 }
 
@@ -542,10 +538,6 @@ function startStream(path: string, body: unknown, sink: AiStreamSink): AiStreamH
   }
 }
 
-export function streamAiChat(body: unknown, sink: AiStreamSink): AiStreamHandle {
-  return startStream('/ai/chat', body, sink)
-}
-
 export function streamAiCompletion(body: unknown, sink: AiStreamSink): AiStreamHandle {
   return startStream('/ai/complete', body, sink)
 }
@@ -573,11 +565,12 @@ export function warmAi(): Promise<void> {
 }
 
 export function listConversations(
-  options: { projectId?: string; limit?: number; offset?: number } = {},
+  options: { projectId?: string; kind?: 'assistant' | 'agent'; limit?: number; offset?: number } = {},
 ): Promise<EdgeAiResult<{ conversations: ConversationSummary[] }>> {
   const params = new URLSearchParams()
 
   if (options.projectId) params.set('projectId', options.projectId)
+  if (options.kind) params.set('kind', options.kind)
   if (options.limit !== undefined) params.set('limit', String(options.limit))
   if (options.offset !== undefined) params.set('offset', String(options.offset))
 
@@ -610,4 +603,51 @@ export function renameConversation(
 
 export function deleteConversation(id: string): Promise<EdgeAiResult<null>> {
   return callVoid(`/ai/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+
+/** Origin of the agent socket: `OPENPLC_EDGE_AGENT_SOCKET_URL`, else the API's origin. */
+export function agentSocketUrl(): string {
+  const fromEnv = process.env.OPENPLC_EDGE_AGENT_SOCKET_URL?.trim()
+
+  return new URL(fromEnv && fromEnv.length > 0 ? fromEnv : getEdgeApiBaseUrl()).origin
+}
+
+/** Edge's answer to a ticket request, passed on as received, with the socket origin the ticket is for. */
+export interface AgentTicketReply {
+  status: number
+  body: unknown
+  socketUrl: string
+}
+
+/** `POST /ai/agent/tickets`; a missing session answers 401, as the server would. */
+export async function requestAgentTicket(): Promise<EdgeAiResult<AgentTicketReply>> {
+  let socketUrl: string
+
+  try {
+    socketUrl = agentSocketUrl()
+    // The ticket travels in the socket handshake, so it gets the same transport rule as credentials.
+    assertTransportIsConfidential(new URL(socketUrl))
+  } catch (error) {
+    return {
+      ok: false,
+      failure: { kind: 'http', status: 0, message: error instanceof Error ? error.message : 'Bad URL' },
+    }
+  }
+
+  let response: { status: number; body: string } | null
+
+  try {
+    response = await edgeAuthedRequest('/ai/agent/tickets', { method: 'POST', json: {} })
+  } catch (error) {
+    return {
+      ok: false,
+      failure: { kind: 'unreachable', message: error instanceof Error ? error.message : 'No answer' },
+    }
+  }
+
+  if (!response) {
+    return { ok: true, data: { status: 401, body: null, socketUrl } }
+  }
+
+  return { ok: true, data: { status: response.status, body: parseJsonBody(response.body) ?? null, socketUrl } }
 }

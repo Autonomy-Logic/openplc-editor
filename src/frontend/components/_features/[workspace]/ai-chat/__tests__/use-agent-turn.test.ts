@@ -4,6 +4,7 @@ import type { OpenPLCStore } from '@root/frontend/store'
 import { createTestStore } from '@root/frontend/store/testing'
 import {
   type AgentTurnEvent,
+  type AgentTurnOptions,
   type AgentTurnRunner,
   setAgentTurnRunner,
 } from '@root/middleware/shared/ports/agent-turn-runner'
@@ -12,8 +13,10 @@ import {
   agentTurnState,
   type AnswerPart,
   cancelAgentTurn,
+  openAgentSession,
   renderAnswer,
   resetAgentTurns,
+  resumeAgentConversation,
   sendAgentTurn,
   subscribeAgentTurn,
   userMessageText,
@@ -95,7 +98,7 @@ describe('a turn of the shell agent', () => {
     yield await new Promise<AgentTurnEvent>((resolve) => {
       finish = resolve
       signal.addEventListener('abort', () =>
-        resolve({ type: 'done', note: 'Stopped.', usage: { costUsd: 0.25, tokens: 100 } }),
+        resolve({ type: 'done', note: 'Stopped.', usage: { credits: 0.25, tokens: 100 } }),
       )
     })
   }
@@ -119,20 +122,20 @@ describe('a turn of the shell agent', () => {
     const stop = subscribeAgentTurn(store, () => changes.push(agentTurnState(store).running))
     const turn = sendAgentTurn(store, 'first')
     await settled()
-    expect(agentTurnState(store)).toEqual({
+    expect(agentTurnState(store)).toMatchObject({
       running: true,
       streamingMessageId: messages()[1].id,
-      usage: { costUsd: 0, tokens: 0 },
+      usage: { credits: 0, tokens: 0 },
     })
     expect(store.getState().ai.isAgenticLoopRunning).toBe(true)
 
-    finish({ type: 'done', usage: { costUsd: 1, tokens: 10 } })
+    finish({ type: 'done', usage: { credits: 1, tokens: 10 } })
     await turn
     stop()
-    expect(agentTurnState(store)).toEqual({
+    expect(agentTurnState(store)).toMatchObject({
       running: false,
       streamingMessageId: null,
-      usage: { costUsd: 1, tokens: 10 },
+      usage: { credits: 1, tokens: 10 },
     })
     expect(store.getState().ai.isAgenticLoopRunning).toBe(false)
     expect(changes).toEqual([true, true, false])
@@ -156,17 +159,17 @@ describe('a turn of the shell agent', () => {
   it('stops the running turn and counts what the stopped turn used', async () => {
     const first = sendAgentTurn(store, 'first')
     await settled()
-    finish({ type: 'done', usage: { costUsd: 1, tokens: 10 } })
+    finish({ type: 'done', usage: { credits: 1, tokens: 10 } })
     await first
 
     const second = sendAgentTurn(store, 'second')
     await settled()
     cancelAgentTurn(store)
     await second
-    expect(agentTurnState(store)).toEqual({
+    expect(agentTurnState(store)).toMatchObject({
       running: false,
       streamingMessageId: null,
-      usage: { costUsd: 1.25, tokens: 110 },
+      usage: { credits: 1.25, tokens: 110 },
     })
     expect(messages()[3].content).toBe('Working on second\n\n_Stopped._')
   })
@@ -174,17 +177,17 @@ describe('a turn of the shell agent', () => {
   it('starts the usage count again on a new conversation, leaving out the turn it ended', async () => {
     const first = sendAgentTurn(store, 'first')
     await settled()
-    finish({ type: 'done', usage: { costUsd: 1, tokens: 10 } })
+    finish({ type: 'done', usage: { credits: 1, tokens: 10 } })
     await first
     const second = sendAgentTurn(store, 'second')
     await settled()
     resetAgentTurns(store)
-    expect(agentTurnState(store).usage).toEqual({ costUsd: 0, tokens: 0 })
+    expect(agentTurnState(store).usage).toEqual({ credits: 0, tokens: 0 })
     await second
-    expect(agentTurnState(store)).toEqual({
+    expect(agentTurnState(store)).toMatchObject({
       running: false,
       streamingMessageId: null,
-      usage: { costUsd: 0, tokens: 0 },
+      usage: { credits: 0, tokens: 0 },
     })
   })
 
@@ -199,7 +202,7 @@ describe('a turn of the shell agent', () => {
   it('ends the running turn when the project closes, and drops what that turn reports afterwards', async () => {
     const first = sendAgentTurn(store, 'first')
     await settled()
-    finish({ type: 'done', usage: { costUsd: 1, tokens: 10 } })
+    finish({ type: 'done', usage: { credits: 1, tokens: 10 } })
     await first
 
     let late: (event: AgentTurnEvent) => void = () => undefined
@@ -217,10 +220,10 @@ describe('a turn of the shell agent', () => {
     store.getState().sharedWorkspaceActions.clearStatesOnCloseProject()
 
     expect(oldSignal?.aborted).toBe(true)
-    expect(agentTurnState(store)).toEqual({
+    expect(agentTurnState(store)).toMatchObject({
       running: false,
       streamingMessageId: null,
-      usage: { costUsd: 0, tokens: 0 },
+      usage: { credits: 0, tokens: 0 },
     })
     expect(store.getState().ai.isAgenticLoopRunning).toBe(false)
     expect(store.getState().ai.isLoading).toBe(false)
@@ -231,22 +234,22 @@ describe('a turn of the shell agent', () => {
     expect(prompts).toEqual(['first', 'old project', 'new project'])
     const nextAnswer = messages()[1].id
 
-    late({ type: 'done', usage: { costUsd: 5, tokens: 50 } })
+    late({ type: 'done', usage: { credits: 5, tokens: 50 } })
     await stale
-    expect(agentTurnState(store)).toEqual({
+    expect(agentTurnState(store)).toMatchObject({
       running: true,
       streamingMessageId: nextAnswer,
-      usage: { costUsd: 0, tokens: 0 },
+      usage: { credits: 0, tokens: 0 },
     })
     expect(store.getState().ai.isAgenticLoopRunning).toBe(true)
     expect(messages().map((message) => message.content)).toEqual(['new project', 'Working on new project'])
 
-    finish({ type: 'done', usage: { costUsd: 2, tokens: 20 } })
+    finish({ type: 'done', usage: { credits: 2, tokens: 20 } })
     await next
-    expect(agentTurnState(store)).toEqual({
+    expect(agentTurnState(store)).toMatchObject({
       running: false,
       streamingMessageId: null,
-      usage: { costUsd: 2, tokens: 20 },
+      usage: { credits: 2, tokens: 20 },
     })
   })
 
@@ -271,5 +274,71 @@ describe('a turn of the shell agent', () => {
     setAgentTurnRunner(null)
     await sendAgentTurn(store, 'first')
     expect(messages()).toEqual([])
+  })
+
+  it('shows the queue position, then the conversation, the credits and the balance the runner reports', async () => {
+    const seen: AgentTurnEvent[] = []
+    let release: () => void = () => undefined
+    let received: unknown
+    setAgentTurnRunner(async function* (_prompt, options) {
+      received = { tier: options.tier, web: options.web, conversationId: options.conversationId, fresh: options.fresh }
+      yield { type: 'queued', position: 2 }
+      await new Promise<void>((resolve) => (release = resolve))
+      yield { type: 'started', conversationId: 'conv-1' }
+      yield { type: 'text', text: 'Hi' }
+      yield { type: 'done', usage: { credits: 0.5, tokens: 7 }, balance: 9.5 }
+    })
+    const stop = subscribeAgentTurn(store, () => seen.push({ type: 'queued', position: 0 }))
+    const turn = sendAgentTurn(store, 'first', [], { tier: 'advanced', web: false })
+    await settled()
+    expect(agentTurnState(store).queuePosition).toBe(2)
+    release()
+    const outcome = await turn
+    stop()
+    expect(outcome).toEqual({})
+    expect(received).toEqual({ tier: 'advanced', web: false, conversationId: undefined, fresh: true })
+    expect(agentTurnState(store)).toMatchObject({
+      queuePosition: null,
+      conversationId: 'conv-1',
+      balance: 9.5,
+      usage: { credits: 0.5, tokens: 7 },
+    })
+    expect(messages()[1].content).toBe('Hi')
+    expect(seen.length).toBeGreaterThan(0)
+  })
+
+  it('continues the conversation the runner named, and a picked one after resume', async () => {
+    const conversations: Array<string | undefined> = []
+    setAgentTurnRunner(async function* (_prompt, options) {
+      conversations.push(options.conversationId)
+      yield { type: 'started', conversationId: 'conv-1' }
+      yield { type: 'done' }
+    })
+    await sendAgentTurn(store, 'first')
+    await sendAgentTurn(store, 'second')
+    resumeAgentConversation(store, 'conv-old')
+    store.getState().aiActions.addMessage({ id: 'm', role: 'user', content: 'loaded', timestamp: 0 })
+    await sendAgentTurn(store, 'third')
+    expect(conversations).toEqual([undefined, 'conv-1', 'conv-old'])
+  })
+
+  it('reports the code of the last error, such as a refused sign-in', async () => {
+    setAgentTurnRunner(async function* () {
+      yield { type: 'error', message: 'Sign in', code: 'signed_out' }
+      yield { type: 'done' }
+    })
+    expect(await sendAgentTurn(store, 'first')).toEqual({ errorCode: 'signed_out' })
+  })
+
+  it('reads the balance from a runner that opens its session ahead of a turn', async () => {
+    const opening: AgentTurnRunner = Object.assign(
+      (prompt: string, options: AgentTurnOptions) => runner(prompt, options),
+      {
+        open: () => Promise.resolve({ balance: 3 }),
+      },
+    )
+    setAgentTurnRunner(opening)
+    await openAgentSession(store)
+    expect(agentTurnState(store).balance).toBe(3)
   })
 })

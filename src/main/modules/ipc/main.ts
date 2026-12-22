@@ -17,8 +17,8 @@ import {
   getConversation,
   listConversations,
   renameConversation,
+  requestAgentTicket,
   sendAiTelemetry,
-  streamAiChat,
   streamAiCompletion,
   warmAi,
 } from '@root/backend/editor/edge-ai'
@@ -987,6 +987,7 @@ class MainProcessBridge implements MainIpcModule {
     this.registerHandle('edge-ai:conversations-create', this.handleEdgeAiConversationsCreate)
     this.registerHandle('edge-ai:conversations-rename', this.handleEdgeAiConversationsRename)
     this.registerHandle('edge-ai:conversations-delete', this.handleEdgeAiConversationsDelete)
+    this.registerHandle('edge-ai:agent-ticket', this.handleEdgeAiAgentTicket)
     this.registerHandle('edge-ai:stream-start', this.handleEdgeAiStreamStart)
     this.registerHandle('edge-ai:stream-abort', this.handleEdgeAiStreamAbort)
     this.registerHandle('catalog:install-many', this.handleCatalogInstallMany)
@@ -1883,8 +1884,11 @@ class MainProcessBridge implements MainIpcModule {
   handleEdgeAiConversationsList = (_event: IpcMainInvokeEvent, options: unknown) => {
     const source = MainProcessBridge.vcRecord(options)
 
+    const kind = source.kind === 'assistant' || source.kind === 'agent' ? source.kind : undefined
+
     return listConversations({
       projectId: MainProcessBridge.vcString(source.projectId),
+      kind,
       limit: MainProcessBridge.aiCount(source.limit),
       offset: MainProcessBridge.aiCount(source.offset),
     })
@@ -1915,13 +1919,15 @@ class MainProcessBridge implements MainIpcModule {
     return id ? deleteConversation(id) : Promise.resolve(MainProcessBridge.AI_BAD_REQUEST)
   }
 
+  handleEdgeAiAgentTicket = () => requestAgentTicket()
+
   /** Opens a stream and answers with the id its events will carry, generated here. */
   handleEdgeAiStreamStart = (event: IpcMainInvokeEvent, params: unknown): EdgeAiResult<{ streamId: string }> => {
     const source = MainProcessBridge.vcRecord(params)
     const kind = source.kind
     const body = MainProcessBridge.aiBody(source.body)
 
-    if ((kind !== 'chat' && kind !== 'completion') || !body) {
+    if (kind !== 'completion' || !body) {
       return MainProcessBridge.AI_BAD_REQUEST
     }
 
@@ -1954,7 +1960,7 @@ class MainProcessBridge implements MainIpcModule {
     }
 
     try {
-      handle = kind === 'chat' ? streamAiChat(body, sink) : streamAiCompletion(body, sink)
+      handle = streamAiCompletion(body, sink)
     } catch (error) {
       this.forgetAiStream(streamId)
 

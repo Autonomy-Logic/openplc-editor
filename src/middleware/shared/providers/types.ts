@@ -1,4 +1,5 @@
 import type { AcceleratorPort } from '../ports/accelerator-port'
+import type { AgentSessionTransport } from '../ports/agent-session-transport'
 import type { AIPort } from '../ports/ai-port'
 import type { AppUpdatePort } from '../ports/app-update-port'
 import type { CompilerPort } from '../ports/compiler-port'
@@ -50,6 +51,8 @@ export interface PlatformPorts {
   /** Poll modular-coupler diagnostics (status word + per-module status byte). */
   ethercatDiagnostics?: EtherCATDiagnosticsPort
   ai?: AIPort
+  /** Ticket and socket of the agent session with Autonomy Edge; absent where the agent is not offered. */
+  agentTransport?: AgentSessionTransport
   // Gate on `capabilities.hasEdgeAccount`, not on presence: autonomy-node has no Edge account API.
   edgeAccount?: EdgeAccountPort
   editSession?: EditSessionPort
