@@ -12,20 +12,26 @@ import { printSfcChart } from '../../../middleware/shared/utils/sfc-layout/text'
 
 export type SfcDiffMark = 'added' | 'removed' | 'modified'
 
-/** An element or action of the live chart that the agent's chart no longer has, as one line of chart text. */
-export interface SfcRemoved {
-  text: string
-  /** Where it was, for an action: the step that held it. */
-  step?: string
-}
-
 /** How the agent's chart differs from the live one, element by element. */
 export interface SfcDiff {
-  /** The mark of each added or changed element, action and branch of the agent's chart, by id. */
+  /** The mark of each added, changed or removed element, action and branch of `chart`, by id. */
   marks: ReadonlyMap<string, SfcDiffMark>
   /** The live text of each changed element and action, by id of its agent version. */
   before: ReadonlyMap<string, string>
-  removed: readonly SfcRemoved[]
+  /**
+   * For display only: the agent's chart with every element, action and branch line it removed put back where it
+   * was, under a new id marked removed. It need not be a valid chart.
+   */
+  chart: SfcChart
+}
+
+/** Live id to agent id of each live element, action and branch the agent's chart still has in place. */
+type Pairs = Map<string, string>
+
+interface Collected {
+  marks: Map<string, SfcDiffMark>
+  before: Map<string, string>
+  pairs: Pairs
 }
 
 const upper = (text: string): string => text.trim().toUpperCase()
@@ -94,12 +100,7 @@ function identities(chart: SfcChart): Identities {
 }
 
 /** Pairs the agent's actions of a step with the live ones: same line first, then the same target with another qualifier. */
-function diffActions(
-  live: readonly SfcAction[],
-  agent: readonly SfcAction[],
-  step: string,
-  out: { marks: Map<string, SfcDiffMark>; before: Map<string, string>; removed: SfcRemoved[] },
-): void {
+function diffActions(live: readonly SfcAction[], agent: readonly SfcAction[], out: Collected): void {
   const left = [...live]
   const take = (match: (action: SfcAction) => boolean): SfcAction | undefined => {
     const at = left.findIndex(match)
@@ -107,14 +108,17 @@ function diffActions(
   }
   const pending: SfcAction[] = []
   for (const action of agent) {
-    if (!take((candidate) => sfcActionText(candidate) === sfcActionText(action))) pending.push(action)
+    const same = take((candidate) => sfcActionText(candidate) === sfcActionText(action))
+    if (same) out.pairs.set(same.id, action.id)
+    else pending.push(action)
   }
   for (const action of pending) {
     const old = take((candidate) => candidate.type === action.type && upper(candidate.text) === upper(action.text))
     out.marks.set(action.id, old ? 'modified' : 'added')
-    if (old) out.before.set(action.id, sfcActionText(old))
+    if (!old) continue
+    out.before.set(action.id, sfcActionText(old))
+    out.pairs.set(old.id, action.id)
   }
-  for (const old of left) out.removed.push({ text: sfcActionText(old), step })
 }
 
 /**
@@ -123,14 +127,12 @@ function diffActions(
  * target, an action by its line within its step, a branch by the first elements of its lines.
  */
 export function sfcChartDiff(live: SfcChart | undefined, agent: SfcChart): SfcDiff {
-  const removed: SfcRemoved[] = []
-  const out = { marks: new Map<string, SfcDiffMark>(), before: new Map<string, string>(), removed }
+  const out: Collected = { marks: new Map(), before: new Map(), pairs: new Map() }
   const liveIds = identities(live ?? { sequence: [] })
   const agentIds = identities(agent)
   const liveElements = live ? allElements(live) : []
 
   // Steps and their actions.
-  const keptSteps = new Set<string>()
   for (const [name, step] of agentIds.steps) {
     const old = liveIds.steps.get(name)
     if (!old) {
@@ -138,17 +140,12 @@ export function sfcChartDiff(live: SfcChart | undefined, agent: SfcChart): SfcDi
       for (const action of step.actions) out.marks.set(action.id, 'added')
       continue
     }
-    keptSteps.add(name)
+    out.pairs.set(old.id, step.id)
     if (old.initial !== step.initial) {
       out.marks.set(step.id, 'modified')
       out.before.set(step.id, sfcElementText(old))
     }
-    diffActions(old.actions, step.actions, step.name, out)
-  }
-  for (const [name, old] of liveIds.steps) {
-    if (keptSteps.has(name)) continue
-    out.removed.push({ text: sfcElementText(old) })
-    for (const action of old.actions) out.removed.push({ text: sfcActionText(action), step: old.name })
+    diffActions(old.actions, step.actions, out)
   }
 
   // Transitions: same arc, then the same condition elsewhere (it moved), else new.
@@ -167,6 +164,7 @@ export function sfcChartDiff(live: SfcChart | undefined, agent: SfcChart): SfcDi
       continue
     }
     unmatched.delete(old.id)
+    out.pairs.set(old.id, transition.id)
     if (sfcElementText(old) !== sfcElementText(transition)) {
       out.marks.set(transition.id, 'modified')
       out.before.set(transition.id, sfcElementText(old))
@@ -184,18 +182,20 @@ export function sfcChartDiff(live: SfcChart | undefined, agent: SfcChart): SfcDi
         sourcesOf(candidate.id, liveIds) === from &&
         sfcElementText(candidate) === sfcElementText(transition),
     )
-    if (old) unmatched.delete(old.id)
-    else moved.push(transition)
+    if (old) {
+      unmatched.delete(old.id)
+      out.pairs.set(old.id, transition.id)
+    } else moved.push(transition)
   }
+  // Moved: drawn removed where it was and added where it is now.
   for (const transition of moved) {
     const old = liveTransitions.find(
       (candidate) => unmatched.has(candidate.id) && sfcElementText(candidate) === sfcElementText(transition),
     )
     if (old) unmatched.delete(old.id)
-    out.marks.set(transition.id, old ? 'modified' : 'added')
-    if (old) out.before.set(transition.id, `${sfcElementText(old)} (moved)`)
+    out.marks.set(transition.id, 'added')
+    if (old) out.before.set(transition.id, `${sfcElementText(old)} (moved here)`)
   }
-  for (const old of liveTransitions) if (unmatched.has(old.id)) out.removed.push({ text: sfcElementText(old) })
 
   // Jumps: by their transition and target, then by target alone.
   const liveJumps = liveElements.flatMap((element) => (element.kind === 'jump' ? [element] : []))
@@ -204,17 +204,21 @@ export function sfcChartDiff(live: SfcChart | undefined, agent: SfcChart): SfcDi
   const unpaired = agentJumps.filter((jump) => {
     const key = agentIds.jumps.get(jump.id)
     const old = liveJumps.find((candidate) => leftJumps.has(candidate.id) && liveIds.jumps.get(candidate.id) === key)
-    if (old) leftJumps.delete(old.id)
+    if (old) {
+      leftJumps.delete(old.id)
+      out.pairs.set(old.id, jump.id)
+    }
     return !old
   })
   for (const jump of unpaired) {
     const old = liveJumps.find(
       (candidate) => leftJumps.has(candidate.id) && upper(candidate.target) === upper(jump.target),
     )
-    if (old) leftJumps.delete(old.id)
-    else out.marks.set(jump.id, 'added')
+    if (old) {
+      leftJumps.delete(old.id)
+      out.pairs.set(old.id, jump.id)
+    } else out.marks.set(jump.id, 'added')
   }
-  for (const old of liveJumps) if (leftJumps.has(old.id)) out.removed.push({ text: sfcElementText(old) })
 
   // Branches: the live branch of the same kind whose lines start the most alike.
   const liveBranches = liveElements.flatMap((element) => (element.kind === 'branch' ? [element] : []))
@@ -233,13 +237,174 @@ export function sfcChartDiff(live: SfcChart | undefined, agent: SfcChart): SfcDi
       continue
     }
     leftBranches.delete(best.branch.id)
+    out.pairs.set(best.branch.id, branch.id)
     const same = best.shared === starts.size && best.branch.lines.length === branch.lines.length
     if (!same) {
       out.marks.set(branch.id, 'modified')
       out.before.set(branch.id, branchText(best.branch))
     }
   }
-  for (const old of liveBranches) if (leftBranches.has(old.id)) out.removed.push({ text: branchText(old) })
 
+  return { marks: out.marks, before: out.before, chart: mergedChart(live, agent, out) }
+}
+
+const REMOVED_ID = '::removed'
+
+/** Places each removed item right after the nearest earlier live item the agent kept here (`null`: at the start). */
+function placeRemoved<T extends { id: string }>(
+  live: readonly T[],
+  kept: (item: T) => string | undefined,
+  copy: (item: T) => T,
+): Map<string | null, T[]> {
+  const after = new Map<string | null, T[]>()
+  let anchor: string | null = null
+  for (const item of live) {
+    const here = kept(item)
+    if (here !== undefined) {
+      anchor = here
+      continue
+    }
+    after.set(anchor, [...(after.get(anchor) ?? []), copy(item)])
+  }
+  return after
+}
+
+/** The agent's items with the removed live ones put back after their anchor. */
+function interleave<T extends { id: string }>(
+  agent: readonly T[],
+  after: ReadonlyMap<string | null, T[]>,
+  merge: (item: T) => T,
+): T[] {
+  const out = [...(after.get(null) ?? [])]
+  for (const item of agent) out.push(merge(item), ...(after.get(item.id) ?? []))
   return out
+}
+
+/** The display-only chart of `sfcChartDiff`: the agent's chart with what it removed put back, marked removed. */
+function mergedChart(live: SfcChart | undefined, agent: SfcChart, out: Collected): SfcChart {
+  if (!live) return agent
+  const livePair = new Map([...out.pairs].map(([liveId, agentId]) => [agentId, liveId]))
+  const liveById = new Map<string, SfcElement>(allElements(live).map((element) => [element.id, element]))
+
+  const removedAction = (action: SfcAction): SfcAction => {
+    const id = `${action.id}${REMOVED_ID}`
+    out.marks.set(id, 'removed')
+    return { ...action, id }
+  }
+  const removedElement = (element: SfcElement): SfcElement => {
+    const id = `${element.id}${REMOVED_ID}`
+    out.marks.set(id, 'removed')
+    if (element.kind === 'step') return { ...element, id, actions: element.actions.map(removedAction) }
+    if (element.kind === 'branch')
+      return { ...element, id, lines: element.lines.map((line) => line.map(removedElement)) }
+    return { ...element, id }
+  }
+
+  const mergeStep = (step: SfcStep): SfcStep => {
+    const old = liveById.get(livePair.get(step.id) ?? '')
+    if (old?.kind !== 'step') return step
+    const here = new Set(step.actions.map((action) => action.id))
+    const after = placeRemoved(
+      old.actions,
+      (action) => {
+        const paired = out.pairs.get(action.id)
+        return paired !== undefined && here.has(paired) ? paired : undefined
+      },
+      removedAction,
+    )
+    return { ...step, actions: interleave(step.actions, after, (action) => action) }
+  }
+
+  const mergeBranch = (branch: SfcBranch): SfcBranch => {
+    const old = liveById.get(livePair.get(branch.id) ?? '')
+    if (old?.kind !== 'branch') return { ...branch, lines: branch.lines.map((line) => line.map(mergeElement)) }
+    // A live line is kept by the agent line that holds the most of its elements.
+    const lineOf = (line: SfcSequence): number | undefined => {
+      let best: { at: number; shared: number } | undefined
+      branch.lines.forEach((agentLine, at) => {
+        const ids = new Set(agentLine.map((element) => element.id))
+        const shared = line.filter((element) => ids.has(out.pairs.get(element.id) ?? '')).length
+        if (shared > 0 && (!best || shared > best.shared)) best = { at, shared }
+      })
+      return best?.at
+    }
+    const keptBy = new Map<number, SfcSequence>()
+    const keyed = old.lines.map((line, index) => ({ id: `${old.id}/${index}`, line }))
+    const agentKeyed = branch.lines.map((line, index) => ({ id: `${branch.id}/${index}`, line }))
+    const after = placeRemoved(
+      keyed,
+      (entry) => {
+        const at = lineOf(entry.line)
+        if (at === undefined || keptBy.has(at)) return undefined
+        keptBy.set(at, entry.line)
+        return `${branch.id}/${at}`
+      },
+      (entry) => ({ id: `${entry.id}${REMOVED_ID}`, line: entry.line.map(removedElement) }),
+    )
+    const lines = interleave(agentKeyed, after, (entry) => {
+      const at = Number(entry.id.slice(branch.id.length + 1))
+      const liveLine = keptBy.get(at)
+      return liveLine ? { ...entry, line: mergeSequence(liveLine, entry.line) } : entry
+    })
+    return { ...branch, lines: lines.map((entry) => entry.line) }
+  }
+
+  const mergeElement = (element: SfcElement): SfcElement =>
+    element.kind === 'step' ? mergeStep(element) : element.kind === 'branch' ? mergeBranch(element) : element
+
+  const mergeSequence = (liveSequence: SfcSequence, agentSequence: SfcSequence): SfcSequence => {
+    // Agent elements drawn inside a removed branch they were a line of.
+    const absorbed = new Set<string>()
+    // What the sequence holds, by the element of it that holds it: a new branch holds what it now wraps.
+    const here = new Map<string, string>()
+    for (const element of agentSequence) {
+      here.set(element.id, element.id)
+      if (element.kind === 'branch' && !livePair.has(element.id)) {
+        for (const nested of allElements({ sequence: element.lines.flat() })) here.set(nested.id, element.id)
+      }
+    }
+    const after = placeRemoved(
+      liveSequence,
+      (element) => {
+        const paired = out.pairs.get(element.id)
+        if (paired === undefined) return undefined
+        const holder = here.get(paired)
+        if (holder !== undefined) return holder
+        // Kept elsewhere: drawn removed here, and added where it is now.
+        if (!out.marks.has(paired)) out.marks.set(paired, 'added')
+        return undefined
+      },
+      (element) => (element.kind === 'branch' ? unwrapped(element) : removedElement(element)),
+    )
+    const items = interleave(agentSequence, after, mergeElement)
+    return items.filter((element) => !absorbed.has(element.id))
+
+    /**
+     * A removed branch, with the line the agent kept in this sequence drawn inside it as the agent has it, so that
+     * line is not drawn twice; the other lines are drawn removed.
+     */
+    function unwrapped(branch: SfcBranch): SfcElement {
+      const directPairs = (line: SfcSequence): number[] =>
+        line.flatMap((element) => {
+          const at = agentSequence.findIndex((candidate) => candidate.id === out.pairs.get(element.id))
+          return at === -1 ? [] : [at]
+        })
+      const keptAt = branch.lines.findIndex((line) => directPairs(line).length > 0)
+      if (keptAt === -1) return removedElement(branch)
+      const positions = directPairs(branch.lines[keptAt])
+      const kept = agentSequence.slice(Math.min(...positions), Math.max(...positions) + 1)
+      for (const element of kept) absorbed.add(element.id)
+      const id = `${branch.id}${REMOVED_ID}`
+      out.marks.set(id, 'removed')
+      return {
+        ...branch,
+        id,
+        lines: branch.lines.map((line, index) =>
+          index === keptAt ? mergeSequence(line, kept) : line.map(removedElement),
+        ),
+      }
+    }
+  }
+
+  return { sequence: mergeSequence(live.sequence, agent.sequence) }
 }

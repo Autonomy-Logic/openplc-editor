@@ -223,10 +223,13 @@ export default function SfcEditor() {
 
   // A debug session keeps room next to each inline condition for the values it reads.
   const showsDebug = isDebuggerVisible && isActive
+  // Under a review the chart drawn is the review's: the agent's chart with what it removed put back. Only drawing uses
+  // it; edits, debugging and saving keep to the POU's chart.
+  const shown = diff?.chart ?? chart
   const layout = useMemo(
     () =>
       layoutChart(
-        chart,
+        shown,
         showsDebug
           ? {
               transitionExtra: (transition) =>
@@ -236,7 +239,7 @@ export default function SfcEditor() {
             }
           : undefined,
       ),
-    [chart, showsDebug, pouVariables],
+    [shown, showsDebug, pouVariables],
   )
 
   // Debug polling reads only the elements on screen.
@@ -658,7 +661,7 @@ export default function SfcEditor() {
   }
 
   const view: SfcChartViewValue = {
-    chart,
+    chart: shown,
     layout,
     palette,
     selection,
@@ -739,22 +742,6 @@ export default function SfcEditor() {
 
   return (
     <div className='flex h-full w-full flex-col gap-1' data-testid='sfc-editor'>
-      {diff && diff.removed.length > 0 && (
-        <div
-          role='region'
-          aria-label='Removed from the chart'
-          className='max-h-28 shrink-0 overflow-auto rounded-md border border-red-500/40 bg-red-500/5 px-3 py-1.5'
-        >
-          <p className='text-xs font-medium text-red-600 dark:text-red-400'>Removed from the chart</p>
-          <ul className='font-mono text-xs text-neutral-700 dark:text-neutral-300'>
-            {diff.removed.map((removed, index) => (
-              <li key={index} data-sfc-removed={removed.text} className='line-through decoration-red-500/70'>
-                {removed.step ? `${removed.text}  (in step ${removed.step})` : removed.text}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
       <div
         className={cn(
           'min-h-0 w-full flex-1 rounded-lg border p-1 dark:border-neutral-800',

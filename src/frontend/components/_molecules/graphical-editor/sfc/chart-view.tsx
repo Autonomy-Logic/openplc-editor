@@ -341,6 +341,9 @@ const DiffOutline = ({
   </rect>
 )
 
+/** How faded an element the agent removed is drawn, under a review. */
+const REMOVED_OPACITY = 0.6
+
 const drawnTiles = (state: ReactFlowState): string => sfcDrawnTiles(state.transform, state.width, state.height)
 const overlaps = overlapsDrawnArea
 
@@ -368,8 +371,15 @@ export const SfcChartView = () => {
   // A branch the agent added or changed: its rails in the colour of its mark.
   const railWire = (branchId: string) => {
     const mark = diff?.marks.get(branchId)
-    return mark ? { ...wire, stroke: DIFF_EDGE_STROKE[mark], strokeWidth: 3 } : wire
+    if (!mark) return wire
+    return {
+      ...wire,
+      stroke: DIFF_EDGE_STROKE[mark],
+      strokeWidth: 3,
+      opacity: mark === 'removed' ? REMOVED_OPACITY : 1,
+    }
   }
+  const isRemoved = (id: string) => diff?.marks.get(id) === 'removed'
 
   const isSelected = (id: string, actionId?: string) =>
     selection !== null && selection.id === id && selection.actionId === actionId
@@ -490,6 +500,7 @@ export const SfcChartView = () => {
                 return (
                   <g
                     key={action.id}
+                    opacity={isRemoved(action.id) && !isRemoved(element.id) ? REMOVED_OPACITY : undefined}
                     data-sfc-element='action'
                     data-sfc-name={action.text}
                     data-sfc-action-type={action.type}
@@ -805,7 +816,15 @@ export const SfcChartView = () => {
           ),
         )}
         {layout.nodes.map((node) =>
-          overlaps(area, node.x - node.left, node.y, node.x + node.right, node.y + node.h) ? renderNode(node) : null,
+          !overlaps(area, node.x - node.left, node.y, node.x + node.right, node.y + node.h) ? null : isRemoved(
+              node.element.id,
+            ) ? (
+            <g key={node.element.id} opacity={REMOVED_OPACITY}>
+              {renderNode(node)}
+            </g>
+          ) : (
+            renderNode(node)
+          ),
         )}
 
         {targets.length === 0 &&
