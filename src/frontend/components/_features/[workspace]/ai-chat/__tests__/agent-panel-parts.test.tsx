@@ -94,6 +94,16 @@ describe('the credits line', () => {
     expect(line).not.toContain('$')
   })
 
+  it('wraps between its two parts, never inside one, in a narrow panel', () => {
+    render(<AgentUsage usage={{ credits: 0.0035, tokens: 5_400 }} balance={19.65} />)
+    const parts = [
+      screen.getByTitle('Credits this conversation has used so far'),
+      screen.getByTitle('Credits left on your account'),
+    ]
+    for (const part of parts) expect(part.className).toContain('whitespace-nowrap')
+    expect(screen.getByLabelText('Agent usage').className).toContain('flex-wrap')
+  })
+
   it('waits for the balance until the runner reports it', () => {
     render(<AgentUsage usage={{ credits: 0, tokens: 0 }} balance={null} />)
     expect(screen.getByLabelText('Agent usage').textContent).toContain('Balance: …')

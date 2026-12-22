@@ -17,13 +17,13 @@ export const formatCredits = (amount: number): string => {
 /** What the conversation with the agent has used, and the account's credit balance. */
 export const AgentUsage = ({ usage, balance }: { usage: AgentTurnUsage; balance: number | null }) => (
   <div
-    className='flex shrink-0 items-center justify-between gap-3 border-t border-neutral-100 px-3.5 py-1.5 text-[11px] text-neutral-500 dark:border-white/5 dark:text-neutral-400'
+    className='flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-0.5 border-t border-neutral-100 px-3.5 py-1.5 text-[11px] text-neutral-500 dark:border-white/5 dark:text-neutral-400'
     aria-label='Agent usage'
   >
-    <span title='Credits this conversation has used so far'>
+    <span className='whitespace-nowrap' title='Credits this conversation has used so far'>
       This conversation: {formatCredits(usage.credits)} credits · {tokens(usage.tokens)} tokens
     </span>
-    <span title='Credits left on your account'>
+    <span className='whitespace-nowrap' title='Credits left on your account'>
       Balance: {balance === null ? '…' : `${formatCredits(balance)} credits`}
     </span>
   </div>
