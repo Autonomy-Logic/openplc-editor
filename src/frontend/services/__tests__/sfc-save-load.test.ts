@@ -473,4 +473,41 @@ describe('saving and opening projects with SFC POUs', () => {
       ),
     ])
   })
+
+  it('opens again a project whose chart and blocks hold END_PROGRAM in strings and comments, or a sharp s', async () => {
+    const store = buildProject()
+    setChart(
+      store,
+      'Mixer',
+      MIXER_CHART.replace('P { FillCount := FillCount + 1; }', "P { Msg := 'END_PROGRAM'; (* END_PROGRAM *) }"),
+    )
+    setChart(store, 'Lift', LIFT_CHART.replace('EXIT Brake', "EXIT { Msg := 'END_FUNCTION_BLOCK'; }"))
+    store.getState().projectActions.updatePou({
+      name: 'StartAgitator',
+      content: { language: 'st', value: '(* Größe prüfen *)\nAgitator := TRUE;' },
+    })
+    const first = await save(store)
+    const reopened = open(first.write)
+    expect(chartText(reopened, 'Mixer')).toContain("P { Msg := 'END_PROGRAM'; (* END_PROGRAM *) }")
+    expect(chartText(reopened, 'Lift')).toContain("EXIT { Msg := 'END_FUNCTION_BLOCK'; }")
+    const second = await save(reopened)
+    const block = 'pous/programs/Mixer/StartAgitator.st'
+    expect(second.files.get(block)).toBe(first.files.get(block))
+  })
+
+  it('points a copied or renamed transition block at its own name', () => {
+    const store = buildProject()
+    const body = (name: string) => store.getState().project.data.pous.find((pou) => pou.name === name)?.body.value
+    expect(store.getState().pouActions.duplicate('Mixer', 'Mixer_copy').ok).toBe(true)
+    expect(body('TempReached_copy')).toBe('TempReached_copy := Temperature >= 80.0;')
+    expect(store.getState().pouActions.rename('TempReached', 'HotEnough').ok).toBe(true)
+    expect(body('HotEnough')).toBe('HotEnough := Temperature >= 80.0;')
+  })
+
+  it('marks the chart unsaved when adding an action block changes its declarations', async () => {
+    const store = open((await save(buildProject())).write)
+    expect(store.getState().fileActions.getSavedState({ name: 'Mixer' })).toBe(true)
+    createBlock(store, { kind: 'action', name: 'Rinse', language: 'st', pou: 'Mixer' })
+    expect(store.getState().fileActions.getSavedState({ name: 'Mixer' })).toBe(false)
+  })
 })

@@ -25,6 +25,6 @@ export interface RFFbdBody {
   rung: RFRung
 }
 
-export function emitFbdBody(body: RFFbdBody, typeContext?: TypeContext): EmitResult {
-  return emitLdBody({ rungs: [body.rung] }, typeContext)
+export function emitFbdBody(body: RFFbdBody, typeContext?: TypeContext, reserved: Iterable<string> = []): EmitResult {
+  return emitLdBody({ rungs: [body.rung] }, typeContext, reserved)
 }

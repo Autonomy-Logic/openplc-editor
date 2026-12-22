@@ -194,7 +194,6 @@ export function layoutChart(chart: SfcChart, options: SfcLayoutOptions = {}): Sf
     const lineTop = y + rail + S.stub
     const bottomRail = lineTop + inner + S.stub
 
-    // Lines centred on the branch axis.
     const firstAxis = axis - branchSpan(lines) / 2
     let lineAxis = firstAxis
     let lastAxis = firstAxis

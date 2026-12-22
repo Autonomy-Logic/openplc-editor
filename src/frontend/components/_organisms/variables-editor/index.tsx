@@ -162,7 +162,6 @@ const VariablesEditor = ({
   // preference + hidden-snapshot fallback can't drift between the
   // textual and graphical multi-mount paths.
   const editor = useOpenPLCStore((s) => selectEditorForPou(s, propName))
-  // Editor's POU, or the chart owning an SFC block.
   const pouName = declaringPou ?? editor.meta.name
   const isEditingLocked = useIsEditingLocked()
   const {
@@ -179,7 +178,7 @@ const VariablesEditor = ({
       data: { pous, dataTypes },
     },
     libraries,
-    editorActions: { updateModelVariables, updateModelVariablesForName },
+    editorActions: { updateModelVariables: updateOwnModelVariables, updateModelVariablesForName },
     projectActions: {
       createVariable,
       deleteVariable,
@@ -358,10 +357,30 @@ const VariablesEditor = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pouName, editorVariableDisplay])
 
+  /** The editors that show this declarations panel: a chart and its blocks switch table and code view together. */
+  const panelEditors = useMemo(
+    () => [...new Set([pouName, ...variableScope(sfcBlocks ?? [], pouName).sharing, editor.meta.name])],
+    [pouName, sfcBlocks, editor.meta.name],
+  )
+  const updateModelVariables = useCallback(
+    (variables: Parameters<typeof updateOwnModelVariables>[0]) => {
+      updateOwnModelVariables(variables)
+      for (const name of panelEditors) if (name !== editor.meta.name) updateModelVariablesForName(name, variables)
+    },
+    [updateOwnModelVariables, updateModelVariablesForName, panelEditors, editor.meta.name],
+  )
+  const updatePanelModels = useCallback(
+    (variables: Parameters<typeof updateOwnModelVariables>[0]) => {
+      for (const name of panelEditors) updateModelVariablesForName(name, variables)
+    },
+    [updateModelVariablesForName, panelEditors],
+  )
+  const updatePanelModelsRef = useRef(updatePanelModels)
+  updatePanelModelsRef.current = updatePanelModels
+
   const containerRef = useRef<HTMLDivElement>(null)
   const latestCodeRef = useRef(editorCode)
   const latestDisplayRef = useRef(editorVariables.display)
-  const latestEditorNameRef = useRef(pouName)
   const lastParsedCodeRef = useRef(editorCode)
   const isParsingRef = useRef(false)
   const commitCodeRef = useRef<() => Promise<boolean>>(() => Promise.resolve(false))
@@ -369,8 +388,7 @@ const VariablesEditor = ({
   useEffect(() => {
     latestCodeRef.current = editorCode
     latestDisplayRef.current = editorVariables.display
-    latestEditorNameRef.current = pouName
-  }, [editorCode, editorVariables.display, pouName])
+  }, [editorCode, editorVariables.display])
 
   useEffect(() => {
     lastParsedCodeRef.current = editorCode
@@ -379,23 +397,23 @@ const VariablesEditor = ({
 
   useEffect(() => {
     if (editorVariables.display === 'code') {
-      updateModelVariablesForName(latestEditorNameRef.current, {
+      updatePanelModels({
         display: 'code',
         code: editorCode,
       })
     }
-  }, [editorCode, editorVariables.display, updateModelVariablesForName])
+  }, [editorCode, editorVariables.display, updatePanelModels])
 
   useEffect(() => {
     return () => {
       if (latestDisplayRef.current === 'code') {
-        updateModelVariablesForName(latestEditorNameRef.current, {
+        updatePanelModelsRef.current({
           display: 'code',
           code: latestCodeRef.current,
         })
       }
     }
-  }, [updateModelVariablesForName])
+  }, [])
 
   useEffect(() => {
     if (editorVariables.display !== 'code') return
@@ -581,8 +599,6 @@ const VariablesEditor = ({
   const handleRemoveVariable = () => {
     if (editorVariables.display === 'code') return
 
-    pushToHistory(pouName)
-
     const selectedRow = parseInt(editorVariables.selectedRow)
     const deletePou = pous.find((p) => p.name === pouName)
     const variables = deletePou?.interface?.variables ?? []
@@ -593,6 +609,8 @@ const VariablesEditor = ({
       toast({ title: deleted.title ?? 'Variable not deleted', description: deleted.message, variant: 'fail' })
       return
     }
+
+    pushToHistory(pouName)
 
     if (variableToDelete) {
       const compositeKey = `${pouName}:${variableToDelete.name}`
@@ -964,8 +982,6 @@ const VariablesEditor = ({
 
   const commitCode = async (): Promise<boolean> => {
     try {
-      pushToHistory(pouName)
-
       let language: string | undefined
       if (editor.type === 'plc-graphical') {
         language = editor.graphical.language
@@ -1000,6 +1016,8 @@ const VariablesEditor = ({
           )
         }
       }
+
+      pushToHistory(pouName)
 
       const renamedPairs = tableData.flatMap((previousVariable) => {
         const variableStillExists = newVariables.some(
@@ -1185,6 +1203,7 @@ const VariablesEditor = ({
             { updateNode: updateFBDNode },
             { updatePou, updateVariable },
             'local',
+            (changed) => store.getState().sharedWorkspaceActions.handleFileAndWorkspaceSavedState(changed),
           )
         }
       }

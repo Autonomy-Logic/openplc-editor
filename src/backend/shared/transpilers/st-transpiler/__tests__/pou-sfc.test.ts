@@ -345,10 +345,18 @@ JUMP A
       { name: 'Hold', type: { definition: 'base-type', value: 'TIME' }, class: 'local' },
       { name: 'Delay', type: { definition: 'derived', value: 'TON' }, class: 'local' },
     )
-    const result = transpileToSt(project(parent, ldAction, fbdTransition))
+    const ldTwin: TranspilePou = { ...ldAction, name: 'Recount' }
+    parent.body = {
+      language: 'sfc',
+      value: parseSfcChart(
+        'INITIAL_STEP A\n  N Count()\n  N Recount()\nTRANSITION Settled()\nSTEP B\nTRANSITION := Go;\nJUMP A\n',
+      ),
+    }
+    const result = transpileToSt(project(parent, ldAction, ldTwin, fbdTransition))
     expect(result.errors).toEqual([])
     const st = result.programSt ?? ''
     expect(st).toContain('    _TMP_R_TRIG7 : R_TRIG;')
+    expect(st).toMatch(/ACTION Recount\n[\s\S]*R_TRIG1\(CLK := Go\);[\s\S]*END_ACTION/)
     expect(st).toMatch(/ACTION Count\n[\s\S]*_TMP_R_TRIG7\(CLK := Go\);[\s\S]*END_ACTION/)
     expect(st).toMatch(/TRANSITION Settled\n[\s\S]*Delay\(IN := Lamp, PT := Hold\);[\s\S]*Settled := Delay\.Q;/)
 
@@ -377,8 +385,40 @@ JUMP A
     expect(errorsOf('INITIAL_STEP A\n  S { X := 1; }\nTRANSITION := Go;\nJUMP A\n')).toContain(
       'qualifier S needs an action block',
     )
+    expect(errorsOf('INITIAL_STEP A\n  N `Lamp := FALSE; Pump`\nTRANSITION := Go;\nJUMP A\n')).toContain(
+      "'Lamp := FALSE; Pump' is not a variable name.",
+    )
+    expect(errorsOf('INITIAL_STEP A\n  ENTRY Lamp\nTRANSITION := Go;\nJUMP A\n', ['Lamp'])).toContain(
+      "Step 'A': an entry action runs code, so it needs inline code or an action block.",
+    )
     expect(errorsOf('INITIAL_STEP A\nTRANSITION := Go;\nJUMP A\n', ['A'])).toContain(
       'the chart needs "A", already used by another variable',
     )
+  })
+
+  it('runs variable updates and last block calls in one code-point order, then active block calls (CODESYS)', () => {
+    const st =
+      transpileToSt(
+        project(
+          sfcPou('INITIAL_STEP S0\nTRANSITION := Go;\nSTEP S1\n  N AFill()\n  N Zed\nTRANSITION := Go;\nJUMP S0\n', [
+            'Go',
+            'Zed',
+          ]),
+          block('AFill', 'action', 'Count := Count + 1;'),
+        ),
+      ).programSt ?? ''
+    const last = st.indexOf('IF _AFill.X AND NOT _AFill._X THEN')
+    const zed = st.indexOf('Zed := S1.X;')
+    const active = st.indexOf('IF _AFill._X THEN')
+    expect([last < zed, zed < active]).toEqual([true, true])
+  })
+
+  it('declares the global lists its blocks use', () => {
+    const chart = sfcPou('INITIAL_STEP A\n  N RunLoop()\nTRANSITION := Go;\nJUMP A\n', ['Go'])
+    const loop = block('RunLoop', 'action', 'GVL.Output1 := TRUE;')
+    loop.interface.variables.push({ name: 'GVL', type: { definition: 'derived', value: 'GVL_T' }, class: 'external' })
+    const result = transpileToSt(project(chart, loop))
+    expect(result.errors).toEqual([])
+    expect(result.programSt ?? '').toMatch(/VAR_EXTERNAL[\s\S]*GVL : GVL_T;[\s\S]*END_VAR/)
   })
 })

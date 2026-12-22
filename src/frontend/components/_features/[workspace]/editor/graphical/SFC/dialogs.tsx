@@ -1,14 +1,13 @@
 import { type ReactNode, useState } from 'react'
 
 import {
-  SFC_IEC_QUALIFIERS,
   SFC_MAX_BRANCH_LINES,
-  SFC_STEP_QUALIFIERS,
   SFC_TIMED_QUALIFIERS,
   type SfcAction,
   type SfcActionType,
   type SfcBranch,
   type SfcQualifier,
+  sfcQualifiersFor,
   type SfcStep,
   type SfcTransition,
   type SfcTransitionType,
@@ -189,7 +188,7 @@ export const SfcActionDialog = ({ step, action, variables, actionBlocks, onClose
   const [qualifier, setQualifier] = useState(action.qualifier)
   const [time, setTime] = useState(action.time)
   const timed = SFC_TIMED_QUALIFIERS.includes(qualifier)
-  const qualifiers: readonly SfcQualifier[] = [...SFC_IEC_QUALIFIERS, ...SFC_STEP_QUALIFIERS]
+  const qualifiers = sfcQualifiersFor(type)
 
   return (
     <DialogShell
@@ -205,6 +204,7 @@ export const SfcActionDialog = ({ step, action, variables, actionBlocks, onClose
         options={ACTION_TYPES}
         onChange={(next) => {
           if (next !== type) setText(next === action.type ? action.text : '')
+          if (!sfcQualifiersFor(next).includes(qualifier)) setQualifier('N')
           setType(next)
         }}
       />

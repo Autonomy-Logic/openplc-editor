@@ -57,6 +57,7 @@ const EditableNameCell = ({
     sfcBlocks,
     searchQuery,
     projectActions: { getVariable, updatePou, updateVariable },
+    sharedWorkspaceActions: { handleFileAndWorkspaceSavedState },
     project: {
       data: { pous, configurations },
     },
@@ -211,6 +212,7 @@ const EditableNameCell = ({
       fbdFlows,
       analysisScope,
       declaring.sharing,
+      sfcBlocks ?? [],
     )
 
     let shouldPropagate = true
@@ -240,6 +242,7 @@ const EditableNameCell = ({
         { updateNode: updateFBDNode },
         { updatePou, updateVariable },
         analysisScope,
+        handleFileAndWorkspaceSavedState,
       )
     }
 

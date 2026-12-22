@@ -135,7 +135,6 @@ export function applyCloudProjectSave(files: WriteProjectFiles): Promise<void> {
     lastApplied.set(files.projectPath, ++sequence)
     await writeAll(writes)
     for (const target of deletions) await fs.rm(target, { force: true })
-    // rmdir: empty folders only.
     for (const target of emptied) await fs.rmdir(target).catch(() => undefined)
   })
 }

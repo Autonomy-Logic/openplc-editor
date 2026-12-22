@@ -3,6 +3,7 @@
 import type { SfcLayout } from '../../middleware/shared/utils/sfc-layout/layout'
 import { allElements, type SfcAction, type SfcChart } from '../../middleware/shared/utils/sfc-layout/model'
 import { SFC_RUNTIME_TYPE_FIELDS, sfcActionControlName } from '../../middleware/shared/utils/sfc-layout/plan'
+import { stCodeMatches } from '../../middleware/shared/utils/st-text/scan'
 import type { ViewRect } from './debug-diagram-viewport'
 
 type NamedVariable = { name: string; type: { definition: string; value: string } }
@@ -10,12 +11,22 @@ type NamedVariable = { name: string; type: { definition: string; value: string }
 /** Name of the BOOL that tells whether a step is active this scan. */
 export const sfcStepActiveName = (step: string): string => `${step}.X`
 
-/** Name whose BOOL value an action row shows: the variable of a variable action, the run flag of an action block. */
-export function sfcActionDebugName(action: SfcAction): string | null {
+/**
+ * Name whose BOOL value an action row shows, null when nothing shows when it runs. A variable action shows its
+ * variable. An entry or active action, and inline code with N or P, run with their step (`_FIRST` on its first scan,
+ * `X` while active). An action block with an IEC qualifier shows its run flag. An exit action runs for one scan as
+ * its step ends, which no step member records, so it shows nothing.
+ */
+export function sfcActionDebugName(action: SfcAction, step: string): string | null {
   const text = action.text.trim()
   if (text === '') return null
   if (action.type === 'variable') return text
-  if (action.type === 'block') return `${sfcActionControlName(text)}.X`
+  if (action.qualifier === 'entry') return `${step}._FIRST`
+  if (action.qualifier === 'active') return sfcStepActiveName(step)
+  if (action.qualifier === 'exit') return null
+  if (action.type === 'block') return `${sfcActionControlName(text.replace(/\(\s*\)$/, ''))}.X`
+  if (action.qualifier === 'N') return sfcStepActiveName(step)
+  if (action.qualifier === 'P') return `${step}._FIRST`
   return null
 }
 
@@ -23,8 +34,8 @@ export function sfcActionDebugName(action: SfcAction): string | null {
 export function sfcConditionVariables<V extends NamedVariable>(condition: string, variables: readonly V[]): V[] {
   const byName = new Map(variables.map((variable) => [variable.name.toUpperCase(), variable]))
   const found: V[] = []
-  for (const word of condition.match(/[A-Za-z_][A-Za-z0-9_]*/g) ?? []) {
-    const variable = byName.get(word.toUpperCase())
+  for (const match of stCodeMatches(condition, /[A-Za-z_][A-Za-z0-9_]*/g)) {
+    const variable = byName.get(match[0].toUpperCase())
     if (variable && !found.includes(variable)) found.push(variable)
   }
   return found
@@ -32,21 +43,32 @@ export function sfcConditionVariables<V extends NamedVariable>(condition: string
 
 type OperandMatch = { expression: string; start: number; end: number }
 
+/** `expression` spelt as declared: the variable's name, and a step or action member's name. */
+function declaredSpelling(expression: string, variable: NamedVariable): string {
+  const [, ...members] = expression.split('.')
+  const fields = SFC_RUNTIME_TYPE_FIELDS[variable.type.value.toUpperCase()]
+  const spelt = members.map((member, index) =>
+    index === 0 ? (fields?.find((field) => field.name.toUpperCase() === member.toUpperCase())?.name ?? member) : member,
+  )
+  return [variable.name, ...spelt].join('.')
+}
+
 /**
- * Every place an inline condition reads a variable of `variables`: a plain name or a member expression (`S1.T`,
- * `Tank.Level`). A name followed by `(` or `[`, and a word of a typed literal (`T#3s`), are left out.
+ * Every place an inline condition reads a variable of `variables`, outside strings and comments: a plain name or a
+ * member expression (`S1.T`, `Tank.Level`), spelt as declared. A name followed by `(` or `[`, and a word of a typed
+ * literal (`T#3s`), are left out.
  */
 function operandMatches(condition: string, variables: readonly NamedVariable[]): OperandMatch[] {
-  const names = new Set(variables.map((variable) => variable.name.toUpperCase()))
+  const byName = new Map(variables.map((variable) => [variable.name.toUpperCase(), variable]))
   const matches: OperandMatch[] = []
-  const pattern = /[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*/g
-  for (let match = pattern.exec(condition); match !== null; match = pattern.exec(condition)) {
-    const expression = match[0]
-    const end = match.index + expression.length
+  for (const match of stCodeMatches(condition, /[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*/g)) {
+    const written = match[0]
+    const end = match.index + written.length
     const previous = condition[match.index - 1]
     const next = condition.slice(end).trimStart()[0]
     if (previous === '.' || previous === '#' || next === '(' || next === '[' || next === '#') continue
-    if (names.has(expression.split('.')[0].toUpperCase())) matches.push({ expression, start: match.index, end })
+    const variable = byName.get(written.split('.')[0].toUpperCase())
+    if (variable) matches.push({ expression: declaredSpelling(written, variable), start: match.index, end })
   }
   return matches
 }
@@ -72,7 +94,7 @@ export function sfcDebugTargets(
     if (element.kind === 'step') {
       names.add(sfcStepActiveName(element.name))
       for (const action of element.actions) {
-        const name = sfcActionDebugName(action)
+        const name = sfcActionDebugName(action, element.name)
         if (name) names.add(name)
       }
     } else if (element.kind === 'transition' && element.type === 'inline') {

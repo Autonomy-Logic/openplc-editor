@@ -20,6 +20,7 @@ import { layoutChart, placementBox } from '../../../../../../../middleware/share
 import {
   allElements,
   applyPlacement,
+  branchDepth,
   convertBranch,
   createInitialChart,
   deleteAction,
@@ -28,19 +29,25 @@ import {
   isSfcChart,
   locateElement,
   placementsFor,
+  renameVariableReferences,
   setBranchLineCount,
   setInitialStep,
   SFC_IEC_QUALIFIERS,
+  SFC_MAX_BRANCH_DEPTH,
   SFC_STEP_QUALIFIERS,
   SFC_TIMED_QUALIFIERS,
   type SfcChart,
   type SfcEditResult,
   type SfcPlacement,
   type SfcQualifier,
+  sfcQualifiersFor,
   type SfcTool,
   updateElement,
+  variableNamePattern,
 } from '../../../../../../../middleware/shared/utils/sfc-layout/model'
+import { replaceInStCode } from '../../../../../../../middleware/shared/utils/st-text/scan'
 import { useDebugCompositeKey } from '../../../../../../hooks/use-debug-composite-key'
+import { usePouSnapshot } from '../../../../../../hooks/use-pou-snapshot'
 import { useStableCallback } from '../../../../../../hooks/use-stable-callback'
 import { newVariableTypeForExpected } from '../../../../../../services/graphical-scope'
 import { reloadSfcPouFromExternalChange } from '../../../../../../services/save-actions'
@@ -109,6 +116,40 @@ type OptionMenuState = { anchor: { left: number; top: number; bottom: number }; 
 
 const NO_VARIABLES: readonly PLCVariable[] = []
 
+const isBoolVariable = (variable: PLCVariable): boolean =>
+  variable.type.definition === 'base-type' && variable.type.value.toUpperCase() === 'BOOL'
+
+/** A key reaches the chart from inside its canvas, or from no focused element; not from another panel (the variables). */
+const isChartKeyTarget = (target: EventTarget | null, canvas: HTMLElement | null): boolean =>
+  !(target instanceof Node) || target === document.body || (canvas !== null && canvas.contains(target))
+
+/** The current text of the field being edited, or undefined when the element is gone. */
+function editedText(chart: SfcChart, editing: SfcEditing): string | undefined {
+  const element = findElement(chart, editing.id)?.element
+  if (editing.field === 'name') return element?.kind === 'step' ? element.name : undefined
+  if (editing.field === 'condition') return element?.kind === 'transition' ? element.condition : undefined
+  const action =
+    element?.kind === 'step' ? element.actions.find((candidate) => candidate.id === editing.actionId) : undefined
+  if (!action) return undefined
+  return editing.field === 'actionName' ? action.text : action.time
+}
+
+const isStepPhase = (qualifier: SfcQualifier): boolean =>
+  qualifier === 'entry' || qualifier === 'active' || qualifier === 'exit'
+
+/** A plain variable name, or a member or element of one. */
+const VARIABLE_NAME = /^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*|\[[^[\]]+\])*$/
+
+/**
+ * What a name typed into a variable action stands for: one of the chart's action blocks (with or without `()`),
+ * code, or a variable.
+ */
+function typedActionKind(text: string, actionBlocks: readonly string[]): 'block' | 'inline' | 'variable' {
+  const name = text.replace(/\(\s*\)$/, '').trim()
+  if (actionBlocks.some((block) => block.toUpperCase() === name.toUpperCase())) return 'block'
+  return VARIABLE_NAME.test(text) ? 'variable' : 'inline'
+}
+
 const hasOpenDialog = (): boolean => document.querySelector('[role="dialog"][data-state="open"]') !== null
 
 export default function SfcEditor() {
@@ -125,7 +166,6 @@ export default function SfcEditor() {
   const { toast } = useToast()
   const readOnly = isDebuggerVisible
 
-  // The chart is the POU body; a project save writes it.
   const storedChart = useOpenPLCStore(
     (state) => state.project.data.pous.find((pou) => pou.name === pouName)?.body.value,
   )
@@ -133,12 +173,19 @@ export default function SfcEditor() {
   const markUnsaved = useOpenPLCStore((state) => state.sharedWorkspaceActions.handleFileAndWorkspaceSavedState)
   const emptyChart = useMemo(createInitialChart, [])
   const chart: SfcChart = isSfcChart(storedChart) ? storedChart : emptyChart
+  const { captureAndPush } = usePouSnapshot()
+  /**
+   * Stores a chart change with an undo snapshot taken first, as FBD does. A builder runs after the snapshot, so a
+   * variable it creates is undone with the change.
+   */
   const setChart = useCallback(
-    (next: SfcChart) => {
+    (change: SfcChart | (() => SfcChart)) => {
+      captureAndPush(pouName)
+      const next = typeof change === 'function' ? change() : change
       updatePou({ name: pouName, content: { language: 'sfc', value: next } })
       markUnsaved(pouName)
     },
-    [pouName, updatePou, markUnsaved],
+    [pouName, updatePou, markUnsaved, captureAndPush],
   )
   const [selection, setSelection] = useState<SfcSelection | null>(null)
   const [editing, setEditing] = useState<SfcEditing | null>(null)
@@ -150,11 +197,11 @@ export default function SfcEditor() {
   const [flow, setFlow] = useState<ReactFlowInstance | null>(null)
   const [reveal, setReveal] = useState<{ id: string; tick: number } | null>(null)
 
-  // Reloads an external chart file change while nothing is unsaved.
   const store = useOpenPLCStoreApi()
   const projectPort = useProject()
   const { hasFileWatcher } = useCapabilities()
   const pouType = useOpenPLCStore((state) => state.project.data.pous.find((pou) => pou.name === pouName)?.pouType)
+  const projectPath = useOpenPLCStore((state) => state.project.meta.path)
   useEffect(() => {
     const { project, sfcBlocks: blocks, fileActions } = store.getState()
     const pou = project.data.pous.find((candidate) => candidate.name === pouName)
@@ -185,7 +232,7 @@ export default function SfcEditor() {
       stop()
       void projectPort.unwatchFile?.(watched)
     }
-  }, [store, projectPort, hasFileWatcher, pouName, pouType, toast])
+  }, [store, projectPort, hasFileWatcher, pouName, pouType, toast, projectPath])
   const swallowUntilRef = useRef(0)
   const canvasRef = useRef<HTMLDivElement>(null)
 
@@ -193,7 +240,6 @@ export default function SfcEditor() {
   const armedTool: SfcTool | null = armed !== null && isSfcPlacementElement(armed) ? armed : null
   const tool = readOnly ? null : (armedTool ?? dragTool)
 
-  // A debug session keeps room next to each inline condition for the values it reads.
   const showsDebug = isDebuggerVisible && isActive
   const layout = useMemo(
     () =>
@@ -211,7 +257,6 @@ export default function SfcEditor() {
     [chart, showsDebug, pouVariables],
   )
 
-  // Debug polling reads only the elements on screen.
   const setDebugEditorViewport = useOpenPLCStore((state) => state.workspaceActions.setDebugEditorViewport)
   const getCompositeKey = useDebugCompositeKey()
   const tracksDebugView = isDebuggerVisible && isActive && flow !== null
@@ -334,7 +379,6 @@ export default function SfcEditor() {
     if (!tool) setHoveredTarget(null)
   }, [tool])
 
-  // Scrolls a new placement into view.
   useEffect(() => {
     const canvas = canvasRef.current
     const node = reveal ? layout.nodes.find((candidate) => candidate.element.id === reveal.id) : undefined
@@ -351,7 +395,6 @@ export default function SfcEditor() {
       if (!inView) void flow.setCenter(node.x, node.y + node.h / 2, { zoom: flow.getZoom(), duration: 200 })
     })
     return () => window.cancelAnimationFrame(frame)
-    // New placements only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reveal])
 
@@ -374,7 +417,9 @@ export default function SfcEditor() {
   useEffect(() => {
     if (!isActive || readOnly) return
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (isEditableEventTarget(event.target) || hasOpenDialog() || menu !== null || !selection) return
+      if (isEditableEventTarget(event.target) || hasOpenDialog() || menu !== null || optionMenu !== null || !selection)
+        return
+      if (!isChartKeyTarget(event.target, canvasRef.current)) return
       const element = findElement(chart, selection.id)?.element
       if (!element) return
       if (event.key === 'Delete' || event.key === 'Backspace') {
@@ -394,12 +439,13 @@ export default function SfcEditor() {
     }
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [isActive, readOnly, selection, chart, removeSelection, insertAfter, menu])
+  }, [isActive, readOnly, selection, chart, removeSelection, insertAfter, menu, optionMenu])
 
   /** The name a variable action stores: an existing variable's own spelling, or a new BOOL variable of this POU. */
   const bindVariable = useCallback(
     (name: string, create: boolean): string => {
       const existing = pouVariables.find((variable) => variable.name.toLowerCase() === name.toLowerCase())
+      if (existing && !isBoolVariable(existing)) refuse(`'${existing.name}' is not a BOOL variable.`)
       if (existing) return existing.name
       if (!create || !isLegalIdentifier(name)[0] || getLiteralType(name)) return name
       const result = createVariable({
@@ -421,11 +467,36 @@ export default function SfcEditor() {
     [pouVariables, createVariable, pouName, refuse],
   )
 
+  /** Renames the variable `oldName` in the ST and IL blocks of this chart, outside strings and comments. */
+  const renameInBlocks = useCallback(
+    (oldName: string, newName: string) => {
+      const { project, sfcBlocks: blocks } = store.getState()
+      for (const block of blocks ?? []) {
+        if (block.pou !== pouName || (block.language !== 'st' && block.language !== 'il')) continue
+        const pou = project.data.pous.find((candidate) => candidate.name === block.name)
+        if (typeof pou?.body.value !== 'string') continue
+        const renamed = replaceInStCode(pou.body.value, variableNamePattern(oldName), newName)
+        if (renamed === pou.body.value) continue
+        captureAndPush(block.name)
+        updatePou({ name: block.name, content: { language: block.language, value: renamed } })
+        markUnsaved(block.name)
+      }
+    },
+    [store, pouName, updatePou, markUnsaved, captureAndPush],
+  )
+
+  const chartActionBlocks = useMemo(
+    () =>
+      (sfcBlocks ?? []).filter((block) => block.pou === pouName && block.kind === 'action').map((block) => block.name),
+    [sfcBlocks, pouName],
+  )
+
   const commitEdit = useCallback(
     (raw: string, create: boolean) => {
       if (!editing) return
       const value = raw.trim()
       setEditing(null)
+      if (value === editedText(chart, editing)) return
       if (editing.field === 'name') {
         const [legal, reason] = isLegalIdentifier(value)
         if (!legal) return refuse(`'${value}' ${reason}.`)
@@ -445,22 +516,38 @@ export default function SfcEditor() {
               if (jump.kind === 'jump') jump.target = value
             })
         }
-        setChart(next)
+        setChart(renameVariableReferences(next, oldName, value))
+        renameInBlocks(oldName, value)
         return
       }
-      setChart(
+      const edited = findElement(chart, editing.id)?.element
+      const editedAction =
+        edited?.kind === 'step' ? edited.actions.find((candidate) => candidate.id === editing.actionId) : undefined
+      const stepPhase = editedAction !== undefined && isStepPhase(editedAction.qualifier)
+      const phaseKind =
+        editing.field === 'actionName' && stepPhase && value ? typedActionKind(value, chartActionBlocks) : null
+      if (phaseKind === 'variable')
+        return refuse(
+          `'${value}' is not an action block of this chart. An ${editedAction?.qualifier} action runs code: write inline code or name an action block.`,
+        )
+      setChart(() =>
         updateElement(chart, editing.id, (element) => {
           if (editing.field === 'condition' && element.kind === 'transition') element.condition = value
           if (element.kind !== 'step') return
           const action = element.actions.find((candidate) => candidate.id === editing.actionId)
           if (!action) return
-          if (editing.field === 'actionName')
+          if (editing.field === 'actionName') {
+            const typed =
+              phaseKind ?? (action.type === 'variable' && value ? typedActionKind(value, chartActionBlocks) : null)
+            if (typed === 'block') action.type = 'block'
+            if (typed === 'inline') action.type = 'inline'
             action.text = action.type === 'variable' && value ? bindVariable(value, create) : value
+          }
           if (editing.field === 'actionTime') action.time = value
         }),
       )
     },
-    [chart, editing, refuse, bindVariable, setChart],
+    [chart, editing, refuse, bindVariable, setChart, chartActionBlocks, renameInBlocks],
   )
 
   const openMenu = (event: ReactMouseEvent, items: RungMenuItem[]) =>
@@ -473,7 +560,9 @@ export default function SfcEditor() {
     setChart(
       updateElement(result.chart, stepId, (element) => {
         const action = element.kind === 'step' ? element.actions.find((candidate) => candidate.id === actionId) : null
-        if (action) action.qualifier = qualifier
+        if (!action) return
+        action.qualifier = qualifier
+        action.type = 'inline'
       }),
     )
     setSelection({ id: stepId, actionId })
@@ -482,7 +571,9 @@ export default function SfcEditor() {
 
   const qualifierOptions = (stepId: string, actionId: string): SfcOption[] => {
     const step = findElement(chart, stepId)?.element
-    const current = step?.kind === 'step' ? step.actions.find((action) => action.id === actionId)?.qualifier : undefined
+    const edited = step?.kind === 'step' ? step.actions.find((action) => action.id === actionId) : undefined
+    const current = edited?.qualifier
+    const allowed = sfcQualifiersFor(edited?.type ?? 'variable')
     const option = (qualifier: SfcQualifier): SfcOption => ({
       label: qualifier,
       description: QUALIFIER_DESCRIPTION[qualifier],
@@ -498,7 +589,11 @@ export default function SfcEditor() {
         if (SFC_TIMED_QUALIFIERS.includes(qualifier)) setEditing({ id: stepId, actionId, field: 'actionTime' })
       },
     })
-    return [...SFC_IEC_QUALIFIERS.map(option), null, ...SFC_STEP_QUALIFIERS.map(option)]
+    return [
+      ...SFC_IEC_QUALIFIERS.filter((qualifier) => allowed.includes(qualifier)).map(option),
+      null,
+      ...SFC_STEP_QUALIFIERS.filter((qualifier) => allowed.includes(qualifier)).map(option),
+    ]
   }
 
   const jumpOptions = (jumpId: string): SfcOption[] => {
@@ -518,7 +613,6 @@ export default function SfcEditor() {
   }
 
   const openOptions = (event: ReactMouseEvent, label: string, options: SfcOption[]) => {
-    // Beside the element, clear of a double click's second click.
     const box = event.currentTarget.getBoundingClientRect()
     setOptionMenu({ anchor: { left: box.left, top: box.top, bottom: box.bottom }, label, options })
   }
@@ -574,7 +668,7 @@ export default function SfcEditor() {
           {
             label: 'Parallel branch',
             shortcut: '',
-            disabled: element.initial,
+            disabled: element.initial || branchDepth(chart, element.id) >= SFC_MAX_BRANCH_DEPTH,
             onSelect: () => place({ type: 'branch-element', mode: 'parallel', elementId: element.id }),
           },
           { label: 'Properties', shortcut: '', onSelect: () => openDialog({ id: element.id }) },
@@ -591,6 +685,7 @@ export default function SfcEditor() {
           {
             label: 'Alternative branch',
             shortcut: '',
+            disabled: branchDepth(chart, element.id) >= SFC_MAX_BRANCH_DEPTH,
             onSelect: () => place({ type: 'branch-element', mode: 'alternative', elementId: element.id }),
           },
           { label: 'Properties', shortcut: '', onSelect: () => openDialog({ id: element.id }) },
@@ -663,7 +758,6 @@ export default function SfcEditor() {
       placement.cancel()
       return
     }
-    // A refused click keeps the element armed.
     if (placeAt(armedTool, event.clientX, event.clientY)) placement.consume()
   }
 
@@ -689,7 +783,6 @@ export default function SfcEditor() {
     if (!dragged || readOnly) return
     event.preventDefault()
     const { clientX, clientY } = event
-    // After drag end; focus set during the drop is lost.
     window.setTimeout(() => placeAt(dragged, clientX, clientY), 50)
   }
 
@@ -699,7 +792,10 @@ export default function SfcEditor() {
       ? dialogElement.actions.find((action) => action.id === dialog.actionId)
       : undefined
   const closeDialog = () => setDialog(null)
-  const variableNames = useMemo(() => pouVariables.map((variable) => variable.name), [pouVariables])
+  const variableNames = useMemo(
+    () => pouVariables.filter(isBoolVariable).map((variable) => variable.name),
+    [pouVariables],
+  )
   const blockNames = useMemo(() => {
     const of = (kind: 'action' | 'transition') =>
       sfcBlocks.filter((block) => block.pou === pouName && block.kind === kind).map((block) => block.name)
@@ -782,7 +878,7 @@ export default function SfcEditor() {
           actionBlocks={blockNames.action}
           onClose={closeDialog}
           onConfirm={(change) => {
-            setChart(
+            setChart(() =>
               updateElement(chart, dialogElement.id, (element) => {
                 const action =
                   element.kind === 'step' ? element.actions.find((candidate) => candidate.id === dialogAction.id) : null

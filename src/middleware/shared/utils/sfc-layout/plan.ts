@@ -103,6 +103,8 @@ export type SfcRuntimeVariable = {
 }
 
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/
+/** A variable, or a member or element of one: `Lamp`, `Tank.Level`, `Out[2]`. */
+const VARIABLE_TARGET = /^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*|\[[^[\]]+\])*$/
 const STATELESS_INLINE: readonly string[] = ['N', 'P', 'L', 'D']
 const DIRECT_QUALIFIERS: readonly string[] = ['N', 'L', 'D']
 const LATCH_QUALIFIERS: readonly string[] = ['S', 'R', 'DS']
@@ -156,6 +158,10 @@ class Planner {
       return
     }
     const qualifier = action.qualifier
+    if (action.type === 'variable' && !VARIABLE_TARGET.test(text)) {
+      this.fail(`${label}: '${text}' is not a variable name.`, action.id)
+      return
+    }
     if (isStepQualifier(qualifier)) {
       if (action.type === 'variable') {
         this.fail(`${label}: an ${qualifier} action runs code, so it needs inline code or an action block.`, action.id)
@@ -207,7 +213,6 @@ class Planner {
     const found: string[] = []
     for (const line of branch.lines) {
       const last = line[line.length - 1]
-      // A line ending in a jump is not part of the convergence.
       if (last?.kind === 'jump') continue
       if (last?.kind === 'step') {
         found.push(last.name.trim())
@@ -289,7 +294,6 @@ class Planner {
             previous = this.lastSteps(element)
             return
           }
-          // Reported by the line, only when it ends on a transition.
           const after = this.successors(sequence, index, exit, null)
           for (const line of element.lines) this.sequence(line, previous, after)
           previous = null
@@ -303,6 +307,11 @@ class Planner {
     })
   }
 
+  /**
+   * The named actions with their drive modes and control variables, in code-point order (CODESYS's alphabetical order,
+   * independent of the locale). A plain name keeps `_Name`; another target mapping to a taken name gets a numbered
+   * suffix.
+   */
   private namedActions(): SfcNamedAction[] {
     const actions = [...this.named.values()]
     for (const action of actions) {
@@ -317,7 +326,6 @@ class Planner {
         action.mode = 'control'
       }
     }
-    // Plain names keep `_Name`; another target that maps to a taken name gets a numbered suffix.
     const taken = new Set(this.steps.map((step) => step.name.toUpperCase()))
     const controlled = actions.filter((action) => action.mode === 'control')
     const plain = controlled.filter((action) => IDENTIFIER.test(action.target))
@@ -334,7 +342,6 @@ class Planner {
       action.control = name
       taken.add(name.toUpperCase())
     }
-    // Alphabetical order (CODESYS), by code point so it does not depend on the locale.
     return actions.sort((a, b) => {
       const left = a.target.toUpperCase()
       const right = b.target.toUpperCase()

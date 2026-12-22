@@ -128,7 +128,6 @@ const Breadcrumbs = () => {
   // Determine if we should show the instance dropdown
   const showInstanceDropdown = isFunctionBlock && isDebuggerVisible && fbInstances.length > 0
 
-  // SFC block: chart, then block.
   if (sfcBlock) {
     const chartType = pous.find((pou) => pou.name === sfcBlock.pou)?.pouType ?? 'program'
     return (

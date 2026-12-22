@@ -115,7 +115,17 @@ const EditableNameCell = ({
 
     const impact: ReferenceImpactAnalysis = skipReferenceImpact
       ? { totalReferences: 0, byPou: new Map(), byEditorType: new Map(), references: [] }
-      : findAllReferencesToVariable(oldName, currentVariable.type, 'Resource', pous, ladderFlows, fbdFlows, 'global')
+      : findAllReferencesToVariable(
+          oldName,
+          currentVariable.type,
+          'Resource',
+          pous,
+          ladderFlows,
+          fbdFlows,
+          'global',
+          [],
+          store.getState().sfcBlocks ?? [],
+        )
 
     let shouldPropagate = true
     if (impact.totalReferences > 0) {
@@ -143,6 +153,7 @@ const EditableNameCell = ({
         { updateNode: updateFBDNode },
         { updatePou, updateVariable },
         'global',
+        (changed) => store.getState().sharedWorkspaceActions.handleFileAndWorkspaceSavedState(changed),
       )
     }
 

@@ -511,6 +511,11 @@ class ProjectService {
     const dir = normalized.endsWith('/project.json') ? normalized.slice(0, -'/project.json'.length) : normalized
 
     try {
+      const outside = [...deletions, ...(files.emptiedFolders ?? [])].find(
+        (relativePath) => !isInsideProjectDirectory(dir, join(dir, relativePath)),
+      )
+      if (outside !== undefined) throw new Error(`Refusing to remove outside the project directory: ${outside}`)
+
       // Defensive mkdir for the project's canonical directory shape.
       // Keeps these paths present even when the corresponding file
       // arrays are empty (e.g. fresh library with no servers yet),
@@ -574,7 +579,6 @@ class ProjectService {
         }
       }
 
-      // rmdir: empty folders only.
       for (const relativePath of files.emptiedFolders ?? []) {
         await promises.rmdir(join(dir, relativePath)).catch(() => undefined)
       }

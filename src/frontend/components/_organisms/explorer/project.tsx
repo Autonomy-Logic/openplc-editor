@@ -125,10 +125,8 @@ const Project = () => {
   const deletePouRequest = useOpenPLCStore((s) => s.pouActions.deleteRequest)
   const renamePou = useOpenPLCStore((s) => s.pouActions.rename)
   const [sfcBlockDialog, setSfcBlockDialog] = useState<{ kind: SfcBlockKind; pou: string } | null>(null)
-  // Block POUs: listed under their chart, not among the POUs.
   const sfcBlockNames = new Set(sfcBlocks.map((block) => block.name))
 
-  // Drops blocks whose POU or chart was deleted.
   useEffect(() => {
     const names = new Set(pous.map((pou) => pou.name))
     for (const block of sfcBlocks) {

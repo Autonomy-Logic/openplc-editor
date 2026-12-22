@@ -302,6 +302,29 @@ describe('findAllReferencesToVariable', () => {
       expect(result.totalReferences).toBe(0)
     })
   })
+
+  it('finds a global in the blocks of a chart that declares it external, outside strings', () => {
+    const chart = makePou('Mixer', 'sfc', parseSfcChart('INITIAL_STEP A\nTRANSITION := Level > 2;\nJUMP A'), [
+      makeVariable('Level', { class: 'external' }),
+    ])
+    const fill = makePou('Fill', 'st', "Msg := 'Level';\nLevel := 1;")
+    const impact = findAllReferencesToVariable(
+      'Level',
+      chart.interface?.variables?.[0]?.type ?? { definition: 'base-type', value: 'INT' },
+      'Resource',
+      [chart, fill],
+      [],
+      [],
+      'global',
+      [],
+      [{ name: 'Fill', pou: 'Mixer' }],
+    )
+
+    expect(impact.references.map((reference) => [reference.pouName, reference.lineNumber])).toEqual([
+      ['Mixer', undefined],
+      ['Fill', 2],
+    ])
+  })
 })
 
 // ---------------------------------------------------------------------------

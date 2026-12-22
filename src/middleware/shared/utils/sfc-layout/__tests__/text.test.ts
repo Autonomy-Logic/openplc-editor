@@ -168,14 +168,21 @@ describe('SFC chart text', () => {
     const branchesZ = (chart: SfcChart, id: string | undefined) =>
       placementsFor(chart, 'parallel').some((p) => p.type === 'branch-element' && p.elementId === id)
     expect(branchesZ(deepest, z?.id)).toBe(false)
+    expect(applyPlacement(deepest, { type: 'branch-element', mode: 'parallel', elementId: z?.id ?? '' }).ok).toBe(false)
     const below = parseSfcChart(nested(SFC_MAX_BRANCH_DEPTH - 1))
     expect(branchesZ(below, allElements(below).find((e) => e.kind === 'step' && e.name === 'Z')?.id)).toBe(true)
 
     expect(() => parseSfcChart(nested(SFC_MAX_BRANCH_DEPTH + 1))).toThrow(
       `branches are nested more than ${SFC_MAX_BRANCH_DEPTH} levels deep`,
     )
-    // Far deeper than the call stack allows: refused at the limit, never a stack overflow.
     expect(() => parseSfcChart(nested(5000))).toThrow(SfcTextError)
+  })
+
+  it('keeps hand-written code that ends on the closing brace line', () => {
+    const [step] = parseSfcChart(
+      'INITIAL_STEP A\n  N {\n    Valve := TRUE;\n    Motor := TRUE; }\nTRANSITION := X;\nJUMP A',
+    ).sequence
+    expect(step.kind === 'step' && step.actions[0].text).toBe('Valve := TRUE;\nMotor := TRUE;')
   })
 
   it('refuses a malformed file with the line and column', () => {
@@ -206,5 +213,10 @@ describe('SFC chart text', () => {
     expect(
       refusal('STEP A\nTRANSITION := X;\nPARALLEL\n  BRANCH\n    STEP B\n    TRANSITION := Y;\nEND_PARALLEL'),
     ).toEqual([7, 1, 'a parallel branch ends with a step'])
+    expect(refusal('STEP A\nTRANSITION := X;\nPARALLEL\nEND_PARALLEL')).toEqual([
+      4,
+      1,
+      'a branch has between 2 and 16 lines',
+    ])
   })
 })

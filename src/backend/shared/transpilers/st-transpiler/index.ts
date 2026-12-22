@@ -85,7 +85,6 @@ export function transpileToSt(project: TranspileProject): TranspileResult {
   for (const pou of orderedPous) {
     try {
       if (pou.sfcBlock !== undefined) {
-        // Emitted with its parent, over the parent's variables.
         const owner = pou.sfcBlock.parent.toUpperCase()
         const parent = project.pous.find((candidate) => candidate.name.toUpperCase() === owner)
         if (parent === undefined || parent.body.language !== 'sfc') {

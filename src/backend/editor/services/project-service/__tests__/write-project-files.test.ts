@@ -186,4 +186,12 @@ describe('ProjectService.writeProjectFiles', () => {
     expect(result.success).toBe(false)
     expect(writtenPaths()).not.toContain('/projects/demo/project.json')
   })
+
+  it('refuses a save that would remove a file or folder outside the project', async () => {
+    const outsideFolder = await service.writeProjectFiles(makeFiles({ emptiedFolders: ['../outside-empty'] }))
+    const outsideFile = await service.writeProjectFiles(makeFiles({ deletions: ['../other/project.json'] }))
+
+    expect([outsideFolder.success, outsideFile.success]).toEqual([false, false])
+    expect(writeFile).not.toHaveBeenCalled()
+  })
 })

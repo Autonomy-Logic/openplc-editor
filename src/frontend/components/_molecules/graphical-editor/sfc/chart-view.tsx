@@ -210,7 +210,6 @@ const InlineInput = ({
           }
           if (event.key === 'Enter' || event.key === 'Tab') {
             event.preventDefault()
-            // Empty name clears the action; else the list resolves a match or a new variable.
             if (value.trim() === '' || !suggestions.current?.triggerSubmit) settle(true)
             else suggestions.current.triggerSubmit()
           }
@@ -313,7 +312,10 @@ const ConditionValues = ({ x, y, parts, keys, text }: ConditionValuesProps) => {
 const drawnTiles = (state: ReactFlowState): string => sfcDrawnTiles(state.transform, state.width, state.height)
 const overlaps = overlapsDrawnArea
 
-/** Chart: one SVG from the layout, text field over the edited label. Draws only what is near the view. */
+/**
+ * Chart: one SVG from the layout, text field over the edited label. Draws only what is near the view. Its container
+ * turns pointer events back on, which xyflow turns off on a node that is neither draggable nor selectable.
+ */
 export const SfcChartView = () => {
   const view = useContext(SfcChartViewContext)
   const area = sfcDrawnArea(useStore(drawnTiles))
@@ -445,7 +447,7 @@ export const SfcChartView = () => {
                 const rowSelected = isSelected(element.id, action.id)
                 const stepAction = action.qualifier.length > 2
                 const row = { id: element.id, actionId: action.id }
-                const debugName = debug ? sfcActionDebugName(action) : null
+                const debugName = debug ? sfcActionDebugName(action, element.name) : null
                 return (
                   <g
                     key={action.id}
@@ -700,7 +702,6 @@ export const SfcChartView = () => {
   return (
     <div
       className='relative'
-      // xyflow turns pointer events off on a node that is neither draggable nor selectable.
       style={{ width: layout.width, height: layout.height, pointerEvents: 'all' }}
       data-testid='sfc-chart'
     >

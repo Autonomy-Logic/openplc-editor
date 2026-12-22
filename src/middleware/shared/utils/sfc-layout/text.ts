@@ -22,6 +22,7 @@ import {
   newSfcId,
   SFC_IEC_QUALIFIERS,
   SFC_MAX_BRANCH_DEPTH,
+  SFC_MAX_BRANCH_LINES,
   SFC_STEP_QUALIFIERS,
   type SfcAction,
   type SfcBranch,
@@ -141,7 +142,8 @@ function readCode(source: string, start: number, prefix: string): { text: string
     return { text: spaced ? inner.slice(1, -1) : inner.trim(), end }
   }
   const lines = inner.slice(1).split('\n')
-  lines.pop()
+  const last = lines.pop() ?? ''
+  if (last.trim() !== '') lines.push(last.trimEnd())
   return { text: lines.map((line) => (line.startsWith(prefix) ? line.slice(prefix.length) : line)).join('\n'), end }
 }
 
@@ -353,6 +355,8 @@ function readBranch(reader: Reader, mode: SfcBranch['mode'], depth: number): Sfc
     const start = reader.position
     const word = reader.takeWord()
     if (word === end) {
+      if (branch.lines.length < 2 || branch.lines.length > SFC_MAX_BRANCH_LINES)
+        reader.fail(`a branch has between 2 and ${SFC_MAX_BRANCH_LINES} lines`, start)
       reader.endOfLine()
       return branch
     }

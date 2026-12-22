@@ -161,7 +161,6 @@ export function splitProgramSt(source: string, knownPous: KnownPou[]): SplitProg
     }
     const endIdx = findPouEnd(lines, headerIdx, pou.kind)
     if (endIdx === -1) return null
-    // The sfc_parent line belongs to the block's file.
     const isBlock = pou.kind === 'ACTION' || pou.kind === 'TRANSITION'
     const attributeLines = isBlock && headerIdx > 0 && /^\{attribute\b/i.test(lines[headerIdx - 1]) ? 1 : 0
     pouRanges.push({

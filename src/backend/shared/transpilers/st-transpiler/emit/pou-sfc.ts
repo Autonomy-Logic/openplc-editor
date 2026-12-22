@@ -1,7 +1,8 @@
 /**
  * SFC POU emitter. State: SFC_STEP variables (`X`). Cycle: left steps (`T` cleared), exit, step update, entry, `T`,
- * active, qualifier actions (final calls first), transitions (set `_X`, restart `T`). Blocks follow as
- * ACTION/TRANSITION under `sfc_parent`.
+ * active, qualifier actions, transitions (set `_X`, restart `T`). Qualifier actions, as in CODESYS: in code-point
+ * order, each variable action's update and each action block's last call (its Q fell); then the active block calls.
+ * Blocks follow as ACTION/TRANSITION under `sfc_parent`.
  */
 
 import {
@@ -10,6 +11,7 @@ import {
   SFC_ACTION_TYPE,
   SFC_STEP_TYPE,
   type SfcActionUse,
+  type SfcInlineAction,
   type SfcNamedAction,
   type SfcPlan,
   sfcRuntimeVariables,
@@ -55,6 +57,14 @@ function stepsWith(uses: SfcActionUse[], qualifier: SfcActionUse['qualifier']): 
 const limited = (step: string, time: string): string => `(${step}.X AND TIME() - ${step}._TQ < ${time})`
 const delayed = (step: string, time: string): string => `(${step}.X AND TIME() - ${step}._TQ >= ${time})`
 
+/** When inline code with each qualifier runs. */
+const INLINE_CONDITION: Record<SfcInlineAction['qualifier'], (step: string, time: string) => string> = {
+  N: (step) => `${step}.X`,
+  P: (step) => `${step}._FIRST`,
+  L: limited,
+  D: delayed,
+}
+
 /** Variable with N, L, D only: OR of its steps. */
 function directVariable(action: SfcNamedAction): string[] {
   const terms = action.uses.map((use) => {
@@ -80,7 +90,8 @@ function latchedVariable(action: SfcNamedAction): string[] {
 
 /**
  * Action with SFC_ACTION `control`: `_X` active, `X` runs this cycle (one extra cycle after deactivation). Returns the
- * state update; a block's call is emitted by the caller.
+ * state update; a block's call is emitted by the caller. `_SD_T`/`_SL_T` hold the end of the delay or limit, set from
+ * the time of the step that started it (CODESYS).
  */
 function controlledAction(action: SfcNamedAction, control: string): string[] {
   const { uses } = action
@@ -106,7 +117,6 @@ function controlledAction(action: SfcNamedAction, control: string): string[] {
   ] as const) {
     const starts = stepsWith(uses, qualifier)
     if (starts.length === 0) continue
-    // `_SD_T`/`_SL_T`: end of the delay or limit, from the time of the step that started it (CODESYS).
     for (const use of starts) {
       lines.push(
         ...guarded(`${use.step}.X AND NOT ${control}.${flag}`, [
@@ -136,7 +146,10 @@ function controlledAction(action: SfcNamedAction, control: string): string[] {
   return lines
 }
 
-/** The Structured Text body of a planned chart. */
+/**
+ * The Structured Text body of a planned chart. `_FIRST` TRUE with `X` FALSE before the step update comes only from the
+ * initial value: the start-up activation. Step times are taken after the entry actions, which so see T = 0 (CODESYS).
+ */
 export function generateSfcBody(plan: SfcPlan): string {
   const lines: string[] = []
   const section = (title: string, body: string[]): void => {
@@ -162,7 +175,6 @@ export function generateSfcBody(plan: SfcPlan): string {
   section(
     'Steps',
     plan.steps.flatMap(({ name, initial }) => [
-      // `_FIRST` before the update is TRUE with `X` FALSE only from the initial value: start-up activation.
       ...(initial ? guarded(`${name}._FIRST AND NOT ${name}.X`, [`${name}._T := TIME();`]) : []),
       `${name}._FIRST := ${name}._X AND NOT ${name}.X;`,
       ...guarded(`${name}._FIRST`, [`${name}._TQ := TIME();`]),
@@ -173,7 +185,6 @@ export function generateSfcBody(plan: SfcPlan): string {
     'Entry actions',
     stepCode('entry', (step) => `${step}._FIRST`),
   )
-  // After entry actions: they see T = 0, as in CODESYS.
   section(
     'Step times',
     plan.steps.flatMap(({ name }) => guarded(`${name}.X`, [`${name}.T := TIME() - ${name}._T;`])),
@@ -190,25 +201,14 @@ export function generateSfcBody(plan: SfcPlan): string {
     else if (action.mode === 'latch') actions.push(...latchedVariable(action))
     else if (action.control !== undefined) {
       actions.push(...controlledAction(action, action.control))
-      if (action.kind === 'block') calls.push({ target: action.target, control: action.control })
+      if (action.kind !== 'block') continue
+      actions.push(...guarded(`${action.control}.X AND NOT ${action.control}._X`, [`${action.target}();`]))
+      calls.push({ target: action.target, control: action.control })
     }
-  }
-  // Final calls (Q fell this cycle) run before the active ones, as in CODESYS.
-  for (const { target, control } of calls) {
-    actions.push(...guarded(`${control}.X AND NOT ${control}._X`, [`${target}();`]))
   }
   for (const { target, control } of calls) actions.push(...guarded(`${control}._X`, [`${target}();`]))
   for (const action of plan.inlineActions) {
-    const { step, time } = action
-    const condition =
-      action.qualifier === 'P'
-        ? `${step}._FIRST`
-        : action.qualifier === 'L'
-          ? limited(step, time)
-          : action.qualifier === 'D'
-            ? delayed(step, time)
-            : `${step}.X`
-    actions.push(...guarded(condition, statements(action.code)))
+    actions.push(...guarded(INLINE_CONDITION[action.qualifier](action.step, action.time), statements(action.code)))
   }
   section('Actions', actions)
 
@@ -234,10 +234,8 @@ function blockText(block: TranspilePou, parent: TranspilePou, project: Transpile
   const kind = block.sfcBlock?.kind === 'transition' ? 'TRANSITION' : 'ACTION'
   let body: string
   if (block.body.language === 'st' || block.body.language === 'il') {
-    // ST and IL passed as is.
     body = block.body.value.trim() === '' ? '' : reIndentText(block.body.value, 2)
   } else if (block.body.language === 'ld' || block.body.language === 'fbd') {
-    // LD/FBD: walked with the parent's variables; synthesised variables declared on the parent.
     const emitted = emitGraphicalBody(
       {
         ...block,
@@ -248,6 +246,7 @@ function blockText(block: TranspilePou, parent: TranspilePou, project: Transpile
         },
       },
       project,
+      [...parent.interface.variables, ...hoisted].map((variable) => variable.name),
     )
     for (const synthetic of emitted.syntheticVars) {
       const taken = [...parent.interface.variables, ...hoisted].some(
@@ -266,6 +265,20 @@ function blockText(block: TranspilePou, parent: TranspilePou, project: Transpile
   }
   const text = body === '' || body.endsWith('\n') ? body : `${body}\n`
   return `{attribute 'sfc_parent' := '${parent.name}'}\n${kind} ${block.name}\n${text}END_${kind}\n\n`
+}
+
+/** The chart's variables plus the external declarations its blocks need (a global list a block alone uses). */
+function withBlockExternals(variables: TranspileVariable[], blocks: TranspilePou[]): TranspileVariable[] {
+  const names = new Set(variables.map((variable) => variable.name.toUpperCase()))
+  const added: TranspileVariable[] = []
+  for (const block of blocks) {
+    for (const variable of block.interface.variables) {
+      if (variable.class !== 'external' || names.has(variable.name.toUpperCase())) continue
+      names.add(variable.name.toUpperCase())
+      added.push(variable)
+    }
+  }
+  return [...variables, ...added]
 }
 
 /** Emits an SFC POU and its blocks. Throws on chart errors and on needed variable names already taken. */
@@ -302,13 +315,14 @@ export function generateSfcPou(pou: TranspilePou, project: TranspileProject): Pr
     )
   }
 
-  const parent: TranspilePou = { ...pou, interface: { ...pou.interface, variables: merged.variables } }
+  const variables = withBlockExternals(merged.variables, blocks)
+  const parent: TranspilePou = { ...pou, interface: { ...pou.interface, variables } }
   const hoisted: TranspileVariable[] = []
   const blockTexts = blocks.map((block) => blockText(block, parent, project, hoisted))
   const chunks = generateTextualPou(
     {
       ...parent,
-      interface: { ...parent.interface, variables: [...merged.variables, ...hoisted] },
+      interface: { ...parent.interface, variables: [...variables, ...hoisted] },
       body: { language: 'st', value: generateSfcBody(plan) },
     },
     project,

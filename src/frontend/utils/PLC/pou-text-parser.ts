@@ -1,4 +1,5 @@
 import type { PLCPou, PLCVariable, PouType } from '../../../middleware/shared/ports/types'
+import { findStKeyword } from '../../../middleware/shared/utils/st-text/scan'
 import { parseIecStringToVariables } from '../generate-iec-string-to-variables'
 import { getLanguageFromExtension } from './pou-file-extensions'
 import { blankTrivia } from './variable-declarations'
@@ -297,6 +298,17 @@ const documentationLineCount = (content: string, remainingContent: string): numb
   lineOfIndex(content, content.length - remainingContent.length) - 1
 
 /**
+ * Where a POU body ends: its end keyword outside strings and comments, or, in a body whose strings or comments never
+ * close, its first whole-word occurrence. -1 when there is none.
+ */
+function bodyEndIndex(content: string, endKeyword: string, bodyStart: number): number {
+  const inCode = findStKeyword(content, endKeyword, bodyStart)
+  if (inCode !== -1) return inCode
+  const anywhere = content.slice(bodyStart).search(new RegExp(`\\b${endKeyword}\\b`, 'i'))
+  return anywhere === -1 ? -1 : bodyStart + anywhere
+}
+
+/**
  * Throws the line-numbered parse error for a declaration block that never reaches `END_VAR`.
  * `line` is counted in the content after the leading documentation, which `documentationLines` adds back.
  */
@@ -340,14 +352,13 @@ export const parseTextualPouFromString = (content: string, language: string, typ
       ? parseIecStringToVariables(variablesString).map((v) => ({ ...v, debug: false }))
       : []
 
-    const endKeywordRegex = new RegExp(`\\b${endKeyword}\\b`, 'i')
-    const endMatch = remainingContent.slice(bodyStartIndex).search(endKeywordRegex)
+    const endIndex = bodyEndIndex(remainingContent, endKeyword, bodyStartIndex)
 
-    if (endMatch === -1) {
+    if (endIndex === -1) {
       throw new Error(formatParseError(`Could not find ${endKeyword}`))
     }
 
-    const bodyContent = remainingContent.slice(bodyStartIndex, bodyStartIndex + endMatch).trim()
+    const bodyContent = remainingContent.slice(bodyStartIndex, endIndex).trim()
 
     // returnType is guaranteed non-empty for functions (validated above)
     /* istanbul ignore next -- defensive: returnType fallback is unreachable for functions */

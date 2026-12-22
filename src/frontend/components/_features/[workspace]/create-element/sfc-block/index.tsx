@@ -74,14 +74,12 @@ export const SfcBlockForm = ({ kind, pou, onCancel, onCreated }: SfcBlockFormPro
     const chosen = LANGUAGES.find((candidate) => candidate.value === language)
     if (!chosen) return setError('Select a language')
     if (!owner) return setError('Select the SFC POU this block belongs to')
-    // Body edited as an FB body (action) or a BOOL function body (transition).
     const created = createPou({
       type: kind === 'action' ? 'function-block' : 'function',
       name: trimmed,
       language: chosen.value,
     })
     if (!created.ok) return setError(created.message ?? `The ${label.toLowerCase()} could not be created.`)
-    // Not callable from other POUs.
     removeUserLibrary(trimmed)
     register({ kind, name: trimmed, language: chosen.value, pou: owner })
     toast({ title: `${label} created`, description: `${trimmed} was added to ${owner}`, variant: 'default' })

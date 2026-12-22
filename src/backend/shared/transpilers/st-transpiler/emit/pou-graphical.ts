@@ -33,12 +33,19 @@ interface InterfaceEntry {
 /* ─────────────────────────── public entry ───────────────────────────────── */
 
 /** The body of an LD/FBD POU and the variables the walk synthesised for it, read with the POU's own interface. */
-export function emitGraphicalBody(pou: TranspilePou, project: TranspileProject): EmitResult {
+/** `reserved`: names already declared where the body runs, which synthesised variables must not take. */
+export function emitGraphicalBody(
+  pou: TranspilePou,
+  project: TranspileProject,
+  reserved: Iterable<string> = [],
+): EmitResult {
   if (pou.body.language !== 'ld' && pou.body.language !== 'fbd') {
     throw new Error(`generateGraphicalPou called with non-graphical body: ${pou.body.language}`)
   }
   const typeContext = buildTypeContext(pou, project)
-  return pou.body.language === 'ld' ? emitLdBody(pou.body.value, typeContext) : emitFbdBody(pou.body.value, typeContext)
+  return pou.body.language === 'ld'
+    ? emitLdBody(pou.body.value, typeContext, reserved)
+    : emitFbdBody(pou.body.value, typeContext, reserved)
 }
 
 /**

@@ -6,6 +6,7 @@ import {
   isSfcChart,
   renameVariableReferences,
 } from '../../middleware/shared/utils/sfc-layout/model'
+import { replaceInStCode, stCodeMatches } from '../../middleware/shared/utils/st-text/scan'
 
 type LadderRung = { id: string; nodes: Node[] }
 type LadderFlow = { name: string; rungs: LadderRung[] }
@@ -52,6 +53,8 @@ export function findAllReferencesToVariable(
   scope?: 'local' | 'global',
   /** POUs that use `pouName`'s variables as their own: the blocks of an SFC chart. */
   sharing: string[] = [],
+  /** The SFC blocks of the project: in a global search, a chart's blocks use its external declarations. */
+  sfcBlocks: ReadonlyArray<{ name: string; pou: string }> = [],
 ): ReferenceImpactAnalysis {
   const normalizedName = variableName.toLowerCase()
   const references: VariableReferenceLocation[] = []
@@ -80,8 +83,12 @@ export function findAllReferencesToVariable(
         (v) => v.class === 'external' && v.name.toLowerCase() === normalizedName,
       )
 
-      if (hasExternalVar) {
-        searchWithinPou(pou, pou.name, normalizedName, variableName, ladderFlows, fbdFlows, references)
+      if (!hasExternalVar) return
+      searchWithinPou(pou, pou.name, normalizedName, variableName, ladderFlows, fbdFlows, references)
+      for (const block of sfcBlocks.filter((candidate) => candidate.pou === pou.name)) {
+        const blockPou = pous.find((candidate) => candidate.name === block.name)
+        if (blockPou)
+          searchWithinPou(blockPou, block.name, normalizedName, variableName, ladderFlows, fbdFlows, references)
       }
     })
   }
@@ -253,22 +260,24 @@ function searchWithinPou(
     pou.body.language === 'python' ||
     pou.body.language === 'cpp'
   ) {
-    const bodyValue = pou.body.value as string
-    const lines = bodyValue.split('\n')
+    const editorType = pou.body.language
+    const bodyValue = typeof pou.body.value === 'string' ? pou.body.value : ''
     const variablePattern = new RegExp(`\\b${variableName}\\b`, 'gi')
-
-    lines.forEach((line, lineIndex) => {
-      let match
-      while ((match = variablePattern.exec(line)) !== null) {
-        references.push({
-          pouName,
-          editorType: pou.body.language as 'st' | 'il' | 'python' | 'cpp',
-          lineNumber: lineIndex + 1,
-          columnStart: match.index,
-          columnEnd: match.index + variableName.length,
-        })
-      }
-    })
+    const matches =
+      editorType === 'st' || editorType === 'il'
+        ? stCodeMatches(bodyValue, variablePattern)
+        : [...bodyValue.matchAll(variablePattern)]
+    for (const match of matches) {
+      const before = bodyValue.slice(0, match.index)
+      const lineStart = before.lastIndexOf('\n') + 1
+      references.push({
+        pouName,
+        editorType,
+        lineNumber: before.split('\n').length,
+        columnStart: match.index - lineStart,
+        columnEnd: match.index - lineStart + variableName.length,
+      })
+    }
   }
 }
 
@@ -322,6 +331,8 @@ export function propagateVariableRename(
     }) => void
   },
   scope?: 'local' | 'global',
+  /** Called with each POU whose body or diagram the rename changed, to mark it unsaved. */
+  onChanged: (pouName: string) => void = () => undefined,
 ): void {
   if (scope === 'global') {
     pous.forEach((pou) => {
@@ -346,8 +357,9 @@ export function propagateVariableRename(
     const pou = pous.find((p) => p.name === pouName)
     if (!pou || pou.body.language !== 'sfc' || !isSfcChart(pou.body.value)) return
     const chart = renameVariableReferences(pou.body.value, oldName, newName)
-    if (chart !== pou.body.value)
-      projectActions.updatePou({ name: pouName, content: { language: 'sfc', value: chart } })
+    if (chart === pou.body.value) return
+    projectActions.updatePou({ name: pouName, content: { language: 'sfc', value: chart } })
+    onChanged(pouName)
   })
 
   references.forEach((ref) => {
@@ -373,7 +385,10 @@ export function propagateVariableRename(
 
     try {
       const variablePattern = new RegExp(`\\b${oldName}\\b`, 'g')
-      const updatedBody = bodyValue.replace(variablePattern, newName)
+      const updatedBody =
+        language === 'st' || language === 'il'
+          ? replaceInStCode(bodyValue, variablePattern, newName)
+          : bodyValue.replace(variablePattern, newName)
 
       projectActions.updatePou({
         name: pouName,
@@ -382,6 +397,7 @@ export function propagateVariableRename(
           value: updatedBody,
         },
       })
+      onChanged(pouName)
     } catch (error) {
       console.error('Error updating POU body:', error)
     }
@@ -413,6 +429,7 @@ export function propagateVariableRename(
               },
             },
           })
+          onChanged(ref.pouName)
         }
       } else if (ref.elementType === 'block-instance') {
         const data = node.data as { variable?: PLCVariable | { name?: string } }
@@ -429,6 +446,7 @@ export function propagateVariableRename(
               },
             },
           })
+          onChanged(ref.pouName)
         }
       } else if (ref.elementType === 'block-connection' && ref.connectionIndex !== undefined) {
         const data = node.data as {
@@ -463,6 +481,7 @@ export function propagateVariableRename(
               },
             },
           })
+          onChanged(ref.pouName)
         }
       }
     } else if (ref.editorType === 'fbd' && ref.nodeId) {
@@ -486,6 +505,7 @@ export function propagateVariableRename(
               },
             },
           })
+          onChanged(ref.pouName)
         }
       } else if (ref.elementType === 'block-instance') {
         const data = node.data as { variable?: PLCVariable | { name?: string } }
@@ -501,6 +521,7 @@ export function propagateVariableRename(
               },
             },
           })
+          onChanged(ref.pouName)
         }
       } else if (ref.elementType === 'block-connection' && ref.connectionIndex !== undefined) {
         const data = node.data as {
@@ -534,6 +555,7 @@ export function propagateVariableRename(
               },
             },
           })
+          onChanged(ref.pouName)
         }
       }
     }

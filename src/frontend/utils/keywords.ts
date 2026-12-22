@@ -307,7 +307,8 @@ export const builtinFunctions = [
   '__DELETE',
 ]
 
-const protectedWords = [...keywords, ...builtinFunctions]
+/** `__PROTO__`: a project folder key, which JavaScript objects treat as their prototype. */
+const protectedWords = [...keywords, ...builtinFunctions, '__PROTO__']
 
 export function getLiteralType(name: string): string[] | undefined {
   const result = literals.find((x) => x.pattern.test(name))
