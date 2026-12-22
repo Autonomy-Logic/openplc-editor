@@ -3,7 +3,7 @@ import type { OpenPLCStore } from '@root/frontend/store'
 import { createSfcBlock } from '@root/frontend/store/slices/sfc/create-block'
 import { createTestStore } from '@root/frontend/store/testing'
 import { isSfcChart } from '@root/middleware/shared/utils/sfc-layout/model'
-import { printSfcChart } from '@root/middleware/shared/utils/sfc-layout/text'
+import { parseSfcChart, printSfcChart } from '@root/middleware/shared/utils/sfc-layout/text'
 
 import { applyPouText, listProjectFiles } from '../../save-actions'
 import { agentShellSession, AgentShellSession, endAgentShellSession } from '../session'
@@ -114,6 +114,38 @@ describe('editing a chart', () => {
     expect(file).toContain('STEP Drain')
     await session.acceptAll()
     expect(variablesOf(store)).toContain('Drain:SFC_STEP')
+  })
+
+  it('keeps runtime variables left out where they are, with the same file as the chart editor makes', async () => {
+    const cases: Array<{ chart: string[]; declarations: string[] }> = [
+      // The row that calls the block goes; the block stays, so its variable stays in its place.
+      {
+        chart: CHART.filter((line) => !line.includes('Count()')),
+        declarations: DECLARATIONS.filter((l) => !l.includes('_Count')),
+      },
+      // Another initial step, every runtime declaration left out.
+      {
+        chart: CHART.map((line) =>
+          line.replace('INITIAL_STEP Start', 'STEP Start').replace('STEP Run', 'INITIAL_STEP Run'),
+        ),
+        declarations: DECLARATIONS.filter((line) => !line.includes('SFC_')),
+      },
+    ]
+    for (const { chart, declarations } of cases) {
+      const gui = createTestStore()
+      gui.setState({
+        project: structuredClone(store.getState().project),
+        sfcBlocks: structuredClone(store.getState().sfcBlocks),
+      })
+      gui
+        .getState()
+        .projectActions.updatePou({ name: 'Seq', content: { language: 'sfc', value: parseSfcChart(chart.join('\n')) } })
+      const result = await write(CHART_PATH, pouFile(declarations, chart))
+      expect(result.exitCode).toBe(0)
+      expect(result.stderr).toBe('')
+      expect((await run(`cat ${CHART_PATH}`)).stdout).toBe(fileOf(gui, CHART_PATH))
+      await session.rejectAll()
+    }
   })
 
   it('drops the runtime variable of a removed step, as the chart editor does', async () => {

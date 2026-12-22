@@ -1,7 +1,12 @@
 import type { PLCVariable } from '../../../middleware/shared/ports/types'
 import type { SfcBlock } from '../../../middleware/shared/utils/sfc-layout/blocks'
 import { allElements, type SfcChart } from '../../../middleware/shared/utils/sfc-layout/model'
-import { planSfc, SFC_STEP_TYPE, sfcRuntimeVariables } from '../../../middleware/shared/utils/sfc-layout/plan'
+import {
+  planSfc,
+  SFC_STEP_TYPE,
+  type SfcRuntimeVariable,
+  sfcRuntimeVariables,
+} from '../../../middleware/shared/utils/sfc-layout/plan'
 import { parseSfcChart, SfcTextError } from '../../../middleware/shared/utils/sfc-layout/text'
 import { sfcTypeOf } from '../../utils/PLC/sfc-variables'
 
@@ -102,7 +107,7 @@ export function sfcRuntimeDeclarations(
   variables: readonly PLCVariable[],
   chart: SfcChart,
   actionBlocks: readonly string[],
-): { problems: string[]; missing: string[] } {
+): { problems: string[]; missing: SfcRuntimeVariable[] } {
   const runtime = sfcRuntimeVariables(planSfc(chart), actionBlocks)
   const derived = new Map(runtime.map((needed) => [needed.name.toUpperCase(), needed]))
   const problems: string[] = []
@@ -125,10 +130,50 @@ export function sfcRuntimeDeclarations(
     }
   }
   const names = new Set(variables.map((variable) => variable.name.toUpperCase()))
-  const missing = runtime
-    .filter((needed) => !names.has(needed.name.toUpperCase()))
-    .map((needed) => `${needed.name} : ${needed.type}`)
+  const missing = runtime.filter((needed) => !names.has(needed.name.toUpperCase()))
   return { problems: problems.length > 0 ? [...problems, MANAGED] : [], missing }
+}
+
+/** The declaration line of a runtime variable, as the editor writes it. */
+export const runtimeDeclaration = (variable: SfcRuntimeVariable): string =>
+  `${variable.name} : ${variable.type}${variable.initialValue === undefined ? '' : ` := ${variable.initialValue}`};`
+
+const DECLARED_NAME = /^\s*([A-Za-z_]\w*)\s*:(?!=)/
+
+/**
+ * `content` with each runtime variable of `missing` that `liveDeclarations` already declares put back where it was:
+ * after the nearest earlier declaration both texts have, or first in the first VAR block. As in the chart editor, a
+ * runtime variable that stays keeps its place. Only lines before `bodyLine` (1-based) are declarations.
+ */
+export function withRuntimeDeclarationsInPlace(
+  content: string,
+  bodyLine: number,
+  liveDeclarations: string,
+  missing: readonly SfcRuntimeVariable[],
+): { content: string; restored: string[] } {
+  const lines = content.split('\n')
+  const nameAt = (line: string): string | undefined => DECLARED_NAME.exec(line)?.[1]?.toUpperCase()
+  const liveLines = liveDeclarations.split('\n')
+  const restored: string[] = []
+  for (const variable of missing) {
+    const upperName = variable.name.toUpperCase()
+    const liveAt = liveLines.findIndex((line) => nameAt(line) === upperName)
+    if (liveAt === -1) continue
+    const indent = /^\s*/.exec(liveLines[liveAt])?.[0] ?? '    '
+    const declarationLines = lines.slice(0, bodyLine - 1)
+    let insertAt = -1
+    for (let at = liveAt - 1; at >= 0 && insertAt === -1; at--) {
+      const previous = nameAt(liveLines[at])
+      if (previous === undefined) continue
+      insertAt = declarationLines.findIndex((line) => nameAt(line) === previous)
+    }
+    if (insertAt === -1) insertAt = declarationLines.findIndex((line) => /^\s*VAR\s*$/i.test(line))
+    if (insertAt === -1) continue
+    lines.splice(insertAt + 1, 0, `${indent}${runtimeDeclaration(variable)}`)
+    bodyLine += 1
+    restored.push(variable.name)
+  }
+  return { content: lines.join('\n'), restored }
 }
 
 const SFC_PARENT_LINE = /^\s*\{\s*attribute\s+'sfc_parent'\s*:=\s*'([^']*)'\s*\}/i

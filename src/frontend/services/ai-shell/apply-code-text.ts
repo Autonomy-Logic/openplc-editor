@@ -2,6 +2,7 @@ import type { OpenPLCStore } from '../../store'
 import { validateVariableSet } from '../../store/slices/project/validation/variables'
 import { newGlobalNameCollision } from '../../store/slices/shared/name-collision'
 import { parseIecStringToVariables } from '../../utils/generate-iec-string-to-variables'
+import { generateIecVariablesToString } from '../../utils/generate-iec-variables-to-string'
 import { parseDataTypeFromText } from '../../utils/PLC/data-type-declarations'
 import { parseGlobalVariableListFromText } from '../../utils/PLC/global-variable-list-text-parser'
 import { parseTextualPouFromString } from '../../utils/PLC/pou-text-parser'
@@ -19,7 +20,14 @@ import { fbdFileFromText } from './fbd-file'
 import { ladderFileFromText } from './ladder-file'
 import type { ProjectFileKind, SfcBlockOf } from './project-files'
 import { sfcBlockFileFromText } from './sfc-block-file'
-import { readSfcChartText, sfcBlockFrameProblem, sfcChartProblems, sfcRuntimeDeclarations } from './sfc-file'
+import {
+  readSfcChartText,
+  runtimeDeclaration,
+  sfcBlockFrameProblem,
+  sfcChartProblems,
+  sfcRuntimeDeclarations,
+  withRuntimeDeclarationsInPlace,
+} from './sfc-file'
 
 export type ApplyResult = { ok: true } | { ok: false; reason: string }
 
@@ -137,10 +145,12 @@ function applySfcPou(store: OpenPLCStore, name: string, content: string): ApplyR
   const actionBlocks = blocks.filter((block) => block.kind === 'action').map((block) => block.name)
   const runtime = sfcRuntimeDeclarations(parsed.interface?.variables ?? [], read.text.chart, actionBlocks)
   if (runtime.problems.length > 0) return refuse(runtime.problems.join('; '))
-  if (!applyPouText(store, name, content).success) return refuse(`POU ${name} could not be applied`)
-  if (runtime.missing.length > 0) {
-    applyNotes.set(store, [`declared the chart's runtime variables ${runtime.missing.join(', ')}`])
-  }
+  // A runtime variable left out that the POU already declares stays where it is, as in the chart editor.
+  const live = pou.variablesText ?? generateIecVariablesToString(pou.interface?.variables ?? [])
+  const kept = withRuntimeDeclarationsInPlace(content, bodyLine(content, body), live, runtime.missing)
+  if (!applyPouText(store, name, kept.content).success) return refuse(`POU ${name} could not be applied`)
+  const added = runtime.missing.filter((variable) => !kept.restored.includes(variable.name)).map(runtimeDeclaration)
+  if (added.length > 0) applyNotes.set(store, [`declared the chart's runtime variables ${added.join(' ')}`])
   return { ok: true }
 }
 
