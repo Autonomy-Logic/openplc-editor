@@ -17,7 +17,7 @@ import { varTypeNames } from '../helpers/type-text'
 import type { TranspilePou, TranspileProject, TranspileVariable, TranspileVariableClass } from '../types'
 import type { TypeContext } from '../walker/connection-types'
 import { emitFbdBody } from '../walker/fbd'
-import type { SyntheticVar } from '../walker/ld'
+import type { EmitResult, SyntheticVar } from '../walker/ld'
 import { emitLdBody } from '../walker/ld'
 import { declaredTypeName, getTypeAsText } from './type-text'
 import { computeValue } from './value'
@@ -31,6 +31,22 @@ interface InterfaceEntry {
 }
 
 /* ─────────────────────────── public entry ───────────────────────────────── */
+
+/** The body of an LD/FBD POU and the variables the walk synthesised for it, read with the POU's own interface. */
+/** `reserved`: names already declared where the body runs, which synthesised variables must not take. */
+export function emitGraphicalBody(
+  pou: TranspilePou,
+  project: TranspileProject,
+  reserved: Iterable<string> = [],
+): EmitResult {
+  if (pou.body.language !== 'ld' && pou.body.language !== 'fbd') {
+    throw new Error(`generateGraphicalPou called with non-graphical body: ${pou.body.language}`)
+  }
+  const typeContext = buildTypeContext(pou, project)
+  return pou.body.language === 'ld'
+    ? emitLdBody(pou.body.value, typeContext, reserved)
+    : emitFbdBody(pou.body.value, typeContext, reserved)
+}
 
 /**
  * Emit a complete LD/FBD POU (signature → VAR sections → body →
@@ -47,12 +63,7 @@ export function generateGraphicalPou(pou: TranspilePou, project: TranspileProjec
     } as Record<string, string>
   )[pou.pouType]
 
-  if (pou.body.language !== 'ld' && pou.body.language !== 'fbd') {
-    throw new Error(`generateGraphicalPou called with non-graphical body: ${pou.body.language}`)
-  }
-  const typeContext = buildTypeContext(pou, project)
-  const emitted =
-    pou.body.language === 'ld' ? emitLdBody(pou.body.value, typeContext) : emitFbdBody(pou.body.value, typeContext)
+  const emitted = emitGraphicalBody(pou, project)
 
   // Compose the final POU chunk stream now that the walker has
   // emitted the body bytes + any synthetic vars.

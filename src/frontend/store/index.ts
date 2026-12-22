@@ -37,6 +37,8 @@ import type { RuntimeProvisioningSlice } from './slices/runtime-provisioning'
 import { createRuntimeProvisioningSlice } from './slices/runtime-provisioning'
 import type { SearchSlice } from './slices/search'
 import { createSearchSlice } from './slices/search'
+import type { SfcBlocksSlice } from './slices/sfc'
+import { createSfcBlocksSlice } from './slices/sfc'
 import type { SharedSlice } from './slices/shared'
 import { createSharedSlice } from './slices/shared'
 import type { TabsSlice } from './slices/tabs'
@@ -64,6 +66,7 @@ export type RootState = AISlice &
   ReadmeSlice &
   RuntimeProvisioningSlice &
   SearchSlice &
+  SfcBlocksSlice &
   SharedSlice &
   TabsSlice &
   VersionControlSlice &
@@ -98,6 +101,7 @@ export function createOpenPLCStore(config: StoreConfig = {}) {
       ...createReadmeSlice(...a),
       ...createRuntimeProvisioningSlice(...a),
       ...createSearchSlice(...a),
+      ...createSfcBlocksSlice(...a),
       ...createSharedSlice(...a),
       ...createTabsSlice(...a),
       ...createVersionControlSlice(...a),

@@ -322,6 +322,14 @@ describe('enrichErrorWithPouContext', () => {
     expect(enriched.pouName).toBe('CVAVAVA')
     expect(enriched.section).toBeUndefined()
   })
+
+  it('counts the body of an SFC block from the line after its header', () => {
+    const blocks: KnownPou[] = [{ name: 'Fill', kind: 'ACTION', language: 'st' }]
+    const source = "{attribute 'sfc_parent' := 'Main'}\nACTION Fill\n  x := ;\nEND_ACTION\n"
+    const err: StrucppCompileError = { ...baseError, file: 'Fill.st', line: 3 }
+    const enriched = enrichErrorWithPouContext(err, blocks, new Map([['Fill.st', source]]))
+    expect([enriched.section, enriched.bodyLine]).toEqual(['body', 1])
+  })
 })
 
 describe('emitCompileErrorEvents', () => {

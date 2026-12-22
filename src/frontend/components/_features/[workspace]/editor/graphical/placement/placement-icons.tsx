@@ -9,7 +9,12 @@ import VariableOutIcon from '../../../../../../assets/icons/project/fbd/Variable
 import LadderBlockIcon from '../../../../../../assets/icons/project/ladder/Block'
 import CoilIcon from '../../../../../../assets/icons/project/ladder/Coil'
 import ContactIcon from '../../../../../../assets/icons/project/ladder/Contact'
-import type { PlacementElementId, PlacementLanguage } from '../../../../../../utils/graphical/placement-elements'
+import SfcElementIcon from '../../../../../../assets/icons/project/sfc-elements'
+import {
+  isSfcPlacementElement,
+  type PlacementElementId,
+  type PlacementLanguage,
+} from '../../../../../../utils/graphical/placement-elements'
 
 /** Toolbox icon of a placeable element. */
 export function renderPlacementIcon(language: PlacementLanguage, id: PlacementElementId): ReactNode {
@@ -35,6 +40,8 @@ export function renderPlacementIcon(language: PlacementLanguage, id: PlacementEl
         return null
     }
   }
+
+  if (language === 'sfc') return isSfcPlacementElement(id) ? <SfcElementIcon tool={id} size='md' /> : null
 
   switch (id) {
     case 'block':

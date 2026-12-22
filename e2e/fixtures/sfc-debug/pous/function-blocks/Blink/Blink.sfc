@@ -1,0 +1,21 @@
+FUNCTION_BLOCK Blink
+  VAR_INPUT
+    Period : TIME;
+  END_VAR
+  VAR_OUTPUT
+    Light : BOOL;
+  END_VAR
+  VAR
+    Off : SFC_STEP := (_X := TRUE, _FIRST := TRUE);
+    Lit : SFC_STEP;
+    Stay : BOOL;
+  END_VAR
+
+INITIAL_STEP Off
+TRANSITION := Off.T > Period;
+STEP Lit
+  N Light
+TRANSITION := Stay;
+JUMP Off
+
+END_FUNCTION_BLOCK

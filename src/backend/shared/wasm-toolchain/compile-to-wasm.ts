@@ -304,7 +304,7 @@ async function compileJobs(jobs: PlannedUnit[], tree: ReturnType<typeof filesToT
   if (pending.length > 0)
     progress?.(`Compiling ${pending.length} of ${jobs.length} files${reused > 0 ? ` (${reused} reused)` : ''}...`)
   let done = 0
-  await runLimited(pending, runner.concurrency, async (p) => {
+  await runLimited(pending, runner.concurrencyFor?.(pending.length) ?? runner.concurrency, async (p) => {
     if (loadFailures.length > 0) return
     const result = await runSafely(runner, { argv: p.argv, tree })
     if (result instanceof WasmToolchainLoadError) {

@@ -51,8 +51,15 @@ describe('placement-elements', () => {
     expect(getPlacementElements('fbd')).toBe(FBD_PLACEMENT_ELEMENTS)
   })
 
-  it('has no elements for SFC', () => {
-    expect(getPlacementElements('sfc')).toEqual([])
+  it('lists the SFC elements with the step first', () => {
+    expect(getPlacementElements('sfc').map((element) => element.id)).toEqual([
+      'step',
+      'transition',
+      'action',
+      'alternative',
+      'parallel',
+      'jump',
+    ])
   })
 
   it('gives every element of a language a unique shortcut digit', () => {

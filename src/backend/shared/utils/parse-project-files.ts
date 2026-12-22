@@ -15,6 +15,7 @@ import {
   parseTextualPouFromString,
   POU_END_KEYWORDS,
 } from '../../../frontend/utils/PLC/pou-text-parser'
+import { parseSfcBlockFromString, parseSfcPouFromString } from '../../../frontend/utils/PLC/sfc-pou-text'
 import type { RawProjectFile, RawProjectFiles } from '../../../middleware/shared/ports/project-port'
 import type {
   DeviceConfiguration,
@@ -31,6 +32,7 @@ import type {
 } from '../../../middleware/shared/ports/types'
 import { classifyHmiPath, type ProjectHmi, readHmiFiles } from '../../../middleware/shared/utils/hmi/project-files'
 import { DEFAULT_MONITOR_TABLE_SIZE, MONITOR_TABLE_MIN_SIZE } from '../../../middleware/shared/utils/monitor-layout'
+import { isSfcBlockLanguage, type SfcBlock } from '../../../middleware/shared/utils/sfc-layout/blocks'
 import { deviceConfigurationSchema, pinMappingFileSchema } from '../types/PLC/devices'
 import { PLCProjectSchema, PLCRemoteDeviceSchema, PLCServerSchema } from '../types/PLC/open-plc'
 import { getDefaultSchemaValues } from './default-zod-schema-values'
@@ -96,6 +98,8 @@ export interface ParsedProjectData {
   /** Pin mappings from `devices/pin-mapping.json`, forwarded to `setDeviceDefinitions`, which
    *  accepts both the legacy flat `DevicePin[]` and the canonical per-board `Record<string, DevicePin[]>`. */
   devicePinMapping?: DevicePin[] | Record<string, DevicePin[]>
+  /** The action and transition blocks found in the folders of the SFC POUs; each one is also in `pous`. */
+  sfcBlocks?: SfcBlock[]
   /** Warnings collected during parsing (e.g. dropped files that failed validation). */
   warnings?: string[]
   /** `datatypes/*.dt` files that failed to parse; preserved raw so the save flow can echo
@@ -329,6 +333,32 @@ function foldLegacyVariableAliases(value: unknown): unknown {
   return value
 }
 
+const unreadableFileMessage = (relativePath: string, err: unknown): string =>
+  `POU "${getBaseNameFromPath(relativePath)}" (${relativePath}) could not be parsed and the project was not opened: ${
+    err instanceof Error ? err.message : String(err)
+  }`
+
+/** Upper-cased `pous/<type>/<folder>` of a file directly in a POU sub-folder, else undefined. */
+function pouSubFolder(relativePath: string): { key: string; folder: string; file: string } | undefined {
+  const parts = relativePath.split(/[\\/]/)
+  if (parts.length !== 4 || parts[0] !== 'pous') return undefined
+  return { key: parts.slice(0, 3).join('/').toUpperCase(), folder: parts[2], file: parts[3] }
+}
+
+/** Folders holding `<folder>.sfc`: SFC POU folders. Other sub-folders hold ordinary POU files. */
+function sfcFolders(files: readonly RawProjectFile[]): Set<string> {
+  const folders = new Set<string>()
+  for (const file of files) {
+    const place = pouSubFolder(file.relativePath)
+    if (place !== undefined && place.file.toUpperCase() === `${place.folder.toUpperCase()}.SFC`) folders.add(place.key)
+  }
+  return folders
+}
+
+/**
+ * One POU file read into its POU, or null. A chart that cannot be read is a fatal error, with no substitute chart, so a
+ * later save cannot overwrite the file.
+ */
 function parsePouFile(
   file: RawProjectFile,
   warnings: string[],
@@ -368,6 +398,15 @@ function parsePouFile(
 
   const language = getLanguageFromExt(file.relativePath)
   if (!language) return null
+
+  if (language === 'sfc') {
+    try {
+      return parseSfcPouFromString(file.content, pouType)
+    } catch (err) {
+      fatalErrors.push(unreadableFileMessage(file.relativePath, err))
+      return null
+    }
+  }
 
   try {
     if (language === 'st' || language === 'il') {
@@ -547,16 +586,39 @@ export function parseProjectFiles(
 
   // Parse POU files
   const pous: (PLCPou & { variablesText?: string })[] = []
+  const sfcBlocks: SfcBlock[] = []
+  const folders = sfcFolders(filteredPouFiles)
+  const ownerNames = new Map<string, string>()
+  const blockFolders: string[] = []
   for (const file of filteredPouFiles) {
+    const place = pouSubFolder(file.relativePath)
+    const inSfcFolder = place !== undefined && folders.has(place.key)
+    if (inSfcFolder && !/\.sfc$/i.test(place.file)) {
+      const language = getLanguageFromExt(file.relativePath)
+      if (!language || !isSfcBlockLanguage(language)) continue
+      try {
+        const block = parseSfcBlockFromString(file.content, language)
+        pous.push(block.pou)
+        sfcBlocks.push({ kind: block.kind, name: block.pou.name, language, pou: place.folder })
+        blockFolders.push(place.key)
+      } catch (err) {
+        fatalErrors.push(unreadableFileMessage(file.relativePath, err))
+      }
+      continue
+    }
     const pou = parsePouFile(file, warnings, fatalErrors)
     if (pou) {
       // Ensure all POUs have a name (derive from filename if missing)
       if (!pou.name) {
         pou.name = getBaseNameFromPath(file.relativePath)
       }
+      if (inSfcFolder) ownerNames.set(place.key, pou.name)
       pous.push(pou)
     }
   }
+  sfcBlocks.forEach((block, index) => {
+    block.pou = ownerNames.get(blockFolders[index]) ?? block.pou
+  })
 
   const servers: PLCServer[] = []
   for (const file of serverFiles) {
@@ -664,6 +726,7 @@ export function parseProjectFiles(
     },
     deviceConfiguration,
     devicePinMapping,
+    ...(sfcBlocks.length > 0 ? { sfcBlocks } : {}),
     warnings: warnings.length > 0 ? warnings : undefined,
     fatalErrors: fatalErrors.length > 0 ? fatalErrors : undefined,
     ...(unparsedDataTypeFiles.length > 0 ? { unparsedDataTypeFiles } : {}),

@@ -1,5 +1,6 @@
 import type { VppPackagePin } from '../../../backend/shared/types/PLC/devices/configuration'
 import type { ProjectHmi } from '../utils/hmi/project-files'
+import type { SfcBlock } from '../utils/sfc-layout/blocks'
 import type { ConfiguredEtherCATDevice } from './esi-types'
 import type { SystemLibraryEnumMember } from './library-types'
 
@@ -489,6 +490,8 @@ export interface PLCProjectData {
   /** Optional on the wire so projects saved before GVLs existed still parse; absent reads as `[]`. */
   globalVariableLists?: PLCGlobalVariableList[]
   pous: PLCPou[]
+  /** SFC blocks and their owning POU. Set on build input. */
+  sfcBlocks?: SfcBlock[]
   configurations: {
     resource: {
       tasks: PLCTask[]

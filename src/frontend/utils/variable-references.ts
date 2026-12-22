@@ -1,6 +1,12 @@
 import type { Node } from '@xyflow/react'
 
 import type { PLCPou, PLCVariable } from '../../middleware/shared/ports/types'
+import {
+  countVariableReferences,
+  isSfcChart,
+  renameVariableReferences,
+} from '../../middleware/shared/utils/sfc-layout/model'
+import { replaceInStCode, stCodeMatches } from '../../middleware/shared/utils/st-text/scan'
 
 type LadderRung = { id: string; nodes: Node[] }
 type LadderFlow = { name: string; rungs: LadderRung[] }
@@ -8,7 +14,7 @@ type FBDFlow = { name: string; rung: { nodes: Node[] } }
 
 export type VariableReferenceLocation = {
   pouName: string
-  editorType: 'ladder' | 'fbd' | 'st' | 'il' | 'python' | 'cpp'
+  editorType: 'ladder' | 'fbd' | 'st' | 'il' | 'python' | 'cpp' | 'sfc'
   nodeId?: string
   rungId?: string
   elementType?: 'contact' | 'coil' | 'block-instance' | 'block-connection' | 'variable'
@@ -25,6 +31,18 @@ export type ReferenceImpactAnalysis = {
   references: VariableReferenceLocation[]
 }
 
+/** The POU that declares `name`'s variables and the blocks that use them: an SFC block resolves to its chart. */
+export function variableScope(
+  sfcBlocks: ReadonlyArray<{ name: string; pou: string }>,
+  name: string,
+): { pou: string; sharing: string[] } {
+  const owner = sfcBlocks.find((block) => block.name.toUpperCase() === name.toUpperCase())?.pou ?? name
+  const sharing = sfcBlocks
+    .filter((block) => block.pou.toUpperCase() === owner.toUpperCase())
+    .map((block) => block.name)
+  return { pou: owner, sharing }
+}
+
 export function findAllReferencesToVariable(
   variableName: string,
   _variableType: PLCVariable['type'],
@@ -33,6 +51,10 @@ export function findAllReferencesToVariable(
   ladderFlows: LadderFlow[],
   fbdFlows: FBDFlow[],
   scope?: 'local' | 'global',
+  /** POUs that use `pouName`'s variables as their own: the blocks of an SFC chart. */
+  sharing: string[] = [],
+  /** The SFC blocks of the project: in a global search, a chart's blocks use its external declarations. */
+  sfcBlocks: ReadonlyArray<{ name: string; pou: string }> = [],
 ): ReferenceImpactAnalysis {
   const normalizedName = variableName.toLowerCase()
   const references: VariableReferenceLocation[] = []
@@ -51,14 +73,22 @@ export function findAllReferencesToVariable(
     }
 
     searchWithinPou(pou, pouName, normalizedName, variableName, ladderFlows, fbdFlows, references)
+    for (const name of sharing) {
+      const block = pous.find((candidate) => candidate.name === name)
+      if (block) searchWithinPou(block, name, normalizedName, variableName, ladderFlows, fbdFlows, references)
+    }
   } else {
     pous.forEach((pou) => {
       const hasExternalVar = (pou.interface?.variables ?? []).some(
         (v) => v.class === 'external' && v.name.toLowerCase() === normalizedName,
       )
 
-      if (hasExternalVar) {
-        searchWithinPou(pou, pou.name, normalizedName, variableName, ladderFlows, fbdFlows, references)
+      if (!hasExternalVar) return
+      searchWithinPou(pou, pou.name, normalizedName, variableName, ladderFlows, fbdFlows, references)
+      for (const block of sfcBlocks.filter((candidate) => candidate.pou === pou.name)) {
+        const blockPou = pous.find((candidate) => candidate.name === block.name)
+        if (blockPou)
+          searchWithinPou(blockPou, block.name, normalizedName, variableName, ladderFlows, fbdFlows, references)
       }
     })
   }
@@ -219,28 +249,35 @@ function searchWithinPou(
     })
   }
 
+  if (pou.body.language === 'sfc' && isSfcChart(pou.body.value)) {
+    const count = countVariableReferences(pou.body.value, variableName)
+    for (let index = 0; index < count; index++) references.push({ pouName, editorType: 'sfc' })
+  }
+
   if (
     pou.body.language === 'st' ||
     pou.body.language === 'il' ||
     pou.body.language === 'python' ||
     pou.body.language === 'cpp'
   ) {
-    const bodyValue = pou.body.value as string
-    const lines = bodyValue.split('\n')
+    const editorType = pou.body.language
+    const bodyValue = typeof pou.body.value === 'string' ? pou.body.value : ''
     const variablePattern = new RegExp(`\\b${variableName}\\b`, 'gi')
-
-    lines.forEach((line, lineIndex) => {
-      let match
-      while ((match = variablePattern.exec(line)) !== null) {
-        references.push({
-          pouName,
-          editorType: pou.body.language as 'st' | 'il' | 'python' | 'cpp',
-          lineNumber: lineIndex + 1,
-          columnStart: match.index,
-          columnEnd: match.index + variableName.length,
-        })
-      }
-    })
+    const matches =
+      editorType === 'st' || editorType === 'il'
+        ? stCodeMatches(bodyValue, variablePattern)
+        : [...bodyValue.matchAll(variablePattern)]
+    for (const match of matches) {
+      const before = bodyValue.slice(0, match.index)
+      const lineStart = before.lastIndexOf('\n') + 1
+      references.push({
+        pouName,
+        editorType,
+        lineNumber: before.split('\n').length,
+        columnStart: match.index - lineStart,
+        columnEnd: match.index - lineStart + variableName.length,
+      })
+    }
   }
 }
 
@@ -294,6 +331,8 @@ export function propagateVariableRename(
     }) => void
   },
   scope?: 'local' | 'global',
+  /** Called with each POU whose body or diagram the rename changed, to mark it unsaved. */
+  onChanged: (pouName: string) => void = () => undefined,
 ): void {
   if (scope === 'global') {
     pous.forEach((pou) => {
@@ -313,7 +352,18 @@ export function propagateVariableRename(
   const textBasedRefsByPou = new Map<string, VariableReferenceLocation[]>()
   const graphicalRefs: VariableReferenceLocation[] = []
 
+  const chartNames = new Set(references.filter((ref) => ref.editorType === 'sfc').map((ref) => ref.pouName))
+  chartNames.forEach((pouName) => {
+    const pou = pous.find((p) => p.name === pouName)
+    if (!pou || pou.body.language !== 'sfc' || !isSfcChart(pou.body.value)) return
+    const chart = renameVariableReferences(pou.body.value, oldName, newName)
+    if (chart === pou.body.value) return
+    projectActions.updatePou({ name: pouName, content: { language: 'sfc', value: chart } })
+    onChanged(pouName)
+  })
+
   references.forEach((ref) => {
+    if (ref.editorType === 'sfc') return
     if (ref.editorType === 'st' || ref.editorType === 'il' || ref.editorType === 'python' || ref.editorType === 'cpp') {
       const pouRefs = textBasedRefsByPou.get(ref.pouName) || []
       pouRefs.push(ref)
@@ -335,7 +385,10 @@ export function propagateVariableRename(
 
     try {
       const variablePattern = new RegExp(`\\b${oldName}\\b`, 'g')
-      const updatedBody = bodyValue.replace(variablePattern, newName)
+      const updatedBody =
+        language === 'st' || language === 'il'
+          ? replaceInStCode(bodyValue, variablePattern, newName)
+          : bodyValue.replace(variablePattern, newName)
 
       projectActions.updatePou({
         name: pouName,
@@ -344,6 +397,7 @@ export function propagateVariableRename(
           value: updatedBody,
         },
       })
+      onChanged(pouName)
     } catch (error) {
       console.error('Error updating POU body:', error)
     }
@@ -375,6 +429,7 @@ export function propagateVariableRename(
               },
             },
           })
+          onChanged(ref.pouName)
         }
       } else if (ref.elementType === 'block-instance') {
         const data = node.data as { variable?: PLCVariable | { name?: string } }
@@ -391,6 +446,7 @@ export function propagateVariableRename(
               },
             },
           })
+          onChanged(ref.pouName)
         }
       } else if (ref.elementType === 'block-connection' && ref.connectionIndex !== undefined) {
         const data = node.data as {
@@ -425,6 +481,7 @@ export function propagateVariableRename(
               },
             },
           })
+          onChanged(ref.pouName)
         }
       }
     } else if (ref.editorType === 'fbd' && ref.nodeId) {
@@ -448,6 +505,7 @@ export function propagateVariableRename(
               },
             },
           })
+          onChanged(ref.pouName)
         }
       } else if (ref.elementType === 'block-instance') {
         const data = node.data as { variable?: PLCVariable | { name?: string } }
@@ -463,6 +521,7 @@ export function propagateVariableRename(
               },
             },
           })
+          onChanged(ref.pouName)
         }
       } else if (ref.elementType === 'block-connection' && ref.connectionIndex !== undefined) {
         const data = node.data as {
@@ -496,6 +555,7 @@ export function propagateVariableRename(
               },
             },
           })
+          onChanged(ref.pouName)
         }
       }
     }

@@ -60,10 +60,13 @@ describe('shared/utils', () => {
       })
     })
 
-    it('creates a program with SFC language and empty string body', () => {
+    it('creates a program with SFC language and the starting chart as its body', () => {
       const result = createPouObject({ type: 'program', name: 'SfcProg', language: 'sfc' })
       expect(result.type).toBe('program')
-      expect(result.data.body).toEqual({ language: 'sfc', value: '' })
+      expect(result.data.body).toMatchObject({
+        language: 'sfc',
+        value: { sequence: [{ kind: 'step', name: 'Init', initial: true }, { kind: 'transition' }, { kind: 'jump' }] },
+      })
     })
 
     it('creates a function with returnType defaulting to BOOL', () => {

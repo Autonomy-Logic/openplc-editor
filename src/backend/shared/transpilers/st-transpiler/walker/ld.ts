@@ -125,9 +125,18 @@ function locId(node: RFNode): number | string {
   return node.id
 }
 
+/** `base`, or `base_2`, `base_3`, … when it is already declared; recorded as declared. */
+function uniqueName(declared: Set<string>, base: string): string {
+  let name = base
+  for (let n = 2; declared.has(name); n++) name = `${base}_${n}`
+  declared.add(name)
+  return name
+}
+
 /* ─────────────────────────── public entry ───────────────────────────────── */
 
-export function emitLdBody(body: RFBody, typeContext?: TypeContext): EmitResult {
+/** `reserved`: names already declared where the body runs; synthesised variables take other names. */
+export function emitLdBody(body: RFBody, typeContext?: TypeContext, reserved: Iterable<string> = []): EmitResult {
   // POU name doesn't influence body emission today (it's only the
   // first element of the `Location` tuples used for source-map back-
   // references).  Hard-code a sentinel; the orchestrator can pass a
@@ -140,7 +149,7 @@ export function emitLdBody(body: RFBody, typeContext?: TypeContext): EmitResult 
     outgoing: new Map(),
     program: [],
     currentIndent: '  ',
-    declaredVars: new Set(),
+    declaredVars: new Set(reserved),
     triggerVars: [],
     functionTempVars: [],
     emittedBlocks: new Set(),
@@ -754,7 +763,7 @@ function emitFunctionCall(state: WalkerState, node: RFNode, data: BlockData): vo
   let primaryFormal = ''
   for (let i = 0; i < data.outputs.length; i++) {
     const out = data.outputs[i]
-    const tempName = `_TMP_${data.typeName}${data.numericId}_${out}`
+    const tempName = uniqueName(state.declaredVars, `_TMP_${data.typeName}${data.numericId}_${out}`)
     const tempType = state.connTypes.get(pinOut(node.id, out)) ?? (out === 'ENO' ? 'BOOL' : 'ANY')
     state.functionTempVars.push({
       name: tempName,

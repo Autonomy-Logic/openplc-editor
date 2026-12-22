@@ -20,7 +20,8 @@ export interface ApiProjectFiles {
     remote?: Record<string, string>
     servers?: Record<string, string>
   }
-  pous: Record<string, Record<string, string>>
+  /** By POU type folder, then file name; an SFC POU is a nested folder. */
+  pous: Record<string, Record<string, string | Record<string, string>>>
   datatypes?: Record<string, string>
   hmi?: ApiHmiFiles
   /** Legacy top-level server slot. Read as a fallback, never written. */
@@ -47,7 +48,7 @@ export const ApiProjectFilesSchema = z.object({
   'library.json': z.string().optional(),
   'plcopen-pending-import.xml': z.string().optional(),
   devices: DevicesSchema.optional(),
-  pous: z.record(z.string(), FileMapSchema).optional(),
+  pous: z.record(z.string(), z.record(z.string(), z.union([z.string(), FileMapSchema]))).optional(),
   datatypes: FileMapSchema.optional(),
   hmi: HmiSchema.optional(),
   servers: FileMapSchema.optional(),
@@ -70,7 +71,12 @@ export function getInEnvelope(env: IncomingApiProjectFiles, relativePath: string
     return env.devices?.servers?.[parts[2]] ?? env.servers?.[parts[2]]
   }
   if (parts.length === 3 && parts[0] === 'pous') {
-    return env.pous?.[parts[1]]?.[parts[2]]
+    const file = env.pous?.[parts[1]]?.[parts[2]]
+    return typeof file === 'string' ? file : undefined
+  }
+  if (parts.length === 4 && parts[0] === 'pous') {
+    const folder = env.pous?.[parts[1]]?.[parts[2]]
+    return typeof folder === 'object' ? folder[parts[3]] : undefined
   }
   if (parts.length === 2 && parts[0] === 'datatypes') {
     return env.datatypes?.[parts[1]]
@@ -130,6 +136,13 @@ export function setInEnvelope(env: IncomingApiProjectFiles, relativePath: string
     if (!env.pous) env.pous = {}
     if (!env.pous[parts[1]]) env.pous[parts[1]] = {}
     env.pous[parts[1]][parts[2]] = content
+    return
+  }
+  if (parts.length === 4 && parts[0] === 'pous') {
+    if (!env.pous) env.pous = {}
+    if (!env.pous[parts[1]]) env.pous[parts[1]] = {}
+    const folder = env.pous[parts[1]][parts[2]]
+    env.pous[parts[1]][parts[2]] = { ...(typeof folder === 'object' ? folder : {}), [parts[3]]: content }
     return
   }
   if (parts.length === 2 && parts[0] === 'datatypes') {
@@ -241,7 +254,13 @@ export function apiFilesToRaw(projectPath: string, files: IncomingApiProjectFile
   const pouFiles = []
   for (const [category, categoryFiles] of Object.entries(files.pous ?? {})) {
     for (const [filename, content] of Object.entries(categoryFiles)) {
-      pouFiles.push({ relativePath: `pous/${category}/${filename}`, content })
+      if (typeof content === 'string') {
+        pouFiles.push({ relativePath: `pous/${category}/${filename}`, content })
+        continue
+      }
+      for (const [nested, nestedContent] of Object.entries(content)) {
+        pouFiles.push({ relativePath: `pous/${category}/${filename}/${nested}`, content: nestedContent })
+      }
     }
   }
   const serverFiles = []

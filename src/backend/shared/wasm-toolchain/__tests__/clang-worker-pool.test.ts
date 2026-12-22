@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from '@jest/globals'
 import {
   ClangWorkerPool,
   JOB_DEADLINE_MS,
+  LARGE_BUILD_JOBS,
   parseClangWorkerReply,
   WasmToolchainLoadError,
   WORKER_LOAD_DEADLINE_MS,
@@ -666,6 +667,27 @@ describe('ClangWorkerPool while held', () => {
     }
     await expect(Promise.all(runs)).resolves.toHaveLength(5)
     expect(mechanism.started).toBe(3)
+  })
+
+  it('grows for a large build while not held, and is back to one worker after release', async () => {
+    const mechanism = new CountingClangMechanism()
+    mechanism.memory = GIB + 2 * 640 * MIB
+    mechanism.coreCount = 8
+    const pool = new ClangWorkerPool(mechanism)
+
+    expect(pool.concurrencyFor(LARGE_BUILD_JOBS - 1)).toBe(1)
+    expect(pool.concurrencyFor(LARGE_BUILD_JOBS)).toBe(3)
+    const runs = Array.from({ length: 5 }, (_, i) => pool.run(job(`u${i}.c`)))
+    await flushMicrotasks()
+    expect(mechanism.started).toBe(3)
+    for (let round = 0; round < 3; round++) {
+      for (const w of mechanism.workers) w.answerNext()
+      await flushMicrotasks()
+    }
+    await expect(Promise.all(runs)).resolves.toHaveLength(5)
+
+    await pool.release()
+    expect(pool.concurrency).toBe(1)
   })
 
   it('stays on one worker where the platform cannot tell its free memory', async () => {

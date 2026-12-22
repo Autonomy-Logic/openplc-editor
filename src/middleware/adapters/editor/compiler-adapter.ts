@@ -58,6 +58,7 @@ export interface IpcProjectData {
       documentation: string
     }
   }>
+  sfcBlocks?: PLCProjectData['sfcBlocks']
   configuration: PLCProjectData['configurations']
   servers?: PLCProjectData['servers']
   remoteDevices?: PLCProjectData['remoteDevices']
@@ -96,6 +97,7 @@ function toIpcProjectData(data: PLCProjectData & { originalCppPous?: unknown[] }
     // per-POU `VAR_EXTERNAL` from this field alone.
     globalVariableLists: data.globalVariableLists,
     pous: data.pous.map(portPouToIpcPou),
+    ...(data.sfcBlocks ? { sfcBlocks: data.sfcBlocks } : {}),
     configuration: data.configurations,
     servers: data.servers,
     remoteDevices: data.remoteDevices,

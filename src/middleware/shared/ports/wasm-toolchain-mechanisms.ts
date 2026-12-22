@@ -23,6 +23,8 @@ export interface WasmClangJobResult {
 export interface WasmClangRunner {
   /** Jobs that may run at once: 1, or more while held and the memory allows (`setHeld`). */
   readonly concurrency: number
+  /** Concurrency for a build of `jobs` jobs: `concurrency`, or more for a large build. Absent: `concurrency`. */
+  concurrencyFor?(jobs: number): number
   /**
    * Gets the toolchain's files ready through the mechanism; starts no worker. A success is kept; a failure is not, so
    * the next call tries again.

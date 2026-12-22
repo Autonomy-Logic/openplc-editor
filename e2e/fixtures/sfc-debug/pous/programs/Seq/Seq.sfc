@@ -1,0 +1,125 @@
+PROGRAM Seq
+  VAR
+    Start : SFC_STEP := (_X := TRUE, _FIRST := TRUE);
+    Run : SFC_STEP;
+    A1 : SFC_STEP;
+    A2 : SFC_STEP;
+    W1 : SFC_STEP;
+    W2 : SFC_STEP;
+    W3 : SFC_STEP;
+    W4 : SFC_STEP;
+    W5 : SFC_STEP;
+    W6 : SFC_STEP;
+    W7 : SFC_STEP;
+    W8 : SFC_STEP;
+    W9 : SFC_STEP;
+    W10 : SFC_STEP;
+    W11 : SFC_STEP;
+    W12 : SFC_STEP;
+    W13 : SFC_STEP;
+    W14 : SFC_STEP;
+    W15 : SFC_STEP;
+    W16 : SFC_STEP;
+    W17 : SFC_STEP;
+    W18 : SFC_STEP;
+    W19 : SFC_STEP;
+    W20 : SFC_STEP;
+    W21 : SFC_STEP;
+    W22 : SFC_STEP;
+    W23 : SFC_STEP;
+    W24 : SFC_STEP;
+    W25 : SFC_STEP;
+    W26 : SFC_STEP;
+    W27 : SFC_STEP;
+    W28 : SFC_STEP;
+    W29 : SFC_STEP;
+    W30 : SFC_STEP;
+    _Count : SFC_ACTION;
+    Lamp : BOOL;
+    Pump : BOOL;
+    Hold : BOOL;
+    Cycles : DINT;
+    Spare : BOOL;
+  END_VAR
+
+INITIAL_STEP Start
+  N Lamp
+TRANSITION := Start.T > T#3s;
+STEP Run
+  N Pump
+  N Count()
+ALTERNATIVE
+  BRANCH
+    TRANSITION := Cycles > 5 AND Hold AND Start.T > T#1s;
+    STEP A1
+      N Lamp
+    TRANSITION := Hold;
+  BRANCH
+    TRANSITION := Hold AND Cycles > 5;
+    STEP A2
+      N Pump
+    TRANSITION := Hold;
+END_ALTERNATIVE
+STEP W1
+TRANSITION := Hold;
+STEP W2
+TRANSITION := Hold;
+STEP W3
+TRANSITION := Hold;
+STEP W4
+TRANSITION := Hold;
+STEP W5
+TRANSITION := Hold;
+STEP W6
+TRANSITION := Hold;
+STEP W7
+TRANSITION := Hold;
+STEP W8
+TRANSITION := Hold;
+STEP W9
+TRANSITION := Hold;
+STEP W10
+TRANSITION := Hold;
+STEP W11
+TRANSITION := Hold;
+STEP W12
+TRANSITION := Hold;
+STEP W13
+TRANSITION := Hold;
+STEP W14
+TRANSITION := Hold;
+STEP W15
+TRANSITION := Hold;
+STEP W16
+TRANSITION := Hold;
+STEP W17
+TRANSITION := Hold;
+STEP W18
+TRANSITION := Hold;
+STEP W19
+TRANSITION := Hold;
+STEP W20
+TRANSITION := Hold;
+STEP W21
+TRANSITION := Hold;
+STEP W22
+TRANSITION := Hold;
+STEP W23
+TRANSITION := Hold;
+STEP W24
+TRANSITION := Hold;
+STEP W25
+TRANSITION := Hold;
+STEP W26
+TRANSITION := Hold;
+STEP W27
+TRANSITION := Hold;
+STEP W28
+TRANSITION := Hold;
+STEP W29
+TRANSITION := Hold;
+STEP W30
+TRANSITION := Hold;
+JUMP Start
+
+END_PROGRAM
