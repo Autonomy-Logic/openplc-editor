@@ -66,6 +66,22 @@ describe('AgentShell', () => {
     ['mkdir pous/extra', 'creating folders in the project is refused'],
     ['echo {} > project.json', 'configuration changes only through openplc commands'],
     [`cp ${MAIN} pous/programs/copy.st`, 'creating files in the project is refused'],
+    ['echo x > /tmp/../project/pous/programs/extra.st', 'creating files in the project is refused'],
+    ['cd /tmp && echo x > ../project/pous/programs/extra.st', 'creating files in the project is refused'],
+    [`rm /tmp/../project/${MAIN}`, 'deleting is refused'],
+    ['echo x > /skills/extra.md', 'read-only'],
+    ['echo x > /packages/extra.txt', 'read-only'],
+    ['mkdir /skills/extra', 'read-only'],
+    ['echo x > /tmp/n && mv /tmp/n /skills/n', 'read-only'],
+    ['echo x > /tmp/n && mv /tmp/n /packages/n', 'read-only'],
+    ['echo x > /tmp/n && cp /tmp/n /packages/n', 'read-only'],
+    [`ln -s /tmp/x pous/programs/link.st`, 'links are not supported'],
+    [`ln ${MAIN} pous/programs/hard.st`, 'links are not supported'],
+    ['ln -s /tmp/x /tmp/link', 'links are not supported'],
+    [`chmod 777 ${MAIN}`, 'permissions of project files are fixed'],
+    ['chmod 777 /skills', 'read-only'],
+    ['mktemp -p /project/pous/programs', 'creating files in the project is refused'],
+    ['mktemp -p /skills', 'read-only'],
   ])('refuses %s', async (command, reason) => {
     const result = await shell.run(command)
     expect(result.exitCode).not.toBe(0)
@@ -106,6 +122,26 @@ describe('AgentShell', () => {
   it('keeps the working directory between commands', async () => {
     await shell.run('cd pous/programs')
     expect((await shell.run('pwd')).stdout.trim()).toBe('/project/pous/programs')
+  })
+
+  it('keeps the working directory and exit code of a command that fails after changing it', async () => {
+    const result = await shell.run('cd /tmp && false')
+    expect(result.exitCode).toBe(1)
+    expect(result.stdout).toBe('')
+    expect((await shell.run('pwd')).stdout).toBe('/tmp\n')
+  })
+
+  it.each([
+    ['with no end line', 'cat > note.txt <<EOF\nfirst\nsecond'],
+    ['whose end line has a trailing space', 'cat > note.txt <<EOF\nfirst\nsecond\nEOF '],
+    ['quoted, with no end line', "cat > note.txt <<'EOF'\nfirst\nsecond"],
+  ])('runs a here-document %s exactly as written', async (_name, heredoc) => {
+    const result = await shell.run(`cd /tmp && ${heredoc}`)
+    expect(result.stdout).toBe('')
+    const written = (await shell.run('cat /tmp/note.txt')).stdout
+    expect(written.startsWith('first\nsecond\n')).toBe(true)
+    expect(written).not.toMatch(/__rc|OPENPLC|exit/)
+    expect((await shell.run('pwd')).stdout).toBe('/tmp\n')
   })
 
   it('has no network, Python or JavaScript', async () => {

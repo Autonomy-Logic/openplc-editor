@@ -1,3 +1,4 @@
+import { getErrorMessage } from '../../utils/get-error-message'
 import { Bash, type CustomCommand } from '../../vendor/just-bash/browser'
 import { CANCELLED_MESSAGE, STOPPED_EXIT_CODE } from './commands/cancel'
 import { createOpenplcCommand } from './commands/openplc-command'
@@ -30,13 +31,10 @@ export const COMMAND_TIME_LIMIT_MS = 15 * 60_000
 
 export { STOPPED_EXIT_CODE }
 
-const CWD_MARKER = '__OPENPLC_CWD__'
 const DEFAULT_MAX_OUTPUT = 30_000
 
 const cut = (text: string, max: number): string =>
   text.length <= max ? text : `${text.slice(0, max)}\n[output cut: ${text.length - max} more characters]\n`
-
-const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
 const NOT_STARTED = 'openplc: the command was cancelled before it started\n'
 
@@ -119,19 +117,19 @@ export class AgentShell {
     await this.ready
     await this.fs.sync()
     const started = Date.now()
-    const script = `${command}\n__rc=$?\nprintf '\\n${CWD_MARKER}%s\\n' "$PWD"\nexit $__rc`
     let stdout = ''
     let stderr = ''
     let exitCode = 1
     try {
       if (!controller.signal.aborted) {
-        const result = await this.bash.exec(script, { cwd: this.cwd, rawScript: true, signal: controller.signal })
+        const result = await this.bash.exec(command, { cwd: this.cwd, rawScript: true, signal: controller.signal })
         stdout = result.stdout
         stderr = result.stderr
         exitCode = result.exitCode
+        this.cwd = result.env.PWD || this.cwd
       }
     } catch (error) {
-      stderr = `bash: ${errorText(error)}\n`
+      stderr = `bash: ${getErrorMessage(error)}\n`
     } finally {
       this.running = undefined
     }
@@ -140,11 +138,6 @@ export class AgentShell {
       exitCode = STOPPED_EXIT_CODE
     } else if (exitCode === STOPPED_EXIT_CODE && Date.now() - started >= this.timeLimitMs) {
       stderr = `openplc: the command ran longer than ${duration(this.timeLimitMs)} and was stopped; what it had already changed stays\n`
-    }
-    const at = stdout.lastIndexOf(`\n${CWD_MARKER}`)
-    if (at >= 0) {
-      this.cwd = stdout.slice(at + 1 + CWD_MARKER.length).trim() || this.cwd
-      stdout = stdout.slice(0, at)
     }
     await this.fs.reconcile()
     const notes = this.fs.takeNotes()
