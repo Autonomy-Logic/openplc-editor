@@ -11,7 +11,6 @@ import { appStore, editorPorts } from './composition-root'
 import { APP_VERSION } from './frontend/data/constants/app-version'
 import { registerAgentConsentDialog } from './frontend/services/agent-consent-dialog'
 import { installSkillBundle } from './frontend/services/ai-shell/skills'
-import { CreateEditorObjectFromTab } from './frontend/store/slices/tabs/utils'
 import { installMonacoCancellationGuard } from './frontend/utils/monaco-cancellation'
 import { catalogBaseUrl } from './middleware/adapters/editor/package-adapter'
 import { setShellEsiPort } from './middleware/shared/ports/esi-port-registry'
@@ -54,35 +53,6 @@ void loadPublishedSkills({
   if (result.ok) installSkillBundle(result.skills)
   else console.info(`[skills] keeping the installed skills: ${result.reason}`)
 })
-
-// End-to-end builds only: drives the agent's shell from a test until the chat panel does.
-if (process.env.OPENPLC_E2E_DEBUG_SEAM === '1') {
-  void import('./frontend/services/ai-shell/session').then(({ agentShellSession, openAgentReview }) => {
-    Object.assign(window, {
-      openplcAgentShell: {
-        run: (command: string) => agentShellSession(appStore).run(command),
-        review: () => openAgentReview(appStore),
-        // The changes list lives in the chat panel, which stays closed until the assistant is set up.
-        showChat: () => {
-          const actions = appStore.getState().aiActions
-          actions.setAIEnabled(true)
-          actions.setAIConsented(true)
-          actions.setChatOpen(true)
-        },
-        // Opens the source-control diff tab on `filePath`, with `head` standing in for its committed content.
-        showDiff: (filePath: string, head: string) => {
-          const state = appStore.getState()
-          state.versionControlActions.mergeHeadContent({ [filePath]: head })
-          const tab = { name: `Diff: ${filePath}`, elementType: { type: 'diff-viewer' as const, filePath } }
-          state.tabsActions.updateTabs(tab)
-          const model = state.editorActions.getEditorFromEditors(tab.name) ?? CreateEditorObjectFromTab(tab)
-          state.editorActions.addModel(model)
-          state.editorActions.setEditor(model)
-        },
-      },
-    })
-  })
-}
 
 const container = document.getElementById('root') as HTMLElement
 const root = createRoot(container)
