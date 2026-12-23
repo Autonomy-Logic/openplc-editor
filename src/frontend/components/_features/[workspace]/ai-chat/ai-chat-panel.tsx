@@ -39,6 +39,7 @@ import { AIToolStatus } from './ai-tool-status'
 import { readUsageCredits } from './usage-credits'
 import { endAgentAccount, useAgentTurn } from './use-agent-turn'
 import { useAssistantAccess } from './use-assistant-access'
+import { useOpenAgentSession } from './use-open-agent-session'
 import { useStickToBottom } from './use-stick-to-bottom'
 
 const SIGN_IN_TEXT = 'Sign in to Autonomy Edge to use the assistant.'
@@ -131,11 +132,8 @@ export const AIChatPanel = () => {
     })()
   }, [ai, accountReady, userId, agentTransport, historyPort, store, setUsage, setSubscription])
 
-  // The session opens with the panel, so the balance shows before the first turn.
   const { available, balance, open: openSession } = agentTurn
-  useEffect(() => {
-    if (available && balance === null) void openSession()
-  }, [available, balance, openSession])
+  useOpenAgentSession(available, balance, openSession, userId)
 
   const messages = aiState.messages
 
