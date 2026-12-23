@@ -13,6 +13,7 @@
 import type * as PdfJsLib from 'pdfjs-dist'
 import { z } from 'zod'
 
+import { copyEsiRepository } from '../../../backend/shared/ethercat/esi-file-store'
 import { renderProjectToPdf } from '../../../backend/shared/print'
 import { parseRawProjectFiles } from '../../../backend/shared/utils/parse-project-files'
 import type { OpenPLCStore } from '../../../frontend/store'
@@ -54,6 +55,7 @@ import type {
 } from '../../shared/ports/types'
 import { isRemoteProjectPath } from '../../shared/ports/types'
 import { editorEdgeAccountPort } from './edge-account-adapter'
+import { editorEsiFiles } from './esi-adapter'
 import { applyPdfJsEnginePolyfills } from './services/pdf-export/pdfjs-engine-polyfills'
 
 /** Editor IPC POU shape (discriminated union). */
@@ -370,6 +372,13 @@ export function createEditorProjectAdapter(
 
     async trackRecentProject(projectPath: string): Promise<{ success: boolean; error?: string }> {
       return window.bridge.trackRecentProject(projectPath)
+    },
+
+    copyEsiRepository(fromProjectPath: string, toProjectPath: string): Promise<void> {
+      return copyEsiRepository(
+        editorEsiFiles(() => fromProjectPath),
+        editorEsiFiles(() => toProjectPath),
+      )
     },
 
     async readProjectFiles(projectPath: string): Promise<RawProjectFiles> {

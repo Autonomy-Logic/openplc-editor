@@ -69,4 +69,11 @@ export interface EsiPort {
    * ident.
    */
   loadModuleFull(itemId: string, ident: string): Promise<Result<{ module: ESIModule }>>
+
+  /**
+   * Subscribe to a change of the repository's file list: a file added, a file removed, the
+   * repository cleared, or its scope (account, project) changed. A duplicate upload changes
+   * nothing and is not reported. Returns the function that ends the subscription.
+   */
+  onRepositoryChanged?(listener: () => void): () => void
 }

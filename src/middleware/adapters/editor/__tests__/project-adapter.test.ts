@@ -604,6 +604,28 @@ describe('createEditorProjectAdapter', () => {
     })
   })
 
+  describe('copyEsiRepository', () => {
+    it('reads the ESI folder of the first project and writes it to the second', async () => {
+      const folders: Record<string, Record<string, string>> = {
+        '/p/original': { 'repository.json': '{"version":3,"items":[]}', 'a.xml': '<a/>' },
+        '/p/copy': {},
+      }
+      Object.assign(window.bridge, {
+        esiFileRead: (path: string, name: string) =>
+          Promise.resolve({ ok: true, value: folders[path]?.[name] ?? null }),
+        esiFileList: (path: string) => Promise.resolve({ ok: true, value: Object.keys(folders[path] ?? {}) }),
+        esiFileWrite: (path: string, name: string, text: string) => {
+          folders[path] = { ...folders[path], [name]: text }
+          return Promise.resolve({ ok: true, value: undefined })
+        },
+      })
+
+      await adapter.copyEsiRepository?.('/p/original', '/p/copy')
+
+      expect(folders['/p/copy']).toEqual(folders['/p/original'])
+    })
+  })
+
   describe('deleteProject', () => {
     it('delegates to window.bridge.deleteProject with the project path', async () => {
       const result = await adapter.deleteProject('/p/some-project')

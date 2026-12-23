@@ -76,5 +76,5 @@ export function StatsTable<R>({ context, title, description, columns, rows, rowK
   )
 }
 
-export { formatNumber, formatRange } from './format-helpers'
+export { formatNumber, formatRange, NO_VALUE } from './format-helpers'
 export { RangeCell } from './range-cell'
