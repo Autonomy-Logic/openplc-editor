@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { decodeServerMessage } from '../decode-server-message'
+import { decodeServerMessage, UNKNOWN_ERROR_CODE } from '../decode-server-message'
 
 const accepts = (raw: unknown) => {
   const decoded = decodeServerMessage(raw)
@@ -21,7 +21,7 @@ describe('decodeServerMessage', () => {
       { type: 'session.error', error: { message: 'Update', code: 'unsupported_protocol' } },
       { type: 'turn.queued', turn: 't1', position: 2 },
       { type: 'turn.started', turn: 't1', conversationId: 'c1' },
-      { type: 'rpc.exec', id: 'r1', command: 'ls /project' },
+      { type: 'rpc.exec', id: 'r1', turn: 't1', command: 'ls /project' },
       { type: 'event', turn: 't1', text: 'Hello' },
       { type: 'event', turn: 't1', command: { command: 'ls', description: 'Listing' } },
       { type: 'event', turn: 't1', command: { command: 'ls' } },
@@ -52,24 +52,72 @@ describe('decodeServerMessage', () => {
     expect(refuses('turn.done')).toBe('message must be an object')
   })
 
-  it('refuses unknown fields, at any depth', () => {
-    expect(refuses({ type: 'turn.queued', turn: 't1', position: 1, eta: 3 })).toContain('unknown field "eta"')
-    expect(refuses({ type: 'turn.done', turn: 't', usage: { credits: 0, tokens: 0, usd: 0 }, balance: 0 })).toContain(
-      'unknown field "usd"',
-    )
-    expect(refuses({ type: 'event', turn: 't', command: { command: 'ls', cwd: '/' } })).toContain('unknown field "cwd"')
+  it('ignores unknown fields, at any depth', () => {
+    expect(accepts({ type: 'turn.queued', turn: 't1', position: 1, eta: 3 })).toEqual({
+      type: 'turn.queued',
+      turn: 't1',
+      position: 1,
+    })
+    expect(accepts({ type: 'turn.done', turn: 't', usage: { credits: 0, tokens: 0, usd: 0 }, balance: 0 })).toEqual({
+      type: 'turn.done',
+      turn: 't',
+      usage: { credits: 0, tokens: 0 },
+      balance: 0,
+    })
+    expect(accepts({ type: 'event', turn: 't', command: { command: 'ls', cwd: '/' }, seq: 4 })).toEqual({
+      type: 'event',
+      turn: 't',
+      command: { command: 'ls' },
+    })
+    expect(accepts({ type: 'rpc.exec', id: 'r1', turn: 't1', command: 'ls', timeoutMs: 5 })).toEqual({
+      type: 'rpc.exec',
+      id: 'r1',
+      turn: 't1',
+      command: 'ls',
+    })
+    expect(
+      accepts({
+        type: 'turn.done',
+        turn: 't1',
+        usage: { credits: 0, tokens: 0 },
+        balance: 0,
+        transcript: { sessionId: 's1', data: 'AAAA', size: 3 },
+      }),
+    ).toMatchObject({ transcript: { sessionId: 's1', data: 'AAAA' } })
+  })
+
+  it('drops the tiers it does not know from models', () => {
+    expect(accepts({ type: 'session.ready', balance: 3, models: ['expert', 'basic', 7, 'advanced'] })).toEqual({
+      type: 'session.ready',
+      balance: 3,
+      models: ['basic', 'advanced'],
+    })
+  })
+
+  it('reads an error code it does not know as the generic one', () => {
+    expect(UNKNOWN_ERROR_CODE).toBe('agent_failed')
+    expect(accepts({ type: 'session.error', error: { message: 'x', code: 'teapot' } })).toEqual({
+      type: 'session.error',
+      error: { message: 'x', code: UNKNOWN_ERROR_CODE },
+    })
+    expect(accepts({ type: 'event', turn: 't1', error: { message: 'x', code: 'teapot' } })).toEqual({
+      type: 'event',
+      turn: 't1',
+      error: { message: 'x', code: UNKNOWN_ERROR_CODE },
+    })
   })
 
   it('refuses values of the wrong type', () => {
     expect(refuses({ type: 'session.ready', balance: '3', models: [] })).toBe('balance must be a number')
-    expect(refuses({ type: 'session.ready', balance: 3, models: ['expert'] })).toBe('models has an unknown tier')
+    expect(refuses({ type: 'session.ready', balance: 3, models: 'basic' })).toBe('models must be an array')
     expect(refuses({ type: 'session.ready', balance: Number.NaN, models: [] })).toBe('balance must be a number')
     expect(refuses({ type: 'turn.started', turn: 't1', conversationId: '' })).toBe('conversationId must not be empty')
-    expect(refuses({ type: 'rpc.exec', id: 'r1', command: 7 })).toBe('command must be a string')
+    expect(refuses({ type: 'rpc.exec', id: 'r1', turn: 't1', command: 7 })).toBe('command must be a string')
+    expect(refuses({ type: 'rpc.exec', id: 'r1', command: 'ls' })).toBe('turn must be a string')
+    expect(refuses({ type: 'rpc.exec', id: 'r1', turn: '', command: 'ls' })).toBe('turn must not be empty')
     expect(refuses({ type: 'turn.done', turn: 't1', usage: null, balance: 0 })).toBe('usage must be an object')
-    expect(refuses({ type: 'session.error', error: { message: 'x', code: 'teapot' } })).toBe(
-      'code is not a known error code',
-    )
+    expect(refuses({ type: 'session.error', error: { message: 'x', code: 7 } })).toBe('code must be a string')
+    expect(refuses({ type: 'session.error', error: { code: 'agent_failed' } })).toBe('message must be a string')
   })
 
   it('refuses a transcript that is not an id and base64', () => {
@@ -83,7 +131,6 @@ describe('decodeServerMessage', () => {
     expect(refuses(done({ sessionId: 's 1', data: 'AAAA' }))).toBe('transcript.sessionId is not an id')
     expect(refuses(done({ sessionId: 's1', data: 'A*AA' }))).toBe('transcript.data is not base64')
     expect(refuses(done({ sessionId: 's1', data: '' }))).toBe('data must not be empty')
-    expect(refuses(done({ sessionId: 's1', data: 'AAAA', size: 3 }))).toContain('unknown field "size"')
     expect(refuses(done('AAAA'))).toBe('transcript must be an object')
   })
 

@@ -158,6 +158,8 @@ export interface TurnStartedMessage {
 export interface RpcExecMessage {
   type: 'rpc.exec'
   id: string
+  /** The turn the command belongs to. */
+  turn: string
   command: string
 }
 

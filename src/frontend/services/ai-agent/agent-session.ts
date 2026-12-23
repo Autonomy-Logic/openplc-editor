@@ -62,7 +62,7 @@ const STOPPED_COMMAND: AgentShellResult = {
 
 const NO_TURN_COMMAND: AgentShellResult = {
   stdout: '',
-  stderr: 'openplc: no turn of this session is running; the command did not run\n',
+  stderr: 'openplc: the turn of this command is not running; the command did not run\n',
   exitCode: 124,
 }
 
@@ -231,16 +231,17 @@ export function createAgentSessionRunner(deps: AgentSessionDeps): AgentSessionRu
     connection.turns.clear()
   }
 
-  const answerCommand = async (connection: Connection, id: string, command: string): Promise<void> => {
-    const turns = [...connection.turns.values()]
+  /** Runs a command only for a turn of this connection that is registered and not stopping. */
+  const answerCommand = async (connection: Connection, id: string, turn: string, command: string): Promise<void> => {
+    const events = connection.turns.get(turn)
     let result: AgentShellResult
     if (connection !== current || !belongsHere(connection)) {
       endConnection(connection, SESSION_CHANGED)
       return
     }
-    if (turns.length === 0) {
+    if (events === undefined) {
       result = NO_TURN_COMMAND
-    } else if (turns.every((events) => events.stopping)) {
+    } else if (events.stopping) {
       result = STOPPED_COMMAND
     } else {
       try {
@@ -291,7 +292,7 @@ export function createAgentSessionRunner(deps: AgentSessionDeps): AgentSessionRu
         return
       }
       case 'rpc.exec':
-        void answerCommand(connection, message.id, message.command)
+        void answerCommand(connection, message.id, message.turn, message.command)
         return
       case 'turn.queued':
         connection.turns.get(message.turn)?.push({ type: 'queued', position: message.position })

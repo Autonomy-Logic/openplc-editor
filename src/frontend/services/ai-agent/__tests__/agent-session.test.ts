@@ -208,13 +208,13 @@ describe('the agent session runner', () => {
     await settle()
     edge.ready()
     await settle()
-    edge.emit({ type: 'rpc.exec', id: 'r1', command: 'openplc build' })
+    edge.emit({ type: 'rpc.exec', id: 'r1', turn: edge.turnId(), command: 'openplc build' })
     await settle()
     execResult = () => Promise.reject(new Error('shell gone'))
-    edge.emit({ type: 'rpc.exec', id: 'r2', command: 'ls' })
+    edge.emit({ type: 'rpc.exec', id: 'r2', turn: edge.turnId(), command: 'ls' })
     await settle()
     execResult = () => Promise.resolve({ stdout: 'x'.repeat(2_000_010), stderr: '', exitCode: 2.5 })
-    edge.emit({ type: 'rpc.exec', id: 'r3', command: 'cat big' })
+    edge.emit({ type: 'rpc.exec', id: 'r3', turn: edge.turnId(), command: 'cat big' })
     await settle()
     expect(commands).toEqual(['openplc build', 'ls', 'cat big'])
     const results = edge.sent('rpc.result')
@@ -305,7 +305,7 @@ describe('the agent session runner', () => {
       await settle()
       const id = edge.turnId()
       controller.abort()
-      edge.emit({ type: 'rpc.exec', id: 'r1', command: 'rm -rf /project' })
+      edge.emit({ type: 'rpc.exec', id: 'r1', turn: id, command: 'rm -rf /project' })
       await settle()
       expect(commands).toEqual([])
       expect(edge.sent('rpc.result')[0]?.exitCode).toBe(124)
@@ -717,7 +717,7 @@ describe('the agent session runner', () => {
 
       project = 'proj_2'
       location = { storage: 'cloud', projectId: 'proj_2' }
-      edge.emit({ type: 'rpc.exec', id: 'r1', command: 'rm -rf /project' }, old)
+      edge.emit({ type: 'rpc.exec', id: 'r1', turn: edge.turnId(old), command: 'rm -rf /project' }, old)
       await first.done
       expect(commands).toEqual([])
       expect(old.closed).toBe(true)
@@ -827,7 +827,7 @@ describe('the agent session runner', () => {
     await settle()
     edge.emit({ type: 'turn.done', turn: edge.turnId(), usage: { credits: 0, tokens: 0 }, balance: 1 })
     await turn.done
-    edge.emit({ type: 'rpc.exec', id: 'late', command: 'echo late' })
+    edge.emit({ type: 'rpc.exec', id: 'late', turn: edge.turnId(), command: 'echo late' })
     await settle()
     expect(commands).toEqual([])
     expect(edge.sent('rpc.result')).toEqual([
@@ -835,7 +835,7 @@ describe('the agent session runner', () => {
         type: 'rpc.result',
         id: 'late',
         stdout: '',
-        stderr: 'openplc: no turn of this session is running; the command did not run\n',
+        stderr: 'openplc: the turn of this command is not running; the command did not run\n',
         exitCode: 124,
       },
     ])
@@ -850,10 +850,69 @@ describe('the agent session runner', () => {
     await settle()
     controller.abort()
     await turn.done
-    edge.emit({ type: 'rpc.exec', id: 'after', command: 'echo after' })
+    edge.emit({ type: 'rpc.exec', id: 'after', turn: edge.turnId(), command: 'echo after' })
     await settle()
     expect(commands).toEqual([])
     expect(edge.sent('rpc.result')[0]?.exitCode).toBe(124)
+  })
+
+  it('stop, time out, new turn, late rpc.exec: runs only the commands of the new turn', async () => {
+    const { runner } = make()
+    const controller = new AbortController()
+    const stopped = collect(runner('Hi', turnOptions({ signal: controller.signal })))
+    await settle()
+    edge.ready()
+    await settle()
+    const old = edge.turnId()
+    edge.emit({ type: 'turn.started', turn: old, conversationId: 'c1' })
+    controller.abort()
+    await stopped.done
+    expect(stopped.events.at(-1)).toEqual({ type: 'done', note: 'Stopped.' })
+
+    const next = collect(runner('Next', turnOptions()))
+    await settle()
+    expect(edge.sockets).toHaveLength(1)
+    const fresh = edge.sent('turn.start')[1]?.turn
+    expect(fresh).toBe('turn-2')
+    edge.emit({ type: 'rpc.exec', id: 'late', turn: old, command: 'rm -rf /project' })
+    edge.emit({ type: 'rpc.exec', id: 'unknown', turn: 'turn-9', command: 'rm -rf /project' })
+    await settle()
+    expect(commands).toEqual([])
+    expect(edge.sent('rpc.result').map(({ id, exitCode }) => ({ id, exitCode }))).toEqual([
+      { id: 'late', exitCode: 124 },
+      { id: 'unknown', exitCode: 124 },
+    ])
+
+    edge.emit({ type: 'rpc.exec', id: 'own', turn: 'turn-2', command: 'openplc build' })
+    await settle()
+    expect(commands).toEqual(['openplc build'])
+    expect(edge.sent('rpc.result')[2]).toMatchObject({ id: 'own', exitCode: 0 })
+    edge.emit({ type: 'turn.done', turn: 'turn-2', usage: { credits: 0, tokens: 0 }, balance: 1 })
+    await next.done
+  })
+
+  it('refuses the commands of a stopping turn while another turn of the session runs', async () => {
+    const { runner } = make()
+    const controller = new AbortController()
+    const stopping = collect(runner('Hi', turnOptions({ signal: controller.signal })))
+    await settle()
+    edge.ready()
+    await settle()
+    const running = collect(runner('Also', turnOptions()))
+    await settle()
+    const [first, second] = edge.sent('turn.start').map((start) => start.turn)
+    controller.abort()
+    edge.emit({ type: 'rpc.exec', id: 'r1', turn: first, command: 'rm -rf /project' })
+    edge.emit({ type: 'rpc.exec', id: 'r2', turn: second, command: 'ls' })
+    await settle()
+    expect(commands).toEqual(['ls'])
+    expect(edge.sent('rpc.result').map(({ id, exitCode }) => ({ id, exitCode }))).toEqual([
+      { id: 'r1', exitCode: 124 },
+      { id: 'r2', exitCode: 0 },
+    ])
+    edge.emit({ type: 'turn.done', turn: first, note: 'Stopped.', usage: { credits: 0, tokens: 0 }, balance: 1 })
+    edge.emit({ type: 'turn.done', turn: second, usage: { credits: 0, tokens: 0 }, balance: 1 })
+    await Promise.all([stopping.done, running.done])
   })
 
   it('says so, and names no conversation, when the runner gives an id the history cannot store', async () => {

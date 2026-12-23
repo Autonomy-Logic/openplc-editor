@@ -1,6 +1,7 @@
 /**
- * Strict decoder for the messages the agent runner sends to the editor (protocol version 1). Unknown message types,
- * unknown fields and values of the wrong type are refused.
+ * Decoder for the messages the agent runner sends to the editor (protocol version 1). Every field the editor reads is
+ * type-checked; unknown message types and values of the wrong type are refused. Additions are tolerated: unknown
+ * fields are ignored, unknown tiers are dropped from `models` and unknown error codes become {@link UNKNOWN_ERROR_CODE}.
  */
 import {
   AGENT_LIMITS,
@@ -33,6 +34,9 @@ const AGENT_ERROR_CODES: readonly AgentErrorCode[] = [
   'queue_full',
 ]
 
+/** The code an error code this editor does not know is read as. */
+export const UNKNOWN_ERROR_CODE: AgentErrorCode = 'agent_failed'
+
 type Fields = Record<string, unknown>
 
 class ServerDecodeError extends Error {}
@@ -48,12 +52,6 @@ function isRecord(value: unknown): value is Fields {
 function record(value: unknown, where: string): Fields {
   if (!isRecord(value)) fail(`${where} must be an object`)
   return value
-}
-
-function onlyKeys(value: Fields, allowed: readonly string[], where: string): void {
-  for (const key of Object.keys(value)) {
-    if (!allowed.includes(key)) fail(`${where}: unknown field "${key}"`)
-  }
 }
 
 function text(value: Fields, key: string): string {
@@ -79,10 +77,8 @@ function finite(value: Fields, key: string): number {
 }
 
 function errorCode(value: Fields, key: string): AgentErrorCode {
-  const field = value[key]
-  const match = AGENT_ERROR_CODES.find((code) => code === field)
-  if (match === undefined) fail(`${key} is not a known error code`)
-  return match
+  const field = text(value, key)
+  return AGENT_ERROR_CODES.find((code) => code === field) ?? UNKNOWN_ERROR_CODE
 }
 
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
@@ -90,7 +86,6 @@ const BASE64_PATTERN = /^[A-Za-z0-9+/]*={0,2}$/
 
 function decodeTranscript(raw: unknown): AgentTranscript {
   const transcript = record(raw, 'transcript')
-  onlyKeys(transcript, ['sessionId', 'data'], 'transcript')
   const sessionId = text(transcript, 'sessionId')
   if (!ID_PATTERN.test(sessionId)) fail('transcript.sessionId is not an id')
   const data = nonEmpty(transcript, 'data')
@@ -100,38 +95,29 @@ function decodeTranscript(raw: unknown): AgentTranscript {
 }
 
 function decodeSessionReady(raw: Fields): SessionReadyMessage {
-  onlyKeys(raw, ['type', 'conversationId', 'balance', 'models'], 'session.ready')
   const models = raw.models
   if (!Array.isArray(models)) fail('models must be an array')
   const message: SessionReadyMessage = {
     type: 'session.ready',
     balance: finite(raw, 'balance'),
-    models: models.map((model: unknown) => {
-      const tier = AGENT_TIERS.find((known) => known === model)
-      if (tier === undefined) fail('models has an unknown tier')
-      return tier
-    }),
+    models: models.flatMap((model: unknown) => AGENT_TIERS.filter((tier) => tier === model)),
   }
   if (raw.conversationId !== undefined) message.conversationId = nonEmpty(raw, 'conversationId')
   return message
 }
 
 function decodeSessionError(raw: Fields): SessionErrorMessage {
-  onlyKeys(raw, ['type', 'error'], 'session.error')
   const error = record(raw.error, 'error')
-  onlyKeys(error, ['message', 'code'], 'error')
   return { type: 'session.error', error: { message: text(error, 'message'), code: errorCode(error, 'code') } }
 }
 
 function decodeEvent(raw: Fields): TurnEventMessage {
-  onlyKeys(raw, ['type', 'turn', 'text', 'command', 'activity', 'error'], 'event')
   const turn = nonEmpty(raw, 'turn')
   const present = ['text', 'command', 'activity', 'error'].filter((key) => raw[key] !== undefined)
   if (present.length !== 1) fail('event must carry exactly one of text, command, activity and error')
   if (raw.text !== undefined) return { type: 'event', turn, text: text(raw, 'text') }
   if (raw.command !== undefined) {
     const command = record(raw.command, 'command')
-    onlyKeys(command, ['command', 'description'], 'command')
     const description = optionalText(command, 'description')
     return {
       type: 'event',
@@ -141,11 +127,9 @@ function decodeEvent(raw: Fields): TurnEventMessage {
   }
   if (raw.activity !== undefined) {
     const activity = record(raw.activity, 'activity')
-    onlyKeys(activity, ['description'], 'activity')
     return { type: 'event', turn, activity: { description: text(activity, 'description') } }
   }
   const error = record(raw.error, 'error')
-  onlyKeys(error, ['message', 'code'], 'error')
   const message = text(error, 'message')
   return {
     type: 'event',
@@ -155,9 +139,7 @@ function decodeEvent(raw: Fields): TurnEventMessage {
 }
 
 function decodeTurnDone(raw: Fields): TurnDoneMessage {
-  onlyKeys(raw, ['type', 'turn', 'note', 'usage', 'balance', 'transcript'], 'turn.done')
   const usage = record(raw.usage, 'usage')
-  onlyKeys(usage, ['credits', 'tokens'], 'usage')
   const note = optionalText(raw, 'note')
   return {
     type: 'turn.done',
@@ -177,18 +159,20 @@ function decode(raw: unknown): ServerToEditorMessage {
     case 'session.error':
       return decodeSessionError(message)
     case 'turn.queued':
-      onlyKeys(message, ['type', 'turn', 'position'], 'turn.queued')
       return { type: 'turn.queued', turn: nonEmpty(message, 'turn'), position: finite(message, 'position') }
     case 'turn.started':
-      onlyKeys(message, ['type', 'turn', 'conversationId'], 'turn.started')
       return {
         type: 'turn.started',
         turn: nonEmpty(message, 'turn'),
         conversationId: nonEmpty(message, 'conversationId'),
       }
     case 'rpc.exec':
-      onlyKeys(message, ['type', 'id', 'command'], 'rpc.exec')
-      return { type: 'rpc.exec', id: nonEmpty(message, 'id'), command: text(message, 'command') }
+      return {
+        type: 'rpc.exec',
+        id: nonEmpty(message, 'id'),
+        turn: nonEmpty(message, 'turn'),
+        command: text(message, 'command'),
+      }
     case 'event':
       return decodeEvent(message)
     case 'turn.done':
