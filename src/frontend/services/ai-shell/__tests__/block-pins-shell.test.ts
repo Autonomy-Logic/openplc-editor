@@ -2,7 +2,7 @@
 import { applyPouText, listProjectFiles } from '@root/frontend/services/save-actions'
 import type { OpenPLCStore } from '@root/frontend/store'
 import { createTestStore } from '@root/frontend/store/testing'
-import { updateFbdBlockToDefinition } from '@root/frontend/store/slices/fbd/utils/update-block'
+import { drawnInstance, updateFbdBlockToDefinition } from '@root/frontend/store/slices/fbd/utils/update-block'
 import { updateLadderBlockToDefinition } from '@root/frontend/store/slices/ladder/utils/update-block'
 import { blockDivergesFromDefinition, placedBlockVariant } from '@root/frontend/utils/graphical/block-definition'
 
@@ -299,6 +299,176 @@ describe("the editors' update block, the one function the badge and the agent ca
     const update = updateFbdBlockToDefinition(drawn, 'c1', context('Main'))
     if (!update?.ok) throw new Error('the block was not updated')
     expect(update.nodes.find((node) => node.id === 'c1')?.data.variable).toEqual({ name: 'GlobalCtl' })
+  })
+
+  it.each([
+    ['keeps the id of a drawn instance', { id: 'g1', name: 'GlobalCtl' }, { id: 'g1', name: 'GlobalCtl' }],
+    ['binds an empty name when the block draws an unnamed instance', { name: '' }, { name: '' }],
+  ])('%s', (_title, variable, bound) => {
+    const rung = store.getState().fbdFlows.find((flow) => flow.name === 'Main')?.rung
+    if (!rung) throw new Error('Main has no diagram')
+    const drawn = {
+      ...rung,
+      nodes: rung.nodes.map((node) => (node.id === 'c1' ? { ...node, data: { ...node.data, variable } } : node)),
+    }
+    const update = updateFbdBlockToDefinition(drawn, 'c1', context('Main'))
+    if (!update?.ok) throw new Error('the block was not updated')
+    expect(update.nodes.find((node) => node.id === 'c1')?.data.variable).toEqual(bound)
+  })
+
+  it.each([
+    ['no instance', {}, { name: '' }],
+    ['an instance that is not an object', { variable: 'C1' }, { name: '' }],
+    ['a null instance', { variable: null }, { name: '' }],
+    ['an instance with no name', { variable: { id: 'v1' } }, { name: '' }],
+    ['an instance whose name is not text', { variable: { name: 5 } }, { name: '' }],
+    ['an instance whose id is not text', { variable: { id: 7, name: 'C1' } }, { name: 'C1' }],
+    ['a named instance with its id', { variable: { id: 'v1', name: 'C1' } }, { id: 'v1', name: 'C1' }],
+  ])('reads the drawn instance of a block with %s', (_title, data, drawn) => {
+    expect(drawnInstance(data)).toEqual(drawn)
+  })
+
+  it('refuses an FBD block whose in-out pin has two feeds, and leaves the diagram as it was', () => {
+    const rung = store.getState().fbdFlows.find((flow) => flow.name === 'Main')?.rung
+    if (!rung) throw new Error('Main has no diagram')
+    const feedA = rung.edges.find((edge) => edge.target === 'c1' && edge.targetHandle === 'A')
+    const feedB = rung.edges.find((edge) => edge.target === 'c1' && edge.targetHandle === 'B')
+    if (!feedA || !feedB) throw new Error('c1 has no feeds on A and B')
+    const twoFeeds = {
+      ...rung,
+      nodes: rung.nodes.map((node) => {
+        const variant = placedBlockVariant(node.data)
+        if (node.id !== 'c1' || !variant) return node
+        const inOut = { ...variant.variables[0], name: 'S', class: 'inOut' }
+        return { ...node, data: { ...node.data, variant: { ...variant, variables: [...variant.variables, inOut] } } }
+      }),
+      edges: [
+        ...rung.edges,
+        { ...feedA, id: 'feed-s-1', targetHandle: 'S' },
+        { ...feedB, id: 'feed-s-2', targetHandle: 'S' },
+      ],
+    }
+    const before = structuredClone(twoFeeds)
+    const live = structuredClone(store.getState().fbdFlows)
+
+    expect(updateFbdBlockToDefinition(twoFeeds, 'c1', context('Main'))).toEqual({
+      ok: false,
+      ambiguousInOutPins: ['S'],
+    })
+    expect(twoFeeds).toEqual(before)
+    expect(store.getState().fbdFlows).toEqual(live)
+  })
+
+  it('drops a wire on a pin the old block does not have, and one with no pin name, and lists them', () => {
+    const rung = store.getState().fbdFlows.find((flow) => flow.name === 'Main')?.rung
+    if (!rung) throw new Error('Main has no diagram')
+    const feedA = rung.edges.find((edge) => edge.target === 'c1' && edge.targetHandle === 'A')
+    const readQ = rung.edges.find((edge) => edge.source === 'c1' && edge.sourceHandle === 'Q')
+    if (!feedA || !readQ) throw new Error('c1 has no wires on A and Q')
+    const stray = {
+      ...rung,
+      edges: [
+        ...rung.edges,
+        { ...feedA, id: 'stray-in', targetHandle: 'Ghost' },
+        { ...readQ, id: 'stray-out', sourceHandle: null },
+      ],
+    }
+    const update = updateFbdBlockToDefinition(stray, 'c1', context('Main'))
+    if (!update?.ok) throw new Error('the block was not updated')
+    expect([...update.droppedPins].sort()).toEqual(['', 'B', 'Ghost'])
+    expect(update.edges.map((edge) => edge.id)).not.toEqual(expect.arrayContaining(['stray-in']))
+    expect(update.edges.map((edge) => edge.id)).not.toEqual(expect.arrayContaining(['stray-out']))
+  })
+
+  /** `context` with the pins of Ctl named in `ids` carrying those variable ids. */
+  const contextWithPinIds = (pouName: string, ids: Record<string, string>) => {
+    const base = context(pouName)
+    const pous = base.project.pous.map((pou) =>
+      pou.name !== 'Ctl' || !pou.interface
+        ? pou
+        : {
+            ...pou,
+            interface: {
+              ...pou.interface,
+              variables: pou.interface.variables.map((pin) => (pin.name in ids ? { ...pin, id: ids[pin.name] } : pin)),
+            },
+          },
+    )
+    return { ...base, project: { ...base.project, pous } }
+  }
+
+  it('moves the wires of FBD pins renamed in the function block by their variable id', () => {
+    const rung = store.getState().fbdFlows.find((flow) => flow.name === 'Main')?.rung
+    if (!rung) throw new Error('Main has no diagram')
+    const renamed = {
+      nodes: rung.nodes.map((node) => {
+        const variant = placedBlockVariant(node.data)
+        if (node.id !== 'c1' || !variant) return node
+        const variables = variant.variables.map((pin) =>
+          pin.name === 'B'
+            ? { ...pin, id: 'pin-hold' }
+            : pin.name === 'Q'
+              ? { ...pin, name: 'Done', id: 'pin-q' }
+              : pin,
+        )
+        return { ...node, data: { ...node.data, variant: { ...variant, variables } } }
+      }),
+      edges: rung.edges.map((edge) =>
+        edge.source === 'c1' && edge.sourceHandle === 'Q' ? { ...edge, sourceHandle: 'Done' } : edge,
+      ),
+    }
+    const update = updateFbdBlockToDefinition(
+      { ...rung, ...renamed },
+      'c1',
+      contextWithPinIds('Main', { Hold: 'pin-hold', Q: 'pin-q' }),
+    )
+    if (!update?.ok) throw new Error('the block was not updated')
+    expect(update.droppedPins).toEqual([])
+    expect(
+      update.edges
+        .filter((edge) => edge.target === 'c1')
+        .map((edge) => edge.targetHandle)
+        .sort(),
+    ).toEqual(['A', 'Hold'])
+    expect(update.edges.filter((edge) => edge.source === 'c1').map((edge) => edge.sourceHandle)).toEqual(['Q'])
+  })
+
+  it('leaves a Ladder block that already matches its function block alone', () => {
+    const rung = store.getState().ladderFlows.find((flow) => flow.name === 'Lad')?.rungs[0]
+    const block = rung?.nodes.find((node) => node.type === 'block')
+    if (!rung || !block) throw new Error('Lad has no block')
+    const update = updateLadderBlockToDefinition(rung, block.id, context('Lad'))
+    if (!update) throw new Error('the block was not updated')
+    const current = { ...rung, nodes: update.nodes, edges: update.edges }
+    expect(updateLadderBlockToDefinition(current, block.id, context('Lad'))).toBeUndefined()
+    expect(updateLadderBlockToDefinition(rung, 'no-such-block', context('Lad'))).toBeUndefined()
+  })
+
+  it('keeps the variable of a Ladder pin renamed in the function block, by its variable id', () => {
+    const rung = store.getState().ladderFlows.find((flow) => flow.name === 'Lad')?.rungs[0]
+    const block = rung?.nodes.find((node) => node.type === 'block')
+    if (!rung || !block) throw new Error('Lad has no block')
+    const connected: unknown[] = Array.isArray(block.data.connectedVariables) ? block.data.connectedVariables : []
+    const tagged = connected.map((item) =>
+      typeof item === 'object' && item !== null && 'handleId' in item && item.handleId === 'B'
+        ? { ...item, handleTableId: 'pin-hold' }
+        : item,
+    )
+    const renamed = {
+      ...rung,
+      nodes: rung.nodes.map((node) =>
+        node.id === block.id ? { ...node, data: { ...node.data, connectedVariables: tagged } } : node,
+      ),
+    }
+    const update = updateLadderBlockToDefinition(renamed, block.id, contextWithPinIds('Lad', { Hold: 'pin-hold' }))
+    if (!update) throw new Error('the block was not updated')
+    expect(update.droppedPins).toEqual([])
+    const rebuilt = update.nodes.find((node) => node.id === block.id)
+    const handles = (Array.isArray(rebuilt?.data.connectedVariables) ? rebuilt.data.connectedVariables : []).map(
+      (item: unknown) => (typeof item === 'object' && item !== null && 'handleId' in item ? item.handleId : undefined),
+    )
+    expect(handles).toContain('Hold')
+    expect(handles).not.toContain('B')
   })
 
   it('rebuilds a Ladder block under the same ids and order, keeping the variables on pins that still exist', () => {
