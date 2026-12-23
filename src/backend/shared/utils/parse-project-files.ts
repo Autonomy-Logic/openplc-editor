@@ -338,7 +338,6 @@ const unreadableFileMessage = (relativePath: string, err: unknown): string =>
     err instanceof Error ? err.message : String(err)
   }`
 
-/** The SFC POU whose folder holds this file (`pous/<type>/<pou>/<file>`), when it is one of its block files. */
 /** Upper-cased `pous/<type>/<folder>` of a file directly in a POU sub-folder, else undefined. */
 function pouSubFolder(relativePath: string): { key: string; folder: string; file: string } | undefined {
   const parts = relativePath.split(/[\\/]/)
@@ -356,6 +355,10 @@ function sfcFolders(files: readonly RawProjectFile[]): Set<string> {
   return folders
 }
 
+/**
+ * One POU file read into its POU, or null. A chart that cannot be read is a fatal error, with no substitute chart, so a
+ * later save cannot overwrite the file.
+ */
 function parsePouFile(
   file: RawProjectFile,
   warnings: string[],
@@ -400,7 +403,6 @@ function parsePouFile(
     try {
       return parseSfcPouFromString(file.content, pouType)
     } catch (err) {
-      // No substitute chart: a save must not overwrite the file.
       fatalErrors.push(unreadableFileMessage(file.relativePath, err))
       return null
     }
@@ -586,7 +588,6 @@ export function parseProjectFiles(
   const pous: (PLCPou & { variablesText?: string })[] = []
   const sfcBlocks: SfcBlock[] = []
   const folders = sfcFolders(filteredPouFiles)
-  // SFC folder -> declared name of its POU, so blocks name their owner as the POU spells it.
   const ownerNames = new Map<string, string>()
   const blockFolders: string[] = []
   for (const file of filteredPouFiles) {

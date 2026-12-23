@@ -968,7 +968,6 @@ const ElementCard = (props: ElementCardProps): ReactNode => {
                                 side='bottom'
                               >
                                 {PouLanguageSources.filter((lang) => {
-                                  // No SFC for functions (stateless).
                                   if (target === 'function' && lang.value === 'Sequential Functional Chart')
                                     return false
                                   if (target === 'function-block') return true

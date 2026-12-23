@@ -1,5 +1,7 @@
 /** SFC chart model: tree of sequences and branches; edits keep step/transition alternation. */
 
+import { replaceInStCode, stCodeMatches } from '../st-text/scan'
+
 export const SFC_STEP_QUALIFIERS = ['entry', 'active', 'exit'] as const
 export const SFC_IEC_QUALIFIERS = ['N', 'R', 'S', 'L', 'D', 'P', 'SD', 'DS', 'SL'] as const
 export const SFC_TIMED_QUALIFIERS: readonly string[] = ['L', 'D', 'SD', 'DS', 'SL']
@@ -9,6 +11,17 @@ export type SfcQualifier = (typeof SFC_STEP_QUALIFIERS)[number] | (typeof SFC_IE
 /** Action target: BOOL variable, inline ST or action block. */
 export const SFC_ACTION_TYPES = ['variable', 'inline', 'block'] as const
 export type SfcActionType = (typeof SFC_ACTION_TYPES)[number]
+
+const INLINE_QUALIFIERS: readonly SfcQualifier[] = ['N', 'P', 'L', 'D', ...SFC_STEP_QUALIFIERS]
+
+/**
+ * The qualifiers an action of `type` can take: inline code has no stored state, so only N, P, L, D and step phases; a
+ * variable takes no step phase, since entry, active and exit actions run code (CODESYS).
+ */
+export function sfcQualifiersFor(type: SfcActionType): readonly SfcQualifier[] {
+  if (type === 'inline') return INLINE_QUALIFIERS
+  return type === 'variable' ? SFC_IEC_QUALIFIERS : [...SFC_IEC_QUALIFIERS, ...SFC_STEP_QUALIFIERS]
+}
 
 /** `text` is the variable name, the inline code or the action block's name, by `type`. */
 export type SfcAction = { id: string; qualifier: SfcQualifier; time: string; type: SfcActionType; text: string }
@@ -269,6 +282,8 @@ export function applyPlacement(source: SfcChart, placement: SfcPlacement): SfcEd
       const found = findElement(chart, placement.elementId)
       if (!found) return { ok: false, message: 'This element no longer exists.' }
       const { element, sequence, index } = found
+      if (branchDepth(chart, element.id) >= SFC_MAX_BRANCH_DEPTH)
+        return { ok: false, message: `Branches nest at most ${SFC_MAX_BRANCH_DEPTH} levels deep.` }
       if (placement.mode === 'parallel') {
         const added = newStep(chart)
         const branch: SfcBranch = { kind: 'branch', id: newId('branch'), mode: 'parallel', lines: [[element], [added]] }
@@ -334,6 +349,24 @@ function collapseBranch(chart: SfcChart, branchId: string) {
   found.sequence.splice(found.index, 1, ...found.element.lines[0])
 }
 
+/** How many branches hold the element `id`; 0 in the main sequence. */
+export function branchDepth(chart: SfcChart, id: string): number {
+  const found = findElement(chart, id)
+  let depth = 0
+  let owner = found ? branchOwning(chart, found.sequence) : undefined
+  while (owner) {
+    depth++
+    const parent = findElement(chart, owner.id)
+    owner = parent ? branchOwning(chart, parent.sequence) : undefined
+  }
+  return depth
+}
+
+/** Every element inside a branch, at any depth. */
+function elementsIn(branch: SfcBranch): SfcElement[] {
+  return branch.lines.flatMap((line) => allElements({ sequence: line }))
+}
+
 function branchOwning(chart: SfcChart, sequence: SfcSequence): SfcBranch | undefined {
   return allElements(chart).find(
     (element): element is SfcBranch => element.kind === 'branch' && element.lines.includes(sequence),
@@ -366,7 +399,6 @@ export function deleteElement(source: SfcChart, id: string): SfcEditResult {
   }
 
   if (element.kind === 'branch') {
-    // A line ending in a jump may only stand in for a branch that ends its sequence.
     const last = index === sequence.length - 1
     const kept = element.lines.find((line) => last || line[line.length - 1]?.kind !== 'jump')
     if (!kept) return { ok: false, message: 'Every line of this branch ends in a jump: delete a line first.' }
@@ -423,19 +455,19 @@ export function updateElement(source: SfcChart, id: string, change: (element: Sf
   return chart
 }
 
-/** Points every action or transition that uses the block `oldName` at `newName`; the same chart when none does. */
+/**
+ * Points every action or transition that uses the block `oldName` at `newName`; the same chart when none does. A
+ * reference may be stored with its call parentheses (`Fill()`) and surrounding spaces.
+ */
 export function renameBlockReferences(
   source: SfcChart,
   kind: 'action' | 'transition',
   oldName: string,
   newName: string,
 ): SfcChart {
-  // A reference may be stored with its call parentheses: `Fill()`.
   const rename = (text: string): string | undefined => {
-    const match = /^(\s*)([A-Za-z_]\w*)(\s*\(\s*\)\s*)?$/.exec(text)
-    return match && match[2].toUpperCase() === oldName.toUpperCase()
-      ? `${match[1]}${newName}${match[3] ?? ''}`
-      : undefined
+    const match = /^(\s*)([A-Za-z_]\w*)(\s*(?:\(\s*\))?\s*)$/.exec(text)
+    return match && match[2].toUpperCase() === oldName.toUpperCase() ? `${match[1]}${newName}${match[3]}` : undefined
   }
   const chart = clone(source)
   let changed = false
@@ -459,11 +491,14 @@ export function renameBlockReferences(
   return changed ? chart : source
 }
 
-/** Whole-word, case-insensitive uses of a variable name; a name after `.` is a member, not the variable. */
+/**
+ * Whole-word, case-insensitive uses of a variable name; a name after `.` is a member, not the variable. Callers match
+ * it in code only (`stCodeMatches`), so a name inside a string or comment is not a use.
+ */
 export const variableNamePattern = (name: string): RegExp =>
   new RegExp(`(?<![\\w.])${name.replace(/[^\w]/g, '')}(?!\\w)`, 'gi')
 
-/** The texts of a chart that can name variables: variable targets, inline code and inline conditions. */
+/** The texts of a chart that can name variables: variable targets, inline code, inline conditions and durations. */
 function variableTexts(chart: SfcChart): { get: () => string; set: (text: string) => void }[] {
   const texts: { get: () => string; set: (text: string) => void }[] = []
   for (const element of allElements(chart)) {
@@ -472,6 +507,7 @@ function variableTexts(chart: SfcChart): { get: () => string; set: (text: string
     }
     if (element.kind === 'step') {
       for (const action of element.actions) {
+        texts.push({ get: () => action.time, set: (text) => (action.time = text) })
         if (action.type === 'block') continue
         texts.push({ get: () => action.text, set: (text) => (action.text = text) })
       }
@@ -483,7 +519,7 @@ function variableTexts(chart: SfcChart): { get: () => string; set: (text: string
 /** How many times the chart's own text names the variable `name`. */
 export function countVariableReferences(chart: SfcChart, name: string): number {
   return variableTexts(chart).reduce(
-    (count, text) => count + (text.get().match(variableNamePattern(name)) ?? []).length,
+    (count, text) => count + stCodeMatches(text.get(), variableNamePattern(name)).length,
     0,
   )
 }
@@ -493,7 +529,7 @@ export function renameVariableReferences(source: SfcChart, oldName: string, newN
   const chart = clone(source)
   let changed = false
   for (const text of variableTexts(chart)) {
-    const renamed = text.get().replace(variableNamePattern(oldName), newName)
+    const renamed = replaceInStCode(text.get(), variableNamePattern(oldName), newName)
     if (renamed === text.get()) continue
     text.set(renamed)
     changed = true
@@ -516,7 +552,10 @@ export function setInitialStep(source: SfcChart, id: string): SfcEditResult {
   return { ok: true, chart }
 }
 
-/** Switches a branch between alternative and parallel, adding the steps or transitions each line then needs. */
+/**
+ * Switches a branch between alternative and parallel, adding the steps or transitions each line then needs. Turned
+ * alternative, the first line keeps the transitions that stood before and after the parallel branch.
+ */
 export function convertBranch(source: SfcChart, branchId: string): SfcEditResult {
   const chart = clone(source)
   const found = findElement(chart, branchId)
@@ -528,6 +567,8 @@ export function convertBranch(source: SfcChart, branchId: string): SfcEditResult
   if (toParallel) {
     if (branch.lines.some((line) => line[line.length - 1]?.kind === 'jump'))
       return { ok: false, message: 'A line that ends in a jump cannot be part of a parallel branch.' }
+    if (elementsIn(branch).some((element) => element.kind === 'step' && element.initial))
+      return { ok: false, message: 'The initial step must not be placed inside a parallel branch.' }
     for (const line of branch.lines) {
       line.unshift(newStep(chart))
       line.push(newStep(chart))
@@ -537,21 +578,19 @@ export function convertBranch(source: SfcChart, branchId: string): SfcEditResult
   } else {
     const hasInitial = branch.lines.flat().some((element) => element.kind === 'step' && element.initial)
     if (hasInitial) return { ok: false, message: 'The initial step cannot move into this branch.' }
-    for (const line of branch.lines) {
-      line.unshift(newTransition())
-      line.push(newTransition())
-    }
-    branch.mode = 'alternative'
     const before = sequence[index - 1]
     const after = sequence[index + 1]
+    branch.lines.forEach((line, lineIndex) => {
+      line.unshift(lineIndex === 0 && before?.kind === 'transition' ? before : newTransition())
+      line.push(lineIndex === 0 && after?.kind === 'transition' ? after : newTransition())
+    })
+    branch.mode = 'alternative'
     const replaceFrom = before?.kind === 'transition' ? index - 1 : index
     const replaceCount = 1 + (before?.kind === 'transition' ? 1 : 0) + (after?.kind === 'transition' ? 1 : 0)
     const replacement: SfcElement[] = []
     if (before?.kind !== 'transition') replacement.push(newStep(chart))
     replacement.push(branch)
-    // A parallel line ends with a step, so a branch that ended one needs a step after it.
-    const endsParallelLine = after === undefined && branchOwning(chart, sequence)?.mode === 'parallel'
-    if (after?.kind !== 'transition' && (after !== undefined || endsParallelLine)) replacement.push(newStep(chart))
+    if (after?.kind !== 'transition') replacement.push(newStep(chart))
     sequence.splice(replaceFrom, replaceCount, ...replacement)
   }
   return { ok: true, chart }

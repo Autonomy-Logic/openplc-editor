@@ -2,12 +2,20 @@ import { produce } from 'immer'
 import { StateCreator } from 'zustand'
 
 import type { ProjectSlice } from '../project/types'
+import type { SharedSlice } from '../shared/types'
 import type { SfcBlocksSlice } from './types'
 
 /** Store parts the block registry uses: block changes resync their POU's variables. */
-type SfcBlocksRootState = SfcBlocksSlice & Partial<Pick<ProjectSlice, 'project' | 'projectActions'>>
+type SfcBlocksRootState = SfcBlocksSlice &
+  Partial<Pick<ProjectSlice, 'project' | 'projectActions'>> &
+  Partial<Pick<SharedSlice, 'sharedWorkspaceActions'>>
 
 const sameName = (a: string, b: string): boolean => a.toUpperCase() === b.toUpperCase()
+
+/** Resyncs a chart's variables after a block edit; a chart whose declarations changed is marked unsaved. */
+const resyncChart = (state: SfcBlocksRootState, pou: string): void => {
+  if (state.projectActions?.syncSfcVariables(pou)) state.sharedWorkspaceActions?.handleFileAndWorkspaceSavedState(pou)
+}
 
 const createSfcBlocksSlice: StateCreator<SfcBlocksRootState, [], [], SfcBlocksSlice> = (setState, getState) => ({
   sfcBlocks: [],
@@ -24,7 +32,7 @@ const createSfcBlocksSlice: StateCreator<SfcBlocksRootState, [], [], SfcBlocksSl
           state.sfcBlocks.push(block)
         }),
       )
-      getState().projectActions?.syncSfcVariables(block.pou)
+      resyncChart(getState(), block.pou)
       return { ok: true }
     },
 
@@ -45,7 +53,7 @@ const createSfcBlocksSlice: StateCreator<SfcBlocksRootState, [], [], SfcBlocksSl
         }),
       )
       for (const block of getState().sfcBlocks) {
-        if (block.pou === newPou || block.name === newPou) getState().projectActions?.syncSfcVariables(block.pou)
+        if (block.pou === newPou || block.name === newPou) resyncChart(getState(), block.pou)
       }
     },
 
@@ -55,7 +63,7 @@ const createSfcBlocksSlice: StateCreator<SfcBlocksRootState, [], [], SfcBlocksSl
           state.sfcBlocks = state.sfcBlocks.filter((block) => block.pou !== pou || block.name !== name)
         }),
       )
-      getState().projectActions?.syncSfcVariables(pou)
+      resyncChart(getState(), pou)
     },
   },
 })

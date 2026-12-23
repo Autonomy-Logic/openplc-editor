@@ -1,6 +1,7 @@
 import * as Popover from '@radix-ui/react-popover'
 import { ComponentPropsWithoutRef, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
+import { SFC_BLOCK_POU_TYPE } from '../../../../middleware/shared/utils/sfc-layout/blocks'
 import { ArrowIcon } from '../../../assets/icons/interface/Arrow'
 import { CloseIcon } from '../../../assets/icons/interface/Close'
 import { ConfigIcon } from '../../../assets/icons/interface/Config'
@@ -1068,6 +1069,7 @@ const ProjectTreeSfcBlockLeaf = ({ kind, label, onOpen, onRename, onDelete }: Pr
   }
   const isDebuggerVisible = useOpenPLCStore((state) => state.workspace.isDebuggerVisible)
   const isOpen = useOpenPLCStore((state) => state.editor.meta.name === label)
+  const setSelectedProjectTreeLeaf = useOpenPLCStore((state) => state.workspaceActions.setSelectedProjectTreeLeaf)
   const [isPopoverOpen, setPopoverOpen] = useState(false)
   const Icon = kind === 'action' ? SfcActionBlockIcon : SfcTransitionBlockIcon
   return (
@@ -1077,7 +1079,11 @@ const ProjectTreeSfcBlockLeaf = ({ kind, label, onOpen, onRename, onDelete }: Pr
         isOpen && 'bg-neutral-100 dark:bg-neutral-900',
       )}
       data-testid={`project-tree-sfc-${kind}-block`}
-      onClick={() => !isOpen && !isEditing && onOpen()}
+      onClick={() => {
+        if (isEditing) return
+        setSelectedProjectTreeLeaf({ label, type: SFC_BLOCK_POU_TYPE[kind] })
+        if (!isOpen) onOpen()
+      }}
     >
       <Icon className='flex-shrink-0' />
       {isEditing ? (

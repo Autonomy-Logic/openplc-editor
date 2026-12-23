@@ -30,7 +30,17 @@ export function serializeSfcBlockToString(pou: PLCPou, kind: SfcBlockKind, paren
   return `${documentation}${pragma}${BLOCK_KEYWORD[kind]} ${pou.name}\n\n${body}\n\nEND_${BLOCK_KEYWORD[kind]}`
 }
 
-/** The block a block file declares, as the POU that carries it in the project. */
+/** Index of the last case-insensitive `keyword` in `text`, measured on `text` itself, or -1. */
+function lastKeywordIndex(text: string, keyword: string): number {
+  let last = -1
+  for (const match of text.matchAll(new RegExp(keyword, 'gi'))) last = match.index
+  return last
+}
+
+/**
+ * The block a block file declares, as the POU that carries it in the project. The body is the text between the header
+ * line and the end keyword, without the blank line the writer puts on each side.
+ */
 export function parseSfcBlockFromString(
   content: string,
   language: SfcBlockLanguage,
@@ -42,9 +52,8 @@ export function parseSfcBlockFromString(
   if (!header) throw new Error('Could not find an ACTION or TRANSITION declaration')
   const kind: SfcBlockKind = header[1].toUpperCase() === 'ACTION' ? 'action' : 'transition'
   const afterHeader = declaration.slice(header[0].length)
-  const end = afterHeader.toUpperCase().lastIndexOf(`END_${BLOCK_KEYWORD[kind]}`)
+  const end = lastKeywordIndex(afterHeader, `END_${BLOCK_KEYWORD[kind]}`)
   if (end === -1) throw new Error(`Could not find END_${BLOCK_KEYWORD[kind]}`)
-  // Removes the framing the writer adds (end of header line, one blank line on each side) and nothing more.
   const text = afterHeader
     .slice(0, end)
     .replace(/^[ \t]*\r?\n(?:[ \t]*\r?\n)?/, '')

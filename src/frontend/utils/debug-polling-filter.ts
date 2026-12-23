@@ -123,7 +123,6 @@ export function buildActiveIndexSet(
   const openPou = pous.find((p) => p.name === editorName)
   const ownerName = state.sfcBlocks?.find((block) => block.name === editorName)?.pou
   const owner = ownerName === undefined ? undefined : pous.find((p) => p.name === ownerName)
-  // A block keeps its own body; its variables, type and instances are the owner's.
   const currentPou: ScannedPou | undefined =
     openPou && owner
       ? { ...owner, body: openPou.body, bodyName: openPou.name }

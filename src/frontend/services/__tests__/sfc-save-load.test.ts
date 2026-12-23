@@ -473,4 +473,71 @@ describe('saving and opening projects with SFC POUs', () => {
       ),
     ])
   })
+
+  it('opens again a project whose chart and blocks hold END_PROGRAM in strings and comments, or a sharp s', async () => {
+    const store = buildProject()
+    setChart(
+      store,
+      'Mixer',
+      MIXER_CHART.replace('P { FillCount := FillCount + 1; }', "P { Msg := 'END_PROGRAM'; (* END_PROGRAM *) }"),
+    )
+    setChart(store, 'Lift', LIFT_CHART.replace('EXIT Brake', "EXIT { Msg := 'END_FUNCTION_BLOCK'; }"))
+    store.getState().projectActions.updatePou({
+      name: 'StartAgitator',
+      content: { language: 'st', value: '(* Größe prüfen *)\nAgitator := TRUE;' },
+    })
+    const first = await save(store)
+    const reopened = open(first.write)
+    expect(chartText(reopened, 'Mixer')).toContain("P { Msg := 'END_PROGRAM'; (* END_PROGRAM *) }")
+    expect(chartText(reopened, 'Lift')).toContain("EXIT { Msg := 'END_FUNCTION_BLOCK'; }")
+    const second = await save(reopened)
+    const block = 'pous/programs/Mixer/StartAgitator.st'
+    expect(second.files.get(block)).toBe(first.files.get(block))
+  })
+
+  it('points a copied or renamed transition block at its own name', () => {
+    const store = buildProject()
+    const body = (name: string) => store.getState().project.data.pous.find((pou) => pou.name === name)?.body.value
+    expect(store.getState().pouActions.duplicate('Mixer', 'Mixer_copy').ok).toBe(true)
+    expect(body('TempReached_copy')).toBe('TempReached_copy := Temperature >= 80.0;')
+    expect(store.getState().pouActions.rename('TempReached', 'HotEnough').ok).toBe(true)
+    expect(body('HotEnough')).toBe('HotEnough := Temperature >= 80.0;')
+  })
+
+  it('renames the result node of an LD or FBD transition block', () => {
+    const store = buildProject()
+    const resultNode = (name: string) => ({
+      id: `${name}-coil`,
+      type: 'coil',
+      position: { x: 0, y: 0 },
+      data: { variable: { name } },
+    })
+    const variableName = (node: { data: unknown } | undefined): unknown => {
+      const data = node?.data
+      if (typeof data !== 'object' || data === null) return undefined
+      const variable: unknown = Reflect.get(data, 'variable')
+      return typeof variable === 'object' && variable !== null ? Reflect.get(variable, 'name') : undefined
+    }
+    createBlock(store, { kind: 'transition', name: 'LdReady', language: 'ld', pou: 'Mixer' })
+    createBlock(store, { kind: 'transition', name: 'FbdReady', language: 'fbd', pou: 'Mixer' })
+    const state = store.getState()
+    state.ladderFlowActions.startLadderRung({ editorName: 'LdReady', rungId: 'rung-1', defaultBounds: [600, 200] })
+    state.ladderFlowActions.setNodes({ editorName: 'LdReady', rungId: 'rung-1', nodes: [resultNode('LdReady')] })
+    state.fbdFlowActions.setNodes({ editorName: 'FbdReady', nodes: [resultNode('FbdReady')] })
+
+    expect(store.getState().pouActions.rename('LdReady', 'LdGo').ok).toBe(true)
+    expect(store.getState().pouActions.rename('FbdReady', 'FbdGo').ok).toBe(true)
+
+    const ld = store.getState().ladderFlows.find((flow) => flow.name === 'LdGo')
+    const fbd = store.getState().fbdFlows.find((flow) => flow.name === 'FbdGo')
+    expect(variableName(ld?.rungs[0]?.nodes[0])).toBe('LdGo')
+    expect(variableName(fbd?.rung.nodes[0])).toBe('FbdGo')
+  })
+
+  it('marks the chart unsaved when adding an action block changes its declarations', async () => {
+    const store = open((await save(buildProject())).write)
+    expect(store.getState().fileActions.getSavedState({ name: 'Mixer' })).toBe(true)
+    createBlock(store, { kind: 'action', name: 'Rinse', language: 'st', pou: 'Mixer' })
+    expect(store.getState().fileActions.getSavedState({ name: 'Mixer' })).toBe(false)
+  })
 })

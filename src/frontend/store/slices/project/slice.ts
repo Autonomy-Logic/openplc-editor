@@ -1236,8 +1236,8 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
           changed = true
         }),
       )
-      // Declarations are saved from their text: regenerate it.
       if (changed) regenerateVariablesText(name, getState)
+      return changed
     },
     deletePou: (name) => {
       const sfcBlocks = getState().sfcBlocks ?? []
@@ -1302,7 +1302,6 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
             // wouldn't see the deletion event and would over-count by 1.
             const pous = slice.project.data.pous
             slice.pendingDeletions.push(pouRelativePath(pou, pous, sfcBlocks))
-            // SFC block files live in the POU's folder.
             for (const block of sfcBlocks) {
               const blockPou = block.pou === oldName ? pous.find((p) => p.name === block.name) : undefined
               if (blockPou) slice.pendingDeletions.push(pouRelativePath(blockPou, pous, sfcBlocks))

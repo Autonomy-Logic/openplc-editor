@@ -34,22 +34,20 @@ type StrucppSourceMap = ReturnType<typeof strucpp.buildSourceMap>
  * program build + the debug build) constructed identical inline
  * mappings.
  */
+const POU_KIND: Record<PLCPou['type'], KnownPou['kind']> = {
+  program: 'PROGRAM',
+  function: 'FUNCTION',
+  'function-block': 'FUNCTION_BLOCK',
+}
+const BLOCK_KIND: Record<SfcBlock['kind'], KnownPou['kind']> = { action: 'ACTION', transition: 'TRANSITION' }
+
 export function buildKnownPous(pous: PLCPou[], sfcBlocks: readonly SfcBlock[] = []): KnownPou[] {
   const blockKinds = new Map(sfcBlocks.map((block) => [block.name, block.kind]))
   return pous.map((p) => {
     const blockKind = blockKinds.get(p.data.name)
     return {
       name: p.data.name,
-      kind:
-        blockKind === 'action'
-          ? ('ACTION' as const)
-          : blockKind === 'transition'
-            ? ('TRANSITION' as const)
-            : p.type === 'program'
-              ? ('PROGRAM' as const)
-              : p.type === 'function'
-                ? ('FUNCTION' as const)
-                : ('FUNCTION_BLOCK' as const),
+      kind: blockKind === undefined ? POU_KIND[p.type] : BLOCK_KIND[blockKind],
       language: p.data.language as KnownPou['language'],
     }
   })
@@ -103,7 +101,6 @@ export function enrichErrorWithPouContext(
   const pou = pous.find((p) => p.name.toLowerCase() === baseName.toLowerCase())
   if (!pou) return err
 
-  // STruC++ reports SFC blocks as functions.
   const pouKind = pou.kind === 'ACTION' || pou.kind === 'TRANSITION' ? 'FUNCTION' : pou.kind
   const enriched: StrucppCompileError = { ...err, pouName: pou.name, pouKind }
 
@@ -139,7 +136,11 @@ export function enrichErrorWithPouContext(
     // surface as `BugIndicatingError: Illegal value for lineNumber`
     // from `getLineMaxColumn` on click-to-navigate.  Scan past any
     // consecutive blank lines to land on the first real body line.
-    let bodyStart = lastEndVar > 0 ? lastEndVar + 1 : 2
+    const blockHeader =
+      pou.kind === 'ACTION' || pou.kind === 'TRANSITION'
+        ? lines.findIndex((line) => /^\s*(ACTION|TRANSITION)\b/i.test(line)) + 1
+        : 0
+    let bodyStart = blockHeader > 0 ? blockHeader + 1 : lastEndVar > 0 ? lastEndVar + 1 : 2
     while (bodyStart <= lines.length && /^\s*$/.test(lines[bodyStart - 1])) {
       bodyStart++
     }

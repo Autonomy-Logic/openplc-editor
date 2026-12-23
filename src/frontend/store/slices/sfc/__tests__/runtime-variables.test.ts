@@ -2,6 +2,7 @@ import { layoutChart } from '../../../../../middleware/shared/utils/sfc-layout/l
 import { parseSfcChart } from '../../../../../middleware/shared/utils/sfc-layout/text'
 import { findStructureVariables } from '../../../../utils/pou-helpers'
 import {
+  sfcActionDebugName,
   sfcBadgeLabel,
   sfcBadgesWidth,
   sfcConditionParts,
@@ -118,5 +119,20 @@ describe('the variables an SFC chart runs on', () => {
     })
     expect(debug.nodes[1].right - plain.nodes[1].right).toBeCloseTo(room)
     expect(debug.nodes[3].right).toBe(plain.nodes[3].right)
+  })
+
+  it('shows condition values under the declared spelling, skips literals, and follows the phase of step actions', () => {
+    const variables = [
+      { name: 'Start', type: { definition: 'derived', value: 'SFC_STEP' } },
+      { name: 'Hold', type: { definition: 'base-type', value: 'BOOL' } },
+      { name: 'Text', type: { definition: 'base-type', value: 'STRING' } },
+    ]
+    expect(sfcConditionOperands("start.t > T#1s AND Text = 'Hold' (* Hold *)", variables)).toEqual(['Start.T', 'Text'])
+
+    const [step] = parseSfcChart(
+      'INITIAL_STEP A\n  ENTRY Count()\n  ACTIVE { x := 1; }\n  EXIT Count()\n  N Count()\n  N { y := 1; }\nTRANSITION := TRUE;\nJUMP A',
+    ).sequence
+    const names = step.kind === 'step' ? step.actions.map((action) => sfcActionDebugName(action, 'A')) : []
+    expect(names).toEqual(['A._FIRST', 'A.X', null, '_Count.X', 'A.X'])
   })
 })

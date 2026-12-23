@@ -14,6 +14,7 @@ import type {
   WriteProjectFiles,
 } from '../../middleware/shared/ports/project-port'
 import type { PLCDataType, PLCMonitorLayout, PLCPou, PLCVariable } from '../../middleware/shared/ports/types'
+import type { SfcBlock } from '../../middleware/shared/utils/sfc-layout/blocks'
 import type { OpenPLCStore, RootState } from '../store'
 import type { LadderFlowType } from '../store/slices/ladder'
 import { validateVariableSet } from '../store/slices/project/validation/variables'
@@ -1014,6 +1015,15 @@ export type ExternalSfcReloadOutcome =
   | { kind: 'read-failed' }
   | { kind: 'parse-failed'; filePath: string; message: string }
 
+/** A POU file's text read back into the POU it holds, by its kind: SFC block, SFC chart, graphical or textual. */
+function parsePouText(content: string, pou: PLCPou, block: SfcBlock | undefined): PLCPou {
+  if (block) return parseSfcBlockFromString(content, block.language).pou
+  const { language } = pou.body
+  if (language === 'sfc') return parseSfcPouFromString(content, pou.pouType)
+  if (language === 'ld' || language === 'fbd') return parseGraphicalPouFromString(content, language, pou.pouType)
+  return parseTextualPouFromString(content, language, pou.pouType)
+}
+
 /** Loads an SFC POU file changed outside the app (declarations, chart); skipped when equal to the saved text. */
 export async function reloadSfcPouFromExternalChange(
   store: OpenPLCStore,
@@ -1067,15 +1077,8 @@ export function applyPouText(store: OpenPLCStore, pouName: string, content: stri
 
   try {
     const language = pou.body.language
-    const isGraphical = language === 'ld' || language === 'fbd'
     const block = state.sfcBlocks.find((candidate) => candidate.name === pouName)
-    const parsed: PLCPou = block
-      ? parseSfcBlockFromString(content, block.language).pou
-      : language === 'sfc'
-        ? parseSfcPouFromString(content, pou.pouType)
-        : isGraphical
-          ? parseGraphicalPouFromString(content, language, pou.pouType)
-          : parseTextualPouFromString(content, language, pou.pouType)
+    const parsed = parsePouText(content, pou, block)
 
     // The file's own declaration text comes first, because it is the thing that
     // just changed. `applyPouSnapshot` patches whatever text the POU already

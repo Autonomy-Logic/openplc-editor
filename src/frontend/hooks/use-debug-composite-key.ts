@@ -15,7 +15,6 @@ import { pouDebugKey, pouExternalNames } from '../utils/debug-pou-key'
  * unrelated project or workspace mutation.
  */
 export const useDebugCompositeKey = () => {
-  // An SFC action or transition block runs on the variables of the POU that owns its chart.
   const editorName = useOpenPLCStore(
     useCallback((s) => s.sfcBlocks?.find((block) => block.name === s.editor.meta.name)?.pou ?? s.editor.meta.name, []),
   )

@@ -28,6 +28,9 @@ const shot = async (page: Page, name: string) => {
   if (SHOTS) await page.screenshot({ path: join(SHOTS, `${name}.png`) })
 }
 
+/** Retries every check on the saved files together until the save has finished writing and removing them. */
+const afterSave = (check: () => void) => expect(check).toPass({ timeout: 20_000, intervals: [100] })
+
 const centre = async (locator: Locator) => {
   const box = await locator.boundingBox()
   if (!box) throw new Error('element has no box')
@@ -254,18 +257,22 @@ test('an SFC chart is built with every placement path and refuses misplaced elem
   const folder = join(project.path, 'pous', 'programs', 'Sequence')
   const chartFile = join(folder, 'Sequence.sfc')
   await saveProject(editor.app)
-  await expect.poll(() => existsSync(chartFile), { timeout: 20_000 }).toBe(true)
+  await afterSave(() => {
+    const written = readFileSync(chartFile, 'utf8')
+    expect(written).toMatch(
+      /^PROGRAM Sequence\n {2}VAR\n[\s\S]*END_VAR\n\nINITIAL_STEP Init\nTRANSITION TankIsFull\(\)\n/,
+    )
+    expect(written).toContain('\nPARALLEL\n  BRANCH\n    STEP Mixing\n')
+    expect(written).toMatch(/\nJUMP Init\n\nEND_PROGRAM$/)
+    expect(readFileSync(join(folder, 'TankIsFull.st'), 'utf8')).toBe(
+      "{attribute 'sfc_parent' := 'Sequence'}\nTRANSITION TankIsFull\n\nTankIsFull := TRUE;\n\nEND_TRANSITION",
+    )
+    expect(readFileSync(join(folder, 'FillTank.ld'), 'utf8')).toMatch(
+      /^\{attribute 'sfc_parent' := 'Sequence'\}\nACTION FillTank\n\n\{[\s\S]*\}\n\nEND_ACTION$/,
+    )
+    expect(existsSync(join(project.path, 'pous', 'function-blocks', 'FillTank.ld'))).toBe(false)
+  })
   const saved = readFileSync(chartFile, 'utf8')
-  expect(saved).toMatch(/^PROGRAM Sequence\n {2}VAR\n[\s\S]*END_VAR\n\nINITIAL_STEP Init\nTRANSITION TankIsFull\(\)\n/)
-  expect(saved).toContain('\nPARALLEL\n  BRANCH\n    STEP Mixing\n')
-  expect(saved).toMatch(/\nJUMP Init\n\nEND_PROGRAM$/)
-  expect(readFileSync(join(folder, 'TankIsFull.st'), 'utf8')).toBe(
-    "{attribute 'sfc_parent' := 'Sequence'}\nTRANSITION TankIsFull\n\nTankIsFull := TRUE;\n\nEND_TRANSITION",
-  )
-  expect(readFileSync(join(folder, 'FillTank.ld'), 'utf8')).toMatch(
-    /^\{attribute 'sfc_parent' := 'Sequence'\}\nACTION FillTank\n\n\{[\s\S]*\}\n\nEND_ACTION$/,
-  )
-  expect(existsSync(join(project.path, 'pous', 'function-blocks', 'FillTank.ld'))).toBe(false)
   if (SHOTS) writeFileSync(join(SHOTS, 'Sequence.sfc'), saved)
 
   // External chart edit, then reopen from disk.
@@ -293,16 +300,17 @@ test('an SFC chart is built with every placement path and refuses misplaced elem
   // Second save: blocks unchanged, step variables follow the steps.
   rmSync(folder, { recursive: true })
   await saveProject(editor.app)
-  await expect.poll(() => existsSync(chartFile), { timeout: 20_000 }).toBe(true)
-  await expect.poll(() => existsSync(join(folder, 'FillTank.ld')), { timeout: 20_000 }).toBe(true)
   const followed = edited
     .replace('    Filling : SFC_STEP;\n', '')
     .replace('    Step1 : SFC_STEP;\n', '    Step1 : SFC_STEP;\n    Loading : SFC_STEP;\n')
   expect(followed).not.toBe(edited)
-  expect(readFileSync(chartFile, 'utf8')).toBe(followed)
-  expect(readFileSync(join(folder, 'TankIsFull.st'), 'utf8')).toBe(
-    "{attribute 'sfc_parent' := 'Sequence'}\nTRANSITION TankIsFull\n\nTankIsFull := TRUE;\n\nEND_TRANSITION",
-  )
+  await afterSave(() => {
+    expect(existsSync(join(folder, 'FillTank.ld'))).toBe(true)
+    expect(readFileSync(chartFile, 'utf8')).toBe(followed)
+    expect(readFileSync(join(folder, 'TankIsFull.st'), 'utf8')).toBe(
+      "{attribute 'sfc_parent' := 'Sequence'}\nTRANSITION TankIsFull\n\nTankIsFull := TRUE;\n\nEND_TRANSITION",
+    )
+  })
 
   // External block edit reaches its open tab.
   const blockCode = page.locator('.monaco-editor:visible .view-lines:visible').first()
@@ -322,9 +330,11 @@ test('an SFC chart is built with every placement path and refuses misplaced elem
   await expect(chart).toBeVisible()
   await expect(transitions.first()).toContainText('LevelReached')
   await saveProject(editor.app)
-  await expect.poll(() => existsSync(join(folder, 'LevelReached.st')), { timeout: 20_000 }).toBe(true)
-  expect(existsSync(join(folder, 'TankIsFull.st'))).toBe(false)
-  expect(readFileSync(chartFile, 'utf8')).toContain('\nTRANSITION LevelReached()\n')
+  await afterSave(() => {
+    expect(readFileSync(join(folder, 'LevelReached.st'), 'utf8')).toContain('LevelReached := Level > 90;')
+    expect(existsSync(join(folder, 'TankIsFull.st'))).toBe(false)
+    expect(readFileSync(chartFile, 'utf8')).toContain('\nTRANSITION LevelReached()\n')
+  })
 
   // External chart edit redraws the open chart.
   await expect(chart.locator('[data-sfc-name="Loading"]')).toHaveCount(1)
@@ -342,10 +352,12 @@ test('an SFC chart is built with every placement path and refuses misplaced elem
   await page.keyboard.press('Enter')
   await saveProject(editor.app)
   const moved = join(project.path, 'pous', 'programs', 'Batch')
-  await expect.poll(() => existsSync(join(moved, 'Batch.sfc')), { timeout: 20_000 }).toBe(true)
-  expect(readFileSync(join(moved, 'LevelReached.st'), 'utf8')).toContain(
-    "{attribute 'sfc_parent' := 'Batch'}\nTRANSITION LevelReached\n",
-  )
-  expect(existsSync(join(moved, 'FillTank.ld'))).toBe(true)
-  await expect.poll(() => existsSync(folder), { timeout: 20_000 }).toBe(false)
+  await afterSave(() => {
+    expect(existsSync(join(moved, 'Batch.sfc'))).toBe(true)
+    expect(readFileSync(join(moved, 'LevelReached.st'), 'utf8')).toContain(
+      "{attribute 'sfc_parent' := 'Batch'}\nTRANSITION LevelReached\n",
+    )
+    expect(existsSync(join(moved, 'FillTank.ld'))).toBe(true)
+    expect(existsSync(folder)).toBe(false)
+  })
 })

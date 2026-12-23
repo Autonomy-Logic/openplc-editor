@@ -158,6 +158,7 @@ const VariablesCodeEditor = ({
         language={language}
         {...(resolvedModelUri ? { path: resolvedModelUri } : {})}
         defaultValue={''}
+        keepCurrentModel
         value={code}
         onMount={handleEditorDidMount}
         onChange={(value) => onCodeChange(value ?? '')}
