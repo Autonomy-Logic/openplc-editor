@@ -38,6 +38,9 @@ const cut = (text: string, max: number): string =>
 
 const NOT_STARTED = 'openplc: the command was cancelled before it started\n'
 
+/** How much earlier than `Date.now()` shows the full delay a timer may fire. */
+const TIMER_SLACK_MS = 50
+
 function duration(ms: number): string {
   if (ms >= 60_000) return `${Math.round(ms / 60_000)} min`
   return ms >= 1000 ? `${Math.round(ms / 1000)} s` : `${ms} ms`
@@ -136,7 +139,7 @@ export class AgentShell {
     if (controller.signal.aborted) {
       stderr = CANCELLED_MESSAGE
       exitCode = STOPPED_EXIT_CODE
-    } else if (exitCode === STOPPED_EXIT_CODE && Date.now() - started >= this.timeLimitMs) {
+    } else if (exitCode === STOPPED_EXIT_CODE && Date.now() - started >= this.timeLimitMs - TIMER_SLACK_MS) {
       stderr = `openplc: the command ran longer than ${duration(this.timeLimitMs)} and was stopped; what it had already changed stays\n`
     }
     await this.fs.reconcile()
