@@ -1,10 +1,11 @@
 import { type ReactNode, useMemo } from 'react'
 import { useStore } from 'zustand'
 
-import { agentShellSession, openAgentChange } from '../../../../../services/ai-shell/session'
+import { agentShellSession, openAgentChange, REVIEW_LOCKED } from '../../../../../services/ai-shell/session'
 import type { PouDiff } from '../../../../../services/pou-diff/pou-diff'
 import { pouOfPath } from '../../../../../services/pou-diff/pou-diff'
 import { type OpenPLCStore, useOpenPLCStoreApi } from '../../../../../store'
+import { selectIsEditingLocked } from '../../../../../store/slices/workspace/selectors'
 import { PouDiffProvider, type ReviewRunner, usePouDiff } from '../pou-diff/context'
 
 const BUTTON =
@@ -22,16 +23,23 @@ const afterPaint = (): Promise<void> =>
 /**
  * Runs review actions against the project's session, and reports whether one is running anywhere in the editor.
  * The action starts after the next frame, so the working indicator is on screen before the project is rebuilt.
+ * While the project is locked for editing, as during a debug session, every action is refused and `busy` is true.
  */
 export function useReviewRunner(liveStore: OpenPLCStore): {
   busy: boolean
+  locked: boolean
   reviewing: string | null
   run: ReviewRunner
 } {
   const running = useStore(liveStore, (state) => state.aiShell.running)
   const reviewing = useStore(liveStore, (state) => state.aiShell.reviewing)
+  const locked = useStore(liveStore, selectIsEditingLocked)
   const run: ReviewRunner = (task, target = 'other') => {
     const actions = liveStore.getState().aiShellActions
+    if (selectIsEditingLocked(liveStore.getState())) {
+      actions.setError(REVIEW_LOCKED)
+      return
+    }
     if (liveStore.getState().aiShell.reviewing !== null) return
     actions.setReviewing(target)
     afterPaint()
@@ -39,7 +47,7 @@ export function useReviewRunner(liveStore: OpenPLCStore): {
       .catch((reason: unknown) => actions.setError(String(reason)))
       .finally(() => liveStore.getState().aiShellActions.setReviewing(null))
   }
-  return { busy: reviewing !== null || running, reviewing, run }
+  return { busy: reviewing !== null || running || locked, locked, reviewing, run }
 }
 
 /**
@@ -88,10 +96,10 @@ export function AgentPouReviewBoundary({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [liveStore, name, changed, revision],
   )
-  const { busy, run } = useReviewRunner(liveStore)
+  const { busy, locked, run } = useReviewRunner(liveStore)
   // `run` is a new function on every render that closes over nothing that changes.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const actions = useMemo(() => ({ liveStore, busy, run, preview }), [liveStore, busy, preview])
+  const actions = useMemo(() => ({ liveStore, busy, locked, run, preview }), [liveStore, busy, locked, preview])
   if (!review) return <>{children(null)}</>
   return (
     <PouDiffProvider diff={review} review={actions}>

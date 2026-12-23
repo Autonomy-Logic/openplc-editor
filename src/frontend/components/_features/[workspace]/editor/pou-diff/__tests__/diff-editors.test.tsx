@@ -292,6 +292,21 @@ describe('Ladder editor under an agent review', () => {
     expect(liveRungs()).toEqual(['seal', 'jam', 'count', 'alarm'])
   })
 
+  it('disables the accept and reject of every rung while the debugger is open', async () => {
+    act(() => store.getState().workspaceActions.setDebuggerVisible(true))
+    await renderWithStore(store, reviewOf('Belt'))
+
+    const rungButtons = buttonNames().map((name) => screen.getByRole('button', { name }))
+    expect(rungButtons).toHaveLength(6)
+    for (const button of rungButtons) expect(button).toHaveProperty('disabled', true)
+    fireEvent.click(screen.getByRole('button', { name: 'Accept new rung 2' }))
+    await settle()
+    expect(liveRungs()).toEqual(['seal', 'count', 'alarm'])
+
+    act(() => store.getState().workspaceActions.clearDebugState())
+    for (const name of buttonNames()) expect(screen.getByRole('button', { name })).toHaveProperty('disabled', false)
+  })
+
   /** Every name the editor draws as text that a click could open for typing: elements, pins, block type and instance. */
   const nameTexts = (root: ParentNode) =>
     Array.from(root.querySelectorAll('[data-testid^="ld-name-"], [data-testid^="ld-block-"]')).filter(

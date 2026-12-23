@@ -155,6 +155,7 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
       hunks,
       (hunkId) => agentReview.run((session) => session.acceptBodyHunk(name, indexOf(hunkId))),
       (hunkId) => agentReview.run((session) => session.rejectBodyHunk(name, indexOf(hunkId))),
+      agentReview.locked,
     )
     // `localText` is a dep so the marks are drawn again once the model holds the agent's body.
   }, [agentReview, agentBody, name, editorInstanceId, localText])

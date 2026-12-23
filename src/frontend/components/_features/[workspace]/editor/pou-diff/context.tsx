@@ -11,6 +11,8 @@ export type ReviewRunner = (task: (session: AgentShellSession) => Promise<boolea
 export interface PouDiffReview {
   liveStore: OpenPLCStore
   busy: boolean
+  /** True while the project is locked for editing, as during a debug session: nothing can be accepted or rejected. */
+  locked: boolean
   run: ReviewRunner
   /** Summary of the pending command this change is the effect of; such a change is settled with its command. */
   preview?: string

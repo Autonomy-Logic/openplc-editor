@@ -2,6 +2,7 @@ import type { OpenPLCStore } from '../../store'
 import { hasPendingAgentChanges, setAgentSessionEnder } from '../../store/slices/ai-shell'
 import type { TabsProps } from '../../store/slices/tabs'
 import { CreateEditorObjectFromTab } from '../../store/slices/tabs/utils'
+import { selectIsEditingLocked } from '../../store/slices/workspace/selectors'
 import { applyAcceptedHunks, computeHunks, type DiffHunk } from '../../utils/ai-diff-review'
 import { buildPouDiff, type PouDiff, pouOfPath, withRungFrom } from '../pou-diff/pou-diff'
 import { listProjectFiles } from '../save-actions'
@@ -13,6 +14,10 @@ import { createShadowStore } from './shadow-store'
 const REPUBLISH_DELAY_MS = 250
 
 const CLOSED: ShellResult = { stdout: '', stderr: 'openplc: the project was closed\n', exitCode: 1 }
+
+/** Why a review action is refused while the project is locked for editing, as during a debug session. */
+export const REVIEW_LOCKED =
+  'the project is locked while the debugger is open; accept or reject the agent changes after it closes'
 
 const settlesWithCommand = (command: { summary: string }): ApplyResult => ({
   ok: false,
@@ -106,11 +111,18 @@ export class AgentShellSession {
     this.shell.cancel()
   }
 
-  /** Runs a review action after the shell commands already queued, then publishes what is left to review. */
+  /**
+   * Runs a review action after the shell commands already queued, then publishes what is left to review. Refused,
+   * leaving the project and the pending changes as they are, while the project is locked for editing.
+   */
   private review(task: () => Promise<ApplyResult | void>): Promise<boolean> {
     return this.shell.enqueue(async () => {
       if (this.disposed) return false
       const actions = this.store.getState().aiShellActions
+      if (selectIsEditingLocked(this.store.getState())) {
+        actions.setError(REVIEW_LOCKED)
+        return false
+      }
       actions.setError(null)
       try {
         const result = await task()

@@ -1,7 +1,7 @@
 import { agentShellSession, endAgentShellSession } from '@root/frontend/services/ai-shell/session'
 import type { OpenPLCStore } from '@root/frontend/store'
 import { createStoreWrapper, createTestStore } from '@root/frontend/store/testing'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import { AgentChangesList } from '../agent-changes-list'
 
@@ -85,6 +85,32 @@ describe('agent changes list', () => {
     expect(screen.queryByRole('button', { name: `Accept ${MAIN}` })).toBeNull()
     expect(screen.getByRole('button', { name: 'Accept all' })).toHaveProperty('disabled', true)
     await waitFor(() => expect(store.getState().aiShell.textChanges).toEqual([]))
+  })
+
+  it('disables every accept and reject while the debugger is open, and enables them when it closes', async () => {
+    await agent(`sed -i 's/END_PROGRAM/x := 1;\\nEND_PROGRAM/' ${MAIN}`)
+    await agent('openplc task add Fast --interval T#10ms')
+    store.getState().workspaceActions.setDebuggerVisible(true)
+    render(<AgentChangesList />, wrapper())
+
+    const project = JSON.stringify(store.getState().project.data)
+    const reviewButtons = () =>
+      screen.getAllByRole('button').filter((button) => /^(Accept|Reject)/.test(button.textContent ?? ''))
+    expect(reviewButtons().map((button) => button.textContent)).toEqual([
+      'Reject all',
+      'Accept all',
+      'Reject',
+      'Accept',
+      'Reject',
+      'Accept',
+    ])
+    for (const button of reviewButtons()) expect(button).toHaveProperty('disabled', true)
+    fireEvent.click(screen.getByRole('button', { name: 'Accept all' }))
+    expect(store.getState().aiShell.reviewing).toBeNull()
+    expect(JSON.stringify(store.getState().project.data)).toBe(project)
+
+    act(() => store.getState().workspaceActions.clearDebugState())
+    expect(reviewButtons().filter((button) => button.hasAttribute('disabled'))).toEqual([])
   })
 
   it('dismisses the changes that no longer apply', async () => {
