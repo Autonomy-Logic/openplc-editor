@@ -42,6 +42,7 @@ import { runDevices } from './commands/devices'
 import { runInspect } from './commands/inspect'
 import { runInstallCli } from './commands/install-cli'
 import { runPackages } from './commands/packages'
+import { runPouText } from './commands/pou-text'
 import { processInterrupt, runSimulate } from './commands/simulate'
 import { runDaemonFromStdin } from './daemon-entry'
 import { ErrorCode, ExitCode, type ExitCodeValue } from './exit-codes'
@@ -91,6 +92,8 @@ Usage
   openplc-cli devices [--timeout <ms>]
   openplc-cli inspect image <project> [--target <board>] [--verbose]
                             (I/O image sizes, producers and located vars — no build)
+  openplc-cli export-text <project> <pou> [--out <file>]      (a Ladder, FBD or SFC POU, or an SFC block, as text)
+  openplc-cli import-text <project> <pou> <file>             (write the POU from that text; unchanged parts kept)
   openplc-cli packages list                                 (boards --target accepts, and their pins)
   openplc-cli packages install <file.vpp|dir>...            (same checks as the GUI: schema + signature)
   openplc-cli compile <project> [--target <board>] [--port <serial>] [--clean]
@@ -216,6 +219,9 @@ async function dispatch(args: ParsedArgs, reporter: Reporter): Promise<ExitCodeV
       return (await runInspect(createOpenPLCStore(), args, reporter)).exitCode
     case 'packages':
       return (await runPackages(args, reporter)).exitCode
+    case 'export-text':
+    case 'import-text':
+      return (await runPouText(createOpenPLCStore(), args, reporter)).exitCode
     case 'compile':
       return (await runBuild(createOpenPLCStore(), args, reporter, { withUpload: false })).exitCode
     case 'simulate': {

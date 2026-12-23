@@ -10,6 +10,7 @@ export default tseslint.config(
   {
     ignores: [
       'dist',
+      'src/frontend/vendor/**',
       '**/*.d.ts',
       '**/*.config.{js,ts,mjs,cjs}',
       'configs/dll/**/*.{js,ts,jsx,tsx}',

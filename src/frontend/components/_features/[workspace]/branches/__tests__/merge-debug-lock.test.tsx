@@ -14,6 +14,10 @@ vi.mock('@monaco-editor/react', () => ({
   default: () => <div data-testid='monaco-stub' />,
 }))
 
+vi.mock('@root/frontend/components/_features/[workspace]/editor/pou-diff/surface', () => ({
+  PouDiffSurface: () => <div data-testid='pou-diff-surface' />,
+}))
+
 import type { OpenPLCStore } from '@root/frontend/store'
 
 import { BranchMergeView } from '../branch-merge-view'

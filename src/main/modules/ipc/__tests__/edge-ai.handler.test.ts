@@ -11,8 +11,8 @@ import {
   deleteConversation,
   getConversation,
   renameConversation,
+  requestAgentTicket,
   sendAiTelemetry,
-  streamAiChat,
   streamAiCompletion,
 } from '@root/backend/editor/edge-ai'
 import type { AISSEEvent } from '@root/middleware/shared/ports/ai-port'
@@ -36,8 +36,8 @@ jest.mock('@root/backend/editor/edge-ai', () => ({
   getConversation: jest.fn(),
   listConversations: jest.fn(),
   renameConversation: jest.fn(),
+  requestAgentTicket: jest.fn(),
   sendAiTelemetry: jest.fn(),
-  streamAiChat: jest.fn(),
   streamAiCompletion: jest.fn(),
   warmAi: jest.fn(),
 }))
@@ -68,8 +68,8 @@ jest.mock('../../../../backend/editor/simulator/desktop-simulator', () => ({
   createDesktopSimulator: jest.fn(() => ({ stop: jest.fn(), isRunning: jest.fn(() => false) })),
 }))
 
-const chat = jest.mocked(streamAiChat)
 const completion = jest.mocked(streamAiCompletion)
+const ticket = jest.mocked(requestAgentTicket)
 const conversation = jest.mocked(getConversation)
 const create = jest.mocked(createConversation)
 const rename = jest.mocked(renameConversation)
@@ -117,16 +117,16 @@ const hookFor = (sender: Sender, event: string): LifecycleHook => {
 
 const cancel = jest.fn()
 
-/** Start a chat stream and hand back everything the assertions need. */
+/** Start a completion stream and hand back everything the assertions need. */
 const startChat = (sender: Sender = makeSender()) => {
-  chat.mockImplementation(() => ({ cancel }))
+  completion.mockImplementation(() => ({ cancel }))
 
   const started = bridge.handleEdgeAiStreamStart({ sender } as never, {
-    kind: 'chat',
-    body: { messages: [{ role: 'user', content: 'hi' }] },
+    kind: 'completion',
+    body: { prefix: 'a', suffix: 'b', language: 'st' },
   })
 
-  const call = chat.mock.calls[0]
+  const call = completion.mock.calls[0]
   const sink: Sink = call === undefined ? (undefined as never) : call[1]
   const streamId = started.ok ? started.data.streamId : ''
 
@@ -142,9 +142,10 @@ describe('starting a stream', () => {
     ['no arguments at all', undefined],
     ['a kind the bridge does not serve', { kind: 'transcribe', body: {} }],
     ['a missing kind', { body: {} }],
-    ['a body that is not an object', { kind: 'chat', body: 'hello' }],
-    ['a body that is a list', { kind: 'chat', body: [] }],
-    ['no body at all', { kind: 'chat' }],
+    ['the retired chat', { kind: 'chat', body: { messages: [] } }],
+    ['a body that is not an object', { kind: 'completion', body: 'hello' }],
+    ['a body that is a list', { kind: 'completion', body: [] }],
+    ['no body at all', { kind: 'completion' }],
   ])('is refused for %s', (_label, params) => {
     // Refused rather than defaulted, to avoid a wasted round trip on a confusing 400 from Edge.
     expect(bridge.handleEdgeAiStreamStart({ sender: makeSender() } as never, params)).toMatchObject({
@@ -152,7 +153,6 @@ describe('starting a stream', () => {
       failure: { kind: 'http', status: 400 },
     })
 
-    expect(chat).not.toHaveBeenCalled()
     expect(completion).not.toHaveBeenCalled()
   })
 
@@ -169,7 +169,6 @@ describe('starting a stream', () => {
     bridge.handleEdgeAiStreamStart({ sender: makeSender() } as never, { kind: 'completion', body: { prefix: 'a' } })
 
     expect(completion).toHaveBeenCalled()
-    expect(chat).not.toHaveBeenCalled()
   })
 
   it('tags every event with the id so two answers at once stay apart', () => {
@@ -180,28 +179,6 @@ describe('starting a stream', () => {
 
     expect(sender.send).toHaveBeenNthCalledWith(1, 'edge-ai:event', { streamId, event: delta('tok') })
     expect(sender.send).toHaveBeenNthCalledWith(2, 'edge-ai:end', { streamId })
-  })
-
-  it('carries a tool_use frame over with its input intact', () => {
-    const { sender, sink, streamId } = startChat()
-
-    sink.onEvent({
-      type: 'tool_use',
-      id: 'toolu_01',
-      name: 'write_pou',
-      input: { pouName: 'Main', body: 'a := 1;', variables: [{ name: 'a', type: 'INT' }] },
-    })
-
-    // Spelled out rather than compared against the sent object: a transport that kept `name` but dropped `input` would still look right otherwise.
-    expect(sender.send).toHaveBeenCalledWith('edge-ai:event', {
-      streamId,
-      event: {
-        type: 'tool_use',
-        id: 'toolu_01',
-        name: 'write_pou',
-        input: { pouName: 'Main', body: 'a := 1;', variables: [{ name: 'a', type: 'INT' }] },
-      },
-    })
   })
 
   it('forwards a failure whole, so the renderer still knows which kind it was', () => {
@@ -217,17 +194,30 @@ describe('starting a stream', () => {
 
   it('leaves nothing behind when the request cannot even be made', () => {
     const sender = makeSender()
-    chat.mockImplementation(() => {
+    completion.mockImplementation(() => {
       throw new Error('no network stack')
     })
 
-    const started = bridge.handleEdgeAiStreamStart({ sender } as never, { kind: 'chat', body: { messages: [] } })
+    const started = bridge.handleEdgeAiStreamStart({ sender } as never, { kind: 'completion', body: { prefix: '' } })
 
     // The map entry is in place before the call, so a throw that skipped the sink can't leave a stream nothing can ever end.
     expect(started).toMatchObject({ ok: false, failure: { kind: 'unreachable' } })
     expect(cancel).not.toHaveBeenCalled()
     hookFor(sender, 'destroyed')()
     expect(cancel).not.toHaveBeenCalled()
+  })
+})
+
+describe('the agent session ticket', () => {
+  it('is asked of Edge by the main process and answered as received', async () => {
+    const reply = {
+      ok: true as const,
+      data: { status: 201, body: { ticket: 't' }, socketUrl: 'https://api.example.com' },
+    }
+    ticket.mockResolvedValueOnce(reply)
+
+    await expect(bridge.handleEdgeAiAgentTicket()).resolves.toEqual(reply)
+    expect(ticket).toHaveBeenCalledTimes(1)
   })
 })
 

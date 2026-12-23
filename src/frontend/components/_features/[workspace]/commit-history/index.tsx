@@ -8,6 +8,8 @@ import { useEffect, useMemo, useState } from 'react'
 
 import type { CommitFile, CommitInfo } from '../../../../../middleware/shared/ports/version-control-port'
 import { useTheme, useVersionControl } from '../../../../../middleware/shared/providers'
+import { pouFileChanged } from '../../../../services/pou-diff/pou-diff'
+import { useOpenPLCStoreApi } from '../../../../store'
 import { cn } from '../../../../utils/cn'
 import { isSystemFile } from '../../../../utils/system-files'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '../../../_organisms/panel'
@@ -164,6 +166,7 @@ export type CommitHistoryViewProps = {
 
 export function CommitHistoryView({ projectId, commitHash, initialFile, onBack, onRestored }: CommitHistoryViewProps) {
   const versionControl = useVersionControl()
+  const store = useOpenPLCStoreApi()
   const themePort = useTheme()
 
   const [selectedFile, setSelectedFile] = useState<string | null>(initialFile ?? null)
@@ -234,9 +237,8 @@ export function CommitHistoryView({ projectId, commitHash, initialFile, onBack, 
       } else if (parentContent !== file.content) {
         // Graphical files: bytes may differ only in transient UI state, so fall back to
         // the semantic diff before calling the file modified.
-        if (isGraphicalFile(file.path) && versionControl && parentContent !== undefined) {
-          const semantic = versionControl.computeGraphicalDiff(parentContent, file.content, file.path)
-          status = semantic.changedIndexes.length === 0 && semantic.variableDiff.length === 0 ? 'U' : 'M'
+        if (isGraphicalFile(file.path) && parentContent !== undefined) {
+          status = pouFileChanged(store, file.path, parentContent, file.content) ? 'M' : 'U'
         } else {
           status = 'M'
         }
@@ -253,7 +255,7 @@ export function CommitHistoryView({ projectId, commitHash, initialFile, onBack, 
     }
 
     return result
-  }, [files, parentFiles, parentFileMap, versionControl])
+  }, [files, parentFiles, parentFileMap, store])
 
   const changedFiles = useMemo(
     () => filesWithStatus.filter((f) => f.status !== 'U' && !isSystemFile(f.path)),

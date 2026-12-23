@@ -36,7 +36,6 @@ import { OpenPLCStoreProvider, useOpenPLCStore } from './frontend/store'
 import { selectIsEditingLocked } from './frontend/store/slices/workspace/selectors'
 import { listenForProviderSignIns } from './middleware/adapters/editor/edge-account-adapter'
 import { getEdgeWebUrl } from './middleware/adapters/editor/system-adapter'
-import { transpileProjectStInProcess } from './middleware/adapters/editor/transpile-project-st'
 import { setMenuDebuggerActive, setMenuProjectOpen } from './middleware/adapters/editor/window-adapter'
 import { packageUpdateNotifier, setProjectPath, setRuntimeIpAddress } from './middleware/editor-platform'
 import { ExtensionPanelProvider, PlatformProvider } from './middleware/shared/providers'
@@ -104,32 +103,28 @@ if (editorPorts.edgeAccount) {
 /**
  * One client for the whole app, created at module scope.
  *
- * Only the conversation hooks (`frontend/services/ai/conversations`) use react-query in
- * this build, so the provider below wraps nothing but the chat panel. Creating the
- * client inside a component instead would throw the conversation list away every time
- * the panel remounted — which it does on every open and close.
+ * Only the chat panel's agent history list uses react-query in this build, so the
+ * provider below wraps nothing but the chat panel. Creating the client inside a component
+ * instead would throw the conversation list away every time the panel remounted — which
+ * it does on every open and close.
  */
 const aiQueryClient = new QueryClient()
 
 /**
- * The chat panel, with the desktop's ST transpiler and its react-query scope bound in.
+ * The chat panel, with its react-query scope bound in.
  *
  * Declared at module scope so the component keeps its identity across renders of `App`:
  * an inline arrow would be a new component type every render, and React would remount
  * the whole conversation each time.
  *
- * The transpiler is the reason a graphical POU reaches the model as Structured Text
- * rather than as a bag of React Flow nodes. Omit it and LD / FBD questions get answered
- * against a program the assistant cannot actually read.
- *
  * The `QueryClientProvider` sits HERE rather than at the app root deliberately. Nothing
- * outside the AI conversation hooks uses react-query, the panel is the only subtree that
+ * outside the agent history list uses react-query, the panel is the only subtree that
  * calls them, and it only mounts once the user opens the chat — so the narrowest scope
  * that works is also the one that costs a user who never opens the panel nothing.
  */
 const EditorChatPanel = () => (
   <QueryClientProvider client={aiQueryClient}>
-    <AIChatPanel transpileProject={transpileProjectStInProcess} />
+    <AIChatPanel />
   </QueryClientProvider>
 )
 
@@ -184,6 +179,7 @@ const AiBillingNotice = () => {
       billingError={billingError}
       onDismiss={dismiss}
       upgradeUrl={`${getEdgeWebUrl()}/profile/settings?tab=usage`}
+      buyCreditsUrl={`${getEdgeWebUrl()}/profile/settings/buy-credits`}
       onUpgradeClick={onUpgradeClick}
     />
   )

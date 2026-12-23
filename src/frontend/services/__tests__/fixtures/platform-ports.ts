@@ -192,7 +192,6 @@ function versionControlPort(log: PortCallLog): VersionControlPort {
     applyStash: () => rejects(log, 'versionControl.applyStash'),
     popStash: () => rejects(log, 'versionControl.popStash'),
     dropStash: () => rejects(log, 'versionControl.dropStash'),
-    computeGraphicalDiff: () => throws(log, 'versionControl.computeGraphicalDiff'),
   }
 }
 

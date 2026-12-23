@@ -1,17 +1,18 @@
 /**
  * FileDiffView — single entry point for rendering a before/after diff of one
- * project file. Routes graphical POUs (.ld/.fbd) to the GraphicalDiffViewer
+ * project file. Routes graphical POUs (.ld/.fbd) to the POU's own editor
  * and everything else to Monaco's DiffEditor. Shared by the history page and
  * the source-control diff tab so both surfaces render diffs identically.
  */
 
-import { DiffEditor } from '@monaco-editor/react'
+import { PouFileDiffView } from '../pou-diff'
+import { TextDiffView } from './text-diff-view'
 
-import { ensureOpenplcThemes } from '../monaco/theme-utils'
-import { GraphicalDiffViewer, isGraphicalFile } from './graphical-diff-viewer'
-import { useDiffEditorTeardown, useDiffModelPaths } from './use-diff-editor-teardown'
-
-export { isGraphicalFile }
+/** True for a Ladder or FBD POU file. */
+export function isGraphicalFile(path: string): boolean {
+  const ext = path.split('.').pop()?.toLowerCase()
+  return ext === 'ld' || ext === 'fbd'
+}
 
 /** Map a file path to the Monaco language id used for syntax highlighting. */
 export function getLanguageFromPath(path: string): string {
@@ -38,7 +39,7 @@ export function getLanguageFromPath(path: string): string {
  * For graphical files (.ld/.fbd) shown in the textual diff, the embedded JSON
  * flow blob is noise — collapse it to a placeholder so the textual diff stays
  * focused on the variable declarations. Non-graphical files pass through
- * untouched. (Graphical files normally route to GraphicalDiffViewer, but this
+ * untouched. (Graphical files normally route to the POU's own editor, but this
  * keeps the helper safe if it is ever used on the textual side.)
  */
 export function formatContentForDisplay(path: string, content: string): string {
@@ -68,42 +69,16 @@ type FileDiffViewProps = {
 }
 
 export function FileDiffView({ filePath, original, current, isDark }: FileDiffViewProps) {
-  const editorRef = useDiffEditorTeardown()
-
-  const modelPaths = useDiffModelPaths()
-
   if (isGraphicalFile(filePath)) {
-    return (
-      <GraphicalDiffViewer originalContent={original} currentContent={current} filePath={filePath} isDark={isDark} />
-    )
+    return <PouFileDiffView filePath={filePath} original={original} current={current} />
   }
 
   return (
-    <DiffEditor
+    <TextDiffView
       original={formatContentForDisplay(filePath, original)}
       modified={formatContentForDisplay(filePath, current)}
       language={getLanguageFromPath(filePath)}
-      // `setTheme` is global to every Monaco on the page, so a built-in theme here
-      // replaced the app's for the POU editor too and left its ST highlighting dead
-      // until the user toggled dark mode.
-      theme={isDark ? 'openplc-dark' : 'openplc-light'}
-      beforeMount={ensureOpenplcThemes}
-      originalModelPath={modelPaths.original}
-      modifiedModelPath={modelPaths.modified}
-      keepCurrentOriginalModel
-      keepCurrentModifiedModel
-      onMount={(editor) => {
-        editorRef.current = editor
-      }}
-      options={{
-        readOnly: true,
-        minimap: { enabled: false },
-        fontSize: 12,
-        scrollBeyondLastLine: false,
-        domReadOnly: true,
-        renderSideBySide: true,
-        originalEditable: false,
-      }}
+      isDark={isDark}
     />
   )
 }

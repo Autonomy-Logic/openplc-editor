@@ -3,6 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { writeFileSync, mkdtempSync, readFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -642,6 +643,34 @@ test('generate-sbom: every npx package spec is an exact name@x.y.z pin', () => {
     .map((m) => m[1].replace(/^"|"$/g, '').replace(/\$\{([A-Z_][A-Z0-9_]*)\}/g, (_, v) => vars[v] ?? `<unset ${v}>`));
   assert.ok(specs.length > 0, 'no npx call found in generate-sbom.sh');
   for (const spec of specs) assert.match(spec, /^(@[a-z0-9-]+\/)?[a-z0-9.-]+@\d+\.\d+\.\d+$/, `invalid package spec: ${spec}`);
+});
+
+const VENDORED = join(SCRIPTS, '..', 'security', 'vendored-components.json');
+
+test('add-vendored-components: adds the vendored components once, and the three artifacts still agree', () => {
+  const bom = { metadata: { component: { 'bom-ref': 'root@1', name: 'root', version: '1' } }, components: [{ 'bom-ref': 'dep@1', name: 'dep', version: '1' }] };
+  const cdxPath = w('vendored.cdx.json', bom);
+  for (let i = 0; i < 2; i++) assert.equal(run('add-vendored-components.mjs', [cdxPath, VENDORED]).status, 0);
+  const out = JSON.parse(readFileSync(cdxPath, 'utf8'));
+  assert.deepEqual(out.components.map((c) => c.name), ['dep', 'just-bash']);
+  const csvOut = join(dir, 'vendored.csv');
+  assert.equal(run('cdx-to-csv.mjs', [cdxPath, csvOut]).status, 0);
+  assert.match(readFileSync(csvOut, 'utf8'), /^re2js,2\.10\.0,library,pkg:npm\/re2js@2\.10\.0,MIT$/m);
+  const spdxOut = join(dir, 'vendored.spdx.json');
+  assert.equal(run('cdx-to-spdx.mjs', [cdxPath, spdxOut]).status, 0);
+  assert.equal(JSON.parse(readFileSync(spdxOut, 'utf8')).packages.length, 4, 'root + dep + just-bash + re2js');
+});
+test('add-vendored-components: fails closed on a missing file or a component without licence', () => {
+  const cdxPath = w('vendored-bad.cdx.json', { metadata: { component: { name: 'r' } }, components: [] });
+  assert.equal(run('add-vendored-components.mjs', [cdxPath, join(dir, 'nope.json')]).status, 1);
+  const bad = w('vendored-bad.json', { components: [{ name: 'x', version: '1', purl: 'pkg:npm/x@1' }] });
+  assert.equal(run('add-vendored-components.mjs', [cdxPath, bad]).status, 1);
+});
+test('vendored-components.json records the SHA-256 of the vendored just-bash bundle', () => {
+  const [jb] = JSON.parse(readFileSync(VENDORED, 'utf8')).components;
+  const bundle = readFileSync(join(SCRIPTS, '..', 'src', 'frontend', 'vendor', 'just-bash', 'browser.js'));
+  assert.equal(jb.hashes[0].content, createHash('sha256').update(bundle).digest('hex'));
+  assert.match(readFileSync(join(SCRIPTS, '..', 'src', 'frontend', 'vendor', 'just-bash', 'README.md'), 'utf8'), new RegExp(`${jb.version}[\\s\\S]*${jb.hashes[0].content}`));
 });
 
 // ===================== security-archive =====================

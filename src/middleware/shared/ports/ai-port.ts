@@ -1,10 +1,7 @@
-import type { AIChatContentBlock, AIEntitlements, AIFeatureConfig, AIUsage, BillingErrorPayload } from './types'
+import type { AIEntitlements, AIFeatureConfig, AIUsage, BillingErrorPayload } from './types'
 
 /** Language identifiers supported by AI completion. */
 export type AICompletionLanguage = 'st' | 'il' | 'python' | 'cpp'
-
-/** Language identifiers supported by AI chat (superset of completion languages). */
-export type AIChatLanguage = 'st' | 'il' | 'python' | 'cpp' | 'ld' | 'fbd'
 
 /** Inline completion request parameters. */
 export interface AICompleteParams {
@@ -14,32 +11,6 @@ export interface AICompleteParams {
   projectContext?: string
   model?: 'haiku' | 'sonnet'
   maxTokens?: number
-}
-
-export interface AIToolDefinition {
-  name: string
-  description: string
-  input_schema: Record<string, unknown>
-}
-
-/** `content` is a string for prose, or blocks once tools are involved (`tool_use`, `tool_result`). */
-export interface AIChatMessageParam {
-  role: 'user' | 'assistant'
-  content: string | AIChatContentBlock[]
-}
-
-/** Chat request parameters. */
-export interface AIChatParams {
-  messages: AIChatMessageParam[]
-  pouContext?: string
-  language?: AIChatLanguage
-  model?: 'haiku' | 'sonnet'
-  /** Absent means the model has no way to act on the project. */
-  tools?: AIToolDefinition[]
-  /** Append to this conversation. Absent with `projectId` present starts one. */
-  conversationId?: string
-  /** With no `conversationId` the backend creates one, announced in a `conversation_started` frame. */
-  projectId?: string
 }
 
 /**
@@ -53,14 +24,11 @@ export interface AICreditStatus {
   current_period_end: string | null
 }
 
-/** The wire frames behind both `streamChat`'s flattened text and the agentic loop's `tool_use` handling. */
+/** The wire frames of the completion stream. */
 export type AISSEEvent =
   | { type: 'content_block_delta'; delta: string }
-  | { type: 'tool_use'; id: string; name: string; input: unknown }
   | { type: 'message_stop'; stopReason?: string }
   | { type: 'error'; error: string }
-  /** First frame when the backend implicitly creates a conversation; capture the id for later turns. */
-  | { type: 'conversation_started'; conversationId: string; conversationTitle: string }
 
 /** Telemetry event names. */
 export type AITelemetryEventName =
@@ -94,11 +62,15 @@ export class AIRequestError extends Error {
   }
 }
 
+/** `assistant`: the retired chat assistant; `agent`: the shell agent. */
+export type AIConversationKind = 'assistant' | 'agent'
+
 export interface AIConversationSummary {
   id: string
   title: string
   updatedAt: string
   projectId?: string | null
+  kind?: AIConversationKind
 }
 
 export interface AIConversationDetail extends AIConversationSummary {
@@ -113,13 +85,15 @@ export interface AIConversationDetail extends AIConversationSummary {
   }>
 }
 
+export interface AIConversationListOptions {
+  projectId?: string
+  kind?: AIConversationKind
+  limit?: number
+  offset?: number
+}
+
 export interface AIPort extends AIFeatureConfig {
   streamCompletion(params: AICompleteParams, signal?: AbortSignal): AsyncGenerator<string, void, unknown>
-
-  streamChat(params: AIChatParams, signal?: AbortSignal): AsyncGenerator<string, void, unknown>
-
-  /** Unflattened chat stream the agentic loop consumes; adapters implement this and derive `streamChat` from it. */
-  streamChatEvents(params: AIChatParams, signal?: AbortSignal): AsyncGenerator<AISSEEvent, void, unknown>
 
   fetchEntitlements(signal?: AbortSignal): Promise<AIEntitlements>
 
@@ -139,10 +113,13 @@ export interface AIPort extends AIFeatureConfig {
 
   /** A build with no conversation store still chats, but hides the history list. */
   conversations?: {
-    list(options?: { projectId?: string; limit?: number; offset?: number }): Promise<AIConversationSummary[]>
+    /** The user's conversations of `kind` in the project `projectId`. */
+    list(options?: AIConversationListOptions): Promise<AIConversationSummary[]>
     get(id: string): Promise<AIConversationDetail>
     create(input: { projectId?: string; title?: string }): Promise<AIConversationDetail>
     rename(id: string, title: string): Promise<{ id: string; title: string }>
     remove(id: string): Promise<void>
+    /** Removes every conversation of `kind` the user has in the project. */
+    clear(options: { projectId: string; kind: AIConversationKind }): Promise<void>
   }
 }

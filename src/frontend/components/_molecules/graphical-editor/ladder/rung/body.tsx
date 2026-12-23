@@ -34,6 +34,7 @@ import {
 import { mapsEqual, useContentStable } from '../../../../../hooks/use-content-stable'
 import { useDebugCompositeKey } from '../../../../../hooks/use-debug-composite-key'
 import { useDebugBoolValuesMap, useIsDebuggerVisible } from '../../../../../hooks/use-debug-value'
+import { useIsEditingLocked } from '../../../../../hooks/use-editing-lock'
 import { usePouSnapshot } from '../../../../../hooks/use-pou-snapshot'
 import { useStableCallback } from '../../../../../hooks/use-stable-callback'
 import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../../store'
@@ -161,6 +162,7 @@ export const RungBody = ({ rung, className, nodeDivergences = [], isDebuggerActi
     state.project.data.configurations.resource.instances.some((instance) => instance.program === pouName),
   )
   const isDebuggerVisible = useIsDebuggerVisible()
+  const isLocked = useIsEditingLocked() || isDebuggerActive
   const debugVariableValues = useDebugBoolValuesMap()
 
   const { captureAndPush } = usePouSnapshot()
@@ -172,7 +174,7 @@ export const RungBody = ({ rung, className, nodeDivergences = [], isDebuggerActi
   const [dragging, setDragging] = useState(false)
 
   const placement = useGraphicalPlacement()
-  const armedElement = placement?.language === 'ld' && !isDebuggerActive ? placement.armed : null
+  const armedElement = placement?.language === 'ld' && !isLocked ? placement.armed : null
   const [placementHover, setPlacementHover] = useState(false)
   const [elementMenu, setElementMenu] = useState<{ at: { x: number; y: number }; nodeId: string } | null>(null)
   const swallowUntilRef = useRef(0)
@@ -670,7 +672,7 @@ export const RungBody = ({ rung, className, nodeDivergences = [], isDebuggerActi
   })
 
   const onDragEnterViewport = useStableCallback((event: DragEvent) => {
-    if (isDebuggerActive) return
+    if (isLocked) return
     if (isDragEventFromWithinLadderArea(event.relatedTarget, reactFlowViewportRef.current)) {
       return
     }
@@ -694,7 +696,7 @@ export const RungBody = ({ rung, className, nodeDivergences = [], isDebuggerActi
   })
 
   const onDragLeaveViewport = useStableCallback((event: DragEvent) => {
-    if (isDebuggerActive) return
+    if (isLocked) return
     if (isDragEventFromWithinLadderArea(event.relatedTarget, reactFlowViewportRef.current)) {
       return
     }
@@ -720,7 +722,7 @@ export const RungBody = ({ rung, className, nodeDivergences = [], isDebuggerActi
   })
 
   const onDragOver = useStableCallback((event: DragEvent) => {
-    if (isDebuggerActive) return
+    if (isLocked) return
     if (!reactFlowInstance) return
 
     event.preventDefault()
@@ -750,7 +752,7 @@ export const RungBody = ({ rung, className, nodeDivergences = [], isDebuggerActi
   })
 
   const onDrop = useStableCallback((event: DragEvent) => {
-    if (isDebuggerActive) return
+    if (isLocked) return
     setDragging(false)
     setReactFlowPanelExtent((extent) => [extent[0], [extent[1][0], extent[1][1] - 50]])
 
@@ -892,20 +894,20 @@ export const RungBody = ({ rung, className, nodeDivergences = [], isDebuggerActi
                 nodesFocusable: false,
                 edgesFocusable: false,
                 elementsSelectable: true,
-                nodesDraggable: !isDebuggerActive,
-                nodesConnectable: !isDebuggerActive,
+                nodesDraggable: !isLocked,
+                nodesConnectable: !isLocked,
                 defaultEdgeOptions: DEFAULT_EDGE_OPTIONS,
 
                 onInit: setReactFlowInstance,
 
                 onNodesChange: onNodesChange,
-                onNodeClick: isDebuggerActive ? NOOP : undefined,
-                onNodesDelete: isDebuggerActive ? undefined : onNodesDelete,
-                onNodeDragStart: isDebuggerActive ? undefined : onNodeDragStart,
-                onNodeDrag: isDebuggerActive ? undefined : onNodeDrag,
-                onNodeDragStop: isDebuggerActive ? undefined : onNodeDragStop,
-                onNodeDoubleClick: isDebuggerActive ? undefined : onNodeDoubleClick,
-                onNodeContextMenu: isDebuggerActive ? undefined : handleNodeContextMenu,
+                onNodeClick: isLocked ? NOOP : undefined,
+                onNodesDelete: isLocked ? undefined : onNodesDelete,
+                onNodeDragStart: isLocked ? undefined : onNodeDragStart,
+                onNodeDrag: isLocked ? undefined : onNodeDrag,
+                onNodeDragStop: isLocked ? undefined : onNodeDragStop,
+                onNodeDoubleClick: isLocked ? undefined : onNodeDoubleClick,
+                onNodeContextMenu: isLocked ? undefined : handleNodeContextMenu,
 
                 onDragEnter: onDragEnterViewport,
                 onDragLeave: onDragLeaveViewport,

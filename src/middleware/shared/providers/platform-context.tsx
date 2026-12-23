@@ -87,6 +87,16 @@ export function useAI() {
   return usePlatform().ai
 }
 
+/** The agent session transport, or undefined where the agent is not offered. */
+export function useAgentTransport() {
+  return usePlatform().agentTransport
+}
+
+/** The agent conversation history, or undefined where the platform keeps none. */
+export function useAgentHistory() {
+  return usePlatform().agentHistory
+}
+
 export function usePackages() {
   return usePlatform().packages
 }

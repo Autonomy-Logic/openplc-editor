@@ -45,15 +45,7 @@
 
 // --- Port interfaces ---
 export type { AcceleratorPort } from './accelerator-port'
-export type {
-  AIChatLanguage,
-  AIChatParams,
-  AICompleteParams,
-  AICompletionLanguage,
-  AICreditStatus,
-  AIPort,
-  AITelemetryEventName,
-} from './ai-port'
+export type { AICompleteParams, AICompletionLanguage, AICreditStatus, AIPort, AITelemetryEventName } from './ai-port'
 export type { CompilerPort } from './compiler-port'
 export type { ConfiguratorPort, ConfiguratorSnapshot } from './configurator-port'
 export type { DebuggerPort } from './debugger-port'
@@ -142,7 +134,7 @@ export {
 } from './plc-schemas'
 
 // --- Port parameter/result types ---
-export type { CompileProgramArgs, DebugCompileArgs } from './compiler-port'
+export type { CompileProgramArgs, DebugCompileArgs, RunUnitTestsArgs, UnitTestFile, UnitTestRun } from './compiler-port'
 export type { OrchestratorDevice, OrchestratorInfo } from './orchestrator-port'
 export type {
   CreatePouParams,
@@ -169,16 +161,4 @@ export type {
   UsersInfoResult,
 } from './runtime-port'
 export type { ThemeVariant } from './theme-port'
-export type {
-  Branch,
-  Commit,
-  CommitFile,
-  CommitInfo,
-  DiffStatus,
-  FlowData,
-  GraphicalDiffResult,
-  ListCommitsOptions,
-  ParsedVariable,
-  PendingChange,
-  VarDiffEntry,
-} from './version-control-port'
+export type { Branch, Commit, CommitFile, CommitInfo, ListCommitsOptions, PendingChange } from './version-control-port'

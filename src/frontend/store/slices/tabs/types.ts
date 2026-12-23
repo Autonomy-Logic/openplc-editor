@@ -26,6 +26,7 @@ export type TabsProps = {
     | { type: 'ethercat-device'; busName: string; deviceId: string }
     | { type: 'ethercat-module'; busName: string; deviceId: string; moduleId: string }
     | { type: 'diff-viewer'; filePath: string }
+    | { type: 'agent-review' }
     | { type: 'hmi-screen' }
     | { type: 'hmi-widget' }
     | { type: 'hmi-settings' }

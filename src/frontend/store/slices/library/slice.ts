@@ -46,6 +46,7 @@ const createLibrarySlice: StateCreator<LibrarySlice, [], [], LibrarySlice> = (se
     bundledLibraryNames: [],
     missingLibraries: [],
     pouRequirements: [],
+    librarySources: {},
     libraryActions: {
       setSystemLibraries: (libraries) => {
         // Strip malformed POU entries at the source — keep only
@@ -179,12 +180,29 @@ const createLibrarySlice: StateCreator<LibrarySlice, [], [], LibrarySlice> = (se
           }),
         )
       },
+      setLibrarySources: (sources) => {
+        setState(
+          produce((state: LibrarySlice) => {
+            state.librarySources = sources
+          }),
+        )
+      },
       applyInstalledLibraries: (archives, installed) => {
         const actions = getState().libraryActions
         const requirements = libraryPouRequirements(archives)
         actions.setSystemLibraries(stlibsToSystemLibraries(archives, requirements))
         actions.setPouRequirements(requirements)
         actions.setBundledLibraryNames(bundledLibraryNames(installed))
+        actions.setLibrarySources(
+          Object.fromEntries(
+            archives
+              .filter((archive) => (archive.sources ?? []).length > 0)
+              .map((archive) => [
+                archive.manifest.name,
+                (archive.sources ?? []).map(({ fileName, source }) => ({ fileName, source })),
+              ]),
+          ),
+        )
       },
     },
   }

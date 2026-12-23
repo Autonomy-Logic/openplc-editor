@@ -54,7 +54,7 @@ const joinPath = (...parts: string[]): string => parts.join('/').replace(/\/+/g,
 
 type StoreState = RootState
 
-type ProjectFileCategory =
+export type ProjectFileCategory =
   | 'pou'
   | 'server'
   | 'remote-device'
@@ -65,7 +65,7 @@ type ProjectFileCategory =
   | 'data-type'
   | 'hmi'
 
-type ProjectFileSpec = {
+export type ProjectFileSpec = {
   path: string
   content: string
   category: ProjectFileCategory
@@ -320,6 +320,12 @@ export function buildAllProjectFileContentsPure(store: OpenPLCStore): Record<str
     result[spec.path] = spec.content
   }
   return result
+}
+
+/** Every project file with its category, as a save writes it. Flushes global variable list drafts first. */
+export function listProjectFiles(store: OpenPLCStore): ProjectFileSpec[] {
+  flushGlobalVariableListDrafts(store)
+  return [...iterateProjectFiles(store.getState())]
 }
 
 /** Like `buildAllProjectFileContentsPure`, but applies the raw-fallback for files unchanged since the last sync. */
@@ -1053,14 +1059,26 @@ export async function reloadPouFromDisk(
   if (!pou) return { success: false }
 
   try {
-    const language = pou.body.language
     const fullPath = joinPath(state.project.meta.path, pouRelativePath(pou, state.project.data.pous, state.sfcBlocks))
 
     const result = await projectPort.readFileContent(fullPath)
     if (!result.success || !result.content) return { success: false }
+    return applyPouText(store, pouName, result.content)
+  } catch {
+    return { success: false }
+  }
+}
 
+/** Applies the text of a POU file to the store, exactly as a reload from disk does. */
+export function applyPouText(store: OpenPLCStore, pouName: string, content: string): { success: boolean } {
+  const state = store.getState()
+  const pou = state.project.data.pous.find((p) => p.name === pouName)
+  if (!pou) return { success: false }
+
+  try {
+    const language = pou.body.language
     const block = state.sfcBlocks.find((candidate) => candidate.name === pouName)
-    const parsed = parsePouText(result.content, pou, block)
+    const parsed = parsePouText(content, pou, block)
 
     // The file's own declaration text comes first, because it is the thing that
     // just changed. `applyPouSnapshot` patches whatever text the POU already
@@ -1088,6 +1106,10 @@ export async function reloadPouFromDisk(
     state.projectActions.applyPouSnapshot(pouName, parsed.interface?.variables ?? [], parsed.body)
     if (parsed.documentation !== undefined) {
       state.projectActions.updatePouDocumentation(pouName, parsed.documentation)
+    }
+    const returnType = parsed.interface?.returnType
+    if (pou.pouType === 'function' && returnType && returnType !== pou.interface?.returnType) {
+      state.projectActions.updatePouReturnType(pouName, returnType)
     }
 
     if (language === 'ld' && parsed.body.value) {
@@ -1151,6 +1173,8 @@ export async function reloadPouFromDisk(
           syncNodesWithVariablesFBD(reparsedVars, pouFlows, store.getState().fbdFlowActions.updateNodes)
         }
         store.getState().fbdFlowActions.setFlowUpdated({ editorName: pouName, updated: false })
+      } else if (language === 'sfc' && !block) {
+        store.getState().projectActions.syncSfcVariables(pouName)
       }
     }
 
@@ -1173,16 +1197,20 @@ export async function reloadDataTypeFromDisk(
     const fullPath = joinPath(state.project.meta.path, 'datatypes', `${name}.dt`)
     const result = await projectPort.readFileContent(fullPath)
     if (!result.success || !result.content) return { success: false }
-
-    const parsed = parseDataTypeFromText(result.content, name)
-    if (!parsed.dataType) return { success: false }
-
-    state.projectActions.applyDatatypeSnapshot(name, parsed.dataType)
-    return { success: true }
+    return applyDataTypeText(store, name, result.content)
   } catch (error) {
     console.error(`Failed to reload data type "${name}" from disk:`, error)
     return { success: false }
   }
+}
+
+/** Applies the text of a data type file to the store, exactly as a reload from disk does. */
+export function applyDataTypeText(store: OpenPLCStore, name: string, content: string): { success: boolean } {
+  const parsed = parseDataTypeFromText(content, name)
+  if (!parsed.dataType) return { success: false }
+  if (!store.getState().project.data.dataTypes.some((dataType) => dataType.name === name)) return { success: false }
+  store.getState().projectActions.applyDatatypeSnapshot(name, parsed.dataType)
+  return { success: true }
 }
 
 async function saveLibraryManagerOnly(

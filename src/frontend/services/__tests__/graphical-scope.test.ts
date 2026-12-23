@@ -7,7 +7,7 @@ import type { ConfiguredEtherCATDevice } from '../../../middleware/shared/ports/
 import type { PLCProjectData, PLCVariable } from '../../../middleware/shared/ports/types'
 import type { OpenPLCStore } from '../../store'
 import { createTestStore } from '../../store/testing'
-import { getScopeCompletions } from '../graphical-scope'
+import { getScopeCompletions, isDeclaredExpression } from '../graphical-scope'
 import { collectDeclaredRoots, rootIdentifierOf } from '../project-scope-roots'
 import { registerScopedQueryApi, type ScopedCompletionItem } from '../st-lsp/scoped-query'
 
@@ -144,6 +144,26 @@ describe('collectDeclaredRoots', () => {
 
     expect(roots.has('MINE')).toBe(true)
     expect(roots.has('THEIRS')).toBe(false)
+  })
+})
+
+describe('isDeclaredExpression', () => {
+  const project = projectData([variable('Guard', 'BOOL'), variable('T0', 'TON')], {
+    configurations: { resource: { tasks: [], instances: [], globalVariables: [variable('g1', 'BOOL')] } },
+  })
+
+  it('accepts a declared name, a member of one and a global, whatever the case', () => {
+    expect(isDeclaredExpression(project, 'main', 'guard')).toBe(true)
+    expect(isDeclaredExpression(project, 'main', ' T0.Q ')).toBe(true)
+    expect(isDeclaredExpression(project, 'main', 'G1')).toBe(true)
+  })
+
+  it('rejects a literal, an undeclared name, an empty box and a POU that is not in the project', () => {
+    expect(isDeclaredExpression(project, 'main', 'T#2s')).toBe(false)
+    expect(isDeclaredExpression(project, 'main', '9')).toBe(false)
+    expect(isDeclaredExpression(project, 'main', 'Missing')).toBe(false)
+    expect(isDeclaredExpression(project, 'main', '')).toBe(false)
+    expect(isDeclaredExpression(project, 'other', 'Guard')).toBe(false)
   })
 })
 

@@ -1,6 +1,7 @@
 import type { OpenPLCStore } from '@root/frontend/store'
 import type { AIPendingReview } from '@root/frontend/store/slices/ai/types'
 import { createStoreWrapper, createTestStore } from '@root/frontend/store/testing'
+import { getAgentDebugger } from '@root/middleware/shared/ports/agent-debugger'
 import { EDITOR_CAPABILITIES } from '@root/middleware/shared/ports/platform-capabilities'
 import type { BoardInfo } from '@root/middleware/shared/ports/types'
 import type { PlatformPorts } from '@root/middleware/shared/providers/types'
@@ -147,6 +148,30 @@ describe('Build and upload refuse unreviewed AI changes', () => {
     expect(compileProgram).not.toHaveBeenCalled()
   })
 
+  it("refuses to build while the agent's shell has changes waiting for review", async () => {
+    store.getState().aiShellActions.setReview({
+      textChanges: [],
+      changeItems: [{ id: 'c1', summary: 'Task fast added' }],
+      failures: [],
+    })
+    renderBar()
+
+    chooseBuildOption('Build and upload')
+
+    await waitFor(() => expect(loggedMessages()).toContain(REFUSAL))
+    expect(compileProgram).not.toHaveBeenCalled()
+  })
+
+  it("refuses to build while the agent's shell is running a command", async () => {
+    store.getState().aiShellActions.setRunning(true)
+    renderBar()
+
+    chooseBuildOption('Build and upload')
+
+    await waitFor(() => expect(loggedMessages()).toContain(REFUSAL))
+    expect(compileProgram).not.toHaveBeenCalled()
+  })
+
   it('builds once the review is closed', async () => {
     openReview()
     store.getState().aiActions.closeAIReview()
@@ -189,6 +214,50 @@ describe('Build and upload refuse unreviewed AI changes', () => {
     await waitFor(() => expect(deviceDialog()).not.toBeNull())
     openReview()
     deviceDialog()?.(0)
+
+    await waitFor(() => expect(loggedMessages()).toContain(REFUSAL))
+    expect(compileProgram).not.toHaveBeenCalled()
+  })
+
+  it('starts the debugger for the agent while its own turn and command run', async () => {
+    store.getState().aiActions.setAgenticLoopRunning(true)
+    store.getState().aiShellActions.setRunning(true)
+    renderBar()
+
+    const opening = getAgentDebugger()?.open()
+
+    await waitFor(() => expect(deviceDialog()).not.toBeNull())
+    expect(loggedMessages()).not.toContain(REFUSAL)
+    deviceDialog()?.(1)
+    expect(await opening).toMatchObject({ ok: false })
+  })
+
+  it('refuses the debugger to the agent while its changes wait for review', async () => {
+    store.getState().aiActions.setAgenticLoopRunning(true)
+    store.getState().aiShellActions.setReview({
+      textChanges: [],
+      changeItems: [{ id: 'c1', summary: 'Task fast added' }],
+      failures: [],
+    })
+    renderBar()
+
+    expect(await getAgentDebugger()?.open()).toMatchObject({ ok: false })
+
+    expect(loggedMessages()).toContain(REFUSAL)
+    expect(deviceDialog()).toBeNull()
+    expect(compileForDebug).not.toHaveBeenCalled()
+  })
+
+  it('keeps refusing the user while the agent turn runs, after a session the agent asked for', async () => {
+    store.getState().aiActions.setAgenticLoopRunning(true)
+    renderBar()
+    const opening = getAgentDebugger()?.open()
+    await waitFor(() => expect(deviceDialog()).not.toBeNull())
+    deviceDialog()?.(1)
+    await opening
+    store.getState().consoleActions.clearLogs()
+
+    chooseBuildOption('Build and upload')
 
     await waitFor(() => expect(loggedMessages()).toContain(REFUSAL))
     expect(compileProgram).not.toHaveBeenCalled()

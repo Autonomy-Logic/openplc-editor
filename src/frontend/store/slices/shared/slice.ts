@@ -1066,7 +1066,9 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
       getState().workspaceActions.setSelectedProjectTreeLeaf({
         label: nextTab.name,
         type:
-          nextTab.elementType.type === 'diff-viewer' || nextTab.elementType.type === 'diagnostics'
+          nextTab.elementType.type === 'diff-viewer' ||
+          nextTab.elementType.type === 'agent-review' ||
+          nextTab.elementType.type === 'diagnostics'
             ? null
             : nextTab.elementType.type,
       })
@@ -1111,6 +1113,7 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
       getState().libraryActions.clearUserLibraries()
       getState().fbdFlowActions.clearFBDFlows()
       getState().ladderFlowActions.clearLadderFlows()
+      getState().aiShellActions.endSession()
       getState().sfcBlockActions?.set([])
       getState().projectActions.clearProjects()
       getState().deviceActions.clearDeviceDefinitions()

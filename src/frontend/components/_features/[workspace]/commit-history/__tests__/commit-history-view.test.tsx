@@ -1,9 +1,9 @@
 /**
  * Byte-identical with openplc-editor's copy, so this file covers the desktop's screen too.
- * No module mocks: ports come through PlatformProvider, so the same file runs under both runners.
+ * Ports come through PlatformProvider, so the same file runs under both runners.
  */
 
-import { beforeEach, describe, expect, it } from '@jest/globals'
+import { beforeAll, beforeEach, describe, expect, it } from '@jest/globals'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
@@ -13,12 +13,21 @@ import type {
   Commit,
   CommitFile,
   CommitInfo,
-  GraphicalDiffResult,
   VersionControlPort,
 } from '../../../../../../middleware/shared/ports/version-control-port'
 import type { PlatformPorts } from '../../../../../../middleware/shared/providers/types'
 import { createStoreWrapper, createTestStore } from '../../../../../store/testing'
-import { CommitHistoryView } from '..'
+
+vi.mock('@root/frontend/components/_features/[workspace]/editor/pou-diff/surface', () => ({
+  PouDiffSurface: () => <div data-testid='pou-diff-surface' />,
+}))
+
+let CommitHistoryView: (typeof import('..'))['CommitHistoryView']
+
+// Loaded here so the mock above is in place first under both runners.
+beforeAll(async () => {
+  ;({ CommitHistoryView } = await import('..'))
+})
 
 /** A port whose every method answers `undefined`, except the ones handed in. */
 function stubPort<T extends object>(overrides: Partial<T> = {}): T {
@@ -55,9 +64,8 @@ type CommitFiles = { files: CommitFile[]; parentFiles: CommitFile[]; commit: Com
 
 const getCommitFiles = jest.fn<Promise<CommitFiles>, [string, string]>()
 const restoreCommit = jest.fn<Promise<{ message: string; restoredCommit: Commit }>, [string, string]>()
-const computeGraphicalDiff = jest.fn<GraphicalDiffResult, [string, string, string]>()
 
-const versionControl = stubPort<VersionControlPort>({ getCommitFiles, restoreCommit, computeGraphicalDiff })
+const versionControl = stubPort<VersionControlPort>({ getCommitFiles, restoreCommit })
 const theme = stubPort<ThemePort>({ getCurrentTheme: () => 'light' })
 const ports = makePorts({ versionControl, theme })
 
@@ -69,17 +77,13 @@ const COMMIT = {
   timestamp: '2026-07-31T00:00:00.000Z',
 }
 
-/** A semantic diff with nothing but the fields the status column reads. */
-function graphicalDiff(changedIndexes: number[]): GraphicalDiffResult {
-  return {
-    flows: [],
-    changedIndexes,
-    variableDiff: [],
-    nodeDiffMaps: { original: new Map(), current: new Map() },
-    edgeDiffMaps: [],
-    isLadder: true,
-  }
-}
+/** A Ladder POU file as the project stores it, with one empty rung. */
+const ladderFile = (comment: string, selectedNodes: string[]) =>
+  `PROGRAM main\n  VAR\n    a : BOOL;\n  END_VAR\n\n${JSON.stringify(
+    { name: 'main', rungs: [{ id: 'r1', comment, nodes: [], edges: [], selectedNodes }] },
+    null,
+    2,
+  )}\nEND_PROGRAM\n`
 
 const onBack = jest.fn<void, []>()
 const onRestored = jest.fn<void, []>()
@@ -111,10 +115,8 @@ function confirmRestoreButton(): HTMLElement {
 beforeEach(() => {
   getCommitFiles.mockReset()
   restoreCommit.mockReset()
-  computeGraphicalDiff.mockReset()
   onBack.mockReset()
   onRestored.mockReset()
-  computeGraphicalDiff.mockReturnValue(graphicalDiff([1]))
   getCommitFiles.mockResolvedValue({ commit: COMMIT, files: [], parentFiles: [] })
 })
 
@@ -160,15 +162,14 @@ describe('the file list', () => {
 
   it('hides a file whose bytes changed but whose program did not', async () => {
     // Transient canvas state — selection, drag positions — leaked into older commits.
-    computeGraphicalDiff.mockReturnValue(graphicalDiff([]))
     getCommitFiles.mockResolvedValueOnce({
       commit: COMMIT,
       files: [
-        { path: 'pous/main.ld', content: '{"selected":true}' },
+        { path: 'pous/programs/main.ld', content: ladderFile('', ['n1']) },
         { path: 'real.st', content: 'after' },
       ],
       parentFiles: [
-        { path: 'pous/main.ld', content: '{"selected":false}' },
+        { path: 'pous/programs/main.ld', content: ladderFile('', []) },
         { path: 'real.st', content: 'before' },
       ],
     })
@@ -182,11 +183,10 @@ describe('the file list', () => {
   })
 
   it('still shows a graphical file whose program really did change', async () => {
-    computeGraphicalDiff.mockReturnValue(graphicalDiff([2]))
     getCommitFiles.mockResolvedValueOnce({
       commit: COMMIT,
-      files: [{ path: 'pous/main.ld', content: 'b' }],
-      parentFiles: [{ path: 'pous/main.ld', content: 'a' }],
+      files: [{ path: 'pous/programs/main.ld', content: ladderFile('starts the pump', []) }],
+      parentFiles: [{ path: 'pous/programs/main.ld', content: ladderFile('', []) }],
     })
 
     renderView()

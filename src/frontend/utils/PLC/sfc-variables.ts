@@ -11,7 +11,8 @@ import {
 
 const SFC_TYPES: readonly string[] = [SFC_STEP_TYPE, SFC_ACTION_TYPE]
 
-function sfcTypeOf(variable: PLCVariable): string | undefined {
+/** The variable's SFC runtime type (SFC_STEP, SFC_ACTION), or undefined for any other type. */
+export function sfcTypeOf(variable: PLCVariable): string | undefined {
   if (variable.type.definition !== 'derived' && variable.type.definition !== 'user-data-type') return undefined
   const name = variable.type.value.toUpperCase()
   return SFC_TYPES.includes(name) ? name : undefined

@@ -38,6 +38,7 @@ const createWorkspaceSlice: StateCreator<WorkspaceSlice, [], [], WorkspaceSlice>
     },
     // Debug state
     isDebuggerVisible: false,
+    isReviewOnly: false,
     debuggerTargetIp: null,
     debugCContent: null,
     debugVariableIndexes: new Map(),

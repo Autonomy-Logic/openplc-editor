@@ -45,6 +45,7 @@ import {
   updateElement,
 } from '../../../../../../../middleware/shared/utils/sfc-layout/model'
 import { useDebugCompositeKey } from '../../../../../../hooks/use-debug-composite-key'
+import { useIsEditingLocked } from '../../../../../../hooks/use-editing-lock'
 import { usePouSnapshot } from '../../../../../../hooks/use-pou-snapshot'
 import { useStableCallback } from '../../../../../../hooks/use-stable-callback'
 import { newVariableTypeForExpected } from '../../../../../../services/graphical-scope'
@@ -75,6 +76,7 @@ import {
 } from '../../../../../_molecules/graphical-editor/sfc/chart-view'
 import { type SfcOption, SfcOptionMenu } from '../../../../../_molecules/graphical-editor/sfc/option-menu'
 import { useToast } from '../../../../[app]/toast/use-toast'
+import { usePouDiff } from '../../pou-diff/context'
 import { useBoundPou, useIsGraphicalEditorActive } from '../active-context'
 import { useGraphicalPlacement } from '../placement/placement-context'
 import { QUALIFIER_DESCRIPTION, SfcActionDialog, SfcBranchDialog, SfcStepDialog, SfcTransitionDialog } from './dialogs'
@@ -166,7 +168,8 @@ export default function SfcEditor() {
   const palette = useLadderThemePalette()
   const placement = useGraphicalPlacement()
   const { toast } = useToast()
-  const readOnly = isDebuggerVisible
+  const readOnly = useIsEditingLocked()
+  const diff = usePouDiff()?.diff.sfc ?? null
 
   const storedChart = useOpenPLCStore(
     (state) => state.project.data.pous.find((pou) => pou.name === pouName)?.body.value,
@@ -241,15 +244,39 @@ export default function SfcEditor() {
   const swallowUntilRef = useRef(0)
   const canvasRef = useRef<HTMLDivElement>(null)
 
+  const fittedRef = useRef(false)
+  useEffect(() => {
+    const pane = canvasRef.current
+    if (!flow || !pane) return
+    let frame = 0
+    const fit = () => {
+      if (fittedRef.current || pane.clientWidth === 0 || pane.clientHeight === 0) return
+      if (!flow.getNodes()[0]?.measured?.width) {
+        frame = requestAnimationFrame(fit)
+        return
+      }
+      fittedRef.current = true
+      void flow.fitView(FIT_VIEW_OPTIONS)
+    }
+    fit()
+    const observer = new ResizeObserver(fit)
+    observer.observe(pane)
+    return () => {
+      observer.disconnect()
+      cancelAnimationFrame(frame)
+    }
+  }, [flow])
+
   const armed = placement?.armed ?? null
   const armedTool: SfcTool | null = armed !== null && isSfcPlacementElement(armed) ? armed : null
   const tool = readOnly ? null : (armedTool ?? dragTool)
 
   const showsDebug = isDebuggerVisible && isActive
+  const shown = diff?.chart ?? chart
   const layout = useMemo(
     () =>
       layoutChart(
-        chart,
+        shown,
         showsDebug
           ? {
               transitionExtra: (transition) =>
@@ -259,7 +286,7 @@ export default function SfcEditor() {
             }
           : undefined,
       ),
-    [chart, showsDebug, pouVariables],
+    [shown, showsDebug, pouVariables],
   )
 
   const setDebugEditorViewport = useOpenPLCStore((state) => state.workspaceActions.setDebugEditorViewport)
@@ -742,7 +769,7 @@ export default function SfcEditor() {
   }
 
   const view: SfcChartViewValue = {
-    chart,
+    chart: shown,
     layout,
     palette,
     selection,
@@ -763,6 +790,7 @@ export default function SfcEditor() {
     onQualifierClick: (event, stepId, actionId) => openOptions(event, 'Qualifier', qualifierOptions(stepId, actionId)),
     onJumpClick: (event, jumpId) => openOptions(event, 'Jump target', jumpOptions(jumpId)),
     onOpenDialog: openDialog,
+    diff,
   }
 
   const handlePlacementPointerDown = (event: ReactPointerEvent) => {

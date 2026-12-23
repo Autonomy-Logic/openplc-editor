@@ -3,9 +3,7 @@ import { useCallback, useEffect, useMemo } from 'react'
 import { useGraphicalFocus } from '../../../../../../hooks/use-graphical-focus'
 import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../../../store'
 import { scheduleFlowWriteBack } from '../../../../../../store/slices/shared/flow-writeback'
-import { hasLegacyInOutOutputHandle } from '../../../../../../utils/graphical/in-out-pin-rules'
-import { BlockNodeData } from '../../../../../_atoms/graphical-editor/fbd/block'
-import { BlockVariant } from '../../../../../_atoms/graphical-editor/types/block'
+import { blockDivergesFromDefinition } from '../../../../../../utils/graphical/block-definition'
 import { FBDBody } from '../../../../../_molecules/graphical-editor/fbd'
 import { useBoundPou } from '../active-context'
 
@@ -47,53 +45,7 @@ export default function FbdEditor() {
     const divergences = []
 
     for (const node of flow.rung.nodes) {
-      const variant = (node.data as BlockNodeData<BlockVariant>)?.variant
-      if (!variant) continue
-
-      const libMatch = userLibraries.find((lib) => lib.name === variant.name && lib.type === variant.type)
-      if (!libMatch) continue
-
-      const originalPou = pous.find((pou) => pou.name === libMatch.name)
-      if (!originalPou) continue
-
-      const originalVariables = originalPou.interface?.variables ?? []
-      const originalInOut = originalVariables.filter((variable) =>
-        ['input', 'output', 'inOut'].includes(variable.class || ''),
-      )
-
-      const currentVariables = variant.variables.filter(
-        (variable) =>
-          ['input', 'output', 'inOut'].includes(variable.class || '') && !['OUT', 'EN', 'ENO'].includes(variable.name),
-      )
-
-      const formatVariable = (variable: {
-        name: string
-        class?: string
-        type: { definition: string; value: string }
-      }) => `${variable.name}|${variable.class}|${variable.type.definition}|${variable.type.value?.toLowerCase()}`
-
-      if (originalPou.pouType === 'function') {
-        const outVariable = variant.variables.find((v) => v.name === 'OUT')
-        const outType = outVariable?.type?.value?.toUpperCase()
-        const returnType = originalPou.interface?.returnType?.toUpperCase()
-        if (!outType || !returnType || outType !== returnType) {
-          divergences.push(node.id)
-          continue
-        }
-      }
-
-      const currentMap = new Map(currentVariables.map((variable) => [formatVariable(variable), true]))
-      const hasDivergence =
-        originalInOut?.length !== currentVariables.length ||
-        !originalInOut?.every((variable) => currentMap.has(formatVariable(variable))) ||
-        // The declarations can agree while the persisted GEOMETRY is stale: a diagram saved
-        // before a VAR_IN_OUT pin became input-only still carries the pin's output side. The
-        // interface never changed, so the comparison above cannot see it.
-        hasLegacyInOutOutputHandle(node)
-
-      if (hasDivergence) {
-        divergences.push(node.id)
-      }
+      if (blockDivergesFromDefinition(node, userLibraries, pous)) divergences.push(node.id)
     }
 
     return divergences.length > 0 ? divergences : EMPTY_DIVERGENCES

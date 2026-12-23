@@ -7,6 +7,8 @@ enableMapSet()
 import type { AIFeatureConfig } from '../../middleware/shared/ports/types'
 import type { AISlice } from './slices/ai'
 import { createAISliceFactory } from './slices/ai'
+import type { AIShellSlice } from './slices/ai-shell'
+import { createAIShellSlice } from './slices/ai-shell'
 import type { ConsoleSlice } from './slices/console'
 import { createConsoleSlice } from './slices/console'
 import type { DeviceSlice } from './slices/device'
@@ -64,6 +66,7 @@ export type RootState = AISlice &
   PrintSlice &
   ProjectSlice &
   ReadmeSlice &
+  AIShellSlice &
   RuntimeProvisioningSlice &
   SearchSlice &
   SfcBlocksSlice &
@@ -99,6 +102,7 @@ export function createOpenPLCStore(config: StoreConfig = {}) {
       ...createPrintSlice(...a),
       ...createProjectSlice(...a),
       ...createReadmeSlice(...a),
+      ...createAIShellSlice(...a),
       ...createRuntimeProvisioningSlice(...a),
       ...createSearchSlice(...a),
       ...createSfcBlocksSlice(...a),

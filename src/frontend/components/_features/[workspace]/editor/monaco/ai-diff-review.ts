@@ -9,12 +9,16 @@ const BRAND_MEDIUM_DARK = '#023c97'
 // The solid BRAND_LIGHT (#b4d0fe) was too loud against the blue text/border.
 const REJECT_HOVER_BG = 'rgba(4, 100, 251, 0.1)'
 
-/** Render all diff review UI for the given hunks. Returns a cleanup function. */
+/**
+ * Render all diff review UI for the given hunks. Returns a cleanup function.
+ * With `disabled`, the Accept and Reject buttons are drawn disabled and call nothing.
+ */
 export function renderDiffReview(
   editor: monaco.editor.IStandaloneCodeEditor,
   hunks: DiffHunk[],
   onAccept: (hunkId: string) => void,
   onReject: (hunkId: string) => void,
+  disabled = false,
 ): () => void {
   const viewZoneIds: string[] = []
 
@@ -113,7 +117,7 @@ export function renderDiffReview(
       }
       acceptBtn.addEventListener('click', (e) => {
         e.stopPropagation()
-        onAccept(hunk.id)
+        if (!disabled) onAccept(hunk.id)
       })
 
       const rejectBtn = document.createElement('button')
@@ -132,8 +136,16 @@ export function renderDiffReview(
       }
       rejectBtn.addEventListener('click', (e) => {
         e.stopPropagation()
-        onReject(hunk.id)
+        if (!disabled) onReject(hunk.id)
       })
+
+      for (const button of [acceptBtn, rejectBtn]) {
+        button.disabled = disabled
+        if (disabled) {
+          button.style.cursor = 'not-allowed'
+          button.style.opacity = '0.5'
+        }
+      }
 
       container.appendChild(acceptBtn)
       container.appendChild(rejectBtn)

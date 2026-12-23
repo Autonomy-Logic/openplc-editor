@@ -17,6 +17,9 @@ import {
 } from '../../../backend/shared/library/inject-library-blocks'
 import { collectNativePous, type NativePouRef } from '../../../backend/shared/library/native-pou-list'
 import { buildLibraryArchives, listedLibraryNames } from '../../../backend/shared/library/select-library-archives'
+import { createUnitTestProgram } from '../../../backend/shared/testing/unit-test-program'
+import { transpileToSt } from '../../../backend/shared/transpilers/st-transpiler'
+import { fromPortShape } from '../../../backend/shared/transpilers/transpile-from-port'
 import { preprocessPous } from '../../../backend/shared/utils/PLC/preprocess-pous'
 import type {
   CompileLibraryArgs,
@@ -169,9 +172,31 @@ export interface EditorCompilerAdapterDeps {
   findPackageUpdateNotice?: (packageId: string) => Promise<string | null>
 }
 
+/** Unit tests and the program check on the wasm toolchain, run in a worker thread of the main process. */
+const unitTestProgram = createUnitTestProgram({
+  loadLibraries: async (listedNames) => {
+    const loaded = await window.bridge.loadBuildLibraries(listedNames)
+    return { archives: buildLibraryArchives(loaded.archives), missing: loaded.missing }
+  },
+  transpile: (projectData) => Promise.resolve(transpileToSt(fromPortShape(projectData))),
+  readHeaders: async () => {
+    const [runtimeHeaders, testHeader] = await Promise.all([
+      window.bridge.hmiPreviewReadRuntimeHeaders(),
+      window.bridge.unitTestsReadTestHeader(),
+    ])
+    return { runtimeHeaders, testHeader }
+  },
+  compileToWasm: (request) => window.bridge.wasmToolchainCompile(request),
+  run: (wasm) => window.bridge.unitTestsRun(wasm),
+})
+
 export function createEditorCompilerAdapter(deps: EditorCompilerAdapterDeps = {}): CompilerPort {
   return {
     compileToWasm: (request) => window.bridge.wasmToolchainCompile(request),
+
+    runUnitTests: unitTestProgram.runUnitTests,
+
+    checkProgram: unitTestProgram.checkProgram,
 
     /**
      * The Build / Build & Upload flow.

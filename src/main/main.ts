@@ -1,5 +1,6 @@
 import { hasOpenEditSessions, releaseAllEditSessions } from '@root/backend/editor/edge-edit-sessions'
 import { isWebUrl } from '@root/backend/editor/utils/is-web-url'
+import { leavesApp } from '@root/backend/editor/utils/leaves-app'
 import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, shell } from 'electron'
 import Installer from 'electron-devtools-installer'
 import log from 'electron-log'
@@ -321,6 +322,14 @@ const createMainWindow = async () => {
 
   mainWindow.webContents.on('will-frame-navigate', (details) => {
     if (!details.isMainFrame && leavesVendorDocument(details.frame?.url, details.url)) details.preventDefault()
+  })
+
+  const { webContents } = mainWindow
+  webContents.on('will-navigate', (event, url) => {
+    if (!leavesApp(webContents.getURL(), url)) return
+    event.preventDefault()
+    if (isWebUrl(url)) void shell.openExternal(url)
+    else log.warn(`[main] refused to navigate to a URL with scheme ${url.split(':')[0] || '(none)'}`)
   })
 
   mainWindow.webContents.setWindowOpenHandler((edata) => {

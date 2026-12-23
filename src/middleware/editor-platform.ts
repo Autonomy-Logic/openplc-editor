@@ -1,6 +1,8 @@
 import { APP_VERSION } from '../frontend/data/constants/app-version'
 import type { OpenPLCStore } from '../frontend/store'
 import { createEditorAcceleratorAdapter } from './adapters/editor/accelerator-adapter'
+import { createEditorAgentHistoryAdapter } from './adapters/editor/agent-history-adapter'
+import { createEditorAgentTransport } from './adapters/editor/agent-transport-adapter'
 import { createEditorAIAdapter } from './adapters/editor/ai-adapter'
 import { createEditorAppUpdateAdapter } from './adapters/editor/app-update-adapter'
 import { createEditorCompilerAdapter } from './adapters/editor/compiler-adapter'
@@ -60,6 +62,11 @@ export const packageUpdateNotifier = createPackageUpdateNotifier(editorPackages,
  */
 export function createEditorPorts(store: OpenPLCStore): PlatformPorts {
   const editorProject = createEditorProjectAdapter(store)
+  const editorAi = createEditorAIAdapter({
+    isFeatureEnabled: true,
+    hasUserConsented: hasAiConsent(),
+    inlineCompletionsEnabled: readInlineCompletionsPreference(),
+  })
   const editorRuntime = createEditorRuntimeAdapter(store, () => _runtimeIpAddress)
   editorRuntime.openFetchedProject = (project) => openFetchedProject(store, project, editorProject)
 
@@ -90,11 +97,9 @@ export function createEditorPorts(store: OpenPLCStore): PlatformPorts {
     edgeAccount: editorEdgeAccountPort,
     editSession: editorEditSessionPort,
     appUpdate: createEditorAppUpdateAdapter(),
-    ai: createEditorAIAdapter({
-      isFeatureEnabled: true,
-      hasUserConsented: hasAiConsent(),
-      inlineCompletionsEnabled: readInlineCompletionsPreference(),
-    }),
+    ai: editorAi,
+    agentTransport: createEditorAgentTransport(),
+    agentHistory: createEditorAgentHistoryAdapter(editorAi.conversations),
     capabilities: { ...EDITOR_CAPABILITIES, isDevMode: process.env.NODE_ENV === 'development' },
   }
 }

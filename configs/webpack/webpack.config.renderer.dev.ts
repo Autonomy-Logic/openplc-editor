@@ -153,6 +153,11 @@ const configuration: webpack.Configuration = {
   },
 
   plugins: [
+    // Node modules the shell's browser bundle imports for commands the agent shell does not offer (gzip, ...).
+    new webpack.NormalModuleReplacementPlugin(
+      /^node:(zlib|module|async_hooks|dns)$/,
+      join(webpackPaths.rootPath, 'configs/webpack/empty-module.js'),
+    ),
     ...(skipDLLs
       ? []
       : [
