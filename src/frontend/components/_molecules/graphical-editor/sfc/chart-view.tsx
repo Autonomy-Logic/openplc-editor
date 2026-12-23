@@ -39,6 +39,7 @@ import {
   sfcBadgeWidth,
   type SfcConditionPart,
   sfcConditionParts,
+  sfcDeclaredName,
   sfcStepActiveName,
 } from '../../../../utils/sfc-debug'
 import { GraphicalEditorAutocomplete } from '../../../_atoms/graphical-editor/autocomplete'
@@ -396,7 +397,7 @@ export const SfcChartView = () => {
               />
             )}
             {debug && (
-              <WhileOn compositeKey={debug.keyOf(sfcStepActiveName(element.name))}>
+              <WhileOn compositeKey={debug.keyOf(sfcDeclaredName(sfcStepActiveName(element.name), debug.variables))}>
                 <rect
                   data-sfc-debug='active-step'
                   x={left}
@@ -447,7 +448,7 @@ export const SfcChartView = () => {
                 const rowSelected = isSelected(element.id, action.id)
                 const stepAction = action.qualifier.length > 2
                 const row = { id: element.id, actionId: action.id }
-                const debugName = debug ? sfcActionDebugName(action, element.name) : null
+                const debugName = debug ? sfcActionDebugName(action, element.name, debug.variables) : null
                 return (
                   <g
                     key={action.id}
