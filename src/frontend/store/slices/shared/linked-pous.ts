@@ -56,19 +56,22 @@ function sameCode(a: LinkedCode, b: LinkedCode): boolean {
 /**
  * Puts back the POUs an undo snapshot carries besides its own, and marks each one that changed unsaved. Flows go back
  * with their bodies, so a later write-back cannot bring the undone text back. A POU of another language is left alone;
- * one edited since the snapshot's edit only gets `revert`, so the later edit is kept.
+ * one edited since the snapshot's edit only gets `revert`, so the later edit is kept. Returns the POUs it changed.
  */
 export function restoreLinkedPous(
   state: SharedRootState,
   linked: Record<string, LinkedPou> | undefined,
   revert?: LinkedRevert,
-): void {
+): string[] {
+  const changed: string[] = []
   for (const [name, saved] of Object.entries(linked ?? {})) {
     const current = currentCode(state, name)
     if (!current || current.body.language !== saved.body.language) continue
     if (saved.expected && revert && !sameCode(saved.expected, current)) {
-      if (renameInBlock(state, name, revert.from, revert.to))
+      if (renameInBlock(state, name, revert.from, revert.to)) {
         state.sharedWorkspaceActions.handleFileAndWorkspaceSavedState(name)
+        changed.push(name)
+      }
       continue
     }
     const { body, ladderFlow, fbdFlow } = current
@@ -78,7 +81,9 @@ export function restoreLinkedPous(
       state.ladderFlowActions.applyLadderFlowSnapshot({ editorName: name, snapshot: saved.ladderFlow })
     if (saved.fbdFlow) state.fbdFlowActions.applyFBDFlowSnapshot({ editorName: name, snapshot: saved.fbdFlow })
     state.sharedWorkspaceActions.handleFileAndWorkspaceSavedState(name)
+    changed.push(name)
   }
+  return changed
 }
 
 /** `node` with its variable renamed when that variable is `oldName` or a member of it (`oldName.X`). */

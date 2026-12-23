@@ -589,9 +589,12 @@ describe('saving and opening projects with SFC POUs', () => {
 
     edit('TempReached := Draining.X;')
     renameStep('TempReached')
+    store.getState().snapshotActions.pushToHistory('TempReached', { variables: [], body: body('TempReached') })
+    store.getState().snapshotActions.markSaved('TempReached')
     edit('TempReached := Emptying.X AND Ready;')
     store.getState().snapshotActions.undo('Mixer')
     expect(body('TempReached')).toBe('TempReached := Draining.X AND Ready;')
+    expect(store.getState().undoRedo.TempReached?.savedAtDepth).toBeNull()
     store.getState().snapshotActions.redo('Mixer')
     expect(body('TempReached')).toBe('TempReached := Emptying.X AND Ready;')
 

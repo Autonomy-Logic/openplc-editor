@@ -208,6 +208,22 @@ function renameElement(
   return { ok: true as const }
 }
 
+/** Clears the saved-depth marker of the POUs `names`, whose code changed outside their own history. */
+function forgetSavedDepth(
+  setState: Parameters<StateCreator<SharedRootState, [], [], SharedSlice>>[0],
+  names: string[],
+) {
+  if (names.length === 0) return
+  setState(
+    produce((state: SharedRootState) => {
+      for (const name of names) {
+        const history = state.undoRedo[name]
+        if (history) history.savedAtDepth = null
+      }
+    }),
+  )
+}
+
 /** Sets the `expected` code of the linked POUs of the top snapshot of `pouName`'s `stack` to their current code. */
 function markLinkedExpected(
   getState: () => SharedRootState,
@@ -1693,7 +1709,8 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
           state.projectActions.applyDatatypeSnapshot(pouName, { ...restoredDataType, name: pouName })
         }
       }
-      restoreLinkedPous(state, snapshot.linkedPous, snapshot.linkedRevert)
+      const restored = restoreLinkedPous(state, snapshot.linkedPous, snapshot.linkedRevert)
+      forgetSavedDepth(setState, restored)
       markLinkedExpected(getState, setState, pouName, 'future')
       const resynced = pou?.body.language === 'sfc' && state.projectActions.syncSfcVariables(pouName)
       if (resynced)
@@ -1777,7 +1794,8 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
           state.projectActions.applyDatatypeSnapshot(pouName, { ...restoredDataType, name: pouName })
         }
       }
-      restoreLinkedPous(state, snapshot.linkedPous, snapshot.linkedRevert)
+      const restored = restoreLinkedPous(state, snapshot.linkedPous, snapshot.linkedRevert)
+      forgetSavedDepth(setState, restored)
       markLinkedExpected(getState, setState, pouName, 'past')
       const resynced = pou?.body.language === 'sfc' && state.projectActions.syncSfcVariables(pouName)
       if (resynced)
