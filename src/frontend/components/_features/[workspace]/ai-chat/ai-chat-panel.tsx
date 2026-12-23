@@ -36,6 +36,7 @@ import { agentHistoryQueryKey, AIConversationList } from './ai-conversation-list
 import { AISettingsPopover } from './ai-settings-popover'
 import { AITierBadge } from './ai-tier-badge'
 import { AIToolStatus } from './ai-tool-status'
+import { readUsageCredits } from './usage-credits'
 import { endAgentAccount, useAgentTurn } from './use-agent-turn'
 import { useAssistantAccess } from './use-assistant-access'
 import { useStickToBottom } from './use-stick-to-bottom'
@@ -116,7 +117,8 @@ export const AIChatPanel = () => {
     void (async () => {
       try {
         const [usage, entitlements] = await Promise.all([ai.fetchUsage(), ai.fetchEntitlements()])
-        setUsage(usage.acu.used, usage.acu.monthlyLimit)
+        const credits = readUsageCredits(usage)
+        if (credits) setUsage(credits.used, credits.monthlyLimit)
         setSubscription(entitlements.source.subscriptionStatus, null, entitlements.source.planSlug)
         setHistoryLimits(readAgentHistoryLimits(entitlements.agentHistory))
         if (agentTransport) {

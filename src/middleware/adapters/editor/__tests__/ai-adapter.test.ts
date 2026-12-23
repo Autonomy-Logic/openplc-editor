@@ -30,8 +30,8 @@ function installBridge(): Bridge {
   live.error.clear()
 
   const value: Bridge = {
-    edgeAiFetchEntitlements: jest.fn().mockResolvedValue({ ok: true, data: { acu: { monthlyAcu: 100 } } }),
-    edgeAiFetchUsage: jest.fn().mockResolvedValue({ ok: true, data: { acu: { used: 4 } } }),
+    edgeAiFetchEntitlements: jest.fn().mockResolvedValue({ ok: true, data: { credits: { monthlyCredits: 100 } } }),
+    edgeAiFetchUsage: jest.fn().mockResolvedValue({ ok: true, data: { credits: { used: 4 } } }),
     edgeAiFetchCredits: jest.fn().mockResolvedValue({ ok: true, data: { credits_used: 1, credits_total: 500 } }),
     edgeAiWarm: jest.fn().mockResolvedValue({ ok: true, data: null }),
     edgeAiSendTelemetry: jest.fn().mockResolvedValue({ ok: true, data: null }),
@@ -615,7 +615,7 @@ describe('a buffered read under an abort signal', () => {
     await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
 
     // The late answer has nowhere to go and must not throw.
-    answer({ ok: true, data: { acu: { monthlyAcu: 100 } } })
+    answer({ ok: true, data: { credits: { monthlyCredits: 100 } } })
     await settle()
   })
 
@@ -630,8 +630,8 @@ describe('the buffered read routes', () => {
   it('hand back the payload the main process already validated', async () => {
     const ai = adapter()
 
-    await expect(ai.fetchEntitlements()).resolves.toEqual({ acu: { monthlyAcu: 100 } })
-    await expect(ai.fetchUsage()).resolves.toEqual({ acu: { used: 4 } })
+    await expect(ai.fetchEntitlements()).resolves.toEqual({ credits: { monthlyCredits: 100 } })
+    await expect(ai.fetchUsage()).resolves.toEqual({ credits: { used: 4 } })
     await expect(ai.fetchCredits()).resolves.toEqual({ credits_used: 1, credits_total: 500 })
   })
 })

@@ -113,7 +113,7 @@ const ENTITLEMENTS = {
     maxOrgMembers: 5,
     maxTeamWorkspaces: 1,
   },
-  acu: { monthlyAcu: 1000, rateLimitWindowHours: 6, rateLimitWindowPercent: 25, marginPercent: null },
+  credits: { monthlyCredits: 10, rateLimitWindowHours: 6, rateLimitWindowPercent: 25, marginPercent: null },
   features: { hasAiChat: true, hasVersionControl: false },
 }
 
@@ -249,10 +249,13 @@ describe('streaming an answer', () => {
       error: {
         error: 'insufficient_acu',
         status: 402,
+        code: 'insufficient_credits',
         message: 'You are out of credits for this month.',
-        remaining: 3,
-        required: 10,
-        monthlyLimit: 1000,
+        // In ACU for older editors; never read.
+        remaining: 1875,
+        required: 6250,
+        monthlyLimit: 625000,
+        credits: { remaining: 3, required: 10, monthlyLimit: 1000 },
         reactivateUrl: 'https://billing.example/upgrade',
       },
     })
@@ -277,6 +280,40 @@ describe('streaming an answer', () => {
         },
       },
     ])
+  })
+
+  it('leaves the credit numbers out of a 402 without a credits block, never showing the ACU ones', async () => {
+    request.mockResolvedValueOnce({
+      status: 402,
+      body: JSON.stringify({
+        error: {
+          error: 'insufficient_acu',
+          message: 'Out of credits.',
+          remaining: 1875,
+          required: 6250,
+          monthlyLimit: 625000,
+        },
+      }),
+    })
+
+    await expect(fetchAiCredits()).resolves.toEqual({
+      ok: false,
+      failure: {
+        kind: 'billing',
+        status: 402,
+        message: 'Out of credits.',
+        billing: {
+          code: 'insufficient_acu',
+          message: 'Out of credits.',
+          remaining: undefined,
+          required: undefined,
+          monthlyLimit: undefined,
+          subscriptionStatus: undefined,
+          reactivateUrl: undefined,
+          resetsAt: undefined,
+        },
+      },
+    })
   })
 
   it('treats a structured 429 as billing too, so the same modal can explain it', async () => {
@@ -560,11 +597,20 @@ describe('the buffered routes', () => {
       privateProjects: { used: 2, limit: 10, remaining: 8 },
       publicProjects: { used: 0, limit: null, remaining: null },
       organizations: { used: 0, allowed: true },
-      acu: { used: 100, monthlyLimit: 1000, remaining: 900, rateLimitWindowHours: 6, rateLimitWindowPercent: 25 },
+      credits: { used: 1.5, monthlyLimit: 10, remaining: 8.5, rateLimitWindowHours: 6, rateLimitWindowPercent: 25 },
+    }
+    const legacy = {
+      used: 937.5,
+      monthlyLimit: 6250,
+      remaining: 5312.5,
+      rateLimitWindowHours: 6,
+      rateLimitWindowPercent: 25,
     }
 
-    request.mockResolvedValueOnce(ok(usage))
-    await expect(fetchAiUsage()).resolves.toEqual({ ok: true, data: usage })
+    request.mockResolvedValueOnce(ok({ ...usage, acu: legacy }))
+    const read = await fetchAiUsage()
+    expect(read).toEqual({ ok: true, data: usage })
+    expect(read.ok && 'acu' in read.data).toBe(false)
     expect(request).toHaveBeenCalledWith('/me/usage', {})
 
     const credits = { credits_used: 4, credits_total: 50, tier: 'pro', current_period_end: null }
@@ -572,6 +618,28 @@ describe('the buffered routes', () => {
     request.mockResolvedValueOnce(ok(credits))
     await expect(fetchAiCredits()).resolves.toEqual({ ok: true, data: credits })
     expect(request).toHaveBeenCalledWith('/ai/credits', {})
+  })
+
+  it('reads usage without credits from a server that sends only the ACU block', async () => {
+    const usage = {
+      source: ENTITLEMENTS.source,
+      orchestrators: { used: 1, limit: 3, remaining: 2 },
+      devices: { used: 0, limit: null, remaining: null },
+      privateProjects: { used: 2, limit: 10, remaining: 8 },
+      publicProjects: { used: 0, limit: null, remaining: null },
+      organizations: { used: 0, allowed: true },
+    }
+
+    request.mockResolvedValueOnce(
+      ok({
+        ...usage,
+        acu: { used: 100, monthlyLimit: 1000, remaining: 900, rateLimitWindowHours: 6, rateLimitWindowPercent: 25 },
+      }),
+    )
+    const read = await fetchAiUsage()
+
+    expect(read).toEqual({ ok: true, data: usage })
+    expect(read.ok ? read.data.credits : 'failed').toBeUndefined()
   })
 
   it('rejects a 2xx whose body is not the shape it claims to be', async () => {

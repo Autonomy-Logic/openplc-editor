@@ -8,9 +8,9 @@ const TEST_UPGRADE_URL = 'http://localhost:5173/profile/settings?tab=usage'
 const insufficientAcu: BillingErrorPayload = {
   code: 'insufficient_acu',
   message: 'Out of ACU — upgrade to keep chatting',
-  remaining: 0,
-  required: 12,
-  monthlyLimit: 613,
+  remaining: 0.004,
+  required: 0.25,
+  monthlyLimit: 10,
 }
 
 const subscriptionInactive: BillingErrorPayload = {
@@ -72,13 +72,13 @@ describe('AcuExhaustionModal', () => {
     expect(cta.getAttribute('href')).toBe(TEST_UPGRADE_URL)
   })
 
-  it('renders the "Out of credits" variant with frontend copy + ACU figures', () => {
+  it('renders the "Out of credits" variant with frontend copy and the credit figures unrounded', () => {
     render(<AcuExhaustionModal billingError={insufficientAcu} onDismiss={vi.fn()} upgradeUrl={TEST_UPGRADE_URL} />)
     expect(screen.getByText("You're out of credits")).toBeTruthy()
     // Frontend copy — ignores the backend message which still mentions the
     // descoped Haiku quick-switch.
-    expect(screen.getByText(/used all 613 credits.*Buy more credits or upgrade your plan/)).toBeTruthy()
-    expect(screen.getByText(/This request needed 12 credits; only 0 remaining/)).toBeTruthy()
+    expect(screen.getByText(/used all 10.00 credits.*Buy more credits or upgrade your plan/)).toBeTruthy()
+    expect(screen.getByText(/This request needed 0.250 credits; only 0.0040 remaining/)).toBeTruthy()
     const cta = screen.getByTestId('acu-exhaustion-cta') as HTMLAnchorElement
     expect(cta.textContent).toBe('Upgrade plan')
     expect(cta.href).toBe(TEST_UPGRADE_URL)

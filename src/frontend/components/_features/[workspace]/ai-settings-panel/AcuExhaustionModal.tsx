@@ -1,5 +1,6 @@
 import type { BillingErrorPayload } from '../../../../../middleware/shared/ports/types'
 import { Modal, ModalContent, ModalHeader, ModalTitle } from '../../../_molecules/modal'
+import { formatCredits } from '../ai-chat/agent-usage'
 
 /**
  * Format the `rate_limit_exceeded` reset timestamp into a locale-aware
@@ -81,7 +82,7 @@ export const AcuExhaustionModal = ({
       : isPastDue
         ? 'Your subscription payment is past due. Update your payment details to keep using AI features.'
         : billingError.monthlyLimit != null
-          ? `You've used all ${Math.round(billingError.monthlyLimit)} credits for this billing period. Buy more credits or upgrade your plan to keep going.`
+          ? `You've used all ${formatCredits(billingError.monthlyLimit)} credits for this billing period. Buy more credits or upgrade your plan to keep going.`
           : "You're out of credits for this billing period. Buy more credits or upgrade your plan to keep going."
   const ctaLabel = isInactive ? 'Reactivate subscription' : isPastDue ? 'Update payment details' : 'Upgrade plan'
   // The subscription variants may carry their own billing URL; the others don't.
@@ -106,8 +107,8 @@ export const AcuExhaustionModal = ({
           typeof billingError.remaining === 'number' &&
           typeof billingError.required === 'number' && (
             <p className='text-[12px] text-neutral-500 dark:text-neutral-400'>
-              This request needed {Math.round(billingError.required)} credits; only {Math.round(billingError.remaining)}{' '}
-              remaining.
+              This request needed {formatCredits(billingError.required)} credits; only{' '}
+              {formatCredits(billingError.remaining)} remaining.
             </p>
           )}
         {isRateLimit && resetLabel && (

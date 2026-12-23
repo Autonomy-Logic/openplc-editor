@@ -58,12 +58,16 @@ const AiEntitlementsSchema = z.object({
     maxOrgMembers: z.number().nullable(),
     maxTeamWorkspaces: z.number().nullable(),
   }),
-  acu: z.object({
-    monthlyAcu: z.number(),
-    rateLimitWindowHours: z.number(),
-    rateLimitWindowPercent: z.number(),
-    marginPercent: z.number().nullable(),
-  }),
+  // The legacy `acu` block (in ACU) is left out on purpose: only the credits are shown.
+  credits: z
+    .object({
+      monthlyCredits: z.number(),
+      rateLimitWindowHours: z.number(),
+      rateLimitWindowPercent: z.number(),
+      marginPercent: z.number().nullable(),
+    })
+    .optional()
+    .catch(undefined),
   features: PlanFeaturesSchema,
   aiAgent: z.boolean().optional().catch(undefined),
   agentHistory: z
@@ -90,13 +94,16 @@ const AiUsageSchema = z.object({
   privateProjects: UsageCounterSchema,
   publicProjects: UsageCounterSchema,
   organizations: z.object({ used: z.number(), allowed: z.boolean() }),
-  acu: z.object({
-    used: z.number(),
-    monthlyLimit: z.number(),
-    remaining: z.number(),
-    rateLimitWindowHours: z.number(),
-    rateLimitWindowPercent: z.number(),
-  }),
+  credits: z
+    .object({
+      used: z.number(),
+      monthlyLimit: z.number(),
+      remaining: z.number(),
+      rateLimitWindowHours: z.number(),
+      rateLimitWindowPercent: z.number(),
+    })
+    .optional()
+    .catch(undefined),
 }) satisfies z.ZodType<AIUsage>
 
 const AiCreditStatusSchema = z.object({
@@ -162,9 +169,15 @@ const BillingPayloadSchema = z.object({
   // Only the codes CreditGuard throws count as billing; a proxy's own 402 stays an ordinary failure.
   error: z.enum(['insufficient_acu', 'subscription_inactive', 'rate_limit_exceeded', 'subscription_past_due']),
   message: z.string().catch('Credit limit reached.'),
-  remaining: z.number().optional().catch(undefined),
-  required: z.number().optional().catch(undefined),
-  monthlyLimit: z.number().optional().catch(undefined),
+  // The top-level `remaining`, `required` and `monthlyLimit` are in ACU for older editors; only this block is read.
+  credits: z
+    .object({
+      remaining: z.number().optional().catch(undefined),
+      required: z.number().optional().catch(undefined),
+      monthlyLimit: z.number().optional().catch(undefined),
+    })
+    .optional()
+    .catch(undefined),
   subscriptionStatus: SubscriptionStatusSchema.optional().catch(undefined),
   reactivateUrl: z.string().url().optional().catch(undefined),
   resetsAt: z.string().nullable().optional().catch(undefined),
@@ -182,9 +195,15 @@ function parseBillingPayload(body: string): BillingErrorPayload | null {
     return null
   }
 
-  const { error, ...rest } = parsed.data
+  const { error, credits, ...rest } = parsed.data
 
-  return { code: error, ...rest }
+  return {
+    code: error,
+    ...rest,
+    remaining: credits?.remaining,
+    required: credits?.required,
+    monthlyLimit: credits?.monthlyLimit,
+  }
 }
 
 /** 429 with a billing payload is `billing` too: its `resetsAt` drives the same modal. */
