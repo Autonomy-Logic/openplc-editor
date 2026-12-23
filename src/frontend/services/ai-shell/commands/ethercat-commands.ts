@@ -31,9 +31,9 @@ import { newUuid } from '../../../utils/new-uuid'
 import { getShortDeviceName } from '../../../utils/short-device-name'
 import { generateUniqueSlaveName } from '../../../utils/unique-slave-name'
 import type { ApplyResult } from '../apply-code-text'
+import { addressPool, aliasProblem } from './address-pool'
 import type { ParsedArgs } from './args'
 import { built, type BuiltCommand, fromResponse, refuse, usage } from './command-kit'
-import { addressPool, aliasProblem } from './io-commands'
 import { ArgumentError, parseAssignments, parseBoolean, parseChoice, parseInteger } from './values'
 
 const MASTER_KEYS = ['enabled', 'networkInterface', 'cycleTimeUs', 'watchdogTimeoutCycles', 'taskPriority'] as const
