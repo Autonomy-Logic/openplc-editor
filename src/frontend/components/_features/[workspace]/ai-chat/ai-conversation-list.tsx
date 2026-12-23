@@ -20,6 +20,11 @@ export const agentHistoryQueryKey = (historyKey: string) => ['agent-history', hi
 
 type Confirming = { kind: 'one'; conversation: AgentConversationSummary } | { kind: 'all' } | null
 
+/** The conversation whose title is being edited in its row, and the title typed so far. */
+type Renaming = { conversation: AgentConversationSummary; draft: string } | null
+
+const TITLE_MAX_LENGTH = 200
+
 function formatRelative(at: number): string {
   const diffMin = Math.floor((Date.now() - at) / 60_000)
   if (diffMin < 1) return 'just now'
@@ -49,6 +54,7 @@ export const AIConversationList = ({
 }: Props) => {
   const [open, setOpen] = useState(false)
   const [confirming, setConfirming] = useState<Confirming>(null)
+  const [renaming, setRenaming] = useState<Renaming>(null)
   const [failure, setFailure] = useState<string | null>(null)
   const queryClient = useQueryClient()
   const queryKey = agentHistoryQueryKey(historyKey)
@@ -64,6 +70,7 @@ export const AIConversationList = ({
     setOpen(next)
     if (!next) {
       setConfirming(null)
+      setRenaming(null)
       setFailure(null)
     }
   }
@@ -78,13 +85,15 @@ export const AIConversationList = ({
     changeOpen(false)
   }
 
-  const handleRename = (conversation: AgentConversationSummary) => {
-    const next = window.prompt('Rename conversation', conversation.title)
-    if (next === null) return
-    const trimmed = next.trim()
+  /** Saves the title typed in the row being renamed; an empty or unchanged title renames nothing. */
+  const saveRename = () => {
+    if (!renaming) return
+    setRenaming(null)
+    const { conversation, draft } = renaming
+    const trimmed = draft.trim().slice(0, TITLE_MAX_LENGTH)
     if (!trimmed || trimmed === conversation.title) return
     void history
-      .rename(conversation.id, trimmed.slice(0, 200))
+      .rename(conversation.id, trimmed)
       .catch(() => setFailure('The conversation could not be renamed.'))
       .finally(() => void queryClient.invalidateQueries({ queryKey }))
   }
@@ -121,6 +130,11 @@ export const AIConversationList = ({
         <Popover.Content
           sideOffset={6}
           align='end'
+          onEscapeKeyDown={(event) => {
+            if (!renaming) return
+            event.preventDefault()
+            setRenaming(null)
+          }}
           className='z-50 w-72 rounded-lg border border-neutral-200 bg-white p-2 shadow-lg dark:border-neutral-700 dark:bg-neutral-900'
         >
           {confirming ? (
@@ -193,6 +207,32 @@ export const AIConversationList = ({
                 <ul className='max-h-72 overflow-y-auto'>
                   {conversations.map((c) => {
                     const isActive = c.id === currentConversationId
+                    if (renaming?.conversation.id === c.id) {
+                      return (
+                        <li key={c.id} className='px-1 py-1'>
+                          <input
+                            type='text'
+                            aria-label='Conversation title'
+                            value={renaming.draft}
+                            maxLength={TITLE_MAX_LENGTH}
+                            autoFocus
+                            onFocus={(event) => event.currentTarget.select()}
+                            onChange={(event) => setRenaming({ conversation: c, draft: event.target.value })}
+                            onKeyDown={(event) => {
+                              if (event.key === 'Enter') {
+                                event.preventDefault()
+                                saveRename()
+                              } else if (event.key === 'Escape') {
+                                event.preventDefault()
+                                setRenaming(null)
+                              }
+                            }}
+                            onBlur={() => setRenaming(null)}
+                            className='w-full rounded-md border border-brand bg-white px-2 py-1 text-[12px] font-medium text-neutral-800 outline-none dark:bg-neutral-950 dark:text-neutral-100'
+                          />
+                        </li>
+                      )
+                    }
                     return (
                       <li key={c.id} className='group relative'>
                         <button
@@ -217,7 +257,8 @@ export const AIConversationList = ({
                             title='Rename'
                             onClick={(e) => {
                               e.stopPropagation()
-                              handleRename(c)
+                              setFailure(null)
+                              setRenaming({ conversation: c, draft: c.title })
                             }}
                           >
                             <svg width='11' height='11' strokeWidth='2' {...ICON_PROPS}>

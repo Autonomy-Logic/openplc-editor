@@ -93,6 +93,71 @@ describe('the agent conversation history list', () => {
     expect(screen.queryByRole('button', { name: 'Clear history' })).toBeNull()
   })
 
+  const renameButtonOf = (title: string) =>
+    within(screen.getByText(title).closest('li') ?? document.body).getByRole('button', { name: 'Rename' })
+
+  it('renames a conversation in its row: Enter saves the typed title, trimmed', async () => {
+    const history = await filledStore()
+    const prompt = vi.spyOn(window, 'prompt')
+    renderList(history)
+    await screen.findByText('Timer')
+    fireEvent.click(renameButtonOf('Timer'))
+    const input = screen.getByRole('textbox', { name: 'Conversation title' })
+    expect(input).toHaveProperty('value', 'Timer')
+    expect(document.activeElement).toBe(input)
+    fireEvent.change(input, { target: { value: '  Tank level  ' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+
+    expect(screen.queryByRole('textbox', { name: 'Conversation title' })).toBeNull()
+    await screen.findByText('Tank level')
+    expect((await history.list()).map((summary) => summary.title)).toEqual(['Counter', 'Tank level'])
+    expect(screen.getByRole('button', { name: 'Conversation history' }).getAttribute('aria-expanded')).toBe('true')
+    expect(prompt).not.toHaveBeenCalled()
+    prompt.mockRestore()
+  })
+
+  it('cancels a rename on Escape, keeping the list open and the title as it was', async () => {
+    const history = await filledStore()
+    renderList(history)
+    await screen.findByText('Timer')
+    fireEvent.click(renameButtonOf('Timer'))
+    const input = screen.getByRole('textbox', { name: 'Conversation title' })
+    fireEvent.change(input, { target: { value: 'Discarded' } })
+    fireEvent.keyDown(input, { key: 'Escape' })
+
+    expect(screen.queryByRole('textbox', { name: 'Conversation title' })).toBeNull()
+    expect(screen.getByText('Timer')).toBeTruthy()
+    expect(screen.queryByText('Discarded')).toBeNull()
+    expect((await history.list()).map((summary) => summary.title)).toEqual(['Counter', 'Timer'])
+  })
+
+  it('renames nothing for an empty or unchanged title', async () => {
+    const history = await filledStore()
+    const rename = vi.fn(history.rename)
+    renderList({ ...history, rename })
+    await screen.findByText('Timer')
+    for (const typed of ['   ', 'Timer']) {
+      fireEvent.click(renameButtonOf('Timer'))
+      const input = screen.getByRole('textbox', { name: 'Conversation title' })
+      fireEvent.change(input, { target: { value: typed } })
+      fireEvent.keyDown(input, { key: 'Enter' })
+    }
+    expect(rename).not.toHaveBeenCalled()
+    expect((await history.list()).map((summary) => summary.title)).toEqual(['Counter', 'Timer'])
+  })
+
+  it('says so when a conversation cannot be renamed', async () => {
+    const history = await filledStore()
+    renderList({ ...history, rename: () => Promise.reject(new Error('disk full')) })
+    await screen.findByText('Timer')
+    fireEvent.click(renameButtonOf('Timer'))
+    const input = screen.getByRole('textbox', { name: 'Conversation title' })
+    fireEvent.change(input, { target: { value: 'Tank level' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect((await screen.findByRole('alert')).textContent).toBe('The conversation could not be renamed.')
+    expect(screen.getByText('Timer')).toBeTruthy()
+  })
+
   it('says so when a conversation cannot be deleted', async () => {
     const history = await filledStore()
     const failing: AgentHistoryStore = { ...history, remove: () => Promise.reject(new Error('disk full')) }
