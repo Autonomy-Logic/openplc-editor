@@ -527,6 +527,20 @@ describe('Ladder text form', () => {
     expect(printRung(rungToText(rung, context, () => 'unexpected'))).toBe('RUNG r\n  b0 & AND(IN2 := b1) -> b2;')
   })
 
+  it.each(['contact', 'coil'])('marks a rung read-only when a %s has a variant the text form does not know', (type) => {
+    const rung = build('RUNG r\n  b0 -> b2;')
+    const odd: RungLadderState = {
+      ...rung,
+      nodes: rung.nodes.map((node) =>
+        node.type === type ? { ...node, data: { ...node.data, variant: 'odd' } } : node,
+      ),
+    }
+    expect(rungToText(odd, context, () => 'b2 := b0;')).toMatchObject({
+      kind: 'readonly',
+      reason: `a ${type} has the unknown variant odd`,
+    })
+  })
+
   it('says why a rung is read-only, and still reads one printed without a reason', () => {
     const rung = build('RUNG r4\n  b0 & C0:CTU(R := {b1}, PV := 3) -> b2;')
     const railEdge = rung.edges.find((edge) => edge.sourceHandle?.startsWith('branch_'))

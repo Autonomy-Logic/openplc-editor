@@ -497,6 +497,23 @@ describe("the editors' update block, the one function the badge and the agent ca
     expect(chain(update.edges)).toEqual(chain(rung.edges))
   })
 
+  it('keeps the branches of a Ladder block on pins that still exist and drops the branch of a removed pin', () => {
+    const rung = store.getState().ladderFlows.find((flow) => flow.name === 'Lad')?.rungs[0]
+    const block = rung?.nodes.find((node) => node.type === 'block')
+    if (!rung || !block) throw new Error('Lad has no block')
+    const branched = {
+      ...rung,
+      handleBranches: [
+        { blockId: block.id, handleId: 'A', direction: 'input' as const, nodeIds: [] },
+        { blockId: block.id, handleId: 'B', direction: 'input' as const, nodeIds: [] },
+      ],
+    }
+    const update = updateLadderBlockToDefinition(branched, block.id, context('Lad'))
+    if (!update) throw new Error('the block was not updated')
+    expect(update.handleBranches?.map((branch) => branch.handleId)).toEqual(['A'])
+    expect(update.droppedPins).toEqual(['B'])
+  })
+
   it('binds the drawn instance name of a Ladder block that is not a variable of its POU', () => {
     const rung = store.getState().ladderFlows.find((flow) => flow.name === 'Lad')?.rungs[0]
     const block = rung?.nodes.find((node) => node.type === 'block')
