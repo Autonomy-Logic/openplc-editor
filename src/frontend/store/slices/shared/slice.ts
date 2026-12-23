@@ -41,7 +41,7 @@ import {
   LIBRARY_MANIFEST_TAB_NAME,
 } from '../tabs/utils'
 import { cancelFlowWriteBacks, flushFlowWriteBacks } from './flow-writeback'
-import { linkedPous, renameInBlock, restoreLinkedPous } from './linked-pous'
+import { linkedPous, renameInBlock, restoreLinkedPous, withExpectedCode } from './linked-pous'
 import { elementNameCollision, nameMatches } from './name-collision'
 import type { PouHistorySnapshot, SharedRootState, SharedSlice } from './types'
 import {
@@ -208,6 +208,26 @@ function renameElement(
   return { ok: true as const }
 }
 
+/** Sets the `expected` code of the linked POUs of the top snapshot of `pouName`'s `stack` to their current code. */
+function markLinkedExpected(
+  getState: () => SharedRootState,
+  setState: Parameters<StateCreator<SharedRootState, [], [], SharedSlice>>[0],
+  pouName: string,
+  stack: 'past' | 'future',
+): void {
+  const snapshots = getState().undoRedo[pouName]?.[stack]
+  const top = snapshots?.[snapshots.length - 1]
+  if (!top?.linkedPous) return
+  const marked = withExpectedCode(getState(), top.linkedPous)
+  setState(
+    produce((state: SharedRootState) => {
+      const list = state.undoRedo[pouName]?.[stack]
+      const last = list?.[list.length - 1]
+      if (last) last.linkedPous = marked
+    }),
+  )
+}
+
 /** `<name>_copy`, then `_copy_2`, `_copy_3`: the first free POU name. */
 function freeCopyName(state: SharedRootState, name: string): string {
   const first = `${name}_copy`
@@ -273,7 +293,10 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
           getState(),
           pouName,
           (n) => getState().projectActions.deletePou(n),
-          (n) => getState().libraryActions.removeUserLibrary(n),
+          (n) => {
+            getState().libraryActions.removeUserLibrary(n)
+            getState().snapshotActions.forgetLinked(n)
+          },
         )
       const blocks = getState().sfcBlocks ?? []
       for (const block of blocks.filter((candidate) => candidate.pou === name)) remove(block.name)
@@ -1556,12 +1579,33 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
       setState(
         produce((state: SharedRootState) => {
           const history = state.undoRedo[oldName]
-          if (!history) return
-          delete state.undoRedo[oldName]
-          state.undoRedo[newName] = history
+          if (history) {
+            delete state.undoRedo[oldName]
+            state.undoRedo[newName] = history
+          }
+          for (const { past, future } of Object.values(state.undoRedo)) {
+            for (const snapshot of [...past, ...future]) {
+              const linked = snapshot.linkedPous?.[oldName]
+              if (!snapshot.linkedPous || !linked) continue
+              delete snapshot.linkedPous[oldName]
+              snapshot.linkedPous[newName] = linked
+            }
+          }
         }),
       )
     },
+
+    forgetLinked: (name) => {
+      setState(
+        produce((state: SharedRootState) => {
+          for (const { past, future } of Object.values(state.undoRedo)) {
+            for (const snapshot of [...past, ...future]) if (snapshot.linkedPous) delete snapshot.linkedPous[name]
+          }
+        }),
+      )
+    },
+
+    recordLinkedExpected: (pouName) => markLinkedExpected(getState, setState, pouName, 'past'),
 
     markSaved: (pouName) => {
       setState(
@@ -1606,6 +1650,9 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
           fbdFlow: state.fbdFlows.find((f) => f.name === pouName),
           globalVariables: state.project.data.configurations.resource.globalVariables,
           ...(snapshot.linkedPous && { linkedPous: linkedPous(state, Object.keys(snapshot.linkedPous)) }),
+          ...(snapshot.linkedRevert && {
+            linkedRevert: { from: snapshot.linkedRevert.to, to: snapshot.linkedRevert.from },
+          }),
         }
       } else if (dataType) {
         currentSnapshot = { variables: [], body: null, dataTypes: [dataType] }
@@ -1646,8 +1693,16 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
           state.projectActions.applyDatatypeSnapshot(pouName, { ...restoredDataType, name: pouName })
         }
       }
-      restoreLinkedPous(state, snapshot.linkedPous)
+      restoreLinkedPous(state, snapshot.linkedPous, snapshot.linkedRevert)
+      markLinkedExpected(getState, setState, pouName, 'future')
       const resynced = pou?.body.language === 'sfc' && state.projectActions.syncSfcVariables(pouName)
+      if (resynced)
+        setState(
+          produce((s: SharedRootState) => {
+            const h = s.undoRedo[pouName]
+            if (h) h.savedAtDepth = null
+          }),
+        )
 
       const afterUndo = getState().undoRedo[pouName]
       if (!resynced && afterUndo?.savedAtDepth !== null && afterUndo?.savedAtDepth === afterUndo?.past.length) {
@@ -1679,6 +1734,9 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
           fbdFlow: state.fbdFlows.find((f) => f.name === pouName),
           globalVariables: state.project.data.configurations.resource.globalVariables,
           ...(snapshot.linkedPous && { linkedPous: linkedPous(state, Object.keys(snapshot.linkedPous)) }),
+          ...(snapshot.linkedRevert && {
+            linkedRevert: { from: snapshot.linkedRevert.to, to: snapshot.linkedRevert.from },
+          }),
         }
       } else if (dataType) {
         currentSnapshot = { variables: [], body: null, dataTypes: [dataType] }
@@ -1719,8 +1777,16 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
           state.projectActions.applyDatatypeSnapshot(pouName, { ...restoredDataType, name: pouName })
         }
       }
-      restoreLinkedPous(state, snapshot.linkedPous)
+      restoreLinkedPous(state, snapshot.linkedPous, snapshot.linkedRevert)
+      markLinkedExpected(getState, setState, pouName, 'past')
       const resynced = pou?.body.language === 'sfc' && state.projectActions.syncSfcVariables(pouName)
+      if (resynced)
+        setState(
+          produce((s: SharedRootState) => {
+            const h = s.undoRedo[pouName]
+            if (h) h.savedAtDepth = null
+          }),
+        )
 
       const afterRedo = getState().undoRedo[pouName]
       if (!resynced && afterRedo?.savedAtDepth !== null && afterRedo?.savedAtDepth === afterRedo?.past.length) {

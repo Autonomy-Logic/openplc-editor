@@ -5,38 +5,74 @@ import type { FBDFlowType } from '../fbd'
 import type { LadderFlowType } from '../ladder'
 import type { SharedRootState } from './types'
 
-/** Another POU an undo snapshot restores with its own: its body and, for LD and FBD, its flow. */
-export type LinkedPou = { body: PLCBody; ladderFlow?: LadderFlowType; fbdFlow?: FBDFlowType }
+/** A POU's code: its body and, for LD and FBD, its flow. */
+export type LinkedCode = { body: PLCBody; ladderFlow?: LadderFlowType; fbdFlow?: FBDFlowType }
 
-/** The current state of the POUs `names`, by name; names that are not POUs are left out. */
-export function linkedPous(
-  state: Pick<SharedRootState, 'project' | 'ladderFlows' | 'fbdFlows'>,
-  names: Iterable<string>,
-): Record<string, LinkedPou> {
+/**
+ * Another POU an undo snapshot restores with its own. `expected` is its code right after the edit the snapshot
+ * reverses; when the code differs from it, the POU was edited since and only the snapshot's rename is reverted.
+ */
+export type LinkedPou = LinkedCode & { expected?: LinkedCode }
+
+/** A rename that turns the linked POUs back into the snapshot's code: `from` becomes `to`. */
+export type LinkedRevert = { from: string; to: string }
+
+type CodeState = Pick<SharedRootState, 'project' | 'ladderFlows' | 'fbdFlows'>
+
+function currentCode(state: CodeState, name: string): LinkedCode | undefined {
+  const pou = state.project.data.pous.find((candidate) => candidate.name === name)
+  if (!pou) return undefined
+  return {
+    body: pou.body,
+    ladderFlow: state.ladderFlows.find((flow) => flow.name === name),
+    fbdFlow: state.fbdFlows.find((flow) => flow.name === name),
+  }
+}
+
+/** The current code of the POUs `names`, by name; names that are not POUs are left out. */
+export function linkedPous(state: CodeState, names: Iterable<string>): Record<string, LinkedPou> {
   const linked: Record<string, LinkedPou> = {}
   for (const name of names) {
-    const pou = state.project.data.pous.find((candidate) => candidate.name === name)
-    if (!pou) continue
-    linked[name] = {
-      body: pou.body,
-      ladderFlow: state.ladderFlows.find((flow) => flow.name === name),
-      fbdFlow: state.fbdFlows.find((flow) => flow.name === name),
-    }
+    const code = currentCode(state, name)
+    if (code) linked[name] = code
   }
   return linked
 }
 
+/** `linked` with each POU's current code as its `expected` code. */
+export function withExpectedCode(state: CodeState, linked: Record<string, LinkedPou>): Record<string, LinkedPou> {
+  const marked: Record<string, LinkedPou> = {}
+  for (const [name, saved] of Object.entries(linked)) marked[name] = { ...saved, expected: currentCode(state, name) }
+  return marked
+}
+
+/** True when the code a user edits (text, rungs, FBD network) is the same object in `a` and `b`. */
+function sameCode(a: LinkedCode, b: LinkedCode): boolean {
+  if (a.body.language === 'ld') return a.ladderFlow?.rungs === b.ladderFlow?.rungs
+  if (a.body.language === 'fbd') return a.fbdFlow?.rung === b.fbdFlow?.rung
+  return a.body.value === b.body.value
+}
+
 /**
  * Puts back the POUs an undo snapshot carries besides its own, and marks each one that changed unsaved. Flows go back
- * with their bodies, so a later write-back cannot bring the undone text back.
+ * with their bodies, so a later write-back cannot bring the undone text back. A POU of another language is left alone;
+ * one edited since the snapshot's edit only gets `revert`, so the later edit is kept.
  */
-export function restoreLinkedPous(state: SharedRootState, linked: Record<string, LinkedPou> | undefined): void {
+export function restoreLinkedPous(
+  state: SharedRootState,
+  linked: Record<string, LinkedPou> | undefined,
+  revert?: LinkedRevert,
+): void {
   for (const [name, saved] of Object.entries(linked ?? {})) {
-    const pou = state.project.data.pous.find((candidate) => candidate.name === name)
-    if (!pou) continue
-    const ladderFlow = state.ladderFlows.find((flow) => flow.name === name)
-    const fbdFlow = state.fbdFlows.find((flow) => flow.name === name)
-    if (pou.body === saved.body && ladderFlow === saved.ladderFlow && fbdFlow === saved.fbdFlow) continue
+    const current = currentCode(state, name)
+    if (!current || current.body.language !== saved.body.language) continue
+    if (saved.expected && revert && !sameCode(saved.expected, current)) {
+      if (renameInBlock(state, name, revert.from, revert.to))
+        state.sharedWorkspaceActions.handleFileAndWorkspaceSavedState(name)
+      continue
+    }
+    const { body, ladderFlow, fbdFlow } = current
+    if (body === saved.body && ladderFlow === saved.ladderFlow && fbdFlow === saved.fbdFlow) continue
     state.projectActions.updatePou({ name, content: saved.body })
     if (saved.ladderFlow)
       state.ladderFlowActions.applyLadderFlowSnapshot({ editorName: name, snapshot: saved.ladderFlow })

@@ -50,7 +50,7 @@ import { useStableCallback } from '../../../../../../hooks/use-stable-callback'
 import { newVariableTypeForExpected } from '../../../../../../services/graphical-scope'
 import { reloadSfcPouFromExternalChange } from '../../../../../../services/save-actions'
 import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../../../store'
-import { renameInBlock } from '../../../../../../store/slices/shared/linked-pous'
+import { type LinkedRevert, renameInBlock } from '../../../../../../store/slices/shared/linked-pous'
 import { cn } from '../../../../../../utils/cn'
 import { flowViewRect } from '../../../../../../utils/debug-diagram-viewport'
 import {
@@ -178,13 +178,14 @@ export default function SfcEditor() {
   const { captureAndPush } = usePouSnapshot()
   /**
    * Stores a chart change with an undo snapshot taken first, as FBD does. A builder runs after the snapshot, so a
-   * variable it creates is undone with the change. `linked` names the other POUs the same edit rewrites, undone with it.
+   * variable it creates is undone with the change. `linked` names the other POUs the same edit rewrites, undone with it,
+   * and `linkedRevert` the rename that undoes it in one of them edited since.
    * A chart equal to the current one, with nothing linked, is not stored, so it adds no undo step.
    */
   const setChart = useCallback(
-    (change: SfcChart | (() => SfcChart), linked: readonly string[] = []) => {
+    (change: SfcChart | (() => SfcChart), linked: readonly string[] = [], linkedRevert?: LinkedRevert) => {
       if (typeof change !== 'function' && linked.length === 0 && sameChart(change, chart)) return
-      captureAndPush(pouName, linked)
+      captureAndPush(pouName, linked, linkedRevert)
       const next = typeof change === 'function' ? change() : change
       updatePou({ name: pouName, content: { language: 'sfc', value: next } })
       markUnsaved(pouName)
@@ -511,8 +512,9 @@ export default function SfcEditor() {
             })
         }
         const blocks = (sfcBlocks ?? []).filter((block) => block.pou === pouName).map((block) => block.name)
-        setChart(renameVariableReferences(next, oldName, value), blocks)
+        setChart(renameVariableReferences(next, oldName, value), blocks, { from: value, to: oldName })
         for (const block of blocks) if (renameInBlock(store.getState(), block, oldName, value)) markUnsaved(block)
+        store.getState().snapshotActions.recordLinkedExpected(pouName)
         return
       }
       const edited = findElement(chart, editing.id)?.element

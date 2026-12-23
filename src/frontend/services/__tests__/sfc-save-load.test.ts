@@ -569,6 +569,45 @@ describe('saving and opening projects with SFC POUs', () => {
     expect(contact()).toBe('Emptying.X')
   })
 
+  it('keeps a hand edit made to a renamed block after the rename, and never restores into a POU that reuses its name', () => {
+    const store = buildProject()
+    const body = (name: string) => store.getState().project.data.pous.find((pou) => pou.name === name)?.body.value
+    const renameStep = (block: string) => {
+      const mixer = store.getState().project.data.pous.find((pou) => pou.name === 'Mixer')
+      store.getState().snapshotActions.pushToHistory('Mixer', {
+        variables: mixer?.interface?.variables ?? [],
+        body: mixer?.body.value,
+        linkedPous: linkedPous(store.getState(), [block]),
+        linkedRevert: { from: 'Emptying', to: 'Draining' },
+      })
+      setChart(store, 'Mixer', MIXER_CHART.replace('STEP Draining', 'STEP Emptying'))
+      renameInBlock(store.getState(), block, 'Draining', 'Emptying')
+      store.getState().snapshotActions.recordLinkedExpected('Mixer')
+    }
+    const edit = (value: string) =>
+      store.getState().projectActions.updatePou({ name: 'TempReached', content: { language: 'st', value } })
+
+    edit('TempReached := Draining.X;')
+    renameStep('TempReached')
+    edit('TempReached := Emptying.X AND Ready;')
+    store.getState().snapshotActions.undo('Mixer')
+    expect(body('TempReached')).toBe('TempReached := Draining.X AND Ready;')
+    store.getState().snapshotActions.redo('Mixer')
+    expect(body('TempReached')).toBe('TempReached := Emptying.X AND Ready;')
+
+    store.getState().snapshotActions.undo('Mixer')
+    renameStep('TempReached')
+    expect(store.getState().pouActions.rename('TempReached', 'Hot').ok).toBe(true)
+    store.getState().snapshotActions.undo('Mixer')
+    expect(body('Hot')).toBe('Hot := Draining.X AND Ready;')
+
+    renameStep('Hot')
+    store.getState().pouActions.delete('Hot')
+    createBlock(store, { kind: 'transition', name: 'Hot', language: 'st', pou: 'Mixer' }, 'Hot := Emptying.X;')
+    store.getState().snapshotActions.undo('Mixer')
+    expect(body('Hot')).toBe('Hot := Emptying.X;')
+  })
+
   it('renames the result node of an LD or FBD transition block', () => {
     const store = buildProject()
     const resultNode = (name: string) => ({

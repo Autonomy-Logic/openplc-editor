@@ -3,6 +3,7 @@ import { parseSfcChart } from '../../../../../middleware/shared/utils/sfc-layout
 import { findStructureVariables } from '../../../../utils/pou-helpers'
 import {
   sfcActionDebugName,
+  sfcDeclaredName,
   sfcBadgeLabel,
   sfcBadgesWidth,
   sfcConditionParts,
@@ -148,5 +149,11 @@ describe('the variables an SFC chart runs on', () => {
       ).names,
     ]).toEqual(['Fill.X', '_Count.X'])
     expect(renamed.kind === 'step' && sfcActionDebugName(renamed.actions[0], renamed.name, declared)).toBe('_Count.X')
+  })
+
+  it('spells the base of an indexed variable as declared and keeps its subscript', () => {
+    const flags = [{ name: 'Flags', type: { definition: 'array', value: 'BOOL' } }]
+    expect(sfcDeclaredName('flags[0]', flags)).toBe('Flags[0]')
+    expect(sfcDeclaredName('flagsX[0]', flags)).toBe('flagsX[0]')
   })
 })

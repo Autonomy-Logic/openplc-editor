@@ -13,12 +13,14 @@ export const sfcStepActiveName = (step: string): string => `${step}.X`
 
 /**
  * `expression` with its variable, and a step or action member, spelt as declared in `variables`, as debug keys are;
- * unchanged when no variable of `variables` has its name.
+ * subscripts and other members stay as written. Unchanged when no variable of `variables` has its name.
  */
 export function sfcDeclaredName(expression: string, variables: readonly NamedVariable[]): string {
-  const base = expression.split('.')[0].toUpperCase()
-  const variable = variables.find((candidate) => candidate.name.toUpperCase() === base)
-  return variable ? declaredSpelling(expression, variable) : expression
+  const base = /^[A-Za-z_]\w*/.exec(expression)?.[0]
+  const variable = base && variables.find((candidate) => candidate.name.toUpperCase() === base.toUpperCase())
+  if (!base || !variable) return expression
+  const rest = expression.slice(base.length)
+  return rest.startsWith('.') ? declaredSpelling(expression, variable) : variable.name + rest
 }
 
 /**
