@@ -7,7 +7,7 @@ import type { ProjectPort, WriteProjectFiles } from '../../../middleware/shared/
 import type { SfcBlock } from '../../../middleware/shared/utils/sfc-layout/blocks'
 import { parseSfcChart, printSfcChart } from '../../../middleware/shared/utils/sfc-layout/text'
 import type { OpenPLCStore } from '../../store'
-import { textBodies } from '../../store/slices/shared/linked-bodies'
+import { linkedPous, renameInBlock } from '../../store/slices/shared/linked-pous'
 import { createTestStore } from '../../store/testing'
 import { resolveExternalBodyReload } from '../external-pou-reload'
 import { executeSaveFile, executeSaveProject, reloadSfcPouFromExternalChange } from '../save-actions'
@@ -507,6 +507,29 @@ describe('saving and opening projects with SFC POUs', () => {
 
   it('undoes a chart edit with the blocks it rewrote, and keeps the step and action variables in line', () => {
     const store = buildProject()
+    createBlock(store, { kind: 'transition', name: 'LdReady', language: 'ld', pou: 'Mixer' })
+    store
+      .getState()
+      .ladderFlowActions.startLadderRung({ editorName: 'LdReady', rungId: 'rung-1', defaultBounds: [600, 200] })
+    store.getState().ladderFlowActions.setNodes({
+      editorName: 'LdReady',
+      rungId: 'rung-1',
+      nodes: [
+        {
+          id: 'contact',
+          type: 'contact',
+          position: { x: 0, y: 0 },
+          draggable: true,
+          selectable: true,
+          data: { variable: { name: 'Draining.X' } },
+        },
+      ],
+    })
+    const contact = () => {
+      const data = store.getState().ladderFlows.find((flow) => flow.name === 'LdReady')?.rungs[0]?.nodes[0]?.data
+      const variable: unknown = typeof data === 'object' && data !== null ? Reflect.get(data, 'variable') : undefined
+      return typeof variable === 'object' && variable !== null ? Reflect.get(variable, 'name') : undefined
+    }
     const pous = () => store.getState().project.data.pous
     const variableNames = () =>
       pous()
@@ -518,12 +541,14 @@ describe('saving and opening projects with SFC POUs', () => {
       store.getState().snapshotActions.pushToHistory('Mixer', {
         variables: mixer?.interface?.variables ?? [],
         body: mixer?.body.value,
-        linkedBodies: textBodies(pous(), linked),
+        linkedPous: linkedPous(store.getState(), linked),
       })
     }
 
-    capture(['TempReached'])
+    capture(['TempReached', 'LdReady'])
     setChart(store, 'Mixer', MIXER_CHART.replace('STEP Draining', 'STEP Emptying'))
+    expect(renameInBlock(store.getState(), 'LdReady', 'Draining', 'Emptying')).toBe(true)
+    expect(contact()).toBe('Emptying.X')
     store.getState().projectActions.updatePou({
       name: 'TempReached',
       content: { language: 'st', value: 'TempReached := Emptying.X;' },
@@ -536,10 +561,12 @@ describe('saving and opening projects with SFC POUs', () => {
     expect(body('TempReached')).toBe('TempReached := Temperature >= 80.0;')
     expect(variableNames()).toContain('_Rinse')
     expect(variableNames()).not.toContain('Emptying')
+    expect(contact()).toBe('Draining.X')
 
     store.getState().snapshotActions.redo('Mixer')
     expect(chartText(store, 'Mixer')).toContain('STEP Emptying')
     expect(body('TempReached')).toBe('TempReached := Emptying.X;')
+    expect(contact()).toBe('Emptying.X')
   })
 
   it('renames the result node of an LD or FBD transition block', () => {

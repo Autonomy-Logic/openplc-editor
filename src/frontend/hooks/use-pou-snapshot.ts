@@ -2,11 +2,11 @@ import { useCallback } from 'react'
 
 import { useOpenPLCStore, useOpenPLCStoreApi } from '../store'
 import { flushFlowWriteBacks } from '../store/slices/shared/flow-writeback'
-import { textBodies } from '../store/slices/shared/linked-bodies'
+import { linkedPous } from '../store/slices/shared/linked-pous'
 
 /**
- * Convenience hook wrapping snapshotActions.pushToHistory(). `linked` names other POUs the same edit changes as text;
- * their bodies go into the snapshot, so one undo restores them all.
+ * Convenience hook wrapping snapshotActions.pushToHistory(). `linked` names other POUs the same edit changes; their
+ * bodies and LD/FBD flows go into the snapshot, so one undo restores them all.
  * Captures the current POU state (variables, body, globalVariables, and
  * graphical flow state for LD/FBD) and pushes it to the undo history.
  * Names that resolve to a data type instead of a POU capture the data
@@ -32,7 +32,9 @@ export function usePouSnapshot() {
       // the snapshot can't pair a stale body with a fresh flow. A failed flush
       // leaves the body stale, so there is nothing coherent to capture.
       if (flushFlowWriteBacks(store.getState, pouName).length > 0) return
-      const { project, ladderFlows, fbdFlows } = store.getState()
+      if (linked.some((name) => flushFlowWriteBacks(store.getState, name).length > 0)) return
+      const state = store.getState()
+      const { project, ladderFlows, fbdFlows } = state
       const pou = project.data.pous.find((p) => p.name === pouName)
       if (!pou) {
         const dataType = project.data.dataTypes.find((d) => d.name === pouName)
@@ -47,7 +49,7 @@ export function usePouSnapshot() {
         ladderFlow: ladderFlows.find((f) => f.name === pouName),
         fbdFlow: fbdFlows.find((f) => f.name === pouName),
         globalVariables: project.data.configurations.resource.globalVariables,
-        ...(linked.length > 0 && { linkedBodies: textBodies(project.data.pous, linked) }),
+        ...(linked.length > 0 && { linkedPous: linkedPous(state, linked) }),
       })
     },
     [store, pushToHistory],

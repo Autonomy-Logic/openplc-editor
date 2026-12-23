@@ -43,15 +43,14 @@ import {
   sfcQualifiersFor,
   type SfcTool,
   updateElement,
-  variableNamePattern,
 } from '../../../../../../../middleware/shared/utils/sfc-layout/model'
-import { replaceInStCode } from '../../../../../../../middleware/shared/utils/st-text/scan'
 import { useDebugCompositeKey } from '../../../../../../hooks/use-debug-composite-key'
 import { usePouSnapshot } from '../../../../../../hooks/use-pou-snapshot'
 import { useStableCallback } from '../../../../../../hooks/use-stable-callback'
 import { newVariableTypeForExpected } from '../../../../../../services/graphical-scope'
 import { reloadSfcPouFromExternalChange } from '../../../../../../services/save-actions'
 import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../../../store'
+import { renameInBlock } from '../../../../../../store/slices/shared/linked-pous'
 import { cn } from '../../../../../../utils/cn'
 import { flowViewRect } from '../../../../../../utils/debug-diagram-viewport'
 import {
@@ -134,6 +133,9 @@ function editedText(chart: SfcChart, editing: SfcEditing): string | undefined {
   return editing.field === 'actionName' ? action.text : action.time
 }
 
+/** Two charts with the same elements and text; ids included, so an element that was replaced is a change. */
+const sameChart = (a: SfcChart, b: SfcChart): boolean => a === b || JSON.stringify(a) === JSON.stringify(b)
+
 const isStepPhase = (qualifier: SfcQualifier): boolean =>
   qualifier === 'entry' || qualifier === 'active' || qualifier === 'exit'
 
@@ -177,15 +179,17 @@ export default function SfcEditor() {
   /**
    * Stores a chart change with an undo snapshot taken first, as FBD does. A builder runs after the snapshot, so a
    * variable it creates is undone with the change. `linked` names the other POUs the same edit rewrites, undone with it.
+   * A chart equal to the current one, with nothing linked, is not stored, so it adds no undo step.
    */
   const setChart = useCallback(
     (change: SfcChart | (() => SfcChart), linked: readonly string[] = []) => {
+      if (typeof change !== 'function' && linked.length === 0 && sameChart(change, chart)) return
       captureAndPush(pouName, linked)
       const next = typeof change === 'function' ? change() : change
       updatePou({ name: pouName, content: { language: 'sfc', value: next } })
       markUnsaved(pouName)
     },
-    [pouName, updatePou, markUnsaved, captureAndPush],
+    [pouName, chart, updatePou, markUnsaved, captureAndPush],
   )
   const [selection, setSelection] = useState<SfcSelection | null>(null)
   const [editing, setEditing] = useState<SfcEditing | null>(null)
@@ -475,23 +479,6 @@ export default function SfcEditor() {
     [pouVariables, createVariable, pouName, refuse],
   )
 
-  /** The ST and IL blocks of this chart whose code names `oldName`, with that name changed to `newName`. */
-  const renamedBlocks = useCallback(
-    (oldName: string, newName: string) => {
-      const { project, sfcBlocks: blocks } = store.getState()
-      const renamed: { name: string; language: 'st' | 'il'; value: string }[] = []
-      for (const block of blocks ?? []) {
-        if (block.pou !== pouName || (block.language !== 'st' && block.language !== 'il')) continue
-        const pou = project.data.pous.find((candidate) => candidate.name === block.name)
-        if (typeof pou?.body.value !== 'string') continue
-        const value = replaceInStCode(pou.body.value, variableNamePattern(oldName), newName)
-        if (value !== pou.body.value) renamed.push({ name: block.name, language: block.language, value })
-      }
-      return renamed
-    },
-    [store, pouName],
-  )
-
   const chartActionBlocks = useMemo(
     () =>
       (sfcBlocks ?? []).filter((block) => block.pou === pouName && block.kind === 'action').map((block) => block.name),
@@ -523,15 +510,9 @@ export default function SfcEditor() {
               if (jump.kind === 'jump') jump.target = value
             })
         }
-        const blocks = renamedBlocks(oldName, value)
-        setChart(
-          renameVariableReferences(next, oldName, value),
-          blocks.map((block) => block.name),
-        )
-        for (const block of blocks) {
-          updatePou({ name: block.name, content: { language: block.language, value: block.value } })
-          markUnsaved(block.name)
-        }
+        const blocks = (sfcBlocks ?? []).filter((block) => block.pou === pouName).map((block) => block.name)
+        setChart(renameVariableReferences(next, oldName, value), blocks)
+        for (const block of blocks) if (renameInBlock(store.getState(), block, oldName, value)) markUnsaved(block)
         return
       }
       const edited = findElement(chart, editing.id)?.element
@@ -577,8 +558,9 @@ export default function SfcEditor() {
       variableActionRefusal,
       setChart,
       chartActionBlocks,
-      renamedBlocks,
-      updatePou,
+      sfcBlocks,
+      pouName,
+      store,
       markUnsaved,
     ],
   )
@@ -913,6 +895,15 @@ export default function SfcEditor() {
           onConfirm={(change) => {
             const notBool = change.type === 'variable' && change.text ? variableActionRefusal(change.text) : null
             if (notBool) return refuse(notBool)
+            const unchanged =
+              change.type === dialogAction.type &&
+              change.text === dialogAction.text &&
+              change.qualifier === dialogAction.qualifier &&
+              change.time === dialogAction.time &&
+              (change.type !== 'variable' ||
+                !change.text ||
+                pouVariables.some((variable) => variable.name.toLowerCase() === change.text.toLowerCase()))
+            if (unchanged) return closeDialog()
             setChart(() =>
               updateElement(chart, dialogElement.id, (element) => {
                 const action =

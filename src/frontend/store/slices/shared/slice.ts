@@ -11,12 +11,7 @@ import {
 } from '../../../../middleware/shared/utils/hmi/references'
 import { describeAliasRename } from '../../../../middleware/shared/utils/iec-address/normalize-aliases'
 import { migrateLadderRungs, pouLabelSource } from '../../../../middleware/shared/utils/ladder-layout'
-import {
-  isSfcChart,
-  renameBlockReferences,
-  variableNamePattern,
-} from '../../../../middleware/shared/utils/sfc-layout/model'
-import { replaceInStCode } from '../../../../middleware/shared/utils/st-text/scan'
+import { isSfcChart, renameBlockReferences } from '../../../../middleware/shared/utils/sfc-layout/model'
 import { findAllReferencesToDataType } from '../../../utils/data-type-references'
 import type { DataTypeReferenceImpactAnalysis } from '../../../utils/data-type-references/types'
 import { buildTypeContext, parseIecStringToVariables } from '../../../utils/generate-iec-string-to-variables'
@@ -46,7 +41,7 @@ import {
   LIBRARY_MANIFEST_TAB_NAME,
 } from '../tabs/utils'
 import { cancelFlowWriteBacks, flushFlowWriteBacks } from './flow-writeback'
-import { textBodies } from './linked-bodies'
+import { linkedPous, renameInBlock, restoreLinkedPous } from './linked-pous'
 import { elementNameCollision, nameMatches } from './name-collision'
 import type { PouHistorySnapshot, SharedRootState, SharedSlice } from './types'
 import {
@@ -213,53 +208,6 @@ function renameElement(
   return { ok: true as const }
 }
 
-/** Puts back the text bodies an undo snapshot carries for other POUs, and marks each one unsaved. */
-function restoreLinkedBodies(state: SharedRootState, bodies: Record<string, string> | undefined): void {
-  for (const [name, value] of Object.entries(bodies ?? {})) {
-    const pou = state.project.data.pous.find((candidate) => candidate.name === name)
-    if (!pou || typeof pou.body.value !== 'string' || pou.body.value === value) continue
-    if (pou.body.language !== 'st' && pou.body.language !== 'il') continue
-    state.projectActions.updatePou({ name, content: { language: pou.body.language, value } })
-    state.sharedWorkspaceActions.handleFileAndWorkspaceSavedState(name)
-  }
-}
-
-const renamedVariableNode = <N extends { data: unknown }>(node: N, oldName: string, newName: string): N => {
-  const data = node.data
-  if (typeof data !== 'object' || data === null) return node
-  const variable: unknown = Reflect.get(data, 'variable')
-  if (typeof variable !== 'object' || variable === null) return node
-  const name: unknown = Reflect.get(variable, 'name')
-  if (typeof name !== 'string' || name.toUpperCase() !== oldName.toUpperCase()) return node
-  return { ...node, data: { ...data, variable: { ...variable, name: newName } } }
-}
-
-/**
- * Points a transition block's result at its name after a copy or rename: `oldName` becomes `newName` in its ST/IL code
- * (outside strings and comments) and on its LD/FBD nodes.
- */
-function renameTransitionResult(state: SharedRootState, block: string, oldName: string, newName: string): void {
-  const pou = state.project.data.pous.find((candidate) => candidate.name === block)
-  if (!pou) return
-  const { language, value } = pou.body
-  if ((language === 'st' || language === 'il') && typeof value === 'string') {
-    const renamed = replaceInStCode(value, variableNamePattern(oldName), newName)
-    if (renamed !== value) state.projectActions.updatePou({ name: block, content: { language, value: renamed } })
-  } else if (language === 'ld') {
-    for (const rung of state.ladderFlows.find((flow) => flow.name === block)?.rungs ?? []) {
-      const nodes = rung.nodes.map((node) => renamedVariableNode(node, oldName, newName))
-      if (nodes.some((node, index) => node !== rung.nodes[index]))
-        state.ladderFlowActions.setNodes({ editorName: block, rungId: rung.id, nodes })
-    }
-  } else if (language === 'fbd') {
-    const flow = state.fbdFlows.find((candidate) => candidate.name === block)
-    if (!flow) return
-    const nodes = flow.rung.nodes.map((node) => renamedVariableNode(node, oldName, newName))
-    if (nodes.some((node, index) => node !== flow.rung.nodes[index]))
-      state.fbdFlowActions.setNodes({ editorName: block, nodes })
-  }
-}
-
 /** `<name>_copy`, then `_copy_2`, `_copy_3`: the first free POU name. */
 function freeCopyName(state: SharedRootState, name: string): string {
   const first = `${name}_copy`
@@ -352,7 +300,7 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
           const block = state.sfcBlocks?.find((candidate) => candidate.name === o)
           state.sfcBlockActions?.renamePou(o, n)
           state.libraryActions.updateLibraryName(o, n)
-          if (block?.kind === 'transition') renameTransitionResult(getState(), n, o, n)
+          if (block?.kind === 'transition') renameInBlock(getState(), n, o, n)
           const owner = block ? getState().project.data.pous.find((pou) => pou.name === block.pou) : undefined
           if (!block || !owner || !isSfcChart(owner.body.value)) return
           const chart = renameBlockReferences(owner.body.value, block.kind, o, n)
@@ -408,7 +356,7 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
       const sourceBlock = blocks.find((block) => block.name === sourceName)
       if (sourceBlock) {
         state.sfcBlockActions?.create({ ...sourceBlock, name: newName })
-        if (sourceBlock.kind === 'transition') renameTransitionResult(getState(), newName, sourceName, newName)
+        if (sourceBlock.kind === 'transition') renameInBlock(getState(), newName, sourceName, newName)
       } else if (sourcePou.pouType !== 'program') {
         state.libraryActions.addLibrary(newName, sourcePou.pouType)
       }
@@ -1639,8 +1587,10 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
 
     undo: (pouName) => {
       if (flushFlowWriteBacks(getState, pouName).length > 0) return false
+      const history = getState().undoRedo[pouName]
+      const pending = history?.past[history.past.length - 1]?.linkedPous
+      if (Object.keys(pending ?? {}).some((name) => flushFlowWriteBacks(getState, name).length > 0)) return false
       const state = getState()
-      const history = state.undoRedo[pouName]
       if (!history || history.past.length === 0) return true
 
       const snapshot = history.past[history.past.length - 1]
@@ -1655,9 +1605,7 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
           ladderFlow: state.ladderFlows.find((f) => f.name === pouName),
           fbdFlow: state.fbdFlows.find((f) => f.name === pouName),
           globalVariables: state.project.data.configurations.resource.globalVariables,
-          ...(snapshot.linkedBodies && {
-            linkedBodies: textBodies(state.project.data.pous, Object.keys(snapshot.linkedBodies)),
-          }),
+          ...(snapshot.linkedPous && { linkedPous: linkedPous(state, Object.keys(snapshot.linkedPous)) }),
         }
       } else if (dataType) {
         currentSnapshot = { variables: [], body: null, dataTypes: [dataType] }
@@ -1698,7 +1646,7 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
           state.projectActions.applyDatatypeSnapshot(pouName, { ...restoredDataType, name: pouName })
         }
       }
-      restoreLinkedBodies(state, snapshot.linkedBodies)
+      restoreLinkedPous(state, snapshot.linkedPous)
       const resynced = pou?.body.language === 'sfc' && state.projectActions.syncSfcVariables(pouName)
 
       const afterUndo = getState().undoRedo[pouName]
@@ -1712,8 +1660,10 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
 
     redo: (pouName) => {
       if (flushFlowWriteBacks(getState, pouName).length > 0) return false
+      const history = getState().undoRedo[pouName]
+      const pending = history?.future[history.future.length - 1]?.linkedPous
+      if (Object.keys(pending ?? {}).some((name) => flushFlowWriteBacks(getState, name).length > 0)) return false
       const state = getState()
-      const history = state.undoRedo[pouName]
       if (!history || history.future.length === 0) return true
 
       const snapshot = history.future[history.future.length - 1]
@@ -1728,9 +1678,7 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
           ladderFlow: state.ladderFlows.find((f) => f.name === pouName),
           fbdFlow: state.fbdFlows.find((f) => f.name === pouName),
           globalVariables: state.project.data.configurations.resource.globalVariables,
-          ...(snapshot.linkedBodies && {
-            linkedBodies: textBodies(state.project.data.pous, Object.keys(snapshot.linkedBodies)),
-          }),
+          ...(snapshot.linkedPous && { linkedPous: linkedPous(state, Object.keys(snapshot.linkedPous)) }),
         }
       } else if (dataType) {
         currentSnapshot = { variables: [], body: null, dataTypes: [dataType] }
@@ -1771,7 +1719,7 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
           state.projectActions.applyDatatypeSnapshot(pouName, { ...restoredDataType, name: pouName })
         }
       }
-      restoreLinkedBodies(state, snapshot.linkedBodies)
+      restoreLinkedPous(state, snapshot.linkedPous)
       const resynced = pou?.body.language === 'sfc' && state.projectActions.syncSfcVariables(pouName)
 
       const afterRedo = getState().undoRedo[pouName]
