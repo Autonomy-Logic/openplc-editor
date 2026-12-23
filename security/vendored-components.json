@@ -1,0 +1,30 @@
+{
+  "components": [
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/just-bash@3.6.4",
+      "name": "just-bash",
+      "version": "3.6.4",
+      "purl": "pkg:npm/just-bash@3.6.4",
+      "description": "Browser bundle dist/bundle/browser.js, vendored unchanged at src/frontend/vendor/just-bash/browser.js",
+      "licenses": [{ "license": { "id": "Apache-2.0" } }],
+      "hashes": [{ "alg": "SHA-256", "content": "75f2b254ceca448cc262861b0d6101fde5c692dd8d7776c3e15a8cb0048726dd" }],
+      "externalReferences": [
+        { "type": "distribution", "url": "https://registry.npmjs.org/just-bash/-/just-bash-3.6.4.tgz" },
+        { "type": "vcs", "url": "https://github.com/vercel-labs/just-bash" }
+      ],
+      "properties": [{ "name": "vendored:path", "value": "src/frontend/vendor/just-bash/browser.js" }],
+      "components": [
+        {
+          "type": "library",
+          "bom-ref": "pkg:npm/re2js@2.10.0",
+          "name": "re2js",
+          "version": "2.10.0",
+          "purl": "pkg:npm/re2js@2.10.0",
+          "description": "Inlined in the just-bash browser bundle",
+          "licenses": [{ "license": { "id": "MIT" } }]
+        }
+      ]
+    }
+  ]
+}

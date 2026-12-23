@@ -50,6 +50,9 @@ FETCH_LICENSE=true npx --yes "@cyclonedx/cdxgen@${CDXGEN_VERSION}" \
   ${VERSION:+--project-version "$VERSION"} \
   .
 
+echo "==> Adding the vendored components no lockfile describes"
+node scripts/add-vendored-components.mjs "$OUT/$NAME.cdx.json" security/vendored-components.json
+
 # CONTENT gate, not just a shape check — see scripts/assert-sbom.mjs. Nothing
 # downstream can tell an empty BOM from a clean one, so the run stops here.
 echo "==> Validating the SBOM has real content"

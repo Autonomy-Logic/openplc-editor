@@ -61,6 +61,13 @@ Not covered, because no lockfile describes them:
 
 The report's scope note says so.
 
+Vendored JavaScript that no lockfile describes is listed in
+`vendored-components.json` (CycloneDX components with version, licence, purl and
+SHA-256): `scripts/add-vendored-components.mjs` adds them to the BOM before the
+content gate, so the SPDX and CSV carry them too. Today that is the just-bash
+browser bundle (`src/frontend/vendor/just-bash/`). The osv-scanner flows do not
+see these components; their versions are checked by hand when they are updated.
+
 ## What stops a bad report from shipping
 
 The chain has to fail loudly rather than produce a clean-looking document from
