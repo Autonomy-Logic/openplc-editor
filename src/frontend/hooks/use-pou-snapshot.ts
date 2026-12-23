@@ -2,9 +2,11 @@ import { useCallback } from 'react'
 
 import { useOpenPLCStore, useOpenPLCStoreApi } from '../store'
 import { flushFlowWriteBacks } from '../store/slices/shared/flow-writeback'
+import { textBodies } from '../store/slices/shared/linked-bodies'
 
 /**
- * Convenience hook wrapping snapshotActions.pushToHistory().
+ * Convenience hook wrapping snapshotActions.pushToHistory(). `linked` names other POUs the same edit changes as text;
+ * their bodies go into the snapshot, so one undo restores them all.
  * Captures the current POU state (variables, body, globalVariables, and
  * graphical flow state for LD/FBD) and pushes it to the undo history.
  * Names that resolve to a data type instead of a POU capture the data
@@ -25,7 +27,7 @@ export function usePouSnapshot() {
   const { pushToHistory, undo, redo } = useOpenPLCStore((state) => state.snapshotActions)
 
   const captureAndPush = useCallback(
-    (pouName: string) => {
+    (pouName: string, linked: readonly string[] = []) => {
       // A debounced graphical write-back may still be pending — flush it so
       // the snapshot can't pair a stale body with a fresh flow. A failed flush
       // leaves the body stale, so there is nothing coherent to capture.
@@ -45,6 +47,7 @@ export function usePouSnapshot() {
         ladderFlow: ladderFlows.find((f) => f.name === pouName),
         fbdFlow: fbdFlows.find((f) => f.name === pouName),
         globalVariables: project.data.configurations.resource.globalVariables,
+        ...(linked.length > 0 && { linkedBodies: textBodies(project.data.pous, linked) }),
       })
     },
     [store, pushToHistory],

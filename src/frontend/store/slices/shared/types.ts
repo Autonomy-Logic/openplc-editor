@@ -63,6 +63,8 @@ export type PouHistorySnapshot = {
   globalVariables?: PLCVariable[]
   ladderFlow?: unknown
   fbdFlow?: unknown
+  /** Text bodies of other POUs that the same edit changed (the ST and IL blocks of a renamed step), restored with it. */
+  linkedBodies?: Record<string, string>
   /** Set when the history key is a data type instead of a POU. Always a
    *  single element today — the array shape mirrors `HistorySnapshot.dataTypes`. */
   dataTypes?: PLCDataType[]

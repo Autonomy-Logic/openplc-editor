@@ -132,7 +132,21 @@ describe('the variables an SFC chart runs on', () => {
     const [step] = parseSfcChart(
       'INITIAL_STEP A\n  ENTRY Count()\n  ACTIVE { x := 1; }\n  EXIT Count()\n  N Count()\n  N { y := 1; }\nTRANSITION := TRUE;\nJUMP A',
     ).sequence
-    const names = step.kind === 'step' ? step.actions.map((action) => sfcActionDebugName(action, 'A')) : []
+    const names = step.kind === 'step' ? step.actions.map((action) => sfcActionDebugName(action, 'A', [])) : []
     expect(names).toEqual(['A._FIRST', 'A.X', null, '_Count.X', 'A.X'])
+
+    const declared = [
+      { name: 'Fill', type: { definition: 'derived', value: 'SFC_STEP' } },
+      { name: '_Count', type: { definition: 'derived', value: 'SFC_ACTION' } },
+    ]
+    const [renamed] = parseSfcChart('INITIAL_STEP FILL\n  N count()\nTRANSITION := TRUE;\nJUMP FILL').sequence
+    expect([
+      ...sfcDebugTargets(
+        parseSfcChart('INITIAL_STEP FILL\n  N count()\nTRANSITION := TRUE;\nJUMP FILL'),
+        null,
+        declared,
+      ).names,
+    ]).toEqual(['Fill.X', '_Count.X'])
+    expect(renamed.kind === 'step' && sfcActionDebugName(renamed.actions[0], renamed.name, declared)).toBe('_Count.X')
   })
 })

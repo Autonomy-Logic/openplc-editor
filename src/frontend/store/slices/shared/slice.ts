@@ -46,6 +46,7 @@ import {
   LIBRARY_MANIFEST_TAB_NAME,
 } from '../tabs/utils'
 import { cancelFlowWriteBacks, flushFlowWriteBacks } from './flow-writeback'
+import { textBodies } from './linked-bodies'
 import { elementNameCollision, nameMatches } from './name-collision'
 import type { PouHistorySnapshot, SharedRootState, SharedSlice } from './types'
 import {
@@ -210,6 +211,17 @@ function renameElement(
   state.sharedWorkspaceActions.handleFileAndWorkspaceSavedState(newName)
 
   return { ok: true as const }
+}
+
+/** Puts back the text bodies an undo snapshot carries for other POUs, and marks each one unsaved. */
+function restoreLinkedBodies(state: SharedRootState, bodies: Record<string, string> | undefined): void {
+  for (const [name, value] of Object.entries(bodies ?? {})) {
+    const pou = state.project.data.pous.find((candidate) => candidate.name === name)
+    if (!pou || typeof pou.body.value !== 'string' || pou.body.value === value) continue
+    if (pou.body.language !== 'st' && pou.body.language !== 'il') continue
+    state.projectActions.updatePou({ name, content: { language: pou.body.language, value } })
+    state.sharedWorkspaceActions.handleFileAndWorkspaceSavedState(name)
+  }
 }
 
 const renamedVariableNode = <N extends { data: unknown }>(node: N, oldName: string, newName: string): N => {
@@ -1643,6 +1655,9 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
           ladderFlow: state.ladderFlows.find((f) => f.name === pouName),
           fbdFlow: state.fbdFlows.find((f) => f.name === pouName),
           globalVariables: state.project.data.configurations.resource.globalVariables,
+          ...(snapshot.linkedBodies && {
+            linkedBodies: textBodies(state.project.data.pous, Object.keys(snapshot.linkedBodies)),
+          }),
         }
       } else if (dataType) {
         currentSnapshot = { variables: [], body: null, dataTypes: [dataType] }
@@ -1683,9 +1698,11 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
           state.projectActions.applyDatatypeSnapshot(pouName, { ...restoredDataType, name: pouName })
         }
       }
+      restoreLinkedBodies(state, snapshot.linkedBodies)
+      const resynced = pou?.body.language === 'sfc' && state.projectActions.syncSfcVariables(pouName)
 
       const afterUndo = getState().undoRedo[pouName]
-      if (afterUndo?.savedAtDepth !== null && afterUndo?.savedAtDepth === afterUndo?.past.length) {
+      if (!resynced && afterUndo?.savedAtDepth !== null && afterUndo?.savedAtDepth === afterUndo?.past.length) {
         getState().fileActions.updateFile({ name: pouName, saved: true })
       } else {
         getState().sharedWorkspaceActions.handleFileAndWorkspaceSavedState(pouName)
@@ -1711,6 +1728,9 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
           ladderFlow: state.ladderFlows.find((f) => f.name === pouName),
           fbdFlow: state.fbdFlows.find((f) => f.name === pouName),
           globalVariables: state.project.data.configurations.resource.globalVariables,
+          ...(snapshot.linkedBodies && {
+            linkedBodies: textBodies(state.project.data.pous, Object.keys(snapshot.linkedBodies)),
+          }),
         }
       } else if (dataType) {
         currentSnapshot = { variables: [], body: null, dataTypes: [dataType] }
@@ -1751,9 +1771,11 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
           state.projectActions.applyDatatypeSnapshot(pouName, { ...restoredDataType, name: pouName })
         }
       }
+      restoreLinkedBodies(state, snapshot.linkedBodies)
+      const resynced = pou?.body.language === 'sfc' && state.projectActions.syncSfcVariables(pouName)
 
       const afterRedo = getState().undoRedo[pouName]
-      if (afterRedo?.savedAtDepth !== null && afterRedo?.savedAtDepth === afterRedo?.past.length) {
+      if (!resynced && afterRedo?.savedAtDepth !== null && afterRedo?.savedAtDepth === afterRedo?.past.length) {
         getState().fileActions.updateFile({ name: pouName, saved: true })
       } else {
         getState().sharedWorkspaceActions.handleFileAndWorkspaceSavedState(pouName)

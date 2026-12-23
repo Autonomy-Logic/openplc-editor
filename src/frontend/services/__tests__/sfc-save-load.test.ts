@@ -7,6 +7,7 @@ import type { ProjectPort, WriteProjectFiles } from '../../../middleware/shared/
 import type { SfcBlock } from '../../../middleware/shared/utils/sfc-layout/blocks'
 import { parseSfcChart, printSfcChart } from '../../../middleware/shared/utils/sfc-layout/text'
 import type { OpenPLCStore } from '../../store'
+import { textBodies } from '../../store/slices/shared/linked-bodies'
 import { createTestStore } from '../../store/testing'
 import { resolveExternalBodyReload } from '../external-pou-reload'
 import { executeSaveFile, executeSaveProject, reloadSfcPouFromExternalChange } from '../save-actions'
@@ -502,6 +503,43 @@ describe('saving and opening projects with SFC POUs', () => {
     expect(body('TempReached_copy')).toBe('TempReached_copy := Temperature >= 80.0;')
     expect(store.getState().pouActions.rename('TempReached', 'HotEnough').ok).toBe(true)
     expect(body('HotEnough')).toBe('HotEnough := Temperature >= 80.0;')
+  })
+
+  it('undoes a chart edit with the blocks it rewrote, and keeps the step and action variables in line', () => {
+    const store = buildProject()
+    const pous = () => store.getState().project.data.pous
+    const variableNames = () =>
+      pous()
+        .find((pou) => pou.name === 'Mixer')
+        ?.interface?.variables.map((variable) => variable.name) ?? []
+    const body = (name: string) => pous().find((pou) => pou.name === name)?.body.value
+    const capture = (linked: string[]) => {
+      const mixer = pous().find((pou) => pou.name === 'Mixer')
+      store.getState().snapshotActions.pushToHistory('Mixer', {
+        variables: mixer?.interface?.variables ?? [],
+        body: mixer?.body.value,
+        linkedBodies: textBodies(pous(), linked),
+      })
+    }
+
+    capture(['TempReached'])
+    setChart(store, 'Mixer', MIXER_CHART.replace('STEP Draining', 'STEP Emptying'))
+    store.getState().projectActions.updatePou({
+      name: 'TempReached',
+      content: { language: 'st', value: 'TempReached := Emptying.X;' },
+    })
+    createBlock(store, { kind: 'action', name: 'Rinse', language: 'st', pou: 'Mixer' })
+    expect(variableNames()).toContain('_Rinse')
+
+    store.getState().snapshotActions.undo('Mixer')
+    expect(chartText(store, 'Mixer')).toContain('STEP Draining')
+    expect(body('TempReached')).toBe('TempReached := Temperature >= 80.0;')
+    expect(variableNames()).toContain('_Rinse')
+    expect(variableNames()).not.toContain('Emptying')
+
+    store.getState().snapshotActions.redo('Mixer')
+    expect(chartText(store, 'Mixer')).toContain('STEP Emptying')
+    expect(body('TempReached')).toBe('TempReached := Emptying.X;')
   })
 
   it('renames the result node of an LD or FBD transition block', () => {
