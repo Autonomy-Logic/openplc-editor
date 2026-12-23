@@ -7,6 +7,7 @@ import type { ProjectPort, WriteProjectFiles } from '../../../middleware/shared/
 import type { SfcBlock } from '../../../middleware/shared/utils/sfc-layout/blocks'
 import { parseSfcChart, printSfcChart } from '../../../middleware/shared/utils/sfc-layout/text'
 import type { OpenPLCStore } from '../../store'
+import { linkedPous, renameInBlock } from '../../store/slices/shared/linked-pous'
 import { createTestStore } from '../../store/testing'
 import { resolveExternalBodyReload } from '../external-pou-reload'
 import { executeSaveFile, executeSaveProject, reloadSfcPouFromExternalChange } from '../save-actions'
@@ -502,6 +503,112 @@ describe('saving and opening projects with SFC POUs', () => {
     expect(body('TempReached_copy')).toBe('TempReached_copy := Temperature >= 80.0;')
     expect(store.getState().pouActions.rename('TempReached', 'HotEnough').ok).toBe(true)
     expect(body('HotEnough')).toBe('HotEnough := Temperature >= 80.0;')
+  })
+
+  it('undoes a chart edit with the blocks it rewrote, and keeps the step and action variables in line', () => {
+    const store = buildProject()
+    createBlock(store, { kind: 'transition', name: 'LdReady', language: 'ld', pou: 'Mixer' })
+    store
+      .getState()
+      .ladderFlowActions.startLadderRung({ editorName: 'LdReady', rungId: 'rung-1', defaultBounds: [600, 200] })
+    store.getState().ladderFlowActions.setNodes({
+      editorName: 'LdReady',
+      rungId: 'rung-1',
+      nodes: [
+        {
+          id: 'contact',
+          type: 'contact',
+          position: { x: 0, y: 0 },
+          draggable: true,
+          selectable: true,
+          data: { variable: { name: 'Draining.X' } },
+        },
+      ],
+    })
+    const contact = () => {
+      const data = store.getState().ladderFlows.find((flow) => flow.name === 'LdReady')?.rungs[0]?.nodes[0]?.data
+      const variable: unknown = typeof data === 'object' && data !== null ? Reflect.get(data, 'variable') : undefined
+      return typeof variable === 'object' && variable !== null ? Reflect.get(variable, 'name') : undefined
+    }
+    const pous = () => store.getState().project.data.pous
+    const variableNames = () =>
+      pous()
+        .find((pou) => pou.name === 'Mixer')
+        ?.interface?.variables.map((variable) => variable.name) ?? []
+    const body = (name: string) => pous().find((pou) => pou.name === name)?.body.value
+    const capture = (linked: string[]) => {
+      const mixer = pous().find((pou) => pou.name === 'Mixer')
+      store.getState().snapshotActions.pushToHistory('Mixer', {
+        variables: mixer?.interface?.variables ?? [],
+        body: mixer?.body.value,
+        linkedPous: linkedPous(store.getState(), linked),
+      })
+    }
+
+    capture(['TempReached', 'LdReady'])
+    setChart(store, 'Mixer', MIXER_CHART.replace('STEP Draining', 'STEP Emptying'))
+    expect(renameInBlock(store.getState(), 'LdReady', 'Draining', 'Emptying')).toBe(true)
+    expect(contact()).toBe('Emptying.X')
+    store.getState().projectActions.updatePou({
+      name: 'TempReached',
+      content: { language: 'st', value: 'TempReached := Emptying.X;' },
+    })
+    createBlock(store, { kind: 'action', name: 'Rinse', language: 'st', pou: 'Mixer' })
+    expect(variableNames()).toContain('_Rinse')
+
+    store.getState().snapshotActions.undo('Mixer')
+    expect(chartText(store, 'Mixer')).toContain('STEP Draining')
+    expect(body('TempReached')).toBe('TempReached := Temperature >= 80.0;')
+    expect(variableNames()).toContain('_Rinse')
+    expect(variableNames()).not.toContain('Emptying')
+    expect(contact()).toBe('Draining.X')
+
+    store.getState().snapshotActions.redo('Mixer')
+    expect(chartText(store, 'Mixer')).toContain('STEP Emptying')
+    expect(body('TempReached')).toBe('TempReached := Emptying.X;')
+    expect(contact()).toBe('Emptying.X')
+  })
+
+  it('keeps a hand edit made to a renamed block after the rename, and never restores into a POU that reuses its name', () => {
+    const store = buildProject()
+    const body = (name: string) => store.getState().project.data.pous.find((pou) => pou.name === name)?.body.value
+    const renameStep = (block: string) => {
+      const mixer = store.getState().project.data.pous.find((pou) => pou.name === 'Mixer')
+      store.getState().snapshotActions.pushToHistory('Mixer', {
+        variables: mixer?.interface?.variables ?? [],
+        body: mixer?.body.value,
+        linkedPous: linkedPous(store.getState(), [block]),
+        linkedRevert: { from: 'Emptying', to: 'Draining' },
+      })
+      setChart(store, 'Mixer', MIXER_CHART.replace('STEP Draining', 'STEP Emptying'))
+      renameInBlock(store.getState(), block, 'Draining', 'Emptying')
+      store.getState().snapshotActions.recordLinkedExpected('Mixer')
+    }
+    const edit = (value: string) =>
+      store.getState().projectActions.updatePou({ name: 'TempReached', content: { language: 'st', value } })
+
+    edit('TempReached := Draining.X;')
+    renameStep('TempReached')
+    store.getState().snapshotActions.pushToHistory('TempReached', { variables: [], body: body('TempReached') })
+    store.getState().snapshotActions.markSaved('TempReached')
+    edit('TempReached := Emptying.X AND Ready;')
+    store.getState().snapshotActions.undo('Mixer')
+    expect(body('TempReached')).toBe('TempReached := Draining.X AND Ready;')
+    expect(store.getState().undoRedo.TempReached?.savedAtDepth).toBeNull()
+    store.getState().snapshotActions.redo('Mixer')
+    expect(body('TempReached')).toBe('TempReached := Emptying.X AND Ready;')
+
+    store.getState().snapshotActions.undo('Mixer')
+    renameStep('TempReached')
+    expect(store.getState().pouActions.rename('TempReached', 'Hot').ok).toBe(true)
+    store.getState().snapshotActions.undo('Mixer')
+    expect(body('Hot')).toBe('Hot := Draining.X AND Ready;')
+
+    renameStep('Hot')
+    store.getState().pouActions.delete('Hot')
+    createBlock(store, { kind: 'transition', name: 'Hot', language: 'st', pou: 'Mixer' }, 'Hot := Emptying.X;')
+    store.getState().snapshotActions.undo('Mixer')
+    expect(body('Hot')).toBe('Hot := Emptying.X;')
   })
 
   it('renames the result node of an LD or FBD transition block', () => {

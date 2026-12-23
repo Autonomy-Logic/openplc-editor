@@ -12,12 +12,33 @@ type NamedVariable = { name: string; type: { definition: string; value: string }
 export const sfcStepActiveName = (step: string): string => `${step}.X`
 
 /**
- * Name whose BOOL value an action row shows, null when nothing shows when it runs. A variable action shows its
- * variable. An entry or active action, and inline code with N or P, run with their step (`_FIRST` on its first scan,
- * `X` while active). An action block with an IEC qualifier shows its run flag. An exit action runs for one scan as
- * its step ends, which no step member records, so it shows nothing.
+ * `expression` with its variable, and a step or action member, spelt as declared in `variables`, as debug keys are;
+ * subscripts and other members stay as written. Unchanged when no variable of `variables` has its name.
  */
-export function sfcActionDebugName(action: SfcAction, step: string): string | null {
+export function sfcDeclaredName(expression: string, variables: readonly NamedVariable[]): string {
+  const base = /^[A-Za-z_]\w*/.exec(expression)?.[0]
+  const variable = base && variables.find((candidate) => candidate.name.toUpperCase() === base.toUpperCase())
+  if (!base || !variable) return expression
+  const rest = expression.slice(base.length)
+  return rest.startsWith('.') ? declaredSpelling(expression, variable) : variable.name + rest
+}
+
+/**
+ * Name whose BOOL value an action row shows, spelt as declared in `variables`, null when nothing shows when it runs.
+ * A variable action shows its variable. An entry or active action, and inline code with N or P, run with their step
+ * (`_FIRST` on its first scan, `X` while active). An action block with an IEC qualifier shows its run flag. An exit
+ * action runs for one scan as its step ends, which no step member records, so it shows nothing.
+ */
+export function sfcActionDebugName(
+  action: SfcAction,
+  step: string,
+  variables: readonly NamedVariable[],
+): string | null {
+  const name = actionDebugName(action, step)
+  return name === null ? null : sfcDeclaredName(name, variables)
+}
+
+function actionDebugName(action: SfcAction, step: string): string | null {
   const text = action.text.trim()
   if (text === '') return null
   if (action.type === 'variable') return text
@@ -92,9 +113,9 @@ export function sfcDebugTargets(
   for (const element of allElements(chart)) {
     if (elementIds && !elementIds.has(element.id)) continue
     if (element.kind === 'step') {
-      names.add(sfcStepActiveName(element.name))
+      names.add(sfcDeclaredName(sfcStepActiveName(element.name), variables))
       for (const action of element.actions) {
-        const name = sfcActionDebugName(action, element.name)
+        const name = sfcActionDebugName(action, element.name, variables)
         if (name) names.add(name)
       }
     } else if (element.kind === 'transition' && element.type === 'inline') {

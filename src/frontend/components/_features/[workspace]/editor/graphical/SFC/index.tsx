@@ -43,9 +43,7 @@ import {
   sfcQualifiersFor,
   type SfcTool,
   updateElement,
-  variableNamePattern,
 } from '../../../../../../../middleware/shared/utils/sfc-layout/model'
-import { replaceInStCode } from '../../../../../../../middleware/shared/utils/st-text/scan'
 import { useDebugCompositeKey } from '../../../../../../hooks/use-debug-composite-key'
 import { useIsEditingLocked } from '../../../../../../hooks/use-editing-lock'
 import { usePouSnapshot } from '../../../../../../hooks/use-pou-snapshot'
@@ -53,6 +51,7 @@ import { useStableCallback } from '../../../../../../hooks/use-stable-callback'
 import { newVariableTypeForExpected } from '../../../../../../services/graphical-scope'
 import { reloadSfcPouFromExternalChange } from '../../../../../../services/save-actions'
 import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../../../store'
+import { type LinkedRevert, renameInBlock } from '../../../../../../store/slices/shared/linked-pous'
 import { cn } from '../../../../../../utils/cn'
 import { flowViewRect } from '../../../../../../utils/debug-diagram-viewport'
 import {
@@ -136,6 +135,9 @@ function editedText(chart: SfcChart, editing: SfcEditing): string | undefined {
   return editing.field === 'actionName' ? action.text : action.time
 }
 
+/** Two charts with the same elements and text; ids included, so an element that was replaced is a change. */
+const sameChart = (a: SfcChart, b: SfcChart): boolean => a === b || JSON.stringify(a) === JSON.stringify(b)
+
 const isStepPhase = (qualifier: SfcQualifier): boolean =>
   qualifier === 'entry' || qualifier === 'active' || qualifier === 'exit'
 
@@ -179,16 +181,19 @@ export default function SfcEditor() {
   const { captureAndPush } = usePouSnapshot()
   /**
    * Stores a chart change with an undo snapshot taken first, as FBD does. A builder runs after the snapshot, so a
-   * variable it creates is undone with the change.
+   * variable it creates is undone with the change. `linked` names the other POUs the same edit rewrites, undone with it,
+   * and `linkedRevert` the rename that undoes it in one of them edited since.
+   * A chart equal to the current one, with nothing linked, is not stored, so it adds no undo step.
    */
   const setChart = useCallback(
-    (change: SfcChart | (() => SfcChart)) => {
-      captureAndPush(pouName)
+    (change: SfcChart | (() => SfcChart), linked: readonly string[] = [], linkedRevert?: LinkedRevert) => {
+      if (typeof change !== 'function' && linked.length === 0 && sameChart(change, chart)) return
+      captureAndPush(pouName, linked, linkedRevert)
       const next = typeof change === 'function' ? change() : change
       updatePou({ name: pouName, content: { language: 'sfc', value: next } })
       markUnsaved(pouName)
     },
-    [pouName, updatePou, markUnsaved, captureAndPush],
+    [pouName, chart, updatePou, markUnsaved, captureAndPush],
   )
   const [selection, setSelection] = useState<SfcSelection | null>(null)
   const [editing, setEditing] = useState<SfcEditing | null>(null)
@@ -468,11 +473,19 @@ export default function SfcEditor() {
     return () => document.removeEventListener('keydown', handleKeyDown)
   }, [isActive, readOnly, selection, chart, removeSelection, insertAfter, menu, optionMenu])
 
+  /** Why a variable action cannot drive `name`, an existing variable that is not BOOL; null when it can. */
+  const variableActionRefusal = useCallback(
+    (name: string): string | null => {
+      const existing = pouVariables.find((variable) => variable.name.toLowerCase() === name.toLowerCase())
+      return existing && !isBoolVariable(existing) ? `'${existing.name}' is not a BOOL variable.` : null
+    },
+    [pouVariables],
+  )
+
   /** The name a variable action stores: an existing variable's own spelling, or a new BOOL variable of this POU. */
   const bindVariable = useCallback(
     (name: string, create: boolean): string => {
       const existing = pouVariables.find((variable) => variable.name.toLowerCase() === name.toLowerCase())
-      if (existing && !isBoolVariable(existing)) refuse(`'${existing.name}' is not a BOOL variable.`)
       if (existing) return existing.name
       if (!create || !isLegalIdentifier(name)[0] || getLiteralType(name)) return name
       const result = createVariable({
@@ -492,24 +505,6 @@ export default function SfcEditor() {
       return name
     },
     [pouVariables, createVariable, pouName, refuse],
-  )
-
-  /** Renames the variable `oldName` in the ST and IL blocks of this chart, outside strings and comments. */
-  const renameInBlocks = useCallback(
-    (oldName: string, newName: string) => {
-      const { project, sfcBlocks: blocks } = store.getState()
-      for (const block of blocks ?? []) {
-        if (block.pou !== pouName || (block.language !== 'st' && block.language !== 'il')) continue
-        const pou = project.data.pous.find((candidate) => candidate.name === block.name)
-        if (typeof pou?.body.value !== 'string') continue
-        const renamed = replaceInStCode(pou.body.value, variableNamePattern(oldName), newName)
-        if (renamed === pou.body.value) continue
-        captureAndPush(block.name)
-        updatePou({ name: block.name, content: { language: block.language, value: renamed } })
-        markUnsaved(block.name)
-      }
-    },
-    [store, pouName, updatePou, markUnsaved, captureAndPush],
   )
 
   const chartActionBlocks = useMemo(
@@ -543,8 +538,10 @@ export default function SfcEditor() {
               if (jump.kind === 'jump') jump.target = value
             })
         }
-        setChart(renameVariableReferences(next, oldName, value))
-        renameInBlocks(oldName, value)
+        const blocks = (sfcBlocks ?? []).filter((block) => block.pou === pouName).map((block) => block.name)
+        setChart(renameVariableReferences(next, oldName, value), blocks, { from: value, to: oldName })
+        for (const block of blocks) if (renameInBlock(store.getState(), block, oldName, value)) markUnsaved(block)
+        store.getState().snapshotActions.recordLinkedExpected(pouName)
         return
       }
       const edited = findElement(chart, editing.id)?.element
@@ -557,6 +554,14 @@ export default function SfcEditor() {
         return refuse(
           `'${value}' is not an action block of this chart. An ${editedAction?.qualifier} action runs code: write inline code or name an action block.`,
         )
+      const bindsVariable =
+        editing.field === 'actionName' &&
+        value !== '' &&
+        !stepPhase &&
+        editedAction?.type === 'variable' &&
+        typedActionKind(value, chartActionBlocks) === 'variable'
+      const notBool = bindsVariable ? variableActionRefusal(value) : null
+      if (notBool) return refuse(notBool)
       setChart(() =>
         updateElement(chart, editing.id, (element) => {
           if (editing.field === 'condition' && element.kind === 'transition') element.condition = value
@@ -574,7 +579,19 @@ export default function SfcEditor() {
         }),
       )
     },
-    [chart, editing, refuse, bindVariable, setChart, chartActionBlocks, renameInBlocks],
+    [
+      chart,
+      editing,
+      refuse,
+      bindVariable,
+      variableActionRefusal,
+      setChart,
+      chartActionBlocks,
+      sfcBlocks,
+      pouName,
+      store,
+      markUnsaved,
+    ],
   )
 
   const openMenu = (event: ReactMouseEvent, items: RungMenuItem[]) =>
@@ -906,6 +923,17 @@ export default function SfcEditor() {
           actionBlocks={blockNames.action}
           onClose={closeDialog}
           onConfirm={(change) => {
+            const notBool = change.type === 'variable' && change.text ? variableActionRefusal(change.text) : null
+            if (notBool) return refuse(notBool)
+            const unchanged =
+              change.type === dialogAction.type &&
+              change.text === dialogAction.text &&
+              change.qualifier === dialogAction.qualifier &&
+              change.time === dialogAction.time &&
+              (change.type !== 'variable' ||
+                !change.text ||
+                pouVariables.some((variable) => variable.name.toLowerCase() === change.text.toLowerCase()))
+            if (unchanged) return closeDialog()
             setChart(() =>
               updateElement(chart, dialogElement.id, (element) => {
                 const action =

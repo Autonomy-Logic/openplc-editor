@@ -207,6 +207,15 @@ test('the variables a chart runs on cannot be deleted from the variables table',
   expect(undone).toBe(true)
   await expect(chart.locator('[data-sfc-element="transition"][data-sfc-name="Start.T > T#3s"]')).toHaveCount(1)
   await expect(chart.locator('[data-sfc-element="jump"][data-sfc-name="Start"]')).toHaveCount(1)
+  // A variable action refuses a variable that is not BOOL and keeps its own.
+  const lampRow = chart.locator('[data-sfc-element="step"][data-sfc-name="Start"] [data-sfc-element="action"]').first()
+  await lampRow.locator('rect').nth(1).click({ force: true })
+  await page.keyboard.press('F2')
+  await page.keyboard.press('ControlOrMeta+A')
+  await page.keyboard.insertText('Cycles')
+  await page.keyboard.press('Enter')
+  await expect(page.getByText("'Cycles' is not a BOOL variable.", { exact: false }).first()).toBeVisible()
+  await expect(lampRow).toHaveAttribute('data-sfc-name', 'Lamp')
   // An entry action runs code, as in CODESYS: a plain name must be an action block of the chart.
   const runBox = chart.locator('[data-sfc-element="step"][data-sfc-name="Run"] > rect').first()
   const entryRows = chart.locator('[data-sfc-element="step"][data-sfc-name="Run"] [data-sfc-element="action"]')

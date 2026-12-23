@@ -29,6 +29,7 @@ import type { SfcBlock, SfcBlocksSlice } from '../sfc'
 import type { TabsSlice } from '../tabs'
 import type { VersionControlSlice } from '../version-control'
 import type { WorkspaceSlice } from '../workspace'
+import type { LinkedPou, LinkedRevert } from './linked-pous'
 
 export type SharedRootState = AISlice &
   AIShellSlice &
@@ -65,6 +66,10 @@ export type PouHistorySnapshot = {
   globalVariables?: PLCVariable[]
   ladderFlow?: unknown
   fbdFlow?: unknown
+  /** Other POUs the same edit changed (the blocks of a renamed step), restored with it. */
+  linkedPous?: Record<string, LinkedPou>
+  /** The rename that turns those POUs back into this snapshot's code, used for one edited since. */
+  linkedRevert?: LinkedRevert
   /** Set when the history key is a data type instead of a POU. Always a
    *  single element today — the array shape mirrors `HistorySnapshot.dataTypes`. */
   dataTypes?: PLCDataType[]
@@ -196,7 +201,12 @@ export type EtherCATDeviceActions = {
 
 export type SnapshotActions = {
   pushToHistory: (pouName: string, snapshot: PouHistorySnapshot) => void
+  /** Moves the history of `oldName` to `newName`, and renames it where other histories carry it as a linked POU. */
   renameHistory: (oldName: string, newName: string) => void
+  /** Drops the POU `name` from the linked POUs of every history, so undo never writes into a POU that reuses it. */
+  forgetLinked: (name: string) => void
+  /** Records the current code of the linked POUs of `pouName`'s last snapshot as what its edit produced. */
+  recordLinkedExpected: (pouName: string) => void
   markSaved: (pouName: string) => void
   markAllSaved: (except?: readonly string[]) => void
   /** @returns `false` when the POU's graphical body is stale, so history was left untouched. */

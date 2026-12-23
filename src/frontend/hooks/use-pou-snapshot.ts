@@ -2,9 +2,12 @@ import { useCallback } from 'react'
 
 import { useOpenPLCStore, useOpenPLCStoreApi } from '../store'
 import { flushFlowWriteBacks } from '../store/slices/shared/flow-writeback'
+import { linkedPous, type LinkedRevert } from '../store/slices/shared/linked-pous'
 
 /**
- * Convenience hook wrapping snapshotActions.pushToHistory().
+ * Convenience hook wrapping snapshotActions.pushToHistory(). `linked` names other POUs the same edit changes; their
+ * bodies and LD/FBD flows go into the snapshot, so one undo restores them all; `linkedRevert` is the rename that
+ * reverts one of them edited since.
  * Captures the current POU state (variables, body, globalVariables, and
  * graphical flow state for LD/FBD) and pushes it to the undo history.
  * Names that resolve to a data type instead of a POU capture the data
@@ -25,12 +28,14 @@ export function usePouSnapshot() {
   const { pushToHistory, undo, redo } = useOpenPLCStore((state) => state.snapshotActions)
 
   const captureAndPush = useCallback(
-    (pouName: string) => {
+    (pouName: string, linked: readonly string[] = [], linkedRevert?: LinkedRevert) => {
       // A debounced graphical write-back may still be pending — flush it so
       // the snapshot can't pair a stale body with a fresh flow. A failed flush
       // leaves the body stale, so there is nothing coherent to capture.
       if (flushFlowWriteBacks(store.getState, pouName).length > 0) return
-      const { project, ladderFlows, fbdFlows } = store.getState()
+      if (linked.some((name) => flushFlowWriteBacks(store.getState, name).length > 0)) return
+      const state = store.getState()
+      const { project, ladderFlows, fbdFlows } = state
       const pou = project.data.pous.find((p) => p.name === pouName)
       if (!pou) {
         const dataType = project.data.dataTypes.find((d) => d.name === pouName)
@@ -45,6 +50,8 @@ export function usePouSnapshot() {
         ladderFlow: ladderFlows.find((f) => f.name === pouName),
         fbdFlow: fbdFlows.find((f) => f.name === pouName),
         globalVariables: project.data.configurations.resource.globalVariables,
+        ...(linked.length > 0 && { linkedPous: linkedPous(state, linked) }),
+        ...(linked.length > 0 && linkedRevert && { linkedRevert }),
       })
     },
     [store, pushToHistory],
