@@ -3,6 +3,7 @@ import { getProgramChecker } from '../../../../middleware/shared/ports/program-c
 import { getUnitTestRunner } from '../../../../middleware/shared/ports/unit-test-runner'
 import { allElements, isSfcChart } from '../../../../middleware/shared/utils/sfc-layout/model'
 import type { OpenPLCStore } from '../../../store'
+import { getErrorMessage } from '../../../utils/get-error-message'
 import { parseSfcPouFromString } from '../../../utils/PLC/sfc-pou-text'
 import type { IFileSystem } from '../../../vendor/just-bash/browser'
 import { applyCodeText } from '../apply-code-text'
@@ -155,8 +156,6 @@ function addPous(store: OpenPLCStore, pous: readonly ScratchPou[]): string | und
   return undefined
 }
 
-const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error))
-
 /**
  * Runs `openplc scratch test`: adds the scratch POUs to a throwaway copy of the project as the overlay has it, then
  * runs the scratch tests, or only compiles when there are none. The project and its pending changes stay as they are.
@@ -186,7 +185,7 @@ export async function runScratchCommand(
       check = await unlessCancelled(signal, checker({ projectData }))
     } catch (error) {
       if (isCancelled(error)) throw error
-      return failure(`the check failed: ${errorText(error)}`)
+      return failure(`the check failed: ${getErrorMessage(error)}`)
     }
     if (!check.ok) return failure(`the scratch POUs do not compile with the project\n${check.output.trimEnd()}`)
     return { stdout: `scratch compiles (${names}); no TEST file was given, so nothing ran\n`, stderr: '', exitCode: 0 }
@@ -199,7 +198,7 @@ export async function runScratchCommand(
     run = await unlessCancelled(signal, runner({ projectData, tests: files.tests }))
   } catch (error) {
     if (isCancelled(error)) throw error
-    return failure(`the test build failed: ${errorText(error)}; no tests ran`)
+    return failure(`the test build failed: ${getErrorMessage(error)}; no tests ran`)
   }
   if (!run.ok) {
     const stage = run.stage === 'program' ? 'the scratch POUs do not compile with the project' : `${run.stage} failed`

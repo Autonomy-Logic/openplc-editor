@@ -1,11 +1,10 @@
 import type { PLCVariable } from '../../../middleware/shared/ports/types'
 import type { SfcBlock } from '../../../middleware/shared/utils/sfc-layout/blocks'
 import type { OpenPLCStore } from '../../store'
+import { getErrorMessage } from '../../utils/get-error-message'
 import { parseSfcBlockFromString, serializeSfcBlockToString } from '../../utils/PLC/sfc-pou-text'
 import { fbdBodyFromText, fbdBodyText } from './fbd-file'
 import { ladderBodyFromText, ladderBodyText } from './ladder-file'
-
-const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
 /** The variables a block's diagram reads: those of its SFC POU. */
 const variablesOf = (store: OpenPLCStore, block: SfcBlock): readonly PLCVariable[] =>
@@ -53,7 +52,7 @@ export function sfcBlockFileFromText(
     live = parseSfcBlockFromString(saved, language).pou
     written = parseSfcBlockFromString(text, 'st').pou
   } catch (error) {
-    return { ok: false, reason: errorText(error) }
+    return { ok: false, reason: getErrorMessage(error) }
   }
   const bodyText = typeof written.body.value === 'string' ? written.body.value : ''
   const at = bodyText === '' ? -1 : text.indexOf(bodyText)

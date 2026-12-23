@@ -6,6 +6,7 @@ import type { OpenPLCStore } from '../../store'
 import { snappedNodes } from '../../store/slices/fbd/utils/fbd-layout'
 import { buildFbdFromText, type FbdTextContext, fbdToText } from '../../store/slices/fbd/utils/fbd-text'
 import { FbdTextError, parseFbd, printFbd } from '../../utils/fbd-text/syntax'
+import { getErrorMessage } from '../../utils/get-error-message'
 import { parseGraphicalPouFromString, readGraphicalPouSections } from '../../utils/PLC/pou-text-parser'
 import { serializeGraphicalPouWithBody } from '../../utils/PLC/pou-text-serializer'
 import { createBlockSignatureResolver } from '../../utils/PLC/xml-parser/block-signatures'
@@ -19,8 +20,6 @@ export const MAX_FBD_ELEMENTS = 5_000
 export type FbdFileResult =
   | { ok: true; content: string; variablesText: string; notes: string[] }
   | { ok: false; reason: string }
-
-const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
 const isNodeList = (value: unknown): value is Node[] =>
   Array.isArray(value) &&
@@ -75,7 +74,7 @@ export function fbdBodySt(rung: FBDRungState): string {
       },
     }).bodySt.trim()
   } catch (error) {
-    return `(no Structured Text: ${errorText(error)})`
+    return `(no Structured Text: ${getErrorMessage(error)})`
   }
 }
 
@@ -172,7 +171,7 @@ export function fbdFileFromText(
     sections = readGraphicalPouSections(text, pouType)
     live = parseGraphicalPouFromString(liveJson, 'fbd', pouType)
   } catch (error) {
-    return { ok: false, reason: errorText(error) }
+    return { ok: false, reason: getErrorMessage(error) }
   }
   if (sections.name !== pouName) {
     return {

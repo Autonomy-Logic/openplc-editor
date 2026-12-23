@@ -2,6 +2,7 @@
  * How the agent's shell compiles the project's HMI. The shell is built from the store alone, in places that have no
  * ports, so the app registers the preview build and the PLC library source once at startup and the shell asks here.
  */
+import { createRegistry } from '../utils/registry'
 import type { HmiPreviewBuild, HmiPreviewRequest } from './hmi-preview-types'
 import type { StlibSourcePort } from './stlib-source-port'
 
@@ -12,14 +13,10 @@ export interface HmiChecker {
   stlibSource?: StlibSourcePort
 }
 
-let checker: HmiChecker | null = null
+const checkerRegistry = createRegistry<HmiChecker>()
 
 /** Registers the checker, or clears it with null; the last registration wins. */
-export function setHmiChecker(next: HmiChecker | null): void {
-  checker = next
-}
+export const setHmiChecker: (next: HmiChecker | null) => void = checkerRegistry.set
 
 /** The registered checker, or null where the HMI cannot be built. */
-export function getHmiChecker(): HmiChecker | null {
-  return checker
-}
+export const getHmiChecker: () => HmiChecker | null = checkerRegistry.get

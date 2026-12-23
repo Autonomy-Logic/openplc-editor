@@ -3,6 +3,7 @@
  * ports, so the workspace registers the controls of its own debug session while it is on screen and the shell asks
  * for them here. The session's state (variables, forced values) is read from the store.
  */
+import { createRegistry } from '../utils/registry'
 import type { DebugVariableResult } from './types'
 
 export type AgentDebugOutcome = { ok: true } | { ok: false; reason: string }
@@ -37,14 +38,10 @@ export interface AgentDebugger {
   release: (variable: { key: string; index: number }) => Promise<boolean>
 }
 
-let controls: AgentDebugger | null = null
+const controlsRegistry = createRegistry<AgentDebugger>()
 
 /** Registers the controls, or clears them with null; the last registration wins. */
-export function setAgentDebugger(next: AgentDebugger | null): void {
-  controls = next
-}
+export const setAgentDebugger: (next: AgentDebugger | null) => void = controlsRegistry.set
 
 /** The registered controls, or null where no workspace is on screen. */
-export function getAgentDebugger(): AgentDebugger | null {
-  return controls
-}
+export const getAgentDebugger: () => AgentDebugger | null = controlsRegistry.get

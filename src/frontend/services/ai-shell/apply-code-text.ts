@@ -3,6 +3,7 @@ import { validateVariableSet } from '../../store/slices/project/validation/varia
 import { newGlobalNameCollision } from '../../store/slices/shared/name-collision'
 import { parseIecStringToVariables } from '../../utils/generate-iec-string-to-variables'
 import { generateIecVariablesToString } from '../../utils/generate-iec-variables-to-string'
+import { getErrorMessage } from '../../utils/get-error-message'
 import { parseDataTypeFromText } from '../../utils/PLC/data-type-declarations'
 import { parseGlobalVariableListFromText } from '../../utils/PLC/global-variable-list-text-parser'
 import { parseTextualPouFromString } from '../../utils/PLC/pou-text-parser'
@@ -42,8 +43,6 @@ export function takeApplyNotes(store: OpenPLCStore): string[] {
   return notes
 }
 
-const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error))
-
 const HMI_HEADER = /^\s*(?:\{[^}]*\}\s*)*FUNCTION_BLOCK\s+(\w+)/i
 
 /** Checks a POU's declaration text with the editor's own parser and variable rules. */
@@ -59,7 +58,7 @@ function checkDeclarations(store: OpenPLCStore, variablesText: string): ApplyRes
     const check = validateVariableSet(variables)
     if (!check.ok) return refuse(check.errors.map((e) => `${e.title}: ${e.message}`).join('; '))
   } catch (error) {
-    return refuse(`variable declarations: ${errorText(error)}`)
+    return refuse(`variable declarations: ${getErrorMessage(error)}`)
   }
   return { ok: true }
 }
@@ -98,7 +97,7 @@ function applyPou(store: OpenPLCStore, name: string, content: string): ApplyResu
   try {
     parsed = parseTextualPouFromString(content, pou.body.language, pou.pouType)
   } catch (error) {
-    return refuse(errorText(error))
+    return refuse(getErrorMessage(error))
   }
   if (parsed.name !== name) {
     return refuse(`the file declares ${parsed.name}, not ${name}; rename a POU with 'openplc pou rename'`)
@@ -129,7 +128,7 @@ function applySfcPou(store: OpenPLCStore, name: string, content: string): ApplyR
   try {
     parsed = parseTextualPouFromString(content, 'st', pou.pouType)
   } catch (error) {
-    return refuse(errorText(error))
+    return refuse(getErrorMessage(error))
   }
   if (parsed.name !== name) {
     return refuse(`the file declares ${parsed.name}, not ${name}; rename a POU with 'openplc pou rename'`)
@@ -178,7 +177,7 @@ function applySfcBlock(store: OpenPLCStore, name: string, block: SfcBlockOf, con
   try {
     parseSfcBlockFromString(content, registered.language)
   } catch (error) {
-    return refuse(errorText(error))
+    return refuse(getErrorMessage(error))
   }
   return applyPouText(store, name, content).success ? { ok: true } : refuse(`${name} could not be applied`)
 }
@@ -218,7 +217,7 @@ function applyResourceGlobals(store: OpenPLCStore, content: string): ApplyResult
   try {
     variables = parseIecStringToVariables(content)
   } catch (error) {
-    return refuse(errorText(error))
+    return refuse(getErrorMessage(error))
   }
   const check = validateVariableSet(variables)
   if (!check.ok) return refuse(check.errors.map((e) => `${e.title}: ${e.message}`).join('; '))
@@ -245,6 +244,16 @@ function applyGlobalVariableList(store: OpenPLCStore, name: string, content: str
   return { ok: true }
 }
 
+type PouFileKind = Extract<ProjectFileKind, { kind: 'pou' }>
+
+/** Applies a POU's text with the parser of its kind: an SFC block, an SFC chart, a Ladder or FBD diagram, or text. */
+function applyPouKind(store: OpenPLCStore, kind: PouFileKind, content: string): ApplyResult {
+  if (kind.sfcBlock) return applySfcBlock(store, kind.name, kind.sfcBlock, content)
+  if (kind.language === 'sfc') return applySfcPou(store, kind.name, content)
+  if (kind.language === 'ld' || kind.language === 'fbd') return applyGraphical(store, kind.name, kind.language, content)
+  return applyPou(store, kind.name, content)
+}
+
 /** Validates the agent's text for a code file with the editor's own parsers and applies it to `store`. */
 export function applyCodeText(store: OpenPLCStore, kind: ProjectFileKind, content: string): ApplyResult {
   switch (kind.kind) {
@@ -253,18 +262,9 @@ export function applyCodeText(store: OpenPLCStore, kind: ProjectFileKind, conten
         const what = kind.sfcBlock ? `${kind.sfcBlock.kind} blocks` : 'POUs'
         return refuse(`${kind.language.toUpperCase()} ${what} are read-only for now`)
       }
-      const language = kind.language
-      const block = kind.sfcBlock
+      const pou = kind
       applyNotes.delete(store)
-      const { result, notes } = applyUpdatingBlocks(store, kind.name, () =>
-        block
-          ? applySfcBlock(store, kind.name, block, content)
-          : language === 'sfc'
-            ? applySfcPou(store, kind.name, content)
-            : language === 'ld' || language === 'fbd'
-              ? applyGraphical(store, kind.name, language, content)
-              : applyPou(store, kind.name, content),
-      )
+      const { result, notes } = applyUpdatingBlocks(store, pou.name, () => applyPouKind(store, pou, content))
       if (notes.length > 0) applyNotes.set(store, [...(applyNotes.get(store) ?? []), ...notes])
       return result
     }

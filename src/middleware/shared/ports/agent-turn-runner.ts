@@ -2,6 +2,7 @@
  * A runner that takes a chat turn to the shell agent and streams back what it does. The chat panel asks for it here;
  * the app registers one where such an agent can be reached.
  */
+import { createRegistry } from '../utils/registry'
 
 /** What a turn used, as its runner measured it. */
 export interface AgentTurnUsage {
@@ -80,24 +81,13 @@ export type AgentTurnRunner = ((prompt: string, options: AgentTurnOptions) => As
   open?: () => Promise<AgentSessionInfo | null>
 }
 
-let runner: AgentTurnRunner | null = null
-const listeners = new Set<() => void>()
+const runnerRegistry = createRegistry<AgentTurnRunner>()
 
 /** Registers the runner, or clears it with null; the last registration wins. */
-export function setAgentTurnRunner(next: AgentTurnRunner | null): void {
-  runner = next
-  for (const listener of listeners) listener()
-}
+export const setAgentTurnRunner: (next: AgentTurnRunner | null) => void = runnerRegistry.set
 
 /** The registered runner, or null where no shell agent can be reached. */
-export function getAgentTurnRunner(): AgentTurnRunner | null {
-  return runner
-}
+export const getAgentTurnRunner: () => AgentTurnRunner | null = runnerRegistry.get
 
 /** Calls `listener` whenever a runner is registered or cleared; returns how to stop. */
-export function subscribeAgentTurnRunner(listener: () => void): () => void {
-  listeners.add(listener)
-  return () => {
-    listeners.delete(listener)
-  }
-}
+export const subscribeAgentTurnRunner: (listener: () => void) => () => void = runnerRegistry.subscribe

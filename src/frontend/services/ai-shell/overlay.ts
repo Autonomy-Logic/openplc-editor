@@ -76,6 +76,13 @@ function changedFiles(before: Snapshot, after: Snapshot): string[] {
 
 const GRAPHICAL_LANGUAGES: ReadonlySet<string> = new Set(['ld', 'fbd'])
 
+/** The name of the editor tab that shows a project file. */
+function tabName(kind: ProjectFileKind): string {
+  if (kind.kind === 'resource-globals') return 'Resource'
+  if (kind.kind === 'config') return 'Configuration'
+  return kind.name
+}
+
 const withPath = (path: string, reason: string): string => (reason.startsWith(path) ? reason : `${path}: ${reason}`)
 
 const refuse = (reason: string): ApplyResult => ({ ok: false, reason })
@@ -337,7 +344,7 @@ export class AgentOverlay {
   /** Flags the accepted file's tab and the workspace as unsaved, as an edit made by the user does. */
   private markUnsaved(kind: ProjectFileKind): void {
     const state = this.live.getState()
-    const name = kind.kind === 'resource-globals' ? 'Resource' : kind.kind === 'config' ? 'Configuration' : kind.name
+    const name = tabName(kind)
     if (state.fileActions.getFile({ name }).file) {
       state.sharedWorkspaceActions.handleFileAndWorkspaceSavedState(name)
     } else if (state.workspace.editingState !== 'unsaved') {

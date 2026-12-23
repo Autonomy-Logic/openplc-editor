@@ -3,6 +3,7 @@ import type { PLCPou, PLCVariable, RungLadderState } from '../../../middleware/s
 import { pouLabelSource } from '../../../middleware/shared/utils/ladder-layout/labels'
 import type { OpenPLCStore } from '../../store'
 import { buildWrittenRung, type RungTextContext, rungToText } from '../../store/slices/ladder/utils/rung-text'
+import { getErrorMessage } from '../../utils/get-error-message'
 import { LadderTextError, parseRungs, printRung, type RungText } from '../../utils/ladder-text/syntax'
 import { parseGraphicalPouFromString, readGraphicalPouSections } from '../../utils/PLC/pou-text-parser'
 import { serializeGraphicalPouWithBody } from '../../utils/PLC/pou-text-serializer'
@@ -13,8 +14,6 @@ export const MAX_LADDER_TEXT_BYTES = 1_000_000
 export const MAX_LADDER_RUNGS = 5_000
 
 export type LadderFileResult = { ok: true; content: string; variablesText: string } | { ok: false; reason: string }
-
-const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
 const isRung = (value: unknown): value is RungLadderState =>
   typeof value === 'object' &&
@@ -60,7 +59,7 @@ export function ladderRungSt(rung: RungLadderState): string {
   try {
     return emitLdBody({ rungs: [{ ...rung, nodes, edges }] }).bodySt.trim()
   } catch (error) {
-    return `(no Structured Text: ${errorText(error)})`
+    return `(no Structured Text: ${getErrorMessage(error)})`
   }
 }
 
@@ -186,7 +185,7 @@ export function ladderFileFromText(
     sections = readGraphicalPouSections(text, pouType)
     live = parseGraphicalPouFromString(liveJson, 'ld', pouType)
   } catch (error) {
-    return { ok: false, reason: errorText(error) }
+    return { ok: false, reason: getErrorMessage(error) }
   }
   if (sections.name !== pouName) {
     return {
