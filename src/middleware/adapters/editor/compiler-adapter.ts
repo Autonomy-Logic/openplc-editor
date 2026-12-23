@@ -17,25 +17,15 @@ import {
 } from '../../../backend/shared/library/inject-library-blocks'
 import { collectNativePous, type NativePouRef } from '../../../backend/shared/library/native-pou-list'
 import { buildLibraryArchives, listedLibraryNames } from '../../../backend/shared/library/select-library-archives'
-import {
-  buildUnitTests,
-  checkProgramSt,
-  unitTestPous,
-  withNativeStandIns,
-} from '../../../backend/shared/testing/strucpp-unit-tests'
+import { createUnitTestProgram } from '../../../backend/shared/testing/unit-test-program'
 import { transpileToSt } from '../../../backend/shared/transpilers/st-transpiler'
 import { fromPortShape } from '../../../backend/shared/transpilers/transpile-from-port'
 import { preprocessPous } from '../../../backend/shared/utils/PLC/preprocess-pous'
-import type { KnownPou } from '../../../backend/shared/utils/PLC/split-program-st'
 import type {
-  CheckProgramArgs,
   CompileLibraryArgs,
   CompileProgramArgs,
   CompilerPort,
   DebugCompileArgs,
-  ProgramCheck,
-  RunUnitTestsArgs,
-  UnitTestRun,
 } from '../../shared/ports/compiler-port'
 import type { StlibArchiveDTO } from '../../shared/ports/library-port'
 import type {
@@ -182,86 +172,31 @@ export interface EditorCompilerAdapterDeps {
   findPackageUpdateNotice?: (packageId: string) => Promise<string | null>
 }
 
-type TestProgram =
-  | { ok: true; programSt: string; pous: KnownPou[]; archives: StlibArchiveDTO[]; standIns: string[] }
-  | { ok: false; stage: 'unsupported' | 'program'; output: string }
-
-/**
- * The project's Structured Text as the unit test build compiles it: library blocks grafted in, C/C++ and Python
- * POUs replaced by empty stand-ins, preprocessed as the simulator build is.
- */
-async function prepareTestProgram(projectData: PLCProjectData): Promise<TestProgram> {
-  const loaded = await window.bridge.loadBuildLibraries(listedLibraryNames(projectData.libraries))
-  if (loaded.missing.length > 0) {
-    const output = `the project enables libraries that are not installed: ${loaded.missing.join(', ')}`
-    return { ok: false, stage: 'program', output }
-  }
-  const archives = buildLibraryArchives(loaded.archives)
-  const missingSources = findLibrariesMissingNativeSources(projectData, archives)
-  if (missingSources.length > 0) {
-    const output = `these libraries ship C/C++ or Python blocks without their source: ${missingSources.join(', ')}`
-    return { ok: false, stage: 'unsupported', output }
-  }
-  const { projectData: testable, standIns } = withNativeStandIns(injectLibraryBlocks(projectData, archives))
-  const messages: string[] = []
-  const preprocessed = preprocessPous(
-    testable,
-    true,
-    (level, message) => {
-      if (level === 'error') messages.push(message)
-    },
-    undefined,
-    archives.map((archive) => ({ functionBlocks: archive.manifest.functionBlocks })),
-  )
-  if (preprocessed.validationFailed) {
-    const output = preprocessed.validationError ?? messages.join('\n')
-    return { ok: false, stage: 'program', output: output || 'the project failed validation' }
-  }
-  const transpiled = transpileToSt(fromPortShape(preprocessed.projectData))
-  if (transpiled.programSt === null || transpiled.errors.length > 0) {
-    return { ok: false, stage: 'program', output: transpiled.errors.join('\n') || 'no Structured Text was generated' }
-  }
-  const pous = unitTestPous(preprocessed.projectData.pous)
-  return { ok: true, programSt: transpiled.programSt, pous, archives, standIns }
-}
+/** Unit tests and the program check on the wasm toolchain, run in a worker thread of the main process. */
+const unitTestProgram = createUnitTestProgram({
+  loadLibraries: async (listedNames) => {
+    const loaded = await window.bridge.loadBuildLibraries(listedNames)
+    return { archives: buildLibraryArchives(loaded.archives), missing: loaded.missing }
+  },
+  transpile: (projectData) => Promise.resolve(transpileToSt(fromPortShape(projectData))),
+  readHeaders: async () => {
+    const [runtimeHeaders, testHeader] = await Promise.all([
+      window.bridge.hmiPreviewReadRuntimeHeaders(),
+      window.bridge.unitTestsReadTestHeader(),
+    ])
+    return { runtimeHeaders, testHeader }
+  },
+  compileToWasm: (request) => window.bridge.wasmToolchainCompile(request),
+  run: (wasm) => window.bridge.unitTestsRun(wasm),
+})
 
 export function createEditorCompilerAdapter(deps: EditorCompilerAdapterDeps = {}): CompilerPort {
   return {
     compileToWasm: (request) => window.bridge.wasmToolchainCompile(request),
 
-    /**
-     * Builds the project and the tests as the simulator build does, on the wasm toolchain, and runs them in a worker
-     * thread of the main process, inside the WebAssembly sandbox.
-     */
-    async runUnitTests({ projectData, tests }: RunUnitTestsArgs): Promise<UnitTestRun> {
-      const prepared = await prepareTestProgram(projectData)
-      if (!prepared.ok) return prepared
-      const { programSt, pous, archives, standIns } = prepared
-      const [runtimeHeaders, testHeader] = await Promise.all([
-        window.bridge.hmiPreviewReadRuntimeHeaders(),
-        window.bridge.unitTestsReadTestHeader(),
-      ])
-      const built = await buildUnitTests({
-        programSt,
-        pous,
-        tests,
-        libraries: archives,
-        runtimeHeaders,
-        testHeader,
-        compileToWasm: (request) => window.bridge.wasmToolchainCompile(request),
-      })
-      if (!built.ok) return built
-      const run = await window.bridge.unitTestsRun(built.wasm)
-      return standIns.length > 0 ? { ok: true, ...run, standIns } : { ok: true, ...run }
-    },
+    runUnitTests: unitTestProgram.runUnitTests,
 
-    async checkProgram({ projectData }: CheckProgramArgs): Promise<ProgramCheck> {
-      const prepared = await prepareTestProgram(projectData)
-      if (!prepared.ok) return prepared
-      const checked = checkProgramSt(prepared.programSt, prepared.pous, prepared.archives)
-      if (!checked.ok) return { ok: false, stage: 'program', output: checked.output }
-      return { ok: true, standIns: prepared.standIns }
-    },
+    checkProgram: unitTestProgram.checkProgram,
 
     /**
      * The Build / Build & Upload flow.
