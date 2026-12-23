@@ -33,6 +33,7 @@ import {
   parseInteger,
   parsePort,
   requireFlag,
+  SECRET_PLACEHOLDER,
 } from './values'
 
 const SERVER_PROTOCOLS = ['modbus-tcp', 's7comm', 'opcua'] as const
@@ -201,7 +202,7 @@ const SERVER_HELP = [
   `openplc server profile set <server> <profile> key=value ... (${PROFILE_KEYS.join(', ')})`,
   'openplc server profile remove <server> <profile>',
   `openplc server user add <server> --username <name> --password <password> --role ${ROLES.join('|')}`,
-  `openplc server user set <server> <username> key=value ... (${USER_KEYS.join(', ')})`,
+  `openplc server user set <server> <username> key=value ... (${USER_KEYS.join(', ')}; password='${SECRET_PLACEHOLDER}' keeps the stored one)`,
   'openplc server user remove <server> <username>',
 ]
 
@@ -262,11 +263,15 @@ function serverUserCommand(verb: string, args: ParsedArgs): BuiltCommand {
   const opcua = (store: OpenPLCStore) => findServer(store, server)?.opcuaServerConfig
   const read = (store: OpenPLCStore) => opcua(store)?.users
   if (verb === 'add') {
+    const password = requireFlag(args.flags, 'password')
+    if (password === SECRET_PLACEHOLDER) {
+      throw new ArgumentError(`${SECRET_PLACEHOLDER} stands for a stored password; give the new user's password`)
+    }
     const user: OpcUaUser = {
       id: newUuid(),
       type: 'password',
       username: requireFlag(args.flags, 'username'),
-      password: requireFlag(args.flags, 'password'),
+      password,
       passwordHash: null,
       certificateId: null,
       role: parseChoice('role', requireFlag(args.flags, 'role'), ROLES),
@@ -288,8 +293,9 @@ function serverUserCommand(verb: string, args: ParsedArgs): BuiltCommand {
   if (verb === 'set') {
     const updates: Partial<OpcUaUser> = {}
     for (const [key, value] of parseAssignments(settings, USER_KEYS)) {
-      if (key === 'password') updates.password = value
-      else if (key === 'role') updates.role = parseChoice(key, value, ROLES)
+      if (key === 'password') {
+        if (value !== SECRET_PLACEHOLDER) updates.password = value
+      } else if (key === 'role') updates.role = parseChoice(key, value, ROLES)
     }
     return describedCommand(`Change OPC-UA server ${server} user ${username}`, read, (store) => {
       const user = findUser(store)

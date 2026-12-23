@@ -48,6 +48,13 @@ export function requireFlag(flags: Record<string, string | undefined>, key: stri
   return value
 }
 
+/** What the agent reads in place of a stored credential, in project files and in command output. */
+export const SECRET_PLACEHOLDER = '(hidden)'
+
+/** A stored credential as the agent sees it: {@link SECRET_PLACEHOLDER} for any non-empty one. */
+export const hideSecret = (value: unknown): unknown =>
+  typeof value === 'string' && value !== '' ? SECRET_PLACEHOLDER : value
+
 const SECRET_KEY = /password|privatekey|secret|hash/i
 
 const flatten = (value: unknown, prefix: string, into: Map<string, string>): void => {
@@ -55,7 +62,7 @@ const flatten = (value: unknown, prefix: string, into: Map<string, string>): voi
     for (const [key, child] of Object.entries(value)) flatten(child, prefix ? `${prefix}.${key}` : key, into)
     return
   }
-  into.set(prefix, SECRET_KEY.test(prefix) ? '(hidden)' : JSON.stringify(value))
+  into.set(prefix, SECRET_KEY.test(prefix) ? SECRET_PLACEHOLDER : JSON.stringify(value))
 }
 
 /** One line listing what changed between two versions of an entity, with secrets hidden. */

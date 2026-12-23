@@ -1,4 +1,4 @@
-import type { PersistentStorageSettings } from '../../../../middleware/shared/ports/types'
+import type { BoardInfo, PersistentStorageSettings } from '../../../../middleware/shared/ports/types'
 import {
   canHostModbusMaster,
   devicesBaremetalCannotRun,
@@ -16,7 +16,16 @@ import {
 import type { ApplyResult } from '../apply-code-text'
 import type { ParsedArgs } from './args'
 import { type BuiltCommand, describedCommand, refuse, usage } from './command-kit'
-import { ArgumentError, parseAssignments, parseBoolean, parseChoice, parseInteger, parseNumber } from './values'
+import {
+  ArgumentError,
+  hideSecret,
+  parseAssignments,
+  parseBoolean,
+  parseChoice,
+  parseInteger,
+  parseNumber,
+  SECRET_PLACEHOLDER,
+} from './values'
 
 const STORAGE_KEYS = ['enabled', 'path', 'flushSeconds'] as const
 const FORM_FIELD_TYPES = new Set(['boolean', 'number', 'select', 'password', 'ip-address', 'mac-address', 'text'])
@@ -29,7 +38,7 @@ export const DEVICE_HELP = [
   'openplc device board <board> [--force]',
   `openplc device storage set key=value ... (${STORAGE_KEYS.join(', ')})`,
   'openplc device screens',
-  'openplc device screen set <screen> <section> field=value ...',
+  `openplc device screen set <screen> <section> field=value ... (a password field set to '${SECRET_PLACEHOLDER}' keeps the stored one)`,
 ]
 
 type Field = {
@@ -75,12 +84,10 @@ function readField(value: unknown): Field | undefined {
   }
 }
 
-/** The sections of the current board's vendor screens, read defensively: package content is untrusted. */
-function vendorScreens(store: OpenPLCStore): Map<string, Section[]> {
-  const state = store.getState()
-  const vpp = state.deviceAvailableOptions.availableBoards.get(state.deviceDefinitions.configuration.deviceBoard)?.vpp
+/** The sections of a board's vendor screens, read defensively: package content is untrusted. */
+function vendorScreensOf(board: BoardInfo | undefined): Map<string, Section[]> {
   const screens = new Map<string, Section[]>()
-  for (const [name, screen] of Object.entries(vpp?.screens ?? {})) {
+  for (const [name, screen] of Object.entries(board?.vpp?.screens ?? {})) {
     if (!isRecord(screen) || !Array.isArray(screen.sections)) continue
     const sections: Section[] = []
     for (const raw of screen.sections) {
@@ -102,6 +109,14 @@ function vendorScreens(store: OpenPLCStore): Map<string, Section[]> {
     screens.set(name, sections)
   }
   return screens
+}
+
+/** The sections of the current board's vendor screens. */
+function vendorScreens(store: OpenPLCStore): Map<string, Section[]> {
+  const state = store.getState()
+  return vendorScreensOf(
+    state.deviceAvailableOptions.availableBoards.get(state.deviceDefinitions.configuration.deviceBoard),
+  )
 }
 
 function sectionValues(store: OpenPLCStore, section: Section): Record<string, unknown> {
@@ -158,6 +173,27 @@ function fieldValue(field: Field, value: string): string | number | boolean {
 
 const fieldStorageKey = (field: Field): string => (field.persistAs ? field.persistAs : field.id)
 
+/** The keys a board's vendor screens store their password fields under, in any section. */
+export function passwordFieldKeys(board: BoardInfo | undefined): Set<string> {
+  const keys = new Set<string>()
+  for (const sections of vendorScreensOf(board).values()) {
+    for (const field of sections.flatMap((section) => section.fields)) {
+      if (field.type === 'password') keys.add(fieldStorageKey(field))
+    }
+  }
+  return keys
+}
+
+/** The values of `section` with each stored password replaced by {@link SECRET_PLACEHOLDER}. */
+function shownSectionValues(store: OpenPLCStore, section: Section): Record<string, unknown> {
+  const values = { ...sectionValues(store, section) }
+  for (const field of section.fields) {
+    const key = fieldStorageKey(field)
+    if (field.type === 'password' && key in values) values[key] = hideSecret(values[key])
+  }
+  return values
+}
+
 function setScreen(store: OpenPLCStore, screenName: string, sectionId: string, settings: string[]): ApplyResult {
   const section = vendorScreens(store)
     .get(screenName)
@@ -173,7 +209,8 @@ function setScreen(store: OpenPLCStore, screenName: string, sectionId: string, s
   const patch: Record<string, unknown> = {}
   for (const [id, value] of assignments) {
     const field = section.fields.find((candidate) => candidate.id === id)
-    if (field) patch[fieldStorageKey(field)] = fieldValue(field, value)
+    if (!field || (field.type === 'password' && value === SECRET_PLACEHOLDER)) continue
+    patch[fieldStorageKey(field)] = fieldValue(field, value)
   }
   return writeSection(store, section, patch)
 }
@@ -257,7 +294,7 @@ export function buildDeviceCommand(verb: string, args: ParsedArgs): BuiltCommand
         const found = vendorScreens(store)
           .get(screen)
           ?.find((s) => s.id === section)
-        return found ? sectionValues(store, found) : undefined
+        return found ? shownSectionValues(store, found) : undefined
       },
       (store) => setScreen(store, screen, section, settings),
     )
@@ -289,7 +326,7 @@ export function describeDevice(store: OpenPLCStore, verb: string): string | unde
         for (const field of section.fields) {
           const range = field.options.length > 0 ? ` [${field.options.join('|')}]` : ''
           const current = values[fieldStorageKey(field)]
-          const shown = field.type === 'password' ? '(hidden)' : JSON.stringify(current ?? null)
+          const shown = field.type === 'password' ? SECRET_PLACEHOLDER : JSON.stringify(current ?? null)
           lines.push(`    ${field.id}: ${field.type}${range} = ${shown}`)
         }
       }

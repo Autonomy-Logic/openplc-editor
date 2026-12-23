@@ -9,6 +9,7 @@ import {
 import { takeApplyNotes } from './apply-code-text'
 import type { AgentOverlay } from './overlay'
 import { isTextEditable, type ProjectFileKind } from './project-files'
+import { hideStoredSecrets } from './project-secrets'
 import { READ_ONLY_ROOTS } from './reference-files'
 
 /** Where the agent keeps its unit tests: outside the project, never reviewed, kept for the whole conversation. */
@@ -111,17 +112,19 @@ export class ProjectFs extends InMemoryFs {
     return remarks
   }
 
-  /** Replaces the project tree with the files the agent currently sees. */
+  /** Replaces the project tree with the files the agent currently sees, stored credentials hidden. */
   async sync(): Promise<void> {
     const files = await this.overlay.files()
+    const store = await this.overlay.shadowStore()
     for (const rel of this.synced.keys()) {
       if (!files.has(rel)) await super.rm(`${PROJECT_ROOT}/${rel}`, { force: true })
     }
     this.synced = new Map()
     this.kinds = new Map()
     for (const [rel, file] of files) {
-      this.writeFileSync(`${PROJECT_ROOT}/${rel}`, file.content)
-      this.synced.set(rel, file.content)
+      const content = hideStoredSecrets(store, rel, file.content)
+      this.writeFileSync(`${PROJECT_ROOT}/${rel}`, content)
+      this.synced.set(rel, content)
       this.kinds.set(rel, file.kind)
     }
     await this.pruneEmptyDirectories()
