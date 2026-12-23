@@ -625,8 +625,6 @@ const Block = <T extends object>(block: BlockProps<T>) => {
     })
     if (!update) return
 
-    // An in-out pin fed by more than one wire has no single source to re-point its readers at;
-    // nothing has been written to the store, so the user resolves the extra connections first.
     if (!update.ok) {
       const ambiguous = update.ambiguousInOutPins
       toast({

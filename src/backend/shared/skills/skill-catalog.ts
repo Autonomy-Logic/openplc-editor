@@ -109,7 +109,6 @@ export function selectSkillVersion(
 
 /** Loads the release this editor runs. Never rejects: every failure is a reason, and the caller keeps what it has. */
 export async function loadPublishedSkills(input: LoadSkillsInput): Promise<LoadSkillsResult> {
-  // Nothing published can verify without a key, so nothing is fetched.
   if (Object.keys(input.trustedKeys).length === 0) return { ok: false, reason: 'no signing key is trusted' }
   try {
     const versions = catalogVersions(await input.source.fetchCatalog(), input.packageId)
@@ -125,7 +124,6 @@ export async function loadPublishedSkills(input: LoadSkillsInput): Promise<LoadS
     if (manifest.id !== input.packageId || manifest.version !== chosen.version) {
       return { ok: false, reason: `release ${chosen.version} is not what the catalog lists` }
     }
-    // The signed range decides, not the catalog's copy of it.
     if (!supportsEditor({ ...chosen, ...manifest }, input.editorVersion)) {
       return { ok: false, reason: `release ${chosen.version} does not support editor ${input.editorVersion}` }
     }

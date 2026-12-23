@@ -645,8 +645,6 @@ test('generate-sbom: every npx package spec is an exact name@x.y.z pin', () => {
   for (const spec of specs) assert.match(spec, /^(@[a-z0-9-]+\/)?[a-z0-9.-]+@\d+\.\d+\.\d+$/, `invalid package spec: ${spec}`);
 });
 
-// ===================== vendored components =====================
-
 const VENDORED = join(SCRIPTS, '..', 'security', 'vendored-components.json');
 
 test('add-vendored-components: adds the vendored components once, and the three artifacts still agree', () => {

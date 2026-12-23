@@ -18,7 +18,6 @@ import type {
 import type { PlatformPorts } from '../../../../../../middleware/shared/providers/types'
 import { createStoreWrapper, createTestStore } from '../../../../../store/testing'
 
-// The POU's editors are not under test here, and they bring the whole code editor with them.
 vi.mock('@root/frontend/components/_features/[workspace]/editor/pou-diff/surface', () => ({
   PouDiffSurface: () => <div data-testid='pou-diff-surface' />,
 }))

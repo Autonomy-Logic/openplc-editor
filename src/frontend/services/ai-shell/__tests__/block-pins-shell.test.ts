@@ -181,7 +181,6 @@ describe('a change to the pins of a function block used in diagrams', () => {
     await run(`cat > ${MAIN} <<'EOF'\n${main('A := Start, B := Stop, S := Num')}EOF`)
     expect(await session.acceptAll()).toBe(true)
 
-    // The older editor drew an in-out pin on both sides, so a wire could read it back out of the block.
     const live = listProjectFiles(store).find((spec) => spec.path === 'pous/programs/Main.fbd')
     const rung = store.getState().fbdFlows.find((flow) => flow.name === 'Main')?.rung
     if (!live || !rung) throw new Error('Main has no diagram')
@@ -253,7 +252,6 @@ describe("the editors' update block, the one function the badge and the agent ca
   beforeEach(async () => {
     await write(CTL, ctl(['A', 'Hold']))
     await session.rejectAll()
-    // The user changes the function block; the diagrams keep the old block until the user updates it.
     applyPouText(store, 'Ctl', ctl(['A', 'Hold']))
   })
 
@@ -479,7 +477,6 @@ describe("the editors' update block, the one function the badge and the agent ca
     const ordered = { ...rung, nodes: rung.nodes.map((node) => (node.id === block.id ? orderedBlock(node) : node)) }
     const update = updateLadderBlockToDefinition(ordered, block.id, context('Lad'))
     if (!update) throw new Error('the block was not updated')
-    // The layout redraws the pin variable boxes; the rung's elements keep their ids.
     const elements = (nodes: readonly { id: string; type?: string }[]) =>
       nodes.filter((node) => node.type !== 'variable').map((node) => node.id)
     expect(elements(update.nodes)).toEqual(elements(rung.nodes))
@@ -546,7 +543,6 @@ describe('the execution order of an FBD program after an update', () => {
     }
     expect(updated.nodes.map((node) => placedBlockVariant(node.data)?.variables.length ?? 0)).toContain(4)
     expect(fbdBodySt(updated)).toBe(before)
-    // The order is what keeps that text: the same blocks without it run in another order.
     const unordered = updated.nodes.map((node) =>
       node.id in order ? { ...node, data: { ...node.data, executionOrder: 0 } } : node,
     )

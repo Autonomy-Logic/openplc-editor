@@ -1107,7 +1107,6 @@ export function applyPouText(store: OpenPLCStore, pouName: string, content: stri
     if (parsed.documentation !== undefined) {
       state.projectActions.updatePouDocumentation(pouName, parsed.documentation)
     }
-    // The return type is part of the file's header, so an edit to it is applied like the rest of the file.
     const returnType = parsed.interface?.returnType
     if (pou.pouType === 'function' && returnType && returnType !== pou.interface?.returnType) {
       state.projectActions.updatePouReturnType(pouName, returnType)
@@ -1175,7 +1174,6 @@ export function applyPouText(store: OpenPLCStore, pouName: string, content: stri
         }
         store.getState().fbdFlowActions.setFlowUpdated({ editorName: pouName, updated: false })
       } else if (language === 'sfc' && !block) {
-        // The chart's runtime variables follow the chart, as they do when the chart editor changes it.
         store.getState().projectActions.syncSfcVariables(pouName)
       }
     }

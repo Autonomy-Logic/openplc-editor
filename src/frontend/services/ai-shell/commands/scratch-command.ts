@@ -144,7 +144,6 @@ function addPous(store: OpenPLCStore, pous: readonly ScratchPou[]): string | und
     )
     if (!created.ok) return `${pou.path}: ${created.reason}`
   }
-  // Applied after all exist, so one scratch POU can use another whatever the file order.
   for (const pou of pous) {
     const applied = applyCodeText(
       store,

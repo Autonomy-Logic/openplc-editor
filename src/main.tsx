@@ -21,38 +21,38 @@ import { setUnitTestRunner } from './middleware/shared/ports/unit-test-runner'
 
 installMonacoCancellationGuard()
 
-// How the agent's `openplc test` builds and runs unit tests: the compiler port's runner, on the wasm toolchain.
-setUnitTestRunner(editorPorts.compiler.runUnitTests?.bind(editorPorts.compiler) ?? null)
+/**
+ * Connects the agent shell's commands to this platform: unit tests (`openplc test`), SFC to ST (`openplc pou st`),
+ * the program check (`openplc build --check`), the ESI repository, the HMI check and the debug consent dialog.
+ */
+function registerAgentShellPorts(): void {
+  setUnitTestRunner(editorPorts.compiler.runUnitTests?.bind(editorPorts.compiler) ?? null)
+  setSfcStEmitter(emitSfcPouSt)
+  setProgramChecker(editorPorts.compiler.checkProgram?.bind(editorPorts.compiler) ?? null)
+  setShellEsiPort(editorPorts.esi ?? null)
+  const hmiPreview = editorPorts.hmiPreview
+  setHmiChecker(
+    hmiPreview ? { build: (request) => hmiPreview.build(request), stlibSource: editorPorts.stlibSource } : null,
+  )
+  registerAgentConsentDialog(appStore)
+}
 
-// How the agent's `openplc pou st` reads an SFC POU: the transpiler's own SFC emitter, run in the page.
-setSfcStEmitter(emitSfcPouSt)
+/** Replaces the agent's bundled skills with the newest signed release this editor supports, when one loads. */
+function loadAgentSkills(): void {
+  void loadPublishedSkills({
+    packageId: SKILL_PACKAGE_ID,
+    editorVersion: APP_VERSION,
+    source: httpSkillSource(catalogBaseUrl()),
+    trustedKeys: TRUSTED_SKILL_KEYS,
+    crypto: webCryptoSkillCrypto,
+  }).then((result) => {
+    if (result.ok) installSkillBundle(result.skills)
+    else console.info(`[skills] keeping the installed skills: ${result.reason}`)
+  })
+}
 
-// How the agent's `openplc build --check` compiles the project, with no device.
-setProgramChecker(editorPorts.compiler.checkProgram?.bind(editorPorts.compiler) ?? null)
-
-// How the agent's `openplc ethercat` reads the ESI repository.
-setShellEsiPort(editorPorts.esi ?? null)
-
-// How the agent's `openplc hmi check` builds the HMI: the preview build, with no session started.
-const hmiPreview = editorPorts.hmiPreview
-setHmiChecker(
-  hmiPreview ? { build: (request) => hmiPreview.build(request), stlibSource: editorPorts.stlibSource } : null,
-)
-
-// How the agent's `openplc debug` asks the user before it acts on a real device: the editor's message dialog.
-registerAgentConsentDialog(appStore)
-
-// The agent's skills: the newest published release this editor supports replaces the ones it started with.
-void loadPublishedSkills({
-  packageId: SKILL_PACKAGE_ID,
-  editorVersion: APP_VERSION,
-  source: httpSkillSource(catalogBaseUrl()),
-  trustedKeys: TRUSTED_SKILL_KEYS,
-  crypto: webCryptoSkillCrypto,
-}).then((result) => {
-  if (result.ok) installSkillBundle(result.skills)
-  else console.info(`[skills] keeping the installed skills: ${result.reason}`)
-})
+registerAgentShellPorts()
+loadAgentSkills()
 
 const container = document.getElementById('root') as HTMLElement
 const root = createRoot(container)

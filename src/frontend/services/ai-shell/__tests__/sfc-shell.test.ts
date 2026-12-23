@@ -118,12 +118,10 @@ describe('editing a chart', () => {
 
   it('keeps runtime variables left out where they are, with the same file as the chart editor makes', async () => {
     const cases: Array<{ chart: string[]; declarations: string[] }> = [
-      // The row that calls the block goes; the block stays, so its variable stays in its place.
       {
         chart: CHART.filter((line) => !line.includes('Count()')),
         declarations: DECLARATIONS.filter((l) => !l.includes('_Count')),
       },
-      // Another initial step, every runtime declaration left out.
       {
         chart: CHART.map((line) =>
           line.replace('INITIAL_STEP Start', 'STEP Start').replace('STEP Run', 'INITIAL_STEP Run'),
@@ -224,7 +222,6 @@ describe('refusing a chart', () => {
     expect((await run(`cat ${CHART_PATH}`)).stdout).toBe(before)
     return result.stderr
   }
-  // The chart starts on line 12 of the file: the header, nine declaration lines, a blank line.
   const at = (index: number) => `line ${12 + index}`
 
   it('names the line and column of a parse error', async () => {

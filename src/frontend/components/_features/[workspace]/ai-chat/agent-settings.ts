@@ -52,7 +52,7 @@ export function writeAgentSettings(userId: string | null, settings: AgentSetting
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...readAll(), [userId ?? NO_ACCOUNT]: settings }))
   } catch {
-    // Kept in memory only.
+    return
   }
 }
 

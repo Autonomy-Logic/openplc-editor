@@ -23,9 +23,6 @@ export function TextDiffView({ original, modified, language, isDark, foldUnchang
       original={original}
       modified={modified}
       language={language}
-      // `setTheme` is global to every Monaco on the page, so a built-in theme here
-      // replaced the app's for the POU editor too and left its ST highlighting dead
-      // until the user toggled dark mode.
       theme={isDark ? 'openplc-dark' : 'openplc-light'}
       beforeMount={ensureOpenplcThemes}
       originalModelPath={modelPaths.original}

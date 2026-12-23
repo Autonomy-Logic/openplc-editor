@@ -408,7 +408,6 @@ describe('diff of two versions of a diagram file', () => {
     expect(diff?.variablesText.after).toContain('Extra : BOOL;')
     const drawn = diff?.store.getState().ladderFlows.find((flow) => flow.name === 'Belt')?.rungs ?? []
     expect(drawn.map((rung) => rung.id)).toEqual(['seal::before', 'seal', 'count', 'extra', 'alarm'])
-    // The project itself is not touched by drawing a diff of it.
     expect(liveRungs().map((rung) => rung.id)).toEqual(['seal', 'count', 'extra'])
   })
 
@@ -429,7 +428,6 @@ describe('diff of two versions of a diagram file', () => {
     const body: { rungs: { nodes: { id: string; type: string }[] }[] } = JSON.parse(stored.slice(from, to))
     const contact = body.rungs[0].nodes.find((node) => node.type === 'contact')
     if (!contact) throw new Error('no contact')
-    // A contact no wire reaches: the rung has no text form and reads READONLY.
     body.rungs[0].nodes.push({ ...contact, id: 'CONTACT_stray' })
     const opaque = `${stored.slice(0, from)}${JSON.stringify(body, null, 2)}${stored.slice(to)}`
     const moved = opaque.replace(/"reactFlowViewport": \[[^\]]*\]/, '"reactFlowViewport": [9999, 9999]')

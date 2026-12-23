@@ -160,7 +160,6 @@ function stableIds(first: readonly string[], second: readonly string[]): Set<str
     const at = place.get(id)
     return at === undefined ? [] : [{ id, at }]
   })
-  // Longest increasing run of the second order's positions, read in the first order.
   const length = common.map(() => 1)
   const previous = common.map(() => -1)
   let last = -1
@@ -244,14 +243,12 @@ function mergeRungs<R extends RungLike>(
   const agentBlocks = textOf(agentText)
   const liveById = new Map(live.map((rung) => [rung.id, rung]))
   const agentIds = new Set(agent.map((rung) => rung.id))
-  // A rung on both sides that is not in place changed place: it is drawn removed where it was and added where it is.
   const inPlace = stableIds(
     live.map((rung) => rung.id),
     agent.map((rung) => rung.id),
   )
   const marks = new Map<string, RungDiff>()
 
-  // A rung that left its place is drawn before the next live rung that kept its place.
   const removedBefore = new Map<string | null, R[]>()
   let waiting: R[] = []
   for (const rung of live) {
@@ -394,7 +391,6 @@ function mergeDiagram<D extends DiagramLike>(live: D | undefined, agent: D): D {
     renamed.set(twin.id, id)
   }
   const gone = liveNodes.filter((node) => !agentIds.has(node.id))
-  // An element of the same kind in the same place as one the agent removed took its place: it reads as changed.
   const samePlace = (node: Node): Node | undefined =>
     gone.find(
       (old) =>
@@ -417,7 +413,6 @@ function mergeDiagram<D extends DiagramLike>(live: D | undefined, agent: D): D {
     .filter((node) => !replaced.has(node.id))
     .map((node) => marked({ ...node, selected: false }, 'removed'))
 
-  // A live wire as the merged diagram has it: on the element that took the place of each of its ends.
   const liveEdges = new Map<string, Edge>()
   for (const edge of live?.edges ?? []) {
     const source = renamed.get(edge.source) ?? edge.source

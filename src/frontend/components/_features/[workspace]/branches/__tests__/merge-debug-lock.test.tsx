@@ -14,7 +14,6 @@ vi.mock('@monaco-editor/react', () => ({
   default: () => <div data-testid='monaco-stub' />,
 }))
 
-// The POU's editors are not under test here, and they bring the whole code editor with them.
 vi.mock('@root/frontend/components/_features/[workspace]/editor/pou-diff/surface', () => ({
   PouDiffSurface: () => <div data-testid='pou-diff-surface' />,
 }))

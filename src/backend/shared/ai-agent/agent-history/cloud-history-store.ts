@@ -62,7 +62,6 @@ export function createCloudAgentHistoryStore(cloud: AgentHistoryCloud, projectId
 
     transcript: () => Promise.resolve(null),
 
-    // Edge stores every turn itself.
     save: () => Promise.resolve(),
 
     async rename(id, title) {

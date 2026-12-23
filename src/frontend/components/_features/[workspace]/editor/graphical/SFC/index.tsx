@@ -166,7 +166,6 @@ export default function SfcEditor() {
   const palette = useLadderThemePalette()
   const placement = useGraphicalPlacement()
   const { toast } = useToast()
-  // A review draws the agent's chart: it is read, not edited.
   const readOnly = useIsEditingLocked()
   const diff = usePouDiff()?.diff.sfc ?? null
 
@@ -240,7 +239,6 @@ export default function SfcEditor() {
   const swallowUntilRef = useRef(0)
   const canvasRef = useRef<HTMLDivElement>(null)
 
-  // A chart first drawn before its pane had a size (a review opening) is fitted once both have one.
   const fittedRef = useRef(false)
   useEffect(() => {
     const pane = canvasRef.current
@@ -269,8 +267,6 @@ export default function SfcEditor() {
   const tool = readOnly ? null : (armedTool ?? dragTool)
 
   const showsDebug = isDebuggerVisible && isActive
-  // Under a review the chart drawn is the review's: the agent's chart with what it removed put back. Only drawing uses
-  // it; edits, debugging and saving keep to the POU's chart.
   const shown = diff?.chart ?? chart
   const layout = useMemo(
     () =>

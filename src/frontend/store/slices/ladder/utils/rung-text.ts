@@ -197,7 +197,6 @@ export function rungToText(rung: RungLadderState, context: RungTextContext, stEq
     const printed = printRung(text)
     const problem = parseProblem(printed)
     if (problem !== undefined) throw new Inexpressible(problem)
-    // A block drawn with other pins than its type has now, or whose type is gone, reads back by its drawn pins.
     const asDrawn = { ...context, resolveBlock: withDrawnBlocks(context.resolveBlock, rung.nodes, true) }
     let failure = ''
     for (const candidate of [context, asDrawn]) {

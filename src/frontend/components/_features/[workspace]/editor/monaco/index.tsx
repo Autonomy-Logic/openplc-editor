@@ -139,7 +139,6 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
   /** Bumped on every editor remount so the diff-review effect re-attaches to the fresh instance. */
   const [editorInstanceId, setEditorInstanceId] = useState(0)
 
-  // Under an agent review the editor shows the agent's body read-only, with each change against the project marked.
   const pouDiff = usePouDiff()
   const isDiffShown = pouDiff !== null || isReviewOnly
   const agentReview = pouDiff?.review ?? null
@@ -157,7 +156,6 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
       (hunkId) => agentReview.run((session) => session.rejectBodyHunk(name, indexOf(hunkId))),
       agentReview.locked,
     )
-    // `localText` is a dep so the marks are drawn again once the model holds the agent's body.
   }, [agentReview, agentBody, name, editorInstanceId, localText])
 
   const [templatesInjected, setTemplatesInjected] = useState<Set<string>>(new Set())
@@ -304,7 +302,6 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
 
   useEffect(() => {
     if (!capabilities.hasFileWatcher) return
-    // A diff draws a store of its own, whose body is not the file's.
     if (isDiffShown) return
 
     const currentProjectPath = store.getState().project.meta.path

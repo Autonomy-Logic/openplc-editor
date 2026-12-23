@@ -241,7 +241,6 @@ export async function sendAgentTurn(
   setAILoading(true)
   setAIError(null)
 
-  // False once the project's session ended under this turn: it then writes nothing more to the chat.
   const current = (): boolean => entry.controller === controller
   let parts: AnswerPart[] = []
   let errorCode: string | undefined
@@ -249,7 +248,6 @@ export async function sendAgentTurn(
   entry.commands.set(answerId, commands)
   const continued = fresh ? null : entry.state.conversationId
   let transcript: AgentTurnTranscript | undefined
-  // The runner named the conversation with an id the history cannot hold: the turn is shown but not stored.
   let unstorable = false
   const show = (event: AgentTurnEvent): void => {
     if (!current()) return

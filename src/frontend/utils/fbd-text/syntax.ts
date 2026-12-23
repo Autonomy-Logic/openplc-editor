@@ -343,7 +343,6 @@ class Line {
         this.text[this.index] !== '.'
           ? undefined
           : (this.index++, this.text[this.index] === '`' ? this.name('') : this.word('a pin name after .'))
-      // A position left behind by the input box this source replaced: a wire has none.
       this.place()
       return pin === undefined ? { kind: 'element', id, at } : { kind: 'element', id, pin, at }
     }
@@ -489,12 +488,13 @@ function parseElement(line: Line): FbdElement {
 
 /** The text of a quoted comment, with JSON string escapes. */
 function commentText(quoted: string, at: Position): string {
+  let parsed: unknown
   try {
-    const parsed: unknown = JSON.parse(quoted)
-    if (typeof parsed === 'string') return parsed
+    parsed = JSON.parse(quoted)
   } catch {
-    // reported below
+    parsed = undefined
   }
+  if (typeof parsed === 'string') return parsed
   throw new FbdTextError(at, 'invalid string escape')
 }
 

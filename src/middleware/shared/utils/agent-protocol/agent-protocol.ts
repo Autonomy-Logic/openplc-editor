@@ -64,8 +64,6 @@ export interface AgentTranscript {
   data: string
 }
 
-// ---------------------------------------------------------------- editor to server
-
 export interface SessionStartMessage {
   type: 'session.start'
   protocol: number
@@ -108,8 +106,6 @@ export interface RpcResultMessage {
 }
 
 export type EditorToServerMessage = SessionStartMessage | TurnStartMessage | TurnCancelMessage | RpcResultMessage
-
-// ---------------------------------------------------------------- server to editor
 
 export type AgentErrorCode =
   | 'insufficient_credits'
@@ -191,8 +187,6 @@ export type ServerToEditorMessage =
   | RpcExecMessage
   | TurnEventMessage
   | TurnDoneMessage
-
-// ---------------------------------------------------------------- validation
 
 export type DecodeResult<T> = { ok: true; message: T } | { ok: false; error: string }
 

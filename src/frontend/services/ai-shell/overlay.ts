@@ -243,7 +243,6 @@ export class AgentOverlay {
         ),
       )
       if (last && replaceable) this.ops.splice(last.index, 1)
-      // Writing the live content back leaves nothing to review for this file.
       if (content !== liveContent || (last && !replaceable) || touched.size > 0) {
         this.ops.push({ type: 'text', path, content, baseLive, ...(touched.size > 0 ? { touched } : {}) })
       }
@@ -604,7 +603,6 @@ export class AgentOverlay {
       while (!this.disposed && this.ops.length > 0) {
         const result = await this.acceptFirst()
         if (!result.ok) return result
-        // Lets the page draw between changes: a long list would otherwise freeze it until the last one.
         await new Promise<void>((resolve) => setTimeout(resolve, 0))
       }
       return this.disposed ? refuse(CLOSED) : { ok: true }

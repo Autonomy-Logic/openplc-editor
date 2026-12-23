@@ -55,7 +55,6 @@ beforeEach(async () => {
     savedFile(store),
   )
   if (!built.ok) throw new Error(built.reason)
-  // The live diagram gets node ids as the diagram editor makes them: `<TYPE>_<uuid>`.
   let live = built.content
   fbdRungOf(parseGraphicalPouFromString(built.content, 'fbd', 'program').body.value).nodes.forEach((node, index) => {
     const id = `${(node.type ?? 'node').toUpperCase()}_0000${String(index).padStart(4, '0')}-1111-2222-3333-444444444444`

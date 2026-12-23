@@ -176,7 +176,6 @@ export default function LadderEditor() {
   const updateModelLadder = ladderSelectors.useUpdateModelLadder()
 
   const rungs = useMemo(() => flow?.rungs ?? [], [flow?.rungs])
-  // Under an agent review the diagram also holds rungs the agent removed or changed: they take no number of their own.
   const pouDiff = usePouDiff()
   const rungNumbers = useMemo(() => {
     let next = 0

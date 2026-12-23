@@ -193,7 +193,6 @@ export function fbdTextIds(nodes: readonly Node[]): Map<string, string> {
     for (const nodeId of open) {
       const entry = hashed.get(nodeId)
       if (!entry) continue
-      // Past the end of the hash the node id itself tells two apart: only ids that differ reach here.
       const tail = length > entry.hash.length ? `_${length - entry.hash.length}_${open.indexOf(nodeId)}` : ''
       const candidate = `${entry.prefix}${entry.hash.slice(0, length)}${tail}`
       candidates.set(candidate, [...(candidates.get(candidate) ?? []), nodeId])
@@ -228,7 +227,6 @@ function readDiagram(rung: FBDRungState): FbdText {
     const sourceKind = kindOf(source)
     if (sourceKind === undefined || !hasOutput(sourceKind))
       throw new Inexpressible('a wire starts on an element with no output')
-    // A box or a connector has one input: its wires are one list whatever handle each names.
     const key = kindOf(target) === 'block' ? `${edge.target}\u0000${edge.targetHandle ?? ''}` : edge.target
     if (sourceKind === 'block' && !handleIds(source, 'outputHandles').includes(edge.sourceHandle ?? '')) {
       throw new Inexpressible(`a wire starts on a pin ${ids.get(source.id) ?? source.id} does not have`)
@@ -442,7 +440,6 @@ class FbdBuilder {
     private readonly typeChecks: boolean,
     private readonly asDrawn: boolean,
   ) {
-    // A type the project no longer defines keeps the pins of a live block of that type.
     this.resolveBlock = withDrawnBlocks(context.resolveBlock, live?.nodes ?? [])
     this.liveNodes = live?.nodes ?? []
     this.liveEdges = live?.edges ?? []
@@ -898,7 +895,6 @@ class FbdBuilder {
       }
       for (const comment of waiting) headOf.set(comment, entry)
       const key = keyOf(entry)
-      // A box or a continuation is drawn in the row of the first element placed that reads it.
       const reader = isStatement(key)
         ? key
         : placing.find((each) => linksTo.get(each)?.some((link) => link.from === key))
@@ -950,7 +946,6 @@ class FbdBuilder {
       const span = { left: x - lane, right: x + width(key), slim: isSlim(key) && lane === 0 }
       const settle = (top: number): number => {
         let y = clear({ ...span, top: Math.max(top, origin) }, height(key))
-        // An unordered element runs after the earlier ones: it moves down just far enough to keep that order.
         for (let late = !isOrdered(key); late; ) {
           late = false
           for (const earlier of unordered) {
@@ -1119,7 +1114,6 @@ class FbdBuilder {
     return boxes.map((box) => {
       if (box.fixed) return box
       const target = byId.get(box.target.node.id) ?? box.target
-      // Beside a laid out element the box has its own column; beside one with a position it looks for a free place.
       const obstacles = target.fixed ? [...placed.map((entry) => entry.node), ...done.map((other) => other.node)] : []
       const at = this.freeBeside(box.node, target.node, box.handle, box.column, obstacles)
       const moved = { ...box, node: movedTo(box.node, at) }
@@ -1194,7 +1188,6 @@ class FbdBuilder {
     const reused = new Map<string, InputBox>()
     const elementIds = new Set(built.map((entry) => entry.node.id.toLowerCase()))
 
-    // Each live wire is kept once: two wires between the same two pins are two wires.
     const used = new Set<Edge>()
     const drawn = new Map<string, InputBox>()
     const taken = new Set(this.liveEdges.map((edge) => edge.id))
@@ -1275,7 +1268,6 @@ class FbdBuilder {
           if (at !== undefined && !placed.has(at)) placed.set(at, made)
         }
         const live = liveInput(source.text, target, targetHandle)
-        // A live box whose id an element of the text now has is drawn anew, under an id of its own.
         if (live && !elementIds.has(live.node.id.toLowerCase())) {
           used.add(live.edge)
           edges.push(stripEdge(live.edge))
@@ -1286,7 +1278,6 @@ class FbdBuilder {
           keep(kept)
           return
         }
-        // The same text again on one pin is a second wire from the same new box.
         const key = `${target.id}\u0000${targetHandle}\u0000${source.text}`
         const there = at !== undefined ? placed.get(at) : undefined
         if (there) {

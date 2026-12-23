@@ -390,7 +390,8 @@ const buildVariableNodeFromPLC = (
 }
 
 /**
- * Build a tree node for a program POU.
+ * Build a tree node for a program POU. A VAR_EXTERNAL is placed under the configuration's globals, at the address of
+ * the VAR_GLOBAL it references, as the debugger resolves it.
  */
 const buildProgramNode = (
   pou: PLCPou,
@@ -404,18 +405,6 @@ const buildProgramNode = (
 
   const children = (pou.interface?.variables ?? [])
     .map((v) =>
-      // A VAR_EXTERNAL is a REFERENCE to a CONFIGURATION VAR_GLOBAL, never
-      // storage of its own: STruC++ emits the global under its bare name, so
-      // its address is the same from every POU that names it. Attributing it to
-      // the declaring program produced `INSTANCE0.<name>`, which is in no debug
-      // map, and the build died with "Cannot resolve OPC-UA variable address"
-      // on a variable the picker itself had offered.
-      //
-      // The debugger has always decided this from the variable CLASS
-      // (`buildVariableDebugPath(variable.class === 'external', …)` and the
-      // `Config0:<name>` composite key); the picker now agrees, so the two
-      // can't drift again. It also means ticking the variable here and under
-      // GVL is one node, not two — the same dedup the debugger does.
       buildVariableNodeFromPLC(
         v,
         v.class === 'external' ? GLOBAL_SCOPE_POU : pou.name,

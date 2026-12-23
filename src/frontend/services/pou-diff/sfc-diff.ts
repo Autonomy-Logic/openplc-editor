@@ -132,7 +132,6 @@ export function sfcChartDiff(live: SfcChart | undefined, agent: SfcChart): SfcDi
   const agentIds = identities(agent)
   const liveElements = live ? allElements(live) : []
 
-  // Steps and their actions.
   for (const [name, step] of agentIds.steps) {
     const old = liveIds.steps.get(name)
     if (!old) {
@@ -148,7 +147,6 @@ export function sfcChartDiff(live: SfcChart | undefined, agent: SfcChart): SfcDi
     diffActions(old.actions, step.actions, out)
   }
 
-  // Transitions: same arc, then the same condition elsewhere (it moved), else new.
   const liveTransitions = liveElements.flatMap((element) => (element.kind === 'transition' ? [element] : []))
   const unmatched = new Set(liveTransitions.map((transition) => transition.id))
   const arcOf = (id: string, ids: Identities) => ids.transitions.get(id)
@@ -170,7 +168,6 @@ export function sfcChartDiff(live: SfcChart | undefined, agent: SfcChart): SfcDi
       out.before.set(transition.id, sfcElementText(old))
     }
   }
-  // A transition that leaves the same steps with the same condition is the same one, whatever follows it now.
   const sourcesOf = (id: string, ids: Identities): string | undefined => arcOf(id, ids)?.split('>')[0]
   const moved: typeof pending = []
   for (const transition of later) {
@@ -187,7 +184,6 @@ export function sfcChartDiff(live: SfcChart | undefined, agent: SfcChart): SfcDi
       out.pairs.set(old.id, transition.id)
     } else moved.push(transition)
   }
-  // Moved: drawn removed where it was and added where it is now.
   for (const transition of moved) {
     const old = liveTransitions.find(
       (candidate) => unmatched.has(candidate.id) && sfcElementText(candidate) === sfcElementText(transition),
@@ -197,7 +193,6 @@ export function sfcChartDiff(live: SfcChart | undefined, agent: SfcChart): SfcDi
     if (old) out.before.set(transition.id, `${sfcElementText(old)} (moved here)`)
   }
 
-  // Jumps: by their transition and target, then by target alone.
   const liveJumps = liveElements.flatMap((element) => (element.kind === 'jump' ? [element] : []))
   const leftJumps = new Set(liveJumps.map((jump) => jump.id))
   const agentJumps = allElements(agent).flatMap((element) => (element.kind === 'jump' ? [element] : []))
@@ -220,7 +215,6 @@ export function sfcChartDiff(live: SfcChart | undefined, agent: SfcChart): SfcDi
     } else out.marks.set(jump.id, 'added')
   }
 
-  // Branches: the live branch of the same kind whose lines start the most alike.
   const liveBranches = liveElements.flatMap((element) => (element.kind === 'branch' ? [element] : []))
   const leftBranches = new Set(liveBranches.map((branch) => branch.id))
   for (const branch of allElements(agent)) {
@@ -318,7 +312,6 @@ function mergedChart(live: SfcChart | undefined, agent: SfcChart, out: Collected
   const mergeBranch = (branch: SfcBranch): SfcBranch => {
     const old = liveById.get(livePair.get(branch.id) ?? '')
     if (old?.kind !== 'branch') return { ...branch, lines: branch.lines.map((line) => line.map(mergeElement)) }
-    // A live line is kept by the agent line that holds the most of its elements.
     const lineOf = (line: SfcSequence): number | undefined => {
       let best: { at: number; shared: number } | undefined
       branch.lines.forEach((agentLine, at) => {
@@ -353,9 +346,7 @@ function mergedChart(live: SfcChart | undefined, agent: SfcChart, out: Collected
     element.kind === 'step' ? mergeStep(element) : element.kind === 'branch' ? mergeBranch(element) : element
 
   const mergeSequence = (liveSequence: SfcSequence, agentSequence: SfcSequence): SfcSequence => {
-    // Agent elements drawn inside a removed branch they were a line of.
     const absorbed = new Set<string>()
-    // What the sequence holds, by the element of it that holds it: a new branch holds what it now wraps.
     const here = new Map<string, string>()
     for (const element of agentSequence) {
       here.set(element.id, element.id)
@@ -370,7 +361,6 @@ function mergedChart(live: SfcChart | undefined, agent: SfcChart, out: Collected
         if (paired === undefined) return undefined
         const holder = here.get(paired)
         if (holder !== undefined) return holder
-        // Kept elsewhere: drawn removed here, and added where it is now.
         if (!out.marks.has(paired)) out.marks.set(paired, 'added')
         return undefined
       },

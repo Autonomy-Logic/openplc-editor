@@ -365,7 +365,6 @@ const rendererProcessBridge = {
     ipcRenderer.invoke('edge-ai:conversations-delete', conversationId),
   edgeAiClearConversations: (options: Record<string, unknown>): EdgeAiReply<typeof clearConversations> =>
     ipcRenderer.invoke('edge-ai:conversations-clear', options),
-  // A single-use ticket for the agent socket, requested with the session the main process holds.
   edgeAiAgentTicket: (): EdgeAiReply<typeof requestAgentTicket> => ipcRenderer.invoke('edge-ai:agent-ticket'),
 
   // Opens a streamed request and returns the id every event below carries.

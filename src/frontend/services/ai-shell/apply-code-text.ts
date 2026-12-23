@@ -144,7 +144,6 @@ function applySfcPou(store: OpenPLCStore, name: string, content: string): ApplyR
   const actionBlocks = blocks.filter((block) => block.kind === 'action').map((block) => block.name)
   const runtime = sfcRuntimeDeclarations(parsed.interface?.variables ?? [], read.text.chart, actionBlocks)
   if (runtime.problems.length > 0) return refuse(runtime.problems.join('; '))
-  // A runtime variable left out that the POU already declares stays where it is, as in the chart editor.
   const live = pou.variablesText ?? generateIecVariablesToString(pou.interface?.variables ?? [])
   const kept = withRuntimeDeclarationsInPlace(content, bodyLine(content, body), live, runtime.missing)
   if (!applyPouText(store, name, kept.content).success) return refuse(`POU ${name} could not be applied`)

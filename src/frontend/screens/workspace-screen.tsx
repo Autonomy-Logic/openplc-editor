@@ -854,7 +854,6 @@ const WorkspaceScreen = () => {
                                   .filter((m) => m.type === 'plc-textual' || m.type === 'plc-graphical')
                                   .map((model) => {
                                     const isActive = editor.meta.name === model.meta.name
-                                    // An SFC block has its chart's variables, and their changes are the chart's.
                                     const owner = sfcBlocks.find((block) => block.name === model.meta.name)?.pou
                                     return (
                                       <div key={model.meta.name} className={cn('h-full w-full', !isActive && 'hidden')}>

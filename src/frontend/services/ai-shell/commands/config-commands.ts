@@ -37,7 +37,6 @@ import {
 } from './values'
 
 const SERVER_PROTOCOLS = ['modbus-tcp', 's7comm', 'opcua'] as const
-// EtherNet/IP and PROFINET have no configuration in the editor yet, so the shell does not create them either.
 const REMOTE_PROTOCOLS = ['modbus-tcp', 'ethercat'] as const
 const PARITIES = ['N', 'E', 'O'] as const
 const FUNCTION_CODES = ['1', '2', '3', '4', '5', '6', '15', '16'] as const
@@ -118,8 +117,6 @@ function parseAuthMethods(value: string): OpcUaAuthMethod[] {
   if (methods.length === 0) throw new ArgumentError('auth needs at least one method')
   return methods
 }
-
-// ---------------------------------------------------------------- servers
 
 function modbusUpdate(assignments: Map<string, string>): ModbusServerUpdate {
   const update: ModbusServerUpdate = {}
@@ -342,8 +339,6 @@ function serverCommand(verb: string, args: ParsedArgs): BuiltCommand {
 
 const shift = (args: ParsedArgs): ParsedArgs => ({ ...args, positional: args.positional.slice(1) })
 
-// ---------------------------------------------------------------- remote devices
-
 function remoteUpdate(assignments: Map<string, string>): RemoteUpdate {
   const update: RemoteUpdate = {}
   for (const [key, value] of assignments) {
@@ -477,8 +472,6 @@ function remoteDeviceCommand(verb: string, args: ParsedArgs): BuiltCommand {
 }
 
 const isText = (value: string | undefined): value is string => value !== undefined
-
-// ---------------------------------------------------------------- tasks and instances
 
 function taskFields(assignments: Map<string, string>, base: PLCTask): PLCTask {
   const task = { ...base }
@@ -622,8 +615,6 @@ function instanceCommand(verb: string, args: ParsedArgs): BuiltCommand {
   return usage(TASK_HELP.join('\n  '))
 }
 
-// ---------------------------------------------------------------- global variable lists
-
 const GVL_HELP = ['openplc gvl create <name>', 'openplc gvl delete <name>', 'openplc gvl rename <name> <new name>']
 
 function gvlCommand(verb: string, args: ParsedArgs): BuiltCommand {
@@ -651,8 +642,6 @@ function gvlCommand(verb: string, args: ParsedArgs): BuiltCommand {
   }
   return usage(GVL_HELP.join('\n  '))
 }
-
-// ---------------------------------------------------------------- dispatch
 
 const BUILDERS: Record<string, { help: string[]; build: (verb: string, args: ParsedArgs) => BuiltCommand }> = {
   server: { help: SERVER_HELP, build: serverCommand },

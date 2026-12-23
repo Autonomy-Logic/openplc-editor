@@ -78,7 +78,6 @@ export const AIChatPanel = () => {
   const projectPath = useOpenPLCStore((s) => s.project.meta.path)
   const projectName = useOpenPLCStore((s) => s.project.meta.name)
   const [historyLimits, setHistoryLimits] = useState<AgentHistoryLimits>(UNLIMITED_AGENT_HISTORY)
-  // Edge keeps an Edge project's conversations; the editor keeps a local project's, with their transcripts.
   const history = useMemo<AgentHistoryStore | null>(
     () =>
       historyPort && projectPath !== ''
@@ -90,7 +89,6 @@ export const AIChatPanel = () => {
   const agentTurn = useAgentTurn()
   const [settings, changeSettings] = useAgentSettings(userId)
   const streamingMessageId = agentTurn.streamingMessageId
-  // A runner other than the Edge one (a local development agent) needs no account.
   const usesEdge = !agentTurn.available || isEdgeAgentRunner(getAgentTurnRunner())
 
   const pouName = editor.type === 'plc-textual' || editor.type === 'plc-graphical' ? editor.meta.name : null
@@ -102,9 +100,7 @@ export const AIChatPanel = () => {
     }
   }, [pouName, aiState.activeEditorPou, setActiveEditorPou])
 
-  // Entitlements decide whether the agent is offered; the plan badge reads them too.
   const didHydrateEntitlementsRef = useRef(false)
-  // Another account closes the runner of the previous one and its conversation, then reads the new entitlements.
   useEffect(() => {
     if (!setAgentAccount(store, userId)) return
     endAgentAccount(store)
@@ -126,7 +122,6 @@ export const AIChatPanel = () => {
           applyAgentEntitlement(store, agentTransport, entitlements.aiAgent === true, APP_VERSION, historyPort?.locate)
         }
       } catch {
-        // Retried on the next open of the panel.
         didHydrateEntitlementsRef.current = false
       }
     })()
@@ -202,7 +197,6 @@ export const AIChatPanel = () => {
     clearConversation()
   }, [resetConversation, clearConversation])
 
-  // A conversation removed from the history while it is on screen ends: the next message starts a new one.
   const handleRemoved = useCallback(
     (id: string | null) => {
       if (id !== null && ai) trackConversationDeleted(ai, { conversationId: id })

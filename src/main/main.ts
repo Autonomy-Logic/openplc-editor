@@ -324,7 +324,6 @@ const createMainWindow = async () => {
     if (!details.isMainFrame && leavesVendorDocument(details.frame?.url, details.url)) details.preventDefault()
   })
 
-  // The main window only ever shows the app: a link that would replace it opens in the system browser instead.
   const { webContents } = mainWindow
   webContents.on('will-navigate', (event, url) => {
     if (!leavesApp(webContents.getURL(), url)) return

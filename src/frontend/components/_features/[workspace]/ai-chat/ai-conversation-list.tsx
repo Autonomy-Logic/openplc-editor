@@ -58,10 +58,8 @@ export const AIConversationList = ({
   const [failure, setFailure] = useState<string | null>(null)
   const queryClient = useQueryClient()
   const queryKey = agentHistoryQueryKey(historyKey)
-  // Read on every open: a client store applies the plan's limits when its history is opened.
   const { data: conversations, isLoading } = useQuery({
     queryKey,
-    // The conversation on screen is never removed by the limits.
     queryFn: () => history.list(currentConversationId ?? undefined),
     enabled: open,
   })
@@ -238,7 +236,6 @@ export const AIConversationList = ({
                         <button
                           type='button'
                           onClick={() => handleSelect(c.id)}
-                          // The row's rename and delete controls overlay the right end; the title makes room for them.
                           className={`flex w-full cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors group-focus-within:pr-12 group-hover:pr-12 ${
                             isActive
                               ? 'bg-brand/10 dark:bg-brand/15 text-brand dark:text-brand-light'

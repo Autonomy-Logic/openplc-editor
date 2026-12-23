@@ -131,7 +131,6 @@ const VariableElement = (block: VariableProps) => {
       setInputError(false)
       return
     }
-    // A diff draws a version the language server does not hold: check the name against that version's declarations.
     if (store.getState().workspace.isReviewOnly) {
       setIsAVariable(isDeclaredExpression(store.getState().project.data, pouName, name))
       setInputError(false)

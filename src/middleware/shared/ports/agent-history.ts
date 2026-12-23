@@ -101,8 +101,6 @@ export interface AgentHistoryPort {
   open(scope: AgentHistoryScope): AgentHistoryStore
 }
 
-// ---------------------------------------------------------------- mechanisms
-
 /** A file of the client history, as listed. */
 export interface AgentHistoryFileInfo {
   /** Relative to the history root, `/`-separated. */

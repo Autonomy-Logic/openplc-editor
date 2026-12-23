@@ -448,7 +448,6 @@ describe('the agent session runner', () => {
         balance: 1,
         transcript: after,
       })
-      // The open session holds the conversation: the next turn neither reconnects nor reads the store again.
       const next = collect(runner('More', turnOptions({ conversationId: 'conv-7', transcript: read })))
       await settle()
       expect(edge.sockets).toHaveLength(1)

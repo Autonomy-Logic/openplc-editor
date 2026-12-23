@@ -342,12 +342,13 @@ class Scanner {
     const match = /^"(?:[^"\\\n]|\\.)*"/.exec(this.rest())
     if (!match) throw new LadderTextError(at, 'string is not closed')
     const raw = this.advance(match[0].length)
+    let value: unknown
     try {
-      const value: unknown = JSON.parse(raw)
-      if (typeof value === 'string') return value
+      value = JSON.parse(raw)
     } catch {
-      // reported below
+      value = undefined
     }
+    if (typeof value === 'string') return value
     throw new LadderTextError(at, 'invalid string escape')
   }
 
@@ -401,7 +402,6 @@ class Scanner {
     }
     let text = rest.slice(0, length).trimEnd()
     if (text === '') throw new LadderTextError(at, 'a pin needs a value')
-    // A value followed by something else than an operator is a missing `,` or `)`: only the value is taken.
     const [first] = text.split(/\s/)
     if (!isPinValue(text) && isPinValue(first) && !/^[|&]/.test(text.slice(first.length).trimStart())) text = first
     const comment = /\/\/|\(\*/.exec(
@@ -455,7 +455,6 @@ class Parser {
       )
     }
     let id = idToken.text
-    // A `-` belongs to the identifier only when it touches it: `a-b`, never `a - b` or a `-` on the next line.
     const { line } = keyword.at
     let end = idToken.at.column + idToken.text.length
     while (isSymbol(this.lookahead, '-') && this.lookahead.at.line === line && this.lookahead.at.column === end) {
@@ -487,7 +486,6 @@ class Parser {
       this.expect(';')
       return { kind: 'readonly', id, comment, reason, st, at: keyword.at }
     }
-    // An empty rung is just its terminator: the rails with nothing between them.
     const body: SeriesExpr = isSymbol(this.lookahead, ';')
       ? { kind: 'series', items: [], at: this.lookahead.at }
       : this.series(0)
@@ -499,7 +497,6 @@ class Parser {
     if (depth > MAX_NESTING) throw new LadderTextError(this.lookahead.at, `branches nest deeper than ${MAX_NESTING}`)
     const at = this.lookahead.at
     const items: LadderExpr[] = []
-    // A group in parentheses with no `|` is part of this series: `A & (B & C)` is `A & B & C`.
     const add = (expr: LadderExpr): void => {
       if (expr.kind === 'series') items.push(...expr.items)
       else items.push(expr)
@@ -531,7 +528,6 @@ class Parser {
     const variant = this.prefix(CONTACT_PREFIX)
     if (variant !== 'default') {
       if (isSymbol(this.lookahead, '(')) {
-        // `!(A)` is `!A`; a prefix on anything wider than one plain contact is refused.
         const group = this.group(depth)
         const [only] = group.kind === 'series' ? group.items : []
         if (
@@ -583,7 +579,6 @@ class Parser {
     }
     this.expect(')')
     if (branches.length === 1) return branches[0]
-    // A last branch that is only a parallel is drawn as stacked branches of this one, and reads back that way.
     const last = branches[branches.length - 1]
     const [inner] = last.items
     if (last.items.length === 1 && inner.kind === 'parallel') branches.splice(-1, 1, ...inner.branches)
@@ -614,12 +609,10 @@ class Parser {
     if (!isSymbol(open, '(')) throw new LadderTextError(open.at, `expected '(' after block ${type}`)
     const pins: PinBinding[] = []
     let executionControl = false
-    // `AND(B, C)` or `NOT(B)` is the operator written as a keyword, not a block with named pins.
     const malformed = (token: Token, reason: string): LadderTextError =>
       instance === undefined && isOperatorKeyword(type)
         ? new LadderTextError(at, KEYWORD_OPERATOR)
         : unexpected(token, reason)
-    // The pin list is scanned by hand: a value runs up to `,` or `)`.
     for (;;) {
       const token = this.scanner.next()
       if (isSymbol(token, ')') && pins.length === 0 && !executionControl) break
@@ -645,7 +638,6 @@ class Parser {
           this.take()
           branches.push(this.series(depth + 1))
         }
-        // `{A | B}` reads as `{(A | B)}`: a network that is one parallel group.
         const network: SeriesExpr =
           branches.length === 1
             ? first

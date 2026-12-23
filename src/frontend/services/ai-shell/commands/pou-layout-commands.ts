@@ -167,8 +167,6 @@ const endName = (diagram: Diagram, node: Node, pin: Pin): string => {
   return name === '' ? idOf(diagram, node) : `${idOf(diagram, node)}(${name})`
 }
 
-/* ───────────────────────────── geometry ───────────────────────────── */
-
 function geometry(diagram: Diagram, tokens: readonly string[]): string {
   const { nodes } = diagram.rung
   const wires = wiresOf(diagram.rung)
@@ -211,8 +209,6 @@ function geometry(diagram: Diagram, tokens: readonly string[]): string {
     })
     .join('\n')
 }
-
-/* ───────────────────────────── check ───────────────────────────── */
 
 function check(diagram: Diagram): CommandOutput {
   const { nodes } = diagram.rung
@@ -296,8 +292,6 @@ function check(diagram: Diagram): CommandOutput {
   lines.push(problems.length === 0 ? 'result: no layout problem' : `result: ${problems.join(', ')}`)
   return { stdout: `${lines.join('\n')}\n`, stderr: '', exitCode: problems.length === 0 ? 0 : 1 }
 }
-
-/* ───────────────────────────── move and align ───────────────────────────── */
 
 interface Plan {
   nodes: Node[]

@@ -85,7 +85,6 @@ export const AcuExhaustionModal = ({
           ? `You've used all ${formatCredits(billingError.monthlyLimit)} credits for this billing period. Buy more credits or upgrade your plan to keep going.`
           : "You're out of credits for this billing period. Buy more credits or upgrade your plan to keep going."
   const ctaLabel = isInactive ? 'Reactivate subscription' : isPastDue ? 'Update payment details' : 'Upgrade plan'
-  // The subscription variants may carry their own billing URL; the others don't.
   const ctaUrl = (isInactive || isPastDue) && billingError.reactivateUrl ? billingError.reactivateUrl : upgradeUrl
 
   return (

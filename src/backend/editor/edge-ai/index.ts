@@ -58,7 +58,6 @@ const AiEntitlementsSchema = z.object({
     maxOrgMembers: z.number().nullable(),
     maxTeamWorkspaces: z.number().nullable(),
   }),
-  // The legacy `acu` block (in ACU) is left out on purpose: only the credits are shown.
   credits: z
     .object({
       monthlyCredits: z.number(),
@@ -169,7 +168,6 @@ const BillingPayloadSchema = z.object({
   // Only the codes CreditGuard throws count as billing; a proxy's own 402 stays an ordinary failure.
   error: z.enum(['insufficient_acu', 'subscription_inactive', 'rate_limit_exceeded', 'subscription_past_due']),
   message: z.string().catch('Credit limit reached.'),
-  // The top-level `remaining`, `required` and `monthlyLimit` are in ACU for older editors; only this block is read.
   credits: z
     .object({
       remaining: z.number().optional().catch(undefined),
@@ -659,7 +657,6 @@ export async function requestAgentTicket(): Promise<EdgeAiResult<AgentTicketRepl
 
   try {
     socketUrl = agentSocketUrl()
-    // The ticket travels in the socket handshake, so it gets the same transport rule as credentials.
     assertTransportIsConfidential(new URL(socketUrl))
   } catch (error) {
     return {

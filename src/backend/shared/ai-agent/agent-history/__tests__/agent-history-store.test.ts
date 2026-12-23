@@ -234,7 +234,6 @@ describe('the plan limits on a client store', () => {
       await store.save(sampleConversation(id, clock))
     }
     expect(await ids(store)).toEqual(['c3', 'c2'])
-    // Saving an old conversation again makes it the newest.
     clock += DAY
     await store.save(sampleConversation('c2', clock))
     clock += DAY
@@ -336,7 +335,6 @@ describe('orphan cleanup of a client store', () => {
     present.delete('/plc/b')
     await storeOf('/plc/a').list()
     clock += 20 * DAY
-    // Back before the 30 days: the clock starts again.
     present.add('/plc/b')
     await storeOf('/plc/a').list()
     present.delete('/plc/b')
@@ -383,7 +381,6 @@ describe('orphan cleanup of a client store', () => {
     )
     expect(index.projects[hashB]?.missingSince).toBeUndefined()
 
-    // Mounted again with the folder gone: the 30 days start then.
     answer = false
     await storeOf('/plc/a').list()
     clock += 29 * DAY

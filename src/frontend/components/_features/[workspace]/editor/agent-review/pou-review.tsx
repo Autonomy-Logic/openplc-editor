@@ -92,12 +92,10 @@ export function AgentPouReviewBoundary({
   )
   const review = useMemo(
     () => (changed ? (agentShellSession(liveStore).reviewOf(name) ?? null) : null),
-    // The session rebuilds its reviews on every published revision.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [liveStore, name, changed, revision],
   )
   const { busy, locked, run } = useReviewRunner(liveStore)
-  // `run` is a new function on every render that closes over nothing that changes.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const actions = useMemo(() => ({ liveStore, busy, locked, run, preview }), [liveStore, busy, locked, preview])
   if (!review) return <>{children(null)}</>

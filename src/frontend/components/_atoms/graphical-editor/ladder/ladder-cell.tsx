@@ -196,7 +196,6 @@ export const LadderCellElement = ({ kind, ...block }: LadderCellProps & { kind: 
 
   useEffect(() => {
     const name = data.variable?.name?.trim() ?? ''
-    // A diff draws a version the language server does not hold: check the name against that version's declarations.
     if (store.getState().workspace.isReviewOnly) {
       setWrongVariable(!isDeclaredExpression(store.getState().project.data, pouName, name))
       return

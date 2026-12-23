@@ -44,7 +44,6 @@ export function normaliseLocation(location: string): string {
   if (unc) path = `/${path}`
   path = path.replace(/\/project\.json$/i, '')
   if (path.length > 1) path = path.replace(/\/+$/, '')
-  // Windows paths are case-insensitive.
   if (/^[A-Za-z]:\//.test(path) || unc) path = path.toLowerCase()
   return path
 }
@@ -130,7 +129,6 @@ export function createClientAgentHistoryStore(
       for (const [other, entry] of Object.entries(index.projects)) {
         if (other === hash) continue
         const found = await exists(entry.location).catch(() => true)
-        // Present, or cannot be told now (its drive is not mounted): the 30 days count only while it is known gone.
         if (found !== false) {
           delete entry.missingSince
           continue
@@ -236,7 +234,6 @@ export function createClientAgentHistoryStore(
           named = { transcriptSessionId: kept.transcriptSessionId, transcriptSha256: kept.transcriptSha256 }
         }
       }
-      // Written after the transcript: the chat file only ever names a transcript that is complete on disk.
       await files.write(path, utf8(JSON.stringify({ version: 1, conversation, ...named })))
       await touchIndex(false)
       await applyLimits(conversation.id, false)
