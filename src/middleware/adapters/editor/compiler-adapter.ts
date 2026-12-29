@@ -11,10 +11,7 @@
  *   - Port uses `configurations` (plural), IPC uses `configuration` (singular)
  */
 
-import {
-  findLibrariesMissingNativeSources,
-  injectLibraryBlocks,
-} from '../../../backend/shared/library/inject-library-blocks'
+import { graftLibraryBlocks } from '../../../backend/shared/library/inject-library-blocks'
 import { collectNativePous, type NativePouRef } from '../../../backend/shared/library/native-pou-list'
 import { buildLibraryArchives, listedLibraryNames } from '../../../backend/shared/library/select-library-archives'
 import { createUnitTestProgram } from '../../../backend/shared/testing/unit-test-program'
@@ -233,16 +230,12 @@ export function createEditorCompilerAdapter(deps: EditorCompilerAdapterDeps = {}
       )
       const archives = buildLibraryArchives(loaded)
 
-      const missingSources = findLibrariesMissingNativeSources(args.projectData, archives)
-      if (missingSources.length > 0) {
-        const error =
-          `These libraries ship C/C++ or Python blocks without their source, so they cannot be built: ${missingSources.join(', ')}. ` +
-          'Reinstall them from a build that includes sources.'
-        onProgress({ stage: 'st', message: error, level: 'error' })
-        return { success: false, error }
+      const grafted = graftLibraryBlocks(args.projectData, archives)
+      if ('error' in grafted) {
+        onProgress({ stage: 'st', message: grafted.error, level: 'error' })
+        return { success: false, error: grafted.error }
       }
-
-      const dataWithLibCpp = injectLibraryBlocks(args.projectData, archives)
+      const dataWithLibCpp = grafted.projectData
 
       // Preprocess for debug compilation too. Same target gate as the build
       // path — a Python block is no more loadable on an Arduino board when the

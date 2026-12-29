@@ -1,6 +1,11 @@
 import type { StlibArchiveDTO } from '../../../../middleware/shared/ports/library-port'
 import type { PLCProjectData } from '../../../../middleware/shared/ports/types'
-import { findLibrariesMissingNativeSources, injectLibraryBlocks } from '../inject-library-blocks'
+import {
+  findLibrariesMissingNativeSources,
+  findLibraryBlockNameClashes,
+  graftLibraryBlocks,
+  injectLibraryBlocks,
+} from '../inject-library-blocks'
 
 // -- helpers ------------------------------------------------------------------
 
@@ -293,5 +298,95 @@ describe('findLibrariesMissingNativeSources', () => {
       archive('disabled', [{ name: 'Bad', language: 'cpp', source: null }]),
     ]
     expect(findLibrariesMissingNativeSources(data, archives)).toEqual([])
+  })
+})
+
+describe('findLibraryBlockNameClashes', () => {
+  const libs = [{ name: 'network_tools', version: '1.0.0' }]
+
+  it('names a project POU that has the name of a C++ or Python block, with its kind and the library', () => {
+    const data = project({ pous: ['main', 'tcp_client', 'PY_BLOCK'], libraries: libs })
+    const archives = [
+      archive('network_tools', [
+        { name: 'TCP_CLIENT', language: 'cpp' },
+        { name: 'PY_BLOCK', language: 'python' },
+      ]),
+    ]
+    expect(findLibraryBlockNameClashes(data, archives)).toEqual([
+      "PROGRAM 'tcp_client' has the name of a function block of library 'network_tools'; rename it.",
+      "PROGRAM 'PY_BLOCK' has the name of a function block of library 'network_tools'; rename it.",
+    ])
+  })
+
+  it('reports nothing for a library the project has not enabled, or for its ST blocks', () => {
+    const data = project({ pous: ['TCP_CLIENT', 'ST_ADD'], libraries: libs })
+    const archives = [
+      archive('network_tools', [], { stBlocks: ['ST_ADD'] }),
+      archive('other', [{ name: 'TCP_CLIENT', language: 'cpp' }]),
+    ]
+    expect(findLibraryBlockNameClashes(data, archives)).toEqual([])
+  })
+
+  it('names only the first enabled library shipping the name', () => {
+    const data = project({
+      pous: ['DUP'],
+      libraries: [
+        { name: 'libA', version: '1.0.0' },
+        { name: 'libB', version: '1.0.0' },
+      ],
+    })
+    const archives = [
+      archive('libA', [{ name: 'DUP', language: 'cpp' }]),
+      archive('libB', [{ name: 'DUP', language: 'cpp' }]),
+    ]
+    expect(findLibraryBlockNameClashes(data, archives)).toEqual([
+      "PROGRAM 'DUP' has the name of a function block of library 'libA'; rename it.",
+    ])
+  })
+
+  it('never reports a block injectLibraryBlocks grafted', () => {
+    const archives = [archive('network_tools', [{ name: 'TCP_CLIENT', language: 'cpp' }])]
+    const grafted = injectLibraryBlocks(project({ pous: ['main'], libraries: libs }), archives)
+    expect(grafted.pous.map((p) => p.name)).toEqual(['main', 'TCP_CLIENT'])
+    expect(findLibraryBlockNameClashes(grafted, archives)).toEqual([])
+  })
+})
+
+describe('graftLibraryBlocks', () => {
+  const libs = [{ name: 'network_tools', version: '1.0.0' }]
+
+  it('grafts the native blocks when nothing is wrong', () => {
+    const result = graftLibraryBlocks(project({ pous: ['main'], libraries: libs }), [
+      archive('network_tools', [{ name: 'TCP_CLIENT', language: 'cpp' }]),
+    ])
+    expect('error' in result ? result.error : result.projectData.pous.map((p) => p.name)).toEqual([
+      'main',
+      'TCP_CLIENT',
+    ])
+  })
+
+  it('fails naming a library that ships a native block without its source, before any clash', () => {
+    const result = graftLibraryBlocks(project({ pous: ['TCP_CLIENT'], libraries: libs }), [
+      archive('network_tools', [{ name: 'TCP_CLIENT', language: 'cpp', source: null }]),
+    ])
+    expect(result).toEqual({
+      error:
+        'These libraries ship C/C++ or Python blocks without their source, so they cannot be built: network_tools. ' +
+        'Reinstall them from a build that includes sources.',
+    })
+  })
+
+  it('fails with one line per project POU named like a native block', () => {
+    const result = graftLibraryBlocks(project({ pous: ['main', 'TCP_CLIENT', 'PY_BLOCK'], libraries: libs }), [
+      archive('network_tools', [
+        { name: 'TCP_CLIENT', language: 'cpp' },
+        { name: 'PY_BLOCK', language: 'python' },
+      ]),
+    ])
+    expect(result).toEqual({
+      error:
+        "PROGRAM 'TCP_CLIENT' has the name of a function block of library 'network_tools'; rename it.\n" +
+        "PROGRAM 'PY_BLOCK' has the name of a function block of library 'network_tools'; rename it.",
+    })
   })
 })

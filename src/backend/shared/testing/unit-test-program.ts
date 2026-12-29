@@ -10,7 +10,7 @@ import type {
 } from '../../../middleware/shared/ports/compiler-port'
 import type { StlibArchiveDTO } from '../../../middleware/shared/ports/library-port'
 import type { PLCProjectData } from '../../../middleware/shared/ports/types'
-import { findLibrariesMissingNativeSources, injectLibraryBlocks } from '../library/inject-library-blocks'
+import { findLibrariesMissingNativeSources, graftLibraryBlocks } from '../library/inject-library-blocks'
 import { listedLibraryNames } from '../library/select-library-archives'
 import type { TranspileResult } from '../transpilers/st-transpiler'
 import { preprocessPous } from '../utils/PLC/preprocess-pous'
@@ -46,7 +46,8 @@ type TestProgram =
 /**
  * The project's Structured Text as the unit test build compiles it: library blocks grafted in, C/C++ and Python
  * POUs replaced by empty stand-ins, preprocessed as the simulator build is. A library that is not installed is a
- * `program` failure and is reported first; a library shipping native blocks without their source is `unsupported`.
+ * `program` failure and is reported first; a library shipping native blocks without their source is `unsupported`;
+ * a project POU named like a library's native block is a `program` failure.
  */
 async function prepareTestProgram(platform: UnitTestPlatform, projectData: PLCProjectData): Promise<TestProgram> {
   const loaded = await platform.loadLibraries(listedLibraryNames(projectData.libraries))
@@ -60,7 +61,9 @@ async function prepareTestProgram(platform: UnitTestPlatform, projectData: PLCPr
     const output = `these libraries ship C/C++ or Python blocks without their source: ${missingSources.join(', ')}`
     return { ok: false, stage: 'unsupported', output }
   }
-  const { projectData: testable, standIns } = withNativeStandIns(injectLibraryBlocks(projectData, archives))
+  const grafted = graftLibraryBlocks(projectData, archives)
+  if ('error' in grafted) return { ok: false, stage: 'program', output: grafted.error }
+  const { projectData: testable, standIns } = withNativeStandIns(grafted.projectData)
   const messages: string[] = []
   const preprocessed = preprocessPous(
     testable,

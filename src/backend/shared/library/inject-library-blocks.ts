@@ -40,7 +40,10 @@
  *
  * A block whose name collides with one of the project's own POUs is skipped,
  * matching the precedence the variables parser and the pin resolver already
- * apply: the project's definition wins.
+ * apply: the project's definition wins.  Builds go through
+ * {@link graftLibraryBlocks}, which reports such a POU as an error first
+ * ({@link findLibraryBlockNameClashes}), so the skip only keeps this function
+ * total for direct callers.
  *
  * Symbol-level names inside the synthesized POU (the `<NAME>_VARS` struct, the
  * `<name>_setup` / `<name>_loop` functions) follow automatically, because
@@ -60,6 +63,9 @@ type ResolvedNativeBlock = {
   /** The authored file, verbatim — ST header plus native body. */
   source: string
 }
+
+/** The POUs {@link injectLibraryBlocks} synthesized, so a clash check run on grafted data never reports them. */
+const injectedStubs = new WeakSet<PLCPou>()
 
 /**
  * Every native block an *enabled* library ships, paired with its source.
@@ -144,11 +150,9 @@ export function injectLibraryBlocks(projectData: PLCProjectData, archives: Stlib
       continue
     }
     takenNames.add(block.blockName.toUpperCase())
-    synthesized.push({
-      ...parsed,
-      name: block.blockName,
-      pouType: 'function-block',
-    })
+    const stub: PLCPou = { ...parsed, name: block.blockName, pouType: 'function-block' }
+    injectedStubs.add(stub)
+    synthesized.push(stub)
   }
 
   if (synthesized.length === 0) return projectData
@@ -169,4 +173,61 @@ export function injectLibraryBlocks(projectData: PLCProjectData, archives: Stlib
  */
 export function findLibrariesMissingNativeSources(projectData: PLCProjectData, archives: StlibArchiveDTO[]): string[] {
   return resolveNativeBlocks(projectData, archives).librariesMissingSource
+}
+
+const POU_KEYWORD: Record<PLCPou['pouType'], string> = {
+  program: 'PROGRAM',
+  function: 'FUNCTION',
+  'function-block': 'FUNCTION_BLOCK',
+}
+
+/**
+ * One error line per project POU that has the name of a C/C++ or Python block of an enabled library, e.g.
+ * `FUNCTION_BLOCK 'X' has the name of a function block of library 'Y'; rename it.`
+ *
+ * STruC++ accepts a project FUNCTION_BLOCK named like such a block, because that is how the stub
+ * {@link injectLibraryBlocks} adds reaches it; a user's own POU of that name would otherwise build silently in
+ * place of the library block. The stubs `injectLibraryBlocks` synthesized are never reported. Names compare
+ * case-insensitively; a POU is reported once, against the first enabled library that ships the name.
+ */
+export function findLibraryBlockNameClashes(projectData: PLCProjectData, archives: StlibArchiveDTO[]): string[] {
+  const { blocks } = resolveNativeBlocks(projectData, archives)
+  if (blocks.length === 0) return []
+  const libraryByName = new Map<string, string>()
+  for (const block of blocks) {
+    const key = block.blockName.toUpperCase()
+    if (!libraryByName.has(key)) libraryByName.set(key, block.libraryName)
+  }
+  const errors: string[] = []
+  for (const pou of projectData.pous) {
+    if (injectedStubs.has(pou)) continue
+    const libraryName = libraryByName.get(pou.name.toUpperCase())
+    if (libraryName === undefined) continue
+    errors.push(
+      `${POU_KEYWORD[pou.pouType]} '${pou.name}' has the name of a function block of library '${libraryName}'; rename it.`,
+    )
+  }
+  return errors
+}
+
+/**
+ * The library graft every build path runs before `preprocessPous`: fails when an enabled library ships native
+ * blocks without their source ({@link findLibrariesMissingNativeSources}) or when a project POU has the name of one
+ * of its native blocks ({@link findLibraryBlockNameClashes}), otherwise returns {@link injectLibraryBlocks}'s result.
+ */
+export function graftLibraryBlocks(
+  projectData: PLCProjectData,
+  archives: StlibArchiveDTO[],
+): { projectData: PLCProjectData } | { error: string } {
+  const missing = findLibrariesMissingNativeSources(projectData, archives)
+  if (missing.length > 0) {
+    return {
+      error:
+        `These libraries ship C/C++ or Python blocks without their source, so they cannot be built: ${missing.join(', ')}. ` +
+        'Reinstall them from a build that includes sources.',
+    }
+  }
+  const clashes = findLibraryBlockNameClashes(projectData, archives)
+  if (clashes.length > 0) return { error: clashes.join('\n') }
+  return { projectData: injectLibraryBlocks(projectData, archives) }
 }
