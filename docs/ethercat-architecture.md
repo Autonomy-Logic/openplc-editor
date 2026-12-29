@@ -128,6 +128,26 @@ window.bridge.esiMigrateRepository() → handleESIMigrateRepository()
 
 Defined in `src/main/modules/ipc/main.ts` (handlers) and `src/main/modules/ipc/renderer.ts` (invocations).
 
+### References to ESI files
+
+A configured device names its ESI file by repository id (`esiDeviceRef.repositoryItemId`), and so does each of its
+modules (`esiModuleRef.repositoryItemId`). A file imported again gets a new id. The logic is in
+`src/middleware/shared/utils/ethercat/esi-file-refs.ts`:
+
+- **Relink.** `relinkEsiRefs(device, repository)` points a reference whose file is not in the repository at the file
+  that describes the same hardware: same vendor, product code and revision for a device, same ident for a module. A
+  reference whose file is present is never changed. `relinkProjectEsiRefs` (`src/frontend/services/esi-relink.ts`)
+  applies it to every bus, marks what changed unsaved and shows one notice; it changes nothing while editing is
+  locked. `useEsiRefRelink` (`src/frontend/hooks/use-esi-ref-relink.ts`) runs it when a bus or device editor mounts
+  and on every `EsiPort.onRepositoryChanged`: a file added or removed, the repository cleared, the project changed.
+- **Missing file.** `loadConfiguredDeviceEsi` reports `missingEsiFileMessage` (vendor, product code, revision, and
+  where to import the file) when a device's file is not in the repository.
+- **Removal.** The Repository tab asks for confirmation before it removes a file that `esiFileUsers` finds in use,
+  listing the devices and modules.
+- **Save As.** `ProjectPort.copyEsiRepository` (desktop only: the web keeps the repository per account) copies the
+  folder to the new location with `copyEsiRepository` (`src/backend/shared/ethercat/esi-file-store.ts`): the `.xml`
+  files first, then the index as it is, so the ids are kept.
+
 ---
 
 ## 4. Remote Device (Bus) Creation
@@ -159,7 +179,7 @@ Related actions:
 | `handleEtherCATScan` | `POST /api/plugin-command` | Discover devices on interface |
 | `handleEtherCATTest` | `POST /api/discovery/ethercat/test` | Test connection |
 | `handleEtherCATValidate` | `POST /api/discovery/ethercat/validate` | Validate configuration |
-| `handleEtherCATGetRuntimeStatus` | Runtime API | Master/slave state machine |
+| `handleEtherCATGetRuntimeStatus` | `POST /api/plugin-command` (`status`) | Master/slave state machine |
 
 Scan request payload:
 ```json
@@ -179,6 +199,13 @@ Scan response:
   scan_time_ms: number,
 }
 ```
+
+Status reply: one entry per master with its `state` (EtherDOG's name, for example `OPERATIONAL`), its `metrics` and
+its `slaves` (`position`, `name`, `state`, `al_status_code`, `error_count`). The runtime's
+`/api/discovery/ethercat/runtime-status` route, which the web reads, carries the master state as `plugin_state` too;
+`normalizeEthercatStatus` (`src/frontend/utils/ethercat-status.ts`) reads either. Runtime Status shows the master
+state in EtherCAT Bus Statistics and one row per reported slave in EtherCAT Slaves
+(`src/frontend/components/_molecules/ethercat-stats/`).
 
 ### Renderer IPC (`src/main/modules/ipc/renderer.ts`)
 
@@ -433,6 +460,14 @@ interface RuntimeSlave {
 Channel type derivation: `deriveChannelType(direction, bitLen)` → `"digital_input"` | `"analog_input"` | `"digital_output"` | `"analog_output"`
 
 SDO value parsing: `parseNumericValue(str)` handles decimal, hex (`0xFF`, `#xFF`), float, negative.
+
+Process data SDOs: with `PdoAssign` or `PdoConfig` set in the device's CoE flags, `buildProcessDataSdos` adds one
+block per sync manager (SM2 `0x1C12` for RxPDOs, SM3 `0x1C13` for TxPDOs) over the assigned PDOs of `rx_pdos` /
+`tx_pdos`, in that order (`orderedAssignedPdos`): the device's own PDOs and, on a modular station, its modules'.
+With `PdoAssign` the block clears the assignment, writes one entry per PDO and the count, or the whole list in one
+Complete Access write; with `PdoConfig` each assigned PDO that is not Fixed has its mapping rewritten first. With no
+assigned PDO in a direction the clear is the only write, and a slave that takes no modules and declares no PDO for
+that direction gets no write at all.
 
 ### Compiler Integration (`src/backend/shared/compile/steps/generate-confs.ts`)
 

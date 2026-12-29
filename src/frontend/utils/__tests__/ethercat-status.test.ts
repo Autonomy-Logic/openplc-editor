@@ -29,13 +29,27 @@ describe('normalizeEthercatStatus', () => {
     expect(normalizeEthercatStatus(undefined)).toEqual([])
   })
 
-  it('returns the masters array verbatim when populated', () => {
-    const masters: EtherCATMasterStatus[] = [
-      { name: 'BusA', plugin_state: 'OPERATIONAL', slave_count: 2, expected_wkc: 4, slaves: [], metrics: baseMetrics },
-      { name: 'BusB', plugin_state: 'CONFIGURING', slave_count: 1, expected_wkc: 2, slaves: [], metrics: baseMetrics },
-    ]
-    const status: EtherCATRuntimeStatusResponse = { masters }
-    expect(normalizeEthercatStatus(status)).toBe(masters)
+  it('takes each master state from plugin_state, or from state when the reply has no plugin_state', () => {
+    const status: EtherCATRuntimeStatusResponse = {
+      masters: [
+        { name: 'BusA', state: 'OPERATIONAL', slave_count: 2, expected_wkc: 4, slaves: [], metrics: baseMetrics },
+        {
+          name: 'BusB',
+          plugin_state: 'CONFIGURING',
+          state: 'IDLE',
+          slave_count: 1,
+          expected_wkc: 2,
+          slaves: [],
+          metrics: baseMetrics,
+        },
+      ],
+    }
+    const masters = normalizeEthercatStatus(status)
+    expect(masters.map((m) => [m.name, m.plugin_state])).toEqual([
+      ['BusA', 'OPERATIONAL'],
+      ['BusB', 'CONFIGURING'],
+    ])
+    expect(masters[0]).toMatchObject({ slave_count: 2, expected_wkc: 4, metrics: baseMetrics })
   })
 
   it('returns an empty array when masters is empty', () => {

@@ -299,4 +299,38 @@ describe('shared ESI repository port', () => {
     expect(await port.clearRepository()).toEqual({ success: true })
     expect(await port.parseAndSaveFile('after-clear.xml', AXL_MODULES)).toMatchObject({ success: true, item: {} })
   })
+
+  it('tells its listeners about an added file, a delete, a clear and a scope change, not about a duplicate', async () => {
+    const { store } = memoryStore()
+    let scopeChanged = () => {}
+    store.onScopeChanged = (listener) => {
+      scopeChanged = listener
+      return () => {}
+    }
+    const port = createEsiRepositoryPort({ parser, store })
+    const errors = jest.spyOn(console, 'error').mockImplementation(() => undefined)
+    let changes = 0
+    const unsubscribe = port.onRepositoryChanged?.(() => {
+      changes++
+      throw new Error('a listener that throws does not fail the write')
+    })
+
+    const upload = await port.parseAndSaveFile('m.xml', AXL_MODULES)
+    if (!upload.success || !upload.item) throw new Error('upload failed')
+    expect(changes).toBe(1)
+    expect(await port.parseAndSaveFile('again.xml', AXL_MODULES)).toEqual({ success: true, duplicate: true })
+    expect(changes).toBe(1)
+    expect(await port.deleteRepositoryItem(upload.item.id)).toEqual({ success: true })
+    expect(changes).toBe(2)
+    expect(await port.clearRepository()).toEqual({ success: true })
+    expect(changes).toBe(3)
+    scopeChanged()
+    expect(changes).toBe(4)
+
+    unsubscribe?.()
+    await port.parseAndSaveFile('m.xml', AXL_MODULES)
+    expect(changes).toBe(4)
+    expect(errors).toHaveBeenCalledTimes(4)
+    errors.mockRestore()
+  })
 })

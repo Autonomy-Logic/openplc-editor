@@ -98,6 +98,21 @@ export async function executeSaveProjectAs(
     return { success: false }
   }
 
+  // The ESI repository is not among the files above; it is copied before the destination is adopted.
+  const previousPath = state.project.meta.path
+  if (projectPort.copyEsiRepository && previousPath && previousPath !== picked.path) {
+    try {
+      await projectPort.copyEsiRepository(previousPath, picked.path)
+    } catch (error) {
+      toast({
+        title: 'Could not save the project there',
+        description: `The EtherCAT ESI files could not be copied: ${error instanceof Error ? error.message : String(error)}`,
+        variant: 'fail',
+      })
+      return { success: false }
+    }
+  }
+
   // Adopt the new location only now. A project that has one is no longer
   // ephemeral, so an ordinary Save works from here on.
   state.projectActions.updateMetaPath(picked.path)

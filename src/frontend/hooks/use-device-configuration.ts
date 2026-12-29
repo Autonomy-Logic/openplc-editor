@@ -24,6 +24,7 @@ import type {
   PersistedChannelInfo,
 } from '@root/middleware/shared/ports/esi-types'
 import { useEsi } from '@root/middleware/shared/providers/platform-context'
+import { loadConfiguredDeviceEsi } from '@root/middleware/shared/utils/ethercat'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useEthercatAliasEdit } from './use-ethercat-alias-edit'
@@ -95,6 +96,7 @@ export function useDeviceConfiguration({
   const [channelLoadError, setChannelLoadError] = useState<string | null>(null)
   const isEditingLocked = useIsEditingLocked()
   const fullDeviceLoadedRef = useRef(false)
+  const loadGenerationRef = useRef(0)
 
   // Capture latest callback refs to avoid stale closures and unstable deps
   const onUpdateDeviceRef = useRef(onUpdateDevice)
@@ -108,16 +110,18 @@ export function useDeviceConfiguration({
 
   useEffect(() => {
     if (!enabled || !device || fullDeviceLoadedRef.current || isEditingLocked) return
+    // Only the load started last writes its outcome; an earlier one still running is dropped.
+    const generation = ++loadGenerationRef.current
+    const isLatest = () => generation === loadGenerationRef.current
 
     const loadFullDevice = async () => {
       setIsLoadingChannels(true)
       setChannelLoadError(null)
 
       try {
-        const result = await esiPort!.loadDeviceFull(
-          device.esiDeviceRef.repositoryItemId,
-          device.esiDeviceRef.deviceIndex,
-        )
+        if (esiPort === undefined) throw new Error('The ESI repository is not available.')
+        const result = await loadConfiguredDeviceEsi(esiPort, device)
+        if (!isLatest()) return
 
         if (result.success && result.device) {
           const deviceChannels = pdoToChannels(result.device)
@@ -165,9 +169,9 @@ export function useDeviceConfiguration({
           setChannelLoadError(!result.success ? (result.error ?? 'Failed') : 'Failed to load device data')
         }
       } catch (error) {
-        setChannelLoadError(String(error))
+        if (isLatest()) setChannelLoadError(String(error))
       } finally {
-        setIsLoadingChannels(false)
+        if (isLatest()) setIsLoadingChannels(false)
       }
     }
 

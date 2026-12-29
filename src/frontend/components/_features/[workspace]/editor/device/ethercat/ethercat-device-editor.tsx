@@ -1,6 +1,7 @@
 import * as Tabs from '@radix-ui/react-tabs'
 import { useDeviceConfiguration } from '@root/frontend/hooks/use-device-configuration'
 import { useIsEditingLocked } from '@root/frontend/hooks/use-editing-lock'
+import { useEsiRefRelink } from '@root/frontend/hooks/use-esi-ref-relink'
 import { useOpenPLCStore, useOpenPLCStoreApi } from '@root/frontend/store'
 import { cn } from '@root/frontend/utils/cn'
 import type {
@@ -85,6 +86,7 @@ const EtherCATDeviceEditor = ({ busName: propBusName, deviceId: propDeviceId }: 
   const vendorScreenData = useOpenPLCStore((s) => s.deviceDefinitions.configuration.vendorScreenData)
   const esi = useEsi()
   const isEditingLocked = useIsEditingLocked()
+  useEsiRefRelink()
 
   const fallbackBusName = editor.type === 'plc-ethercat-device' ? editor.meta.busName : ''
   const fallbackDeviceId = editor.type === 'plc-ethercat-device' ? editor.meta.deviceId : ''
@@ -351,24 +353,27 @@ const EtherCATDeviceEditor = ({ busName: propBusName, deviceId: propDeviceId }: 
 
   // Load ESI repository. Resets and reloads whenever `projectPath` changes
   // so switching projects picks up the new project's repository instead of
-  // serving the prior one from the stale "already loaded" flag.
+  // serving the prior one from the stale "already loaded" flag. Reloads when
+  // the repository changes, since this editor stays mounted while hidden.
   useEffect(() => {
     let cancelled = false
+    let latestLoad = 0
     repositoryLoadedRef.current = false
 
     const loadRepository = async () => {
       if (!projectPath) return
+      const load = ++latestLoad
 
       try {
         const result = await esi!.loadRepositoryLight()
-        if (cancelled) return
+        if (cancelled || load !== latestLoad) return
 
         if (result.success && result.items) {
           setRepository(result.items)
           repositoryLoadedRef.current = true
         } else if ('needsMigration' in result && result.needsMigration) {
           const migrationResult = await esi!.migrateRepository()
-          if (cancelled) return
+          if (cancelled || load !== latestLoad) return
           if (migrationResult.success && migrationResult.items) {
             setRepository(migrationResult.items)
             repositoryLoadedRef.current = true
@@ -383,8 +388,10 @@ const EtherCATDeviceEditor = ({ busName: propBusName, deviceId: propDeviceId }: 
     }
 
     void loadRepository()
+    const unsubscribe = esi?.onRepositoryChanged?.(() => void loadRepository())
     return () => {
       cancelled = true
+      unsubscribe?.()
     }
   }, [projectPath, esi])
 

@@ -32,6 +32,7 @@ import {
   checkStation,
   identsEqual,
   isModuleCompatibleWithCoupler,
+  loadConfiguredDeviceEsi,
   removeModuleAndCompact,
   resolveEsiModule,
   shiftModule,
@@ -113,13 +114,19 @@ export const ModulesTab = ({
 
   // The coupler's full ESI gives the slot increments and the `<Slots>` rules; nothing is added
   // until it has loaded.
+  const { repositoryItemId, deviceIndex } = device.esiDeviceRef
+  const { vendorId, productCode, revisionNo } = device
   useEffect(() => {
     if (esi === undefined) return
     let cancelled = false
     setEsiDevice(null)
     setEsiLoadError(null)
-    esi
-      .loadDeviceFull(device.esiDeviceRef.repositoryItemId, device.esiDeviceRef.deviceIndex)
+    loadConfiguredDeviceEsi(esi, {
+      esiDeviceRef: { repositoryItemId, deviceIndex },
+      vendorId,
+      productCode,
+      revisionNo,
+    })
       .then((r) => {
         if (cancelled) return
         if (r.success) setEsiDevice(r.device)
@@ -131,7 +138,7 @@ export const ModulesTab = ({
     return () => {
       cancelled = true
     }
-  }, [esi, device.esiDeviceRef.repositoryItemId, device.esiDeviceRef.deviceIndex])
+  }, [esi, repositoryItemId, deviceIndex, vendorId, productCode, revisionNo])
 
   const modules = useMemo(() => device.modules ?? [], [device.modules])
   const sortedConfigured = useMemo(() => [...modules].sort((a, b) => a.slot - b.slot), [modules])

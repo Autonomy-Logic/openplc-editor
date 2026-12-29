@@ -37,10 +37,16 @@ beforeEach(() => {
 
 it('writes the project to the chosen folder and adopts it', async () => {
   let written: { projectPath?: string } | undefined
+  const esiCopies: string[][] = []
   const port = makePort({
     saveProject: (files) => {
       written = files
       return Promise.resolve({ success: true })
+    },
+    copyEsiRepository: (from, to) => {
+      // Still at the old location while the ESI files are copied.
+      esiCopies.push([from, to, projectPath()])
+      return Promise.resolve()
     },
   })
 
@@ -48,6 +54,7 @@ it('writes the project to the chosen folder and adopts it', async () => {
 
   expect(result.success).toBe(true)
   expect(written?.projectPath).toBe('/chosen/place')
+  expect(esiCopies).toEqual([['/scratch/original', '/chosen/place', '/scratch/original']])
   expect(projectPath()).toBe('/chosen/place')
 })
 
@@ -63,6 +70,16 @@ it('leaves everything untouched when the write fails', async () => {
   const port = makePort({
     saveProject: () => Promise.resolve({ success: false, error: 'disk full' }),
   })
+
+  const result = await executeSaveProjectAs(store, port, capabilities)
+
+  expect(result.success).toBe(false)
+  expect(projectPath()).toBe('/scratch/original')
+  expect(workspace().isEphemeralProject).toBe(true)
+})
+
+it('keeps the previous location when the ESI files cannot be copied', async () => {
+  const port = makePort({ copyEsiRepository: () => Promise.reject(new Error('disk full')) })
 
   const result = await executeSaveProjectAs(store, port, capabilities)
 

@@ -74,6 +74,22 @@ export function readEsiIndex(text: string): IndexRead {
   return rows.every((row): row is EsiStoredRow => row !== null) ? { rows } : { invalid: true }
 }
 
+/**
+ * Copies a repository folder into another: every `.xml` file, then the index as it is, so the
+ * copy keeps the ids and its index never names a file that is not there yet. Does nothing when
+ * the source has no index. Rejects when a read or a write fails.
+ */
+export async function copyEsiRepository(source: EsiFileStore, target: EsiFileStore): Promise<void> {
+  const index = await source.read(ESI_INDEX_FILE)
+  if (index === null) return
+  for (const name of await source.list()) {
+    if (!name.endsWith('.xml')) continue
+    const xml = await source.read(name)
+    if (xml !== null) await target.write(name, xml)
+  }
+  await target.write(ESI_INDEX_FILE, index)
+}
+
 export function createFileEsiRowStore(files: EsiFileStore): EsiRowStore {
   let lock: Promise<unknown> = Promise.resolve()
   const onScopeChanged = files.onScopeChanged?.bind(files)

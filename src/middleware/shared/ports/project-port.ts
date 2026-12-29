@@ -328,6 +328,12 @@ export interface ProjectPort {
   /** Save As is the one flow that needs this explicitly, since it produces a location without a read. */
   trackRecentProject?(projectPath: string): Promise<{ success: boolean; error?: string }>
 
+  /**
+   * Copy the ESI repository kept with the project at `fromProjectPath` to the one at `toProjectPath`.
+   * Present only where the repository is stored with the project. Rejects when the copy fails.
+   */
+  copyEsiRepository?(fromProjectPath: string, toProjectPath: string): Promise<void>
+
   /** Recursive. Implementations must confirm a top-level `project.json` first, to refuse arbitrary paths. */
   deleteProject(projectPath: string): Promise<{ success: boolean; error?: string }>
 

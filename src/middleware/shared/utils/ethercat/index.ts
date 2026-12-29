@@ -8,6 +8,14 @@ export {
   resolveCia402Objects,
   type ResolvedCia402Object,
 } from './cia402'
+export {
+  type EsiFileUser,
+  esiFileUsers,
+  loadConfiguredDeviceEsi,
+  missingEsiFileMessage,
+  missingModuleEsiFileMessage,
+  relinkEsiRefs,
+} from './esi-file-refs'
 export { findModuleByIdent, identsEqual, resolveEsiModule } from './esi-module-resolve'
 export {
   hexByteLength,

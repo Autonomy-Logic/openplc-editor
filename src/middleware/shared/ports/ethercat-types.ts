@@ -242,19 +242,6 @@ export type ValidateConfigIPCResponse = EtherCATIPCResponse<EtherCATValidateResp
 // ===================== RUNTIME STATUS MONITORING =====================
 
 /**
- * EtherCAT plugin state machine states as reported by the runtime
- */
-export type EtherCATPluginState =
-  | 'IDLE'
-  | 'SCANNING'
-  | 'CONFIGURING'
-  | 'TRANSITIONING'
-  | 'OPERATIONAL'
-  | 'RECOVERING'
-  | 'ERROR'
-  | 'STOPPED'
-
-/**
  * Per-slave status snapshot from the runtime
  */
 export interface EtherCATSlaveStatus {
@@ -332,8 +319,10 @@ export interface EtherCATCycleMetrics {
 export interface EtherCATMasterStatus {
   /** Master name from configuration */
   name: string
-  /** Current plugin state */
-  plugin_state: EtherCATPluginState
+  /** Master state where the runtime's status route reports it; EtherDOG's own reply has `state`. */
+  plugin_state?: string
+  /** Master state as EtherDOG reports it (for example `OPERATIONAL`). */
+  state?: string
   /** Number of configured slaves */
   slave_count: number
   /** Expected working counter value */

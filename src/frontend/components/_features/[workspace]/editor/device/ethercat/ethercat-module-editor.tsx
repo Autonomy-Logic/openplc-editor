@@ -2,6 +2,7 @@ import * as Tabs from '@radix-ui/react-tabs'
 import { toast } from '@root/frontend/components/_features/[app]/toast/use-toast'
 import { useIsEditingLocked } from '@root/frontend/hooks/use-editing-lock'
 import { useEthercatAliasEdit } from '@root/frontend/hooks/use-ethercat-alias-edit'
+import { relinkProjectEsiRefs } from '@root/frontend/services/esi-relink'
 import { useOpenPLCStore, useOpenPLCStoreApi } from '@root/frontend/store'
 import { cn } from '@root/frontend/utils/cn'
 import type {
@@ -14,7 +15,7 @@ import type {
   SDOConfigurationEntry,
 } from '@root/middleware/shared/ports/esi-types'
 import { useEsi } from '@root/middleware/shared/providers/platform-context'
-import { resolveEsiModule } from '@root/middleware/shared/utils/ethercat'
+import { missingModuleEsiFileMessage, resolveEsiModule } from '@root/middleware/shared/utils/ethercat'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { EditingLockBoundary } from '../../../../../_molecules/editing-lock-boundary'
@@ -153,8 +154,17 @@ const EtherCATModuleEditor = ({ busName, deviceId, moduleId }: EtherCATModuleEdi
         }
         const repoItem = summary.items.find((it) => it.id === moduleRepoId)
         if (!repoItem) {
-          setEsiError('ESI file for this module is not in the repository.')
-          setIsLoadingEsi(false)
+          // A relink gives the module another file id, which runs this effect again.
+          relinkProjectEsiRefs(store, summary.items)
+          const fileIdNow = store
+            .getState()
+            .project.data.remoteDevices?.find((d) => d.name === busName)
+            ?.ethercatConfig?.devices.find((d) => d.id === deviceId)
+            ?.modules?.find((m) => m.id === moduleId)?.esiModuleRef.repositoryItemId
+          if (fileIdNow === moduleRepoId) {
+            setEsiError(missingModuleEsiFileMessage({ ident: moduleIdent }))
+            setIsLoadingEsi(false)
+          }
           return
         }
         const resolved = await resolveEsiModule(esi, repoItem, moduleIdent)
@@ -171,7 +181,7 @@ const EtherCATModuleEditor = ({ busName, deviceId, moduleId }: EtherCATModuleEdi
     return () => {
       cancelled = true
     }
-  }, [esi, moduleIdent, moduleRepoId])
+  }, [esi, moduleIdent, moduleRepoId, store, busName, deviceId, moduleId])
 
   const handleUpdateChannelMappings = useCallback(
     (channelMappings: EtherCATChannelMapping[]) => {

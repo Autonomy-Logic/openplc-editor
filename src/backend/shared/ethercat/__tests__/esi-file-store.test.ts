@@ -4,7 +4,7 @@
 
 import type { EsiFileStore, EsiStoredRow } from '@root/middleware/shared/ports/esi-repository-mechanisms'
 
-import { createFileEsiRowStore, ESI_INDEX_FILE, readEsiIndex } from '../esi-file-store'
+import { copyEsiRepository, createFileEsiRowStore, ESI_INDEX_FILE, readEsiIndex } from '../esi-file-store'
 
 const ID = '5279f43b-65a4-479c-90f1-4c04acd45c57'
 const ID2 = '22c22c2e-f363-4e26-93b7-2354201be81d'
@@ -180,5 +180,32 @@ describe('file-backed ESI row store', () => {
     folder.remove = remove
     await expect(store.clear()).resolves.toBeUndefined()
     expect(files.has(`${ID}.xml`)).toBe(false)
+  })
+})
+
+describe('copyEsiRepository', () => {
+  it('copies every XML and then the index as it is, and nothing from a folder with no index', async () => {
+    const legacyIndex = JSON.stringify({ version: 1, items: [{ id: ID, filename: 'axl.xml', loadedAt: 5 }] })
+    const source = memoryFolder({
+      [ESI_INDEX_FILE]: legacyIndex,
+      [`${ID}.xml`]: '<one/>',
+      [`${ID2}.xml`]: '<two/>',
+      [`${ESI_INDEX_FILE}.corrupt-1.bak`]: 'junk',
+    })
+    const target = memoryFolder()
+
+    await copyEsiRepository(source.folder, target.folder)
+
+    expect(Object.fromEntries(target.files)).toEqual({
+      [`${ID}.xml`]: '<one/>',
+      [`${ID2}.xml`]: '<two/>',
+      [ESI_INDEX_FILE]: legacyIndex,
+    })
+    expect(target.log.at(-1)).toBe(`write ${ESI_INDEX_FILE}`)
+    expect(source.log).toEqual([])
+
+    const untouched = memoryFolder()
+    await copyEsiRepository(memoryFolder({ [`${ID}.xml`]: '<one/>' }).folder, untouched.folder)
+    expect(untouched.log).toEqual([])
   })
 })
