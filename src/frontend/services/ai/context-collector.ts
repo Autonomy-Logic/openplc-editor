@@ -3,17 +3,6 @@ import type { RootState } from '../../store'
 
 type StoreState = RootState
 
-export type CollectFullProjectContextOptions = {
-  language?: AICompletionLanguage
-  /** POU name -> transpiled ST, for POUs whose stored body is a flow graph. */
-  graphicalSt?: ReadonlyMap<string, string>
-}
-
-/** Languages whose stored `body.value` is an XYFlow graph, not source text. */
-export function isGraphicalLanguage(language: string): boolean {
-  return language === 'ld' || language === 'fbd' || language === 'sfc'
-}
-
 export function collectProjectContext(
   state: StoreState,
   currentPouName: string,
@@ -80,70 +69,6 @@ export function collectProjectContext(
     const bodySnippet = body ? `\n\n${body.substring(0, 300)}${body.length > 300 ? truncComment : ''}` : ''
     const header = `${sib.pouType.toUpperCase()} ${sib.name}`
     if (!addSection(`${fmt.comment(header)}\n${varBlock}${bodySnippet}`)) break
-  }
-
-  return sections.join('\n\n')
-}
-
-/** Graphical POUs use transpiled ST, or a `read_pou_body` pointer when that is unavailable. */
-export function collectFullProjectContext(
-  state: StoreState,
-  activeEditorPouName: string | null,
-  options: CollectFullProjectContextOptions = {},
-): string {
-  const { language = 'st', graphicalSt } = options
-  const pous = state.project.data.pous
-  const fmt = getFormatter(language)
-  const sections: string[] = []
-
-  const bodyFor = (pou: (typeof pous)[number]): string => {
-    if (isGraphicalLanguage(pou.body.language)) {
-      const st = graphicalSt?.get(pou.name)
-      if (st && st.trim()) {
-        return `\n\n${fmt.comment(`${pou.body.language.toUpperCase()} diagram — transpiled ST equivalent`)}\n${st.trim()}`
-      }
-      return `\n${fmt.comment(`${pou.body.language.toUpperCase()} diagram — ST equivalent unavailable; call read_pou_body("${pou.name}")`)}`
-    }
-    const body = getTextualBody(pou)
-    return body ? `\n\n${body}` : ''
-  }
-
-  if (activeEditorPouName) {
-    const activePou = pous.find((p) => p.name === activeEditorPouName)
-    if (activePou) {
-      const vars = activePou.interface?.variables ?? []
-      const varBlock = vars.length > 0 ? `\n${fmt.vars(vars)}` : ''
-      sections.push(
-        `${fmt.comment(`Active POU: ${activePou.name} [${activePou.pouType}] language=${activePou.body.language}`)}${varBlock}${bodyFor(activePou)}`,
-      )
-    }
-  }
-
-  const globals = state.project.data.configurations.resource.globalVariables
-  if (globals && globals.length > 0) {
-    sections.push(`${fmt.comment('Global Variables')}\n${fmt.globals(globals)}`)
-  }
-
-  for (const pou of pous) {
-    if (pou.name === activeEditorPouName) continue
-    const vars = pou.interface?.variables ?? []
-    const varBlock = vars.length > 0 ? `\n${fmt.vars(vars)}` : ''
-    const header = `${pou.pouType.toUpperCase()} ${pou.name} [${pou.body.language}]`
-    sections.push(`${fmt.comment(header)}${varBlock}${bodyFor(pou)}`)
-  }
-
-  const dataTypes = state.project.data.dataTypes
-  if (dataTypes.length > 0) {
-    const dtLines = dataTypes.map((dt) => fmt.dataType(dt)).filter(Boolean)
-    if (dtLines.length > 0) {
-      sections.push(`${fmt.comment('User Data Types')}\n${dtLines.join('\n')}`)
-    }
-  }
-
-  const config = state.project.data.configurations
-  if (config.resource.tasks.length > 0) {
-    const taskSummary = config.resource.tasks.map((t) => `${t.name} (${t.triggering})`).join(', ')
-    sections.push(`${fmt.comment(`Tasks: ${taskSummary}`)}`)
   }
 
   return sections.join('\n\n')

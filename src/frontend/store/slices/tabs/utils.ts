@@ -178,6 +178,12 @@ const CreateDiffViewerEditor = (name: string, filePath: string): EditorModel => 
   meta: { name, filePath },
 })
 
+/** Review tab of the agent's pending changes; read-only, it changes the project only through accept. */
+const CreateAgentReviewEditor = (name: string): EditorModel => ({
+  type: 'agent-review',
+  meta: { name },
+})
+
 /**
  * A Global Variable List opens on its members, as a table — the same view a POU's
  * variables and the resource globals open on, and the one most edits want.
@@ -253,6 +259,8 @@ const CreateEditorObjectFromTab = (tab: TabsProps): EditorModel => {
       return CreateMonitoringEditor(name)
     case 'diff-viewer':
       return CreateDiffViewerEditor(name, elementType.filePath)
+    case 'agent-review':
+      return CreateAgentReviewEditor(name)
     case 'hmi-screen':
       return CreateHmiEditor(name, 'screen')
     case 'hmi-widget':

@@ -66,6 +66,9 @@ import { mockInstallFromRemote, mockListRemoteCatalog } from './remote-catalog-m
 const PRODUCTION_CATALOG_URL = 'https://api.autonomylogic.com'
 const CATALOG_BASE_URL = process.env.VPP_CATALOG_URL || PRODUCTION_CATALOG_URL
 
+/** The server that serves the published catalogs: vendor packages and the agent's skills. */
+export const catalogBaseUrl = (): string => CATALOG_BASE_URL
+
 /** How long the catalog fetch may take before it is abandoned. */
 const CATALOG_FETCH_TIMEOUT_MS = 15_000
 

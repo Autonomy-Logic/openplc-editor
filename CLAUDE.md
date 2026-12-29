@@ -440,9 +440,15 @@ never as HTML; a name becomes a one-line `<input>` when clicked or when its elem
 `parallelEdgeRoute` routes is drawn as the straight polyline of the `ladderRoute` edge type (`route-edge.tsx`); other
 edges stay xyflow `smoothstep`. Rendering itself writes no geometry: the panel size comes from the layout, and xyflow's
 measurements stay local; the LD editor stores the layout on any rung whose stored geometry drifted from it (a
-rename, an instance name, a changed location, a new rung: `withLaidOutGeometry`). The LD diff view lays both sides out the same way with the project's current
-variables, and marks an element whose position or size alone changed only in a rung pair that is a pure re-layout
-(`graphical-diff.ts`).
+rename, an instance name, a changed location, a new rung: `withLaidOutGeometry`).
+
+**POU diff.** A changed POU is drawn read-only by its own editor (Ladder, FBD or Monaco) under `PouDiffProvider`
+(`_features/[workspace]/editor/pou-diff/`), against a store of its own that `buildPouDiff`
+(`src/frontend/services/pou-diff/pou-diff.ts`) builds with both versions merged and `workspace.isReviewOnly` set. A
+changed Ladder rung is drawn as a "Before" copy above the new one, added and removed rungs are tinted, and a rung that
+changed place is drawn removed where it was and added where it is; FBD elements and wires are marked in place. The
+agent review and the version-control diffs (diff tab, commit history, branch merge) use the same renderer; only the
+agent review adds Accept and Reject.
 
 **LD POU canvas.** A POU is one canvas (`ld-pou-canvas`) that scrolls sideways as one, with a 44 px left gutter.
 `presentPou(layouts, visibleWidth)` (`ladder-layout/presentation.ts`) puts one right rail for every rung 24 px from

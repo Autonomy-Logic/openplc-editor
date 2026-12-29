@@ -1,10 +1,12 @@
-import { useMemo, useState } from 'react'
+import { type ReactNode, useMemo, useState } from 'react'
 import Markdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 
 import type { ChatMessage } from '../../../../../middleware/shared/ports/types'
-import { useAI } from '../../../../../middleware/shared/providers'
+import { useAI, useSystem } from '../../../../../middleware/shared/providers'
 import { trackChatRating } from '../../../../services/ai/telemetry'
 import { useOpenPLCStore } from '../../../../store'
+import { AnswerImage, AnswerLink } from './ai-answer-elements'
 import { AIChatToolSummary } from './ai-chat-tool-summary'
 import type { ChatTurn } from './ai-chat-turns'
 import { AICodeBlock } from './ai-code-block'
@@ -16,6 +18,118 @@ function getMessageText(content: ChatMessage['content']): string {
     .map((b) => b.text)
     .join('\n')
 }
+
+/** The text inside a Markdown node, without its markup. */
+const textOf = (node: ReactNode): string => {
+  if (typeof node === 'string' || typeof node === 'number') return String(node)
+  return Array.isArray(node) ? node.map(textOf).join('') : ''
+}
+
+type AnswerMarkdownProps = {
+  text: string
+  onInsertAtCursor?: (code: string) => void
+  /** Opens an http(s) link of the answer outside the editor. */
+  onOpenLink: (url: string) => void
+}
+
+/**
+ * The agent's answer as Markdown. It loads nothing from the network: an image shows as its text and address. A link
+ * never navigates the editor: it is handed to `onOpenLink`.
+ */
+const AnswerMarkdown = ({ text, onInsertAtCursor, onOpenLink }: AnswerMarkdownProps) => (
+  <Markdown
+    remarkPlugins={[remarkGfm]}
+    components={{
+      a({ href, children }) {
+        return (
+          <AnswerLink href={href} onOpenLink={onOpenLink}>
+            {children}
+          </AnswerLink>
+        )
+      },
+      img({ src, alt }) {
+        return <AnswerImage src={src} alt={alt} />
+      },
+      code({ className, children }) {
+        const match = /language-(\w+)/.exec(className || '')
+        const code = textOf(children).replace(/\n$/, '')
+        if (match) {
+          return <AICodeBlock code={code} language={match[1]} onInsertAtCursor={onInsertAtCursor} />
+        }
+        return (
+          <code className='whitespace-nowrap rounded border border-neutral-200 bg-neutral-100 px-1.5 py-px font-mono text-[11.5px] text-neutral-700 dark:border-white/10 dark:bg-white/[0.06] dark:text-neutral-200'>
+            {children}
+          </code>
+        )
+      },
+      pre({ children }) {
+        return <>{children}</>
+      },
+      p({ children }) {
+        return <p className='leading-[1.55]'>{children}</p>
+      },
+      ul({ children }) {
+        return <ul className='ml-4 list-disc space-y-0.5 text-neutral-500 dark:text-neutral-400'>{children}</ul>
+      },
+      ol({ children }) {
+        return <ol className='ml-4 list-decimal space-y-0.5 text-neutral-500 dark:text-neutral-400'>{children}</ol>
+      },
+      li({ children }) {
+        return <li className='leading-snug'>{children}</li>
+      },
+      h1({ children }) {
+        return <h3 className='text-[12px] font-semibold text-neutral-900 dark:text-white'>{children}</h3>
+      },
+      h2({ children }) {
+        return <h3 className='text-[12px] font-semibold text-neutral-900 dark:text-white'>{children}</h3>
+      },
+      h3({ children }) {
+        return <h3 className='text-[12px] font-semibold text-neutral-900 dark:text-white'>{children}</h3>
+      },
+      strong({ children }) {
+        return <strong className='font-semibold text-neutral-900 dark:text-white'>{children}</strong>
+      },
+      blockquote({ children }) {
+        return (
+          <blockquote className='border-l-2 border-neutral-300 pl-2 italic dark:border-neutral-600'>
+            {children}
+          </blockquote>
+        )
+      },
+      hr() {
+        return <hr className='my-2 border-neutral-200 dark:border-white/5' />
+      },
+      table({ children }) {
+        return (
+          <div className='-mx-1 my-1 overflow-x-auto'>
+            <table className='w-max border-collapse text-[11.5px]'>{children}</table>
+          </div>
+        )
+      },
+      thead({ children }) {
+        return <thead className='border-b border-neutral-200 dark:border-white/10'>{children}</thead>
+      },
+      tbody({ children }) {
+        return <tbody>{children}</tbody>
+      },
+      tr({ children }) {
+        return <tr className='border-b border-neutral-100 last:border-0 dark:border-white/5'>{children}</tr>
+      },
+      th({ children }) {
+        return (
+          <th className='whitespace-nowrap px-2 py-1 text-left font-semibold text-neutral-900 dark:text-white'>
+            {children}
+          </th>
+        )
+      },
+      td({ children }) {
+        return <td className='px-2 py-1 align-top'>{children}</td>
+      },
+    }}
+  >
+    {text}
+  </Markdown>
+)
 
 type AIChatTurnProps = {
   turn: ChatTurn
@@ -52,6 +166,7 @@ type AssistantBubbleProps = {
 const AssistantBubble = ({ turn, language, onInsertAtCursor, onRegenerate }: AssistantBubbleProps) => {
   const { rateMessage } = useOpenPLCStore((s) => s.aiActions)
   const ai = useAI()
+  const system = useSystem()
   const [copied, setCopied] = useState(false)
 
   const text = useMemo(() => {
@@ -101,89 +216,11 @@ const AssistantBubble = ({ turn, language, onInsertAtCursor, onRegenerate }: Ass
         )
       ) : (
         <div className='space-y-2'>
-          <Markdown
-            components={{
-              code({ className, children }) {
-                const match = /language-(\w+)/.exec(className || '')
-                const code = String((children as string) ?? '').replace(/\n$/, '')
-                if (match) {
-                  return <AICodeBlock code={code} language={match[1]} onInsertAtCursor={onInsertAtCursor} />
-                }
-                return (
-                  <code className='whitespace-nowrap rounded border border-neutral-200 bg-neutral-100 px-1.5 py-px font-mono text-[11.5px] text-neutral-700 dark:border-white/10 dark:bg-white/[0.06] dark:text-neutral-200'>
-                    {children}
-                  </code>
-                )
-              },
-              pre({ children }) {
-                return <>{children}</>
-              },
-              p({ children }) {
-                return <p className='leading-[1.55]'>{children}</p>
-              },
-              ul({ children }) {
-                return <ul className='ml-4 list-disc space-y-0.5 text-neutral-500 dark:text-neutral-400'>{children}</ul>
-              },
-              ol({ children }) {
-                return (
-                  <ol className='ml-4 list-decimal space-y-0.5 text-neutral-500 dark:text-neutral-400'>{children}</ol>
-                )
-              },
-              li({ children }) {
-                return <li className='leading-snug'>{children}</li>
-              },
-              h1({ children }) {
-                return <h3 className='text-[12px] font-semibold text-neutral-900 dark:text-white'>{children}</h3>
-              },
-              h2({ children }) {
-                return <h3 className='text-[12px] font-semibold text-neutral-900 dark:text-white'>{children}</h3>
-              },
-              h3({ children }) {
-                return <h3 className='text-[12px] font-semibold text-neutral-900 dark:text-white'>{children}</h3>
-              },
-              strong({ children }) {
-                return <strong className='font-semibold text-neutral-900 dark:text-white'>{children}</strong>
-              },
-              blockquote({ children }) {
-                return (
-                  <blockquote className='border-l-2 border-neutral-300 pl-2 italic dark:border-neutral-600'>
-                    {children}
-                  </blockquote>
-                )
-              },
-              hr() {
-                return <hr className='my-2 border-neutral-200 dark:border-white/5' />
-              },
-              table({ children }) {
-                return (
-                  <div className='-mx-1 my-1 overflow-x-auto'>
-                    <table className='w-max border-collapse text-[11.5px]'>{children}</table>
-                  </div>
-                )
-              },
-              thead({ children }) {
-                return <thead className='border-b border-neutral-200 dark:border-white/10'>{children}</thead>
-              },
-              tbody({ children }) {
-                return <tbody>{children}</tbody>
-              },
-              tr({ children }) {
-                return <tr className='border-b border-neutral-100 last:border-0 dark:border-white/5'>{children}</tr>
-              },
-              th({ children }) {
-                return (
-                  <th className='whitespace-nowrap px-2 py-1 text-left font-semibold text-neutral-900 dark:text-white'>
-                    {children}
-                  </th>
-                )
-              },
-              td({ children }) {
-                return <td className='px-2 py-1 align-top'>{children}</td>
-              },
-            }}
-          >
-            {text}
-          </Markdown>
+          <AnswerMarkdown
+            text={text}
+            onInsertAtCursor={onInsertAtCursor}
+            onOpenLink={(url) => void system.openExternalLink(url)}
+          />
           <AIChatToolSummary toolCalls={turn.toolCalls} />
         </div>
       )}

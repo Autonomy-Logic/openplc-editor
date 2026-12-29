@@ -302,6 +302,13 @@ export type EditorModel = EditorModelBase &
           filePath: string
         }
       }
+    | {
+        /** Review of the agent shell's pending changes. */
+        type: 'agent-review'
+        meta: {
+          name: string
+        }
+      }
   )
 
 // ---------------------------------------------------------------------------

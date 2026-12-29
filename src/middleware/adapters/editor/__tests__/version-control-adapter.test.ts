@@ -8,15 +8,6 @@ import {
 } from '../../../shared/ports/version-control-port'
 import { createEditorVersionControlAdapter } from '../version-control-adapter'
 
-const computeGraphicalDiffImpl = jest.fn((_original: string, _current: string, _path: string) => ({
-  isLadder: true,
-}))
-
-jest.mock('../../../../backend/shared/utils/graphical-diff', () => ({
-  computeGraphicalDiff: (original: string, current: string, path: string) =>
-    computeGraphicalDiffImpl(original, current, path),
-}))
-
 /** Every channel the adapter binds, so a missing one is a deliberate act in a test. */
 const CHANNELS = [
   'edgeVcListBranches',
@@ -202,18 +193,6 @@ describe('the calls reach the right channel with the right arguments', () => {
     bridge.edgeVcDropStash.mockResolvedValueOnce({ ok: true, data: null })
 
     await expect(createEditorVersionControlAdapter().dropStash('p1', 's1')).resolves.toBeUndefined()
-  })
-})
-
-describe('the graphical diff', () => {
-  it('runs locally, on the shared implementation', () => {
-    const vc = createEditorVersionControlAdapter()
-
-    const result = vc.computeGraphicalDiff('<before/>', '<after/>', 'pous/programs/main.xml')
-
-    // Synchronous, pure computation over content the caller already holds — no need to cross IPC.
-    expect(computeGraphicalDiffImpl).toHaveBeenCalledWith('<before/>', '<after/>', 'pous/programs/main.xml')
-    expect(result).toEqual({ isLadder: true })
   })
 })
 

@@ -92,6 +92,8 @@ export type WorkspaceState = {
     plcFilters: PlcFilters
     // Debug state (union of editor + web fields)
     isDebuggerVisible: boolean
+    /** True in a store that only shows a version of the project for review: every editor is read-only. */
+    isReviewOnly: boolean
     debuggerTargetIp: string | null
     debugCContent: string | null
     debugVariableIndexes: Map<string, number>

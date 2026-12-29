@@ -251,6 +251,7 @@ function getLayer(filePath: string): LayerName | null {
   if (rel.startsWith('frontend/components/')) return 'components'
   if (rel.startsWith('frontend/data/')) return 'data'
   if (rel.startsWith('frontend/utils/')) return 'utils'
+  if (rel.startsWith('frontend/vendor/')) return 'utils'
 
   // Shared type definitions (Zod schemas, PLC type contracts)
   if (rel.startsWith('types/')) return 'types'
@@ -396,6 +397,14 @@ const KNOWN_EXCEPTIONS: Record<string, LayerName[]> = {
   // Ladder slice — needs nodesBuilder + defaultCustomNodesStyles for rung creation, removeElements and
   // deriveHandleBranches; layout comes from middleware/shared/utils/ladder-layout
   'frontend/store/slices/ladder/slice.ts': ['components'],
+  // Ladder text form — builds contacts, coils and blocks with nodesBuilder, the same builders the editor uses
+  'frontend/store/slices/ladder/utils/rung-text.ts': ['components'],
+  // FBD text form — builds blocks, variables, connectors and comments with the FBD editor's own node builders.
+  'frontend/store/slices/fbd/utils/fbd-text.ts': ['components'],
+  // "Update block" of the FBD and Ladder editors — rebuilds a block with the editors' own node builders, branch
+  // reconciliation and lookups, so the editors and the agent shell update a block the same way
+  'frontend/store/slices/fbd/utils/update-block.ts': ['components'],
+  'frontend/store/slices/ladder/utils/update-block.ts': ['components'],
   // AI rung-spec builder — needs nodesBuilder and connectNodes to turn a logical rung spec into a real
   // xyflow graph, same as the interactive editor does; layout comes from ladder-layout
   'frontend/store/slices/ladder/utils/rung-spec.ts': ['components'],
@@ -460,6 +469,14 @@ const KNOWN_EXCEPTIONS: Record<string, LayerName[]> = {
   // conversion logic itself stays local (mirrors compiler-adapter.ts's
   // portToSchemaProjectData) and has no other backend-shared dependency.
   'frontend/services/export-actions.ts': ['backend-shared'],
+  // Agent shell Ladder files — a rung the text form cannot express is shown read-only with the ST the compiler's
+  // own LD walker emits for it (`emitLdBody`), so the agent reads what the build would produce.
+  'frontend/services/ai-shell/ladder-file.ts': ['backend-shared'],
+  // Agent shell EtherCAT commands — add a slave the way the bus screen does (`enrichDeviceData`, the default slave
+  // configuration) and check the result against the project file's own schema, so both produce the same project.
+  'frontend/services/ai-shell/commands/ethercat-commands.ts': ['backend-shared'],
+  // A read-only FBD body shows the ST the FBD walker emits for it (`emitFbdBody`).
+  'frontend/services/ai-shell/fbd-file.ts': ['backend-shared'],
   // I/O image diagnostics — reads the compile pipeline's own sizer and the two
   // emitters it feeds (`computeIoImage`, `generateImageConf`,
   // `generateProcessImageDefines`). The point of the tool is to answer what a

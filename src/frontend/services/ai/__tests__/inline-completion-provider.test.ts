@@ -33,8 +33,6 @@ function makePort(stream: CompletionStream): FakePort {
       requests.push(params)
       return stream(params, signal)
     },
-    streamChat: unreachable,
-    streamChatEvents: unreachable,
     fetchEntitlements: unreachable,
     fetchUsage: unreachable,
     fetchCredits: unreachable,

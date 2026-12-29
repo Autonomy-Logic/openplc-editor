@@ -3,12 +3,18 @@
 
 const CANCELED = 'Canceled'
 
+/** What a diff editor rejects with when its texts are disposed while their diff is still being computed. */
+const ABANDONED_DIFF = 'no diff result available'
+
 /**
  * Monaco's own cancellation signal: `CancellationError` and the legacy
- * `canceled()` helper both set name and message to `Canceled`.
+ * `canceled()` helper both set name and message to `Canceled`. A diff editor
+ * closed before its diff arrives rejects with a plain error instead.
  */
 export function isMonacoCancellation(reason: unknown): boolean {
-  return reason instanceof Error && reason.name === CANCELED && reason.message === CANCELED
+  if (!(reason instanceof Error)) return false
+  if (reason.name === 'Error' && reason.message === ABANDONED_DIFF) return true
+  return reason.name === CANCELED && reason.message === CANCELED
 }
 
 /**

@@ -30,8 +30,8 @@ function installBridge(): Bridge {
   live.error.clear()
 
   const value: Bridge = {
-    edgeAiFetchEntitlements: jest.fn().mockResolvedValue({ ok: true, data: { acu: { monthlyAcu: 100 } } }),
-    edgeAiFetchUsage: jest.fn().mockResolvedValue({ ok: true, data: { acu: { used: 4 } } }),
+    edgeAiFetchEntitlements: jest.fn().mockResolvedValue({ ok: true, data: { credits: { monthlyCredits: 100 } } }),
+    edgeAiFetchUsage: jest.fn().mockResolvedValue({ ok: true, data: { credits: { used: 4 } } }),
     edgeAiFetchCredits: jest.fn().mockResolvedValue({ ok: true, data: { credits_used: 1, credits_total: 500 } }),
     edgeAiWarm: jest.fn().mockResolvedValue({ ok: true, data: null }),
     edgeAiSendTelemetry: jest.fn().mockResolvedValue({ ok: true, data: null }),
@@ -40,6 +40,7 @@ function installBridge(): Bridge {
     edgeAiCreateConversation: jest.fn(),
     edgeAiRenameConversation: jest.fn(),
     edgeAiDeleteConversation: jest.fn().mockResolvedValue({ ok: true, data: null }),
+    edgeAiClearConversations: jest.fn().mockResolvedValue({ ok: true, data: null }),
     edgeAiStreamStart: jest.fn().mockResolvedValue({ ok: true, data: { streamId: 'stream-1' } }),
     edgeAiStreamAbort: jest.fn().mockResolvedValue({ ok: true, data: null }),
     onEdgeAiStreamEvent: jest.fn((callback: (payload: EventPayload) => void) => {
@@ -76,6 +77,13 @@ const adapter = () => createEditorAIAdapter(CONFIG)
 
 const delta = (text: string): AISSEEvent => ({ type: 'content_block_delta', delta: text })
 
+const COMPLETION = { prefix: 'a', suffix: 'b', language: 'st' as const }
+
+/** The completion stream, with each text it yields seen as the frame that carried it. */
+async function* completionEvents(signal?: AbortSignal): AsyncGenerator<AISSEEvent, void, unknown> {
+  for await (const text of adapter().streamCompletion(COMPLETION, signal)) yield delta(text)
+}
+
 beforeEach(() => {
   jest.clearAllMocks()
   bridge = installBridge()
@@ -97,7 +105,7 @@ describe('the feature config the composition root supplied', () => {
 
 describe('frames that arrive before the consumer pulls', () => {
   it('are queued rather than dropped', async () => {
-    const iterator = adapter().streamChatEvents({ messages: [] })
+    const iterator = completionEvents()
     const first = iterator.next()
 
     // Parked on an empty queue at this point, so everything below lands with nobody
@@ -105,15 +113,10 @@ describe('frames that arrive before the consumer pulls', () => {
     await settle()
 
     emitEvent(delta('one'))
-    emitEvent({ type: 'tool_use', id: 't1', name: 'create_pou', input: { name: 'Main' } })
     emitEvent(delta('two'))
     emitEnd()
 
     await expect(first).resolves.toEqual({ done: false, value: delta('one') })
-    await expect(iterator.next()).resolves.toEqual({
-      done: false,
-      value: { type: 'tool_use', id: 't1', name: 'create_pou', input: { name: 'Main' } },
-    })
     await expect(iterator.next()).resolves.toEqual({ done: false, value: delta('two') })
     await expect(iterator.next()).resolves.toEqual({ done: true, value: undefined })
   })
@@ -130,7 +133,7 @@ describe('frames that arrive before the consumer pulls', () => {
       return Promise.resolve({ ok: true, data: { streamId: 'stream-1' } })
     })
 
-    const iterator = adapter().streamChatEvents({ messages: [] })
+    const iterator = completionEvents()
     const first = iterator.next()
 
     await settle()
@@ -141,7 +144,7 @@ describe('frames that arrive before the consumer pulls', () => {
   })
 
   it('ignores frames belonging to another live stream', async () => {
-    const iterator = adapter().streamChatEvents({ messages: [] })
+    const iterator = completionEvents()
     const first = iterator.next()
 
     await settle()
@@ -157,7 +160,7 @@ describe('frames that arrive before the consumer pulls', () => {
   })
 
   it('drops a frame this build cannot read rather than losing the whole answer', async () => {
-    const iterator = adapter().streamChatEvents({ messages: [] })
+    const iterator = completionEvents()
     const first = iterator.next()
 
     await settle()
@@ -170,36 +173,21 @@ describe('frames that arrive before the consumer pulls', () => {
   })
 
   it('ends on message_stop without waiting for anything else', async () => {
-    const iterator = adapter().streamChatEvents({ messages: [] })
+    const iterator = completionEvents()
     const first = iterator.next()
 
     await settle()
     emitEvent({ type: 'message_stop', stopReason: 'end_turn' })
 
-    await expect(first).resolves.toEqual({ done: false, value: { type: 'message_stop', stopReason: 'end_turn' } })
-    await expect(iterator.next()).resolves.toEqual({ done: true, value: undefined })
+    await expect(first).resolves.toEqual({ done: true, value: undefined })
     expect(listenerCount()).toBe(0)
-  })
-
-  it('carries the conversation id the backend assigned', async () => {
-    const iterator = adapter().streamChatEvents({ messages: [], projectId: 'p1' })
-    const first = iterator.next()
-
-    await settle()
-    emitEvent({ type: 'conversation_started', conversationId: 'c1', conversationTitle: 'Ladder help' })
-    emitEnd()
-
-    await expect(first).resolves.toEqual({
-      done: false,
-      value: { type: 'conversation_started', conversationId: 'c1', conversationTitle: 'Ladder help' },
-    })
   })
 })
 
 describe('stopping a stream', () => {
   it('tells the server to stop and detaches every listener', async () => {
     const controller = new AbortController()
-    const iterator = adapter().streamChatEvents({ messages: [] }, controller.signal)
+    const iterator = completionEvents(controller.signal)
     const first = iterator.next()
 
     await settle()
@@ -215,7 +203,7 @@ describe('stopping a stream', () => {
 
     controller.abort()
 
-    const iterator = adapter().streamChatEvents({ messages: [] }, controller.signal)
+    const iterator = completionEvents(controller.signal)
 
     await expect(iterator.next()).resolves.toEqual({ done: true, value: undefined })
     expect(bridge.edgeAiStreamStart).not.toHaveBeenCalled()
@@ -232,7 +220,7 @@ describe('stopping a stream', () => {
       return Promise.resolve({ ok: true, data: { streamId: 'stream-1' } })
     })
 
-    const iterator = adapter().streamChatEvents({ messages: [] }, controller.signal)
+    const iterator = completionEvents(controller.signal)
 
     await expect(iterator.next()).resolves.toEqual({ done: true, value: undefined })
     expect(bridge.edgeAiStreamAbort).toHaveBeenCalledWith('stream-1')
@@ -241,7 +229,7 @@ describe('stopping a stream', () => {
 
   it('cancels and unsubscribes when the caller breaks out of its loop early', async () => {
     const controller = new AbortController()
-    const events = adapter().streamChatEvents({ messages: [] }, controller.signal)
+    const events = completionEvents(controller.signal)
 
     const read = (async () => {
       for await (const event of events) {
@@ -258,7 +246,7 @@ describe('stopping a stream', () => {
   })
 
   it('does not cancel a stream that ended on its own', async () => {
-    const iterator = adapter().streamChatEvents({ messages: [] })
+    const iterator = completionEvents()
     const first = iterator.next()
 
     await settle()
@@ -273,7 +261,7 @@ describe('stopping a stream', () => {
 
     delete bridge.edgeAiStreamAbort
 
-    const iterator = adapter().streamChatEvents({ messages: [] }, controller.signal)
+    const iterator = completionEvents(controller.signal)
     const first = iterator.next()
 
     await settle()
@@ -288,7 +276,7 @@ describe('stopping a stream', () => {
 
     bridge.edgeAiStreamAbort.mockRejectedValue(new Error('window closed'))
 
-    const iterator = adapter().streamChatEvents({ messages: [] }, controller.signal)
+    const iterator = completionEvents(controller.signal)
     const first = iterator.next()
 
     await settle()
@@ -310,7 +298,7 @@ describe('a refusal becomes the error the shared UI branches on', () => {
       reactivateUrl: 'https://edge.example/billing',
     }
 
-    const iterator = adapter().streamChatEvents({ messages: [] })
+    const iterator = completionEvents()
     const first = iterator.next()
 
     await settle()
@@ -359,7 +347,7 @@ describe('a refusal becomes the error the shared UI branches on', () => {
   })
 
   it('throws on an error frame instead of yielding it, as the web transport does', async () => {
-    const iterator = adapter().streamChatEvents({ messages: [] })
+    const iterator = completionEvents()
     const first = iterator.next()
 
     await settle()
@@ -388,14 +376,14 @@ describe('an answer this build cannot read', () => {
   it('is refused when a stream is opened without an id to abort it by', async () => {
     bridge.edgeAiStreamStart.mockResolvedValueOnce({ ok: true, data: { streamId: '' } })
 
-    const iterator = adapter().streamChatEvents({ messages: [] })
+    const iterator = completionEvents()
 
     await expect(iterator.next()).rejects.toBeInstanceOf(AIRequestError)
     expect(listenerCount()).toBe(0)
   })
 
   it('is refused when a reported stream failure is unreadable', async () => {
-    const iterator = adapter().streamChatEvents({ messages: [] })
+    const iterator = completionEvents()
     const first = iterator.next()
 
     await settle()
@@ -425,7 +413,7 @@ describe('a main process that predates this renderer', () => {
   it('reports missing stream channels without leaving a listener behind', async () => {
     delete bridge.onEdgeAiStreamEnd
 
-    const iterator = adapter().streamChatEvents({ messages: [] })
+    const iterator = completionEvents()
 
     await expect(iterator.next()).rejects.toBeInstanceOf(AIRequestError)
     expect(listenerCount()).toBe(0)
@@ -442,25 +430,7 @@ describe('a main process that predates this renderer', () => {
   })
 })
 
-describe('the prose views are derived from the structured one', () => {
-  it('yields only the text of a chat answer', async () => {
-    const chunks: string[] = []
-    const reading = (async () => {
-      for await (const text of adapter().streamChat({ messages: [] })) {
-        chunks.push(text)
-      }
-    })()
-
-    await settle()
-    emitEvent(delta('Hello'))
-    emitEvent({ type: 'tool_use', id: 't1', name: 'read_pou', input: {} })
-    emitEvent(delta(' world'))
-    emitEnd()
-    await reading
-
-    expect(chunks).toEqual(['Hello', ' world'])
-  })
-
+describe('the completion stream', () => {
   it('yields only the text of a completion, and asks for the completion route', async () => {
     const chunks: string[] = []
     const reading = (async () => {
@@ -522,6 +492,22 @@ describe('stored conversations', () => {
       { id: 'c1', title: 'Ladder help', updatedAt: '2026-01-02T03:04:05Z', projectId: 'p1' },
     ])
     expect(bridge.edgeAiListConversations).toHaveBeenCalledWith({ projectId: 'p1', limit: 10 })
+  })
+
+  it('passes the kind filter and keeps the kind and the absent project of an agent conversation', async () => {
+    bridge.edgeAiListConversations.mockResolvedValueOnce({
+      ok: true,
+      data: {
+        conversations: [
+          { id: 'c2', title: 'Build it', updatedAt: '2026-01-02T03:04:05Z', projectId: null, kind: 'agent' },
+        ],
+      },
+    })
+
+    await expect(adapter().conversations?.list({ kind: 'agent' })).resolves.toEqual([
+      { id: 'c2', title: 'Build it', updatedAt: '2026-01-02T03:04:05Z', projectId: null, kind: 'agent' },
+    ])
+    expect(bridge.edgeAiListConversations).toHaveBeenCalledWith({ kind: 'agent' })
   })
 
   it('asks for every conversation when the caller named no filter', async () => {
@@ -598,6 +584,11 @@ describe('stored conversations', () => {
     await expect(adapter().conversations?.remove('c1')).resolves.toBeUndefined()
     expect(bridge.edgeAiDeleteConversation).toHaveBeenCalledWith('c1')
   })
+
+  it("clears a project's agent conversations, passing the options through", async () => {
+    await expect(adapter().conversations?.clear({ projectId: 'p1', kind: 'agent' })).resolves.toBeUndefined()
+    expect(bridge.edgeAiClearConversations).toHaveBeenCalledWith({ projectId: 'p1', kind: 'agent' })
+  })
 })
 
 describe('a buffered read under an abort signal', () => {
@@ -624,7 +615,7 @@ describe('a buffered read under an abort signal', () => {
     await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
 
     // The late answer has nowhere to go and must not throw.
-    answer({ ok: true, data: { acu: { monthlyAcu: 100 } } })
+    answer({ ok: true, data: { credits: { monthlyCredits: 100 } } })
     await settle()
   })
 
@@ -639,8 +630,8 @@ describe('the buffered read routes', () => {
   it('hand back the payload the main process already validated', async () => {
     const ai = adapter()
 
-    await expect(ai.fetchEntitlements()).resolves.toEqual({ acu: { monthlyAcu: 100 } })
-    await expect(ai.fetchUsage()).resolves.toEqual({ acu: { used: 4 } })
+    await expect(ai.fetchEntitlements()).resolves.toEqual({ credits: { monthlyCredits: 100 } })
+    await expect(ai.fetchUsage()).resolves.toEqual({ credits: { used: 4 } })
     await expect(ai.fetchCredits()).resolves.toEqual({ credits_used: 1, credits_total: 500 })
   })
 })

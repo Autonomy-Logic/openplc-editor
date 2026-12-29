@@ -14,6 +14,8 @@ export interface PlatformCapabilities {
   hasEdgeAccount: boolean
   /** The build is UNUSABLE without an Edge account, so the sign-in dialog is forced open. The editor is not: it works offline on local projects. */
   requiresEdgeAccount: boolean
+  /** The account UI is off, but the page may still hold an Edge session (web local-project mode); the assistant then reads the account id without any sign-in UI. */
+  hasEdgeSessionWithoutAccountUi?: boolean
 
   /** True if the app can detect local serial/communication ports. */
   hasLocalSerialPorts: boolean

@@ -2,6 +2,7 @@ import { createStore } from 'zustand/vanilla'
 
 import type { PLCProjectData, PLCVariable } from '../../../middleware/shared/ports/types'
 import { createAISlice } from '../slices/ai'
+import { createAIShellSlice } from '../slices/ai-shell'
 import { createConsoleSlice } from '../slices/console/slice'
 import { createDeviceSlice } from '../slices/device/slice'
 import { createEditorSlice } from '../slices/editor/slice'
@@ -39,6 +40,7 @@ function makeStore() {
     ...createHistorySlice(...args),
     ...createVersionControlSlice(...args),
     ...createAISlice(...args),
+    ...createAIShellSlice(...args),
     ...createHmiDesignerSlice(...args),
     ...createRuntimeProvisioningSlice(...args),
     ...createSharedSlice(...args),

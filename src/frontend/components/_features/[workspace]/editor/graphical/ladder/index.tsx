@@ -38,8 +38,8 @@ import { graphicalElementModalFor } from '../../../../../../store/slices/modal'
 import { scheduleFlowWriteBack } from '../../../../../../store/slices/shared/flow-writeback'
 import { cn } from '../../../../../../utils/cn'
 import { idsInVerticalView } from '../../../../../../utils/debug-diagram-viewport'
-import { hasLegacyInOutOutputHandle } from '../../../../../../utils/graphical/in-out-pin-rules'
-import { BlockNode, BlockNodeData } from '../../../../../_atoms/graphical-editor/ladder/block'
+import { blockDivergesFromDefinition } from '../../../../../../utils/graphical/block-definition'
+import { BlockNode } from '../../../../../_atoms/graphical-editor/ladder/block'
 import { CoilNode } from '../../../../../_atoms/graphical-editor/ladder/coil'
 import { ContactNode } from '../../../../../_atoms/graphical-editor/ladder/contact'
 import { useLadderThemePalette } from '../../../../../_atoms/graphical-editor/ladder/rung-view'
@@ -50,6 +50,7 @@ import {
   useLadderPouCanvasValue,
 } from '../../../../../_molecules/graphical-editor/ladder/rung/pou-canvas'
 import { Rung } from '../../../../../_organisms/graphical-editor/ladder/rung'
+import { usePouDiff } from '../../pou-diff/context'
 import { useBoundPou, useIsGraphicalEditorActive } from '../active-context'
 import BlockElement from '../elements/ladder/block'
 import CoilElement from '../elements/ladder/coil'
@@ -175,6 +176,14 @@ export default function LadderEditor() {
   const updateModelLadder = ladderSelectors.useUpdateModelLadder()
 
   const rungs = useMemo(() => flow?.rungs ?? [], [flow?.rungs])
+  const pouDiff = usePouDiff()
+  const rungNumbers = useMemo(() => {
+    let next = 0
+    return rungs.map((rung) => {
+      const mark = pouDiff?.diff.rungs.get(rung.id)?.mark
+      return mark === 'before' || mark === 'removed' ? next : next++
+    })
+  }, [rungs, pouDiff])
   const flowUpdated = flow?.updated || false
 
   const [activeId, setActiveId] = useState<UniqueIdentifier | null>(null)
@@ -204,51 +213,7 @@ export default function LadderEditor() {
 
     for (const rung of flow.rungs) {
       for (const node of rung.nodes) {
-        const variant = (node.data as BlockNodeData<BlockVariant>)?.variant
-        if (!variant) continue
-
-        const libMatch = userLibraries.find((lib) => lib.name === variant.name && lib.type === variant.type)
-        if (!libMatch) continue
-
-        const originalPou = pous.find((pou) => pou.name === libMatch.name)
-        if (!originalPou) continue
-
-        const originalVariables = originalPou.interface?.variables ?? []
-        const originalInOut = originalVariables.filter((variable) =>
-          ['input', 'output', 'inOut'].includes(variable.class || ''),
-        )
-
-        const currentVariables = variant.variables.filter(
-          (variable) =>
-            ['input', 'output', 'inOut'].includes(variable.class || '') &&
-            !['OUT', 'EN', 'ENO'].includes(variable.name),
-        )
-
-        const formatVariable = (variable: {
-          name: string
-          class?: string
-          type: { definition: string; value: string }
-        }) => `${variable.name}|${variable.class}|${variable.type.definition}|${variable.type.value?.toLowerCase()}`
-
-        if (originalPou.pouType === 'function') {
-          const outVariable = variant.variables.find((v) => v.name === 'OUT')
-          const outType = outVariable?.type?.value?.toUpperCase()
-          const returnType = originalPou.interface?.returnType?.toUpperCase()
-          if (!outType || !returnType || outType !== returnType) {
-            divergences.push(`${rung.id}:${node.id}`)
-            continue
-          }
-        }
-
-        const currentMap = new Map(currentVariables.map((variable) => [formatVariable(variable), true]))
-        const hasDivergence =
-          originalInOut?.length !== currentVariables.length ||
-          !originalInOut?.every((variable) => currentMap.has(formatVariable(variable))) ||
-          hasLegacyInOutOutputHandle(node)
-
-        if (hasDivergence) {
-          divergences.push(`${rung.id}:${node.id}`)
-        }
+        if (blockDivergesFromDefinition(node, userLibraries, pous)) divergences.push(`${rung.id}:${node.id}`)
       }
     }
 
@@ -461,7 +426,7 @@ export default function LadderEditor() {
                   <Rung
                     key={rung.id}
                     id={rung.id}
-                    index={index}
+                    index={rungNumbers[index] ?? index}
                     rung={rung}
                     className={cn({
                       'opacity-35':

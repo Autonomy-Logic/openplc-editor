@@ -362,6 +362,50 @@ describe('buildRungFromSpec', () => {
   })
 })
 
+describe('buildRungFromSpec with literals on block pins', () => {
+  const addWith = (pins: { pin: string; variable: string }[]) =>
+    buildRungFromSpec({
+      rungId: 'r1',
+      spec: { elements: [{ kind: 'block', blockType: 'ADD', pins }] },
+      variables: [makeVariable('Sum', 'dint')],
+      resolveBlock,
+    })
+
+  it('binds a literal to an input pin of a compatible type, as the editor stores a typed literal', () => {
+    const result = addWith([
+      { pin: 'IN1', variable: '5' },
+      { pin: 'IN2', variable: '7' },
+      { pin: 'OUT', variable: 'Sum' },
+    ])
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    const block = result.rung.nodes.find((n) => n.type === 'block')
+    const connected: unknown = block?.data.connectedVariables
+    expect(connected).toEqual(
+      expect.arrayContaining([
+        { handleId: 'IN1', type: 'input', variable: { name: '5' } },
+        { handleId: 'IN2', type: 'input', variable: { name: '7' } },
+      ]),
+    )
+  })
+
+  it('refuses a literal on an output pin, an unescaped string literal and a literal of another type', () => {
+    const result = addWith([
+      { pin: 'IN1', variable: "'it's'" },
+      { pin: 'IN2', variable: 'TRUE' },
+      { pin: 'OUT', variable: '3' },
+    ])
+
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.errors).toHaveLength(3)
+    expect(result.errors[0]).toMatch(/"'it's'" is not a valid string literal for pin "IN1"/)
+    expect(result.errors[1]).toMatch(/literal "TRUE" is not compatible with pin "IN2" \(DINT\)/)
+    expect(result.errors[2]).toMatch(/pin "OUT" is an output and cannot be bound to the literal "3"/)
+  })
+})
+
 describe('rungToSpec', () => {
   it('round-trips a series rung built from a spec', () => {
     const start = makeVariable('Start')

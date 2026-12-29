@@ -3,11 +3,9 @@
  * don't survive the crossing; `unwrap` rebuilds the typed errors from the plain data reported.
  */
 
-import { computeGraphicalDiff as computeGraphicalDiffImpl } from '../../../backend/shared/utils/graphical-diff'
 import type {
   BranchDiffWithBase,
   Commit,
-  GraphicalDiffResult,
   ListCommitsOptions,
   MergeResult,
   SwitchBranchStrategy,
@@ -151,10 +149,5 @@ export function createEditorVersionControlAdapter(): VersionControlPort {
       commitMessage?: string
       resolutions?: Record<string, string>
     }): Promise<MergeResult> => merge(params),
-
-    // Stays in the renderer: pure and synchronous, and the shared module keeps desktop and web
-    // producing the same diff from the same bytes.
-    computeGraphicalDiff: (originalContent: string, currentContent: string, filePath: string): GraphicalDiffResult =>
-      computeGraphicalDiffImpl(originalContent, currentContent, filePath),
   }
 }

@@ -142,6 +142,42 @@ describe('useAssistantAccess', () => {
 
     await waitFor(() => expect(result.current.needsSignIn).toBe(true))
   })
+
+  describe('with a session but no account UI (web local-project mode)', () => {
+    const LOCAL = { ...WEB_CAPABILITIES, hasEdgeAccount: false, hasEdgeSessionWithoutAccountUi: true }
+
+    it('names the signed-in account without gating anything', async () => {
+      const account = fakeAccount({ status: 'signed-in', user: ADA })
+      const { result } = renderHook(() => useAssistantAccess(LOCAL, account.port))
+
+      expect(result.current.ready).toBe(true)
+      await waitFor(() => expect(result.current.userId).toBe('u1'))
+      expect(result.current.needsSignIn).toBe(false)
+    })
+
+    it('stays without an account when no one is signed in', async () => {
+      const account = fakeAccount({ status: 'no-session' })
+      const { result } = renderHook(() => useAssistantAccess(LOCAL, account.port))
+
+      await waitFor(() => expect(account.reads()).toBe(1))
+      expect(result.current.userId).toBeNull()
+      expect(result.current.needsSignIn).toBe(false)
+      expect(result.current.noteRefusal(401)).toBe(false)
+    })
+
+    it('reads nothing when the platform has no such session', async () => {
+      const account = fakeAccount({ status: 'signed-in', user: ADA })
+      const { result } = renderHook(() =>
+        useAssistantAccess({ ...WEB_CAPABILITIES, hasEdgeAccount: false }, account.port),
+      )
+
+      await act(async () => {
+        await Promise.resolve()
+      })
+      expect(account.reads()).toBe(0)
+      expect(result.current.userId).toBeNull()
+    })
+  })
 })
 
 describe('AIChatSignInNotice', () => {

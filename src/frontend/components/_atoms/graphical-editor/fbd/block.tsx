@@ -2,14 +2,13 @@ import { FocusEvent, memo, useEffect, useMemo, useRef, useState } from 'react'
 
 import type { PLCVariable } from '../../../../../middleware/shared/ports/types'
 import { RefreshIcon } from '../../../../assets/icons/interface/Refresh'
+import { useIsEditingLocked } from '../../../../hooks/use-editing-lock'
+import { usePouSnapshot } from '../../../../hooks/use-pou-snapshot'
 import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../store'
+import { updateFbdBlockToDefinition } from '../../../../store/slices/fbd/utils/update-block'
 import { checkVariableName } from '../../../../store/slices/project/validation/variables'
 import { cn } from '../../../../utils/cn'
-import {
-  ambiguousInOutFeeds,
-  legacyInOutSourcePinIds,
-  rewireInOutReads,
-} from '../../../../utils/graphical/in-out-pin-rules'
+import { legacyInOutSourcePinIds } from '../../../../utils/graphical/in-out-pin-rules'
 import { isLegalIdentifier } from '../../../../utils/keywords'
 import { newUuid } from '../../../../utils/new-uuid'
 import { toast } from '../../../_features/[app]/toast/use-toast'
@@ -20,13 +19,8 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../../
 import { BlockOutputDebugBadges } from '../block-output-debug-badges'
 import { InOutPinMarker } from '../in-out-pin-marker'
 import { BlockVariant } from '../types/block'
-import {
-  blockInputVariables,
-  blockOutputVariables,
-  getBlockDocumentation,
-  getVariableRestrictionType,
-  inOutVariableNames,
-} from '../utils'
+import { useRemeasureHandles } from '../use-remeasure-handles'
+import { blockInputVariables, blockOutputVariables, getBlockDocumentation, inOutVariableNames } from '../utils'
 import { FbdBlockFrame } from './block-visual'
 import { buildBlockNode } from './buildNodes'
 import { CustomHandle, type CustomHandleProps } from './handle'
@@ -76,6 +70,7 @@ export const BlockNodeElement = <T extends object>({
   scale?: number
 }) => {
   const store = useOpenPLCStoreApi()
+  const isEditingLocked = useIsEditingLocked()
   const pouName = useBoundPou()
   const editor = useBoundEditorModel()
   const { updateModelVariables, updateModelFBD } = useOpenPLCStore((state) => state.editorActions)
@@ -324,7 +319,7 @@ export const BlockNodeElement = <T extends object>({
         placeholder='???'
         className='absolute bg-transparent outline-none'
         style={FBD_BLOCK_TYPE_STYLE}
-        disabled={disabled}
+        disabled={disabled || isEditingLocked}
         onFocus={handleFocusInput}
         onBlur={() => inputNameFocus && handleNameInputOnBlur()}
         onKeyDown={(e) => e.key === 'Enter' && inputNameRef.current?.blur()}
@@ -399,9 +394,12 @@ const Block = <T extends object>(block: BlockProps<T>) => {
   const { type: blockType, name: blockVariantName } = (data.variant as BlockVariant) ?? DEFAULT_BLOCK_TYPE
   const documentation = getBlockDocumentation(data.variant as BlockVariant)
 
+  const isEditingLocked = useIsEditingLocked()
   const [blockVariableValue, setBlockVariableValue] = useState<string>('')
   const [wrongVariable, setWrongVariable] = useState<boolean>(false)
   const [hoveringBlock, setHoveringBlock] = useState(false)
+  useRemeasureHandles(id, data.handles)
+  const { captureAndPush } = usePouSnapshot()
 
   const { rung, node, variables } = getFBDPouVariablesRungNodeAndEdges(pouName, pous, flow ? [flow] : [], {
     nodeId: id ?? '',
@@ -616,110 +614,19 @@ const Block = <T extends object>(block: BlockProps<T>) => {
   }
 
   const handleUpdateDivergence = () => {
-    const { fbdFlows, libraries } = store.getState()
-    const { rung, node, pou } = getFBDPouVariablesRungNodeAndEdges(pouName, pous, fbdFlows, {
-      nodeId: id,
+    const { fbdFlows, libraries, project } = store.getState()
+    const rung = fbdFlows.find((flow) => flow.name === pouName)?.rung
+    if (!rung) return
+
+    const update = updateFbdBlockToDefinition(rung, id, {
+      pouName,
+      project: project.data,
+      userLibraries: libraries.user,
     })
-    if (!pou || !rung || !node) return
+    if (!update) return
 
-    const variant = (node.data as BlockNodeData<BlockVariant>)?.variant
-    if (!variant) return
-
-    const libMatch = libraries.user.find((lib) => lib.name === variant.name && lib.type === variant.type)
-    if (!libMatch) return
-
-    const libPou = pous.find((pou) => pou.name === libMatch.name)
-    if (!libPou) return
-
-    const blockVariant = node.data.variant as BlockVariant
-    const newNodeVariables = (libPou.interface?.variables ?? []).map((variable) => {
-      let newType
-      switch (variable.type.definition) {
-        case 'array':
-          newType = {
-            ...variable.type,
-            value: variable.type.value.toUpperCase(),
-            data: variable.type.data,
-          }
-          break
-        case 'base-type':
-          newType = {
-            value: variable.type.value.toUpperCase(),
-            definition: 'base-type',
-          }
-          break
-        case 'user-data-type':
-          newType = {
-            value: variable.type.value.toUpperCase(),
-            definition: 'user-data-type',
-          }
-          break
-        case 'derived':
-          newType = {
-            value: variable.type.value.toUpperCase(),
-            definition: 'derived',
-          }
-          break
-        default:
-          newType = variable.type
-      }
-      return {
-        ...variable,
-        type: newType,
-      }
-    })
-
-    if (libPou.pouType === 'function') {
-      const variable = getVariableRestrictionType(libPou.interface?.returnType ?? '')
-      const hasOut = newNodeVariables.some((v) => v.name === 'OUT')
-      if (!hasOut)
-        newNodeVariables.push({
-          id: 'OUT',
-          name: 'OUT',
-          class: 'output',
-          type: {
-            definition: variable.definition ?? 'derived',
-            value: (libPou.interface?.returnType ?? '').toUpperCase(),
-          },
-          location: '',
-          documentation: '',
-          debug: false,
-        })
-    }
-
-    const updatedNewNode = buildBlockNode({
-      id: `BLOCK_${newUuid()}`,
-      position: {
-        x: node.position.x,
-        y: node.position.y,
-      },
-      variant: { name: libPou.name, type: blockVariant.type, variables: newNodeVariables },
-      executionControl: (node.data as BlockNodeData<BlockVariant>).executionControl,
-    })
-    updatedNewNode.data = {
-      ...updatedNewNode.data,
-      variable: variables.selected ?? { name: '' },
-    }
-
-    if (!pou || !rung || !node) return
-
-    const newNode = { ...updatedNewNode }
-
-    const originalNodeInputs = blockInputVariables((node.data.variant as BlockVariant).variables)
-    const originalNodeSources = blockOutputVariables((node.data.variant as BlockVariant).variables)
-
-    const updatedInputVariables = blockInputVariables(newNode.data.variant.variables)
-    const updatedOutputVariables = blockOutputVariables(newNode.data.variant.variables)
-
-    let newNodes = [...rung.nodes]
-    newNodes = newNodes.map((nodeItem) => (nodeItem.id === node.id ? newNode : nodeItem))
-
-    // An in-out pin fed by more than one wire has no single source to re-point its readers at,
-    // and the old two-sided pin accepted any number. Refuse rather than pick one by array
-    // position: nothing has been written to the store yet, so the diagram is left exactly as it
-    // is for the user to resolve the extra connections first.
-    const ambiguous = ambiguousInOutFeeds(node, rung.edges)
-    if (ambiguous.length > 0) {
+    if (!update.ok) {
+      const ambiguous = update.ambiguousInOutPins
       toast({
         title: 'Cannot update this block yet',
         description:
@@ -730,94 +637,20 @@ const Block = <T extends object>(block: BlockProps<T>) => {
       return
     }
 
-    // A wire that READ one of this block's in-out pins has to be re-pointed at whatever feeds
-    // the pin before the remap below: the block wrote through the reference, so reading the pin
-    // and reading its source are the same value. Do it first — a rewired edge no longer has
-    // `source === node.id`, so it falls through the remap as an unchanged edge instead of being
-    // dropped for having no matching output handle.
-    const reads = rewireInOutReads(node, rung.edges)
-
-    // Update edges to match new node and variable positions
-    // Only reconnect edges that were previously connected to the node and have a matching handle in the updated node
-    const newEdges = reads.edges
-      .map((edge) => {
-        const isSource = edge.source === node.id
-        const isTarget = edge.target === node.id
-
-        // Only update edges that were previously connected to the node
-        if (isSource) {
-          // Find the handle name in the original node's output variables
-          const outputIndex = originalNodeSources.findIndex((v) => v.name === edge.sourceHandle)
-          // Only connect if the handle exists in both original and updated node
-          if (outputIndex === -1) return null
-
-          const updatedHandle = updatedOutputVariables.find((v) => v.name === originalNodeSources[outputIndex].name)
-          if (updatedHandle)
-            return {
-              ...edge,
-              source: newNode.id,
-              sourceHandle: updatedHandle.name,
-            }
-
-          const origId = originalNodeSources[outputIndex].id
-          if (origId) {
-            const updatedHandleId = updatedOutputVariables.find((v) => v.id === origId)
-            if (updatedHandleId)
-              return {
-                ...edge,
-                source: newNode.id,
-                sourceHandle: updatedHandleId.name,
-              }
-          }
-
-          return null
-        }
-
-        if (isTarget) {
-          // Find the handle name in the original node's input variables
-          const inputIndex = originalNodeInputs.findIndex((v) => v.name === edge.targetHandle)
-          // Only connect if the handle exists in both original and updated node
-          if (inputIndex === -1) return null
-
-          const updatedHandle = updatedInputVariables.find((v) => v.name === originalNodeInputs[inputIndex].name)
-          if (updatedHandle)
-            return {
-              ...edge,
-              target: newNode.id,
-              targetHandle: updatedHandle.name,
-            }
-
-          const origIdIn = originalNodeInputs[inputIndex].id
-          if (origIdIn) {
-            const updatedHandleId = updatedInputVariables.find((v) => v.id === origIdIn)
-            if (updatedHandleId)
-              return {
-                ...edge,
-                target: newNode.id,
-                targetHandle: updatedHandleId.name,
-              }
-          }
-
-          return null
-        }
-
-        // Unchanged edge
-        return edge
-      })
-      .filter((edge) => edge !== null)
-
+    captureAndPush(pouName)
     setNodes({
       editorName: pouName,
-      nodes: newNodes,
+      nodes: update.nodes,
     })
     setEdges({
       editorName: pouName,
-      edges: newEdges,
+      edges: update.edges,
     })
 
     // Say what the conversion did to the wires. An in-out read that could be re-pointed keeps
     // working; one whose pin had nothing feeding it cannot be salvaged and is gone, and the user
     // has to be told rather than left to notice a missing connection later.
+    const { reads } = update
     if (reads.rewired > 0 || reads.dropped > 0) {
       addLog({
         level: reads.dropped > 0 ? 'warning' : 'info',
@@ -825,6 +658,12 @@ const Block = <T extends object>(block: BlockProps<T>) => {
           `${blockVariantName}: VAR_IN_OUT pins no longer have an output side. ` +
           `${reads.rewired} connection(s) re-pointed at the pin's source` +
           (reads.dropped > 0 ? `, ${reads.dropped} removed (nothing was feeding the pin).` : '.'),
+      })
+    }
+    for (const pin of update.droppedPins) {
+      addLog({
+        level: 'warning',
+        message: `${blockVariantName}: the wire on pin ${pin} was removed: ${blockVariantName} has no pin ${pin} now.`,
       })
     }
   }
@@ -870,7 +709,7 @@ const Block = <T extends object>(block: BlockProps<T>) => {
 
       {data.hasDivergence && hoveringBlock && (
         <div
-          className='pointer absolute right-[-12px] top-[-12px] z-10 flex h-6 w-6 items-center justify-center rounded-full bg-slate-600 shadow-sm'
+          className='absolute right-[-12px] top-[-12px] z-10 flex h-6 w-6 cursor-pointer items-center justify-center rounded-full bg-slate-600 shadow-sm'
           onClick={handleUpdateDivergence}
         >
           <TooltipProvider>
@@ -923,6 +762,8 @@ const Block = <T extends object>(block: BlockProps<T>) => {
               scrollLimiter: 14,
             }}
             ref={inputVariableRef}
+            disabled={isEditingLocked}
+            readOnly={isEditingLocked}
             textAreaClassName="text-center text-xs leading-3 [font-family:'JetBrains_Mono',ui-monospace,monospace]"
             highlightClassName="text-center text-xs leading-3 [font-family:'JetBrains_Mono',ui-monospace,monospace]"
           />

@@ -12,6 +12,7 @@ export function editorLockPolicy(type: EditorModel['type']): EditorLockPolicy {
     case 'available':
     case 'plc-diagnostics':
     case 'diff-viewer':
+    case 'agent-review':
       return 'read-only'
     case 'plc-persistent-storage':
     case 'plc-user-management':

@@ -31,6 +31,8 @@ import {
 import type { SfcChart, SfcPlacement } from '../../../../../middleware/shared/utils/sfc-layout/model'
 import { useDebugVariableValue } from '../../../../hooks/use-debug-value'
 import { getScopeCompletions, type ScopeCompletion } from '../../../../services/graphical-scope'
+import { DIFF_EDGE_STROKE } from '../../../../services/pou-diff/pou-diff'
+import type { SfcDiff, SfcDiffMark } from '../../../../services/pou-diff/sfc-diff'
 import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../store'
 import {
   SFC_BADGE,
@@ -83,6 +85,8 @@ export type SfcChartViewValue = {
   onJumpClick: (event: ReactMouseEvent, jumpId: string) => void
   /** Double click: dialog of an element, action row or branch. */
   onOpenDialog: (target: SfcSelection) => void
+  /** Under a review: what the agent added and changed, marked on the chart. Null otherwise. */
+  diff: SfcDiff | null
 }
 
 const SfcChartViewContext = createContext<SfcChartViewValue | null>(null)
@@ -310,6 +314,36 @@ const ConditionValues = ({ x, y, parts, keys, text }: ConditionValuesProps) => {
   )
 }
 
+/** The outline of an element the agent added or changed; the live version of a changed one is its tooltip. */
+const DiffOutline = ({
+  mark,
+  before,
+  box,
+}: {
+  mark: SfcDiffMark
+  before: string | undefined
+  box: { x: number; y: number; w: number; h: number }
+}) => (
+  <rect
+    data-sfc-diff={mark}
+    x={box.x}
+    y={box.y}
+    width={box.w}
+    height={box.h}
+    rx={4}
+    fill={DIFF_EDGE_STROKE[mark]}
+    fillOpacity={0.12}
+    stroke={DIFF_EDGE_STROKE[mark]}
+    strokeWidth={2.5}
+    pointerEvents='none'
+  >
+    <title>{before ? `${mark}; before: ${before}` : mark}</title>
+  </rect>
+)
+
+/** How faded an element the agent removed is drawn, under a review. */
+const REMOVED_OPACITY = 0.6
+
 const drawnTiles = (state: ReactFlowState): string => sfcDrawnTiles(state.transform, state.width, state.height)
 const overlaps = overlapsDrawnArea
 
@@ -321,7 +355,11 @@ export const SfcChartView = () => {
   const view = useContext(SfcChartViewContext)
   const area = sfcDrawnArea(useStore(drawnTiles))
   if (!view) return null
-  const { layout, palette, selection, editing, targets, hoveredTarget, handles, readOnly, debug } = view
+  const { layout, palette, selection, editing, targets, hoveredTarget, handles, readOnly, debug, diff } = view
+  const outline = (id: string, box: { x: number; y: number; w: number; h: number }) => {
+    const mark = diff?.marks.get(id)
+    return mark ? <DiffOutline mark={mark} before={diff?.before.get(id)} box={box} /> : null
+  }
   const inArea = (box: { x: number; y: number; w: number; h: number }) =>
     overlaps(area, box.x, box.y, box.x + box.w, box.y + box.h)
 
@@ -333,6 +371,18 @@ export const SfcChartView = () => {
   }
   const small = { ...text, fontSize: LADDER_TYPOGRAPHY.locationSizePx, fill: palette.muted }
   const wire = { stroke: palette.wire, strokeWidth: 1.25, fill: 'none' }
+  // A branch the agent added or changed: its rails in the colour of its mark.
+  const railWire = (branchId: string) => {
+    const mark = diff?.marks.get(branchId)
+    if (!mark) return wire
+    return {
+      ...wire,
+      stroke: DIFF_EDGE_STROKE[mark],
+      strokeWidth: 3,
+      opacity: mark === 'removed' ? REMOVED_OPACITY : 1,
+    }
+  }
+  const isRemoved = (id: string) => diff?.marks.get(id) === 'removed'
 
   const isSelected = (id: string, actionId?: string) =>
     selection !== null && selection.id === id && selection.actionId === actionId
@@ -384,6 +434,7 @@ export const SfcChartView = () => {
               onDoubleClick={(event) => dialog(event, { id: element.id })}
               onContextMenu={(event) => menu(event, { id: element.id })}
             />
+            {outline(element.id, { x: left - 4, y: y - 4, w: w + 8, h: S.stepH + 8 })}
             {element.initial && (
               <rect
                 x={left + 4}
@@ -452,6 +503,7 @@ export const SfcChartView = () => {
                 return (
                   <g
                     key={action.id}
+                    opacity={isRemoved(action.id) && !isRemoved(element.id) ? REMOVED_OPACITY : undefined}
                     data-sfc-element='action'
                     data-sfc-name={action.text}
                     data-sfc-action-type={action.type}
@@ -527,6 +579,12 @@ export const SfcChartView = () => {
                         {actionText(action)}
                       </text>
                     )}
+                    {outline(action.id, {
+                      x: listX - 3,
+                      y: rowY - 1,
+                      w: columns.qualifierW + columns.textW + 6,
+                      h: S.actionRowH + 2,
+                    })}
                     {rowSelected && (
                       <rect
                         x={listX - 2}
@@ -567,6 +625,12 @@ export const SfcChartView = () => {
               stroke={selected ? palette.brand : palette.wire}
               strokeWidth={3.5}
             />
+            {outline(element.id, {
+              x: x - S.transHalf - 6,
+              y: barY - 12,
+              w: S.transHalf * 2 + 22 + transitionText(element).length * S.charW,
+              h: 24,
+            })}
             <rect
               x={x - S.transHalf - 4}
               y={barY - 10}
@@ -625,6 +689,7 @@ export const SfcChartView = () => {
           >
             <line x1={x} y1={y} x2={x} y2={y + 4} {...wire} />
             <rect x={x - 12} y={y} width={node.right + 14} height={S.jumpH} fill='transparent' />
+            {outline(element.id, { x: x - 12, y: y - 2, w: node.right + 14, h: S.jumpH + 4 })}
             <path d={`M${x - 7} ${y + 4}h14l-7 11z`} fill={palette.brand} />
             <text
               x={x + 14}
@@ -724,6 +789,7 @@ export const SfcChartView = () => {
               key={index}
               style={{ cursor: 'pointer' }}
               data-sfc-rail={rail.top ? 'top' : 'bottom'}
+              data-sfc-diff={diff?.marks.get(rail.branchId)}
               onDoubleClick={(event) => dialog(event, { id: rail.branchId })}
               onContextMenu={(event) => {
                 event.preventDefault()
@@ -731,9 +797,15 @@ export const SfcChartView = () => {
                 if (!readOnly) view.onBranchMenu(event, rail.branchId)
               }}
             >
-              <line x1={rail.x1} y1={rail.y} x2={rail.x2} y2={rail.y} {...wire} />
+              <line x1={rail.x1} y1={rail.y} x2={rail.x2} y2={rail.y} {...railWire(rail.branchId)} />
               {rail.double && (
-                <line x1={rail.x1} y1={rail.y + S.railGap} x2={rail.x2} y2={rail.y + S.railGap} {...wire} />
+                <line
+                  x1={rail.x1}
+                  y1={rail.y + S.railGap}
+                  x2={rail.x2}
+                  y2={rail.y + S.railGap}
+                  {...railWire(rail.branchId)}
+                />
               )}
               <rect
                 x={rail.x1}
@@ -746,7 +818,15 @@ export const SfcChartView = () => {
           ),
         )}
         {layout.nodes.map((node) =>
-          overlaps(area, node.x - node.left, node.y, node.x + node.right, node.y + node.h) ? renderNode(node) : null,
+          !overlaps(area, node.x - node.left, node.y, node.x + node.right, node.y + node.h) ? null : isRemoved(
+              node.element.id,
+            ) ? (
+            <g key={node.element.id} opacity={REMOVED_OPACITY}>
+              {renderNode(node)}
+            </g>
+          ) : (
+            renderNode(node)
+          ),
         )}
 
         {targets.length === 0 &&

@@ -1,4 +1,5 @@
 import type {
+  clearConversations,
   createConversation,
   deleteConversation,
   EdgeAiFailure,
@@ -9,6 +10,7 @@ import type {
   getConversation,
   listConversations,
   renameConversation,
+  requestAgentTicket,
 } from '@root/backend/editor/edge-ai'
 import type { CompileProgramIpcArgs } from '@root/middleware/adapters/editor/compile-program-flow'
 import type { CompileLibraryIpcArgs } from '@root/middleware/adapters/editor/compiler-adapter'
@@ -17,6 +19,7 @@ import type {
   RuntimeLogEntry,
   RuntimeProjectSnapshotMetadata,
 } from '@root/middleware/shared/ports'
+import type { AgentHistoryFileInfo } from '@root/middleware/shared/ports/agent-history'
 import type { AISSEEvent, AITelemetryEventName } from '@root/middleware/shared/ports/ai-port'
 import type {
   DeviceConnectionStatusPayload,
@@ -348,7 +351,7 @@ const rendererProcessBridge = {
   edgeAiSendTelemetry: (event: AITelemetryEventName, data: Record<string, unknown>): Promise<EdgeAiResult<null>> =>
     ipcRenderer.invoke('edge-ai:telemetry', event, data),
   edgeAiListConversations: (
-    options: { projectId?: string; limit?: number; offset?: number } = {},
+    options: { projectId?: string; kind?: 'assistant' | 'agent'; limit?: number; offset?: number } = {},
   ): EdgeAiReply<typeof listConversations> => ipcRenderer.invoke('edge-ai:conversations-list', options),
   edgeAiGetConversation: (conversationId: string): EdgeAiReply<typeof getConversation> =>
     ipcRenderer.invoke('edge-ai:conversations-get', conversationId),
@@ -360,16 +363,19 @@ const rendererProcessBridge = {
   ): EdgeAiReply<typeof renameConversation> => ipcRenderer.invoke('edge-ai:conversations-rename', conversationId, body),
   edgeAiDeleteConversation: (conversationId: string): EdgeAiReply<typeof deleteConversation> =>
     ipcRenderer.invoke('edge-ai:conversations-delete', conversationId),
+  edgeAiClearConversations: (options: Record<string, unknown>): EdgeAiReply<typeof clearConversations> =>
+    ipcRenderer.invoke('edge-ai:conversations-clear', options),
+  edgeAiAgentTicket: (): EdgeAiReply<typeof requestAgentTicket> => ipcRenderer.invoke('edge-ai:agent-ticket'),
 
   // Opens a streamed request and returns the id every event below carries.
   edgeAiStreamStart: (request: {
-    kind: 'chat' | 'completion'
+    kind: 'completion'
     body: Record<string, unknown>
   }): Promise<EdgeAiResult<{ streamId: string }>> => ipcRenderer.invoke('edge-ai:stream-start', request),
   /** Cancels the upstream request. No further event follows, and aborting a finished stream is a no-op. */
   edgeAiStreamAbort: (streamId: string): Promise<EdgeAiResult<null>> =>
     ipcRenderer.invoke('edge-ai:stream-abort', streamId),
-  // One structured frame of the answer, `tool_use` frames included.
+  // One structured frame of the answer.
   onEdgeAiStreamEvent: (callback: (payload: { streamId: string; event: AISSEEvent }) => void): (() => void) => {
     const listener = (_event: unknown, payload: { streamId: string; event: AISSEEvent }) => callback(payload)
     ipcRenderer.on('edge-ai:event', listener)
@@ -591,6 +597,10 @@ const rendererProcessBridge = {
     ipcRenderer.invoke('hmi-preview:read-runtime-headers'),
   hmiPreviewReadShipped: (name: string): Promise<Uint8Array | null> =>
     ipcRenderer.invoke('hmi-preview:read-shipped', name),
+
+  unitTestsReadTestHeader: (): Promise<string> => ipcRenderer.invoke('unit-tests:read-test-header'),
+  unitTestsRun: (wasm: Uint8Array): Promise<{ stdout: string; stderr: string; exitCode: number }> =>
+    ipcRenderer.invoke('unit-tests:run', wasm),
 
   getPreviewImage: (image: string, packagePath?: string): Promise<string> =>
     ipcRenderer.invoke('util:get-preview-image', image, packagePath),
@@ -911,6 +921,17 @@ const rendererProcessBridge = {
   esiFileList: (projectPath: string): Promise<EsiFileOutcome<string[]>> =>
     ipcRenderer.invoke('esi:file-list', projectPath),
 
+  agentHistoryRead: (path: string): Promise<EsiFileOutcome<Uint8Array | null>> =>
+    ipcRenderer.invoke('agent-history:read', path),
+  agentHistoryWrite: (path: string, data: Uint8Array): Promise<EsiFileOutcome<void>> =>
+    ipcRenderer.invoke('agent-history:write', path, data),
+  agentHistoryRemove: (path: string): Promise<EsiFileOutcome<void>> => ipcRenderer.invoke('agent-history:remove', path),
+  agentHistoryRemoveTree: (path: string): Promise<EsiFileOutcome<void>> =>
+    ipcRenderer.invoke('agent-history:remove-tree', path),
+  agentHistoryList: (path: string): Promise<EsiFileOutcome<AgentHistoryFileInfo[]>> =>
+    ipcRenderer.invoke('agent-history:list', path),
+  agentHistoryLocationExists: (location: string): Promise<EsiFileOutcome<boolean | null>> =>
+    ipcRenderer.invoke('agent-history:location-exists', location),
   simulatorLoadFirmware: (hexPath: string): Promise<{ success: boolean; error?: string }> =>
     ipcRenderer.invoke('simulator:load-firmware', hexPath),
   simulatorStop: (): Promise<{ success: boolean }> => ipcRenderer.invoke('simulator:stop'),

@@ -1367,13 +1367,22 @@ export interface AIEntitlements {
     maxOrgMembers: number | null
     maxTeamWorkspaces: number | null
   }
-  acu: {
-    monthlyAcu: number
+  /** The plan's AI allowance in credits; absent from servers that predate credits (their `acu` block is not read). */
+  credits?: {
+    monthlyCredits: number
     rateLimitWindowHours: number
     rateLimitWindowPercent: number
     marginPercent: number | null
   }
   features: PlanFeatures
+  /** True when the account may use the AI assistant agent; absent from servers that predate it. */
+  aiAgent?: boolean
+  /** The plan's agent history limits, null meaning unlimited; absent from servers that predate them. */
+  agentHistory?: {
+    maxConversations: number | null
+    maxMegabytes: number | null
+    retentionDays: number | null
+  }
 }
 
 /** Response shape of `GET /me/usage`. */
@@ -1387,7 +1396,8 @@ export interface AIUsage {
     used: number
     allowed: boolean
   }
-  acu: {
+  /** AI usage of the period in credits; absent from servers that predate credits (their `acu` block is not read). */
+  credits?: {
     used: number
     monthlyLimit: number
     remaining: number
@@ -1401,11 +1411,11 @@ export type BillingErrorPayload = {
   /** `subscription_past_due` is a lapsed payment method: the plan is still there, the card is not. */
   code: 'insufficient_acu' | 'subscription_inactive' | 'rate_limit_exceeded' | 'subscription_past_due'
   message: string
-  /** Set when `code === 'insufficient_acu'`. ACU remaining in the period. */
+  /** `insufficient_acu` only, from the body's `credits` block: credits remaining in the period. */
   remaining?: number
-  /** Set when `code === 'insufficient_acu'`. ACU the request would have used. */
+  /** `insufficient_acu` only, from the body's `credits` block: credits the request would have used. */
   required?: number
-  /** Set when `code === 'insufficient_acu'`. Plan's monthly ACU cap. */
+  /** `insufficient_acu` only, from the body's `credits` block: the plan's monthly credit allowance. */
   monthlyLimit?: number
   /** Set when `code === 'subscription_inactive'`. Reason the subscription is blocking. */
   subscriptionStatus?: SubscriptionStatus

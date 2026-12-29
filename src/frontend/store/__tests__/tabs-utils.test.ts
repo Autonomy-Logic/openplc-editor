@@ -242,6 +242,27 @@ describe('tabs/utils', () => {
   // CreateEditorObjectFromTab
   // -------------------------------------------------------------------------
   describe('CreateEditorObjectFromTab', () => {
+    it.each<[TabsProps['elementType'], string]>([
+      [{ type: 'ethercat-device', busName: 'Bus', deviceId: 'd1' }, 'plc-ethercat-device'],
+      [{ type: 'ethercat-module', busName: 'Bus', deviceId: 'd1', moduleId: 'm1' }, 'plc-ethercat-module'],
+      [{ type: 'vendor-screen', screenName: 'Backplane' }, 'plc-vendor-screen'],
+      [{ type: 'package-manager' }, 'plc-package-manager'],
+      [{ type: 'library-manager' }, 'plc-library-manager'],
+      [{ type: 'library-manifest' }, 'plc-library-manifest'],
+      [{ type: 'user-management' }, 'plc-user-management'],
+      [{ type: 'persistent-storage' }, 'plc-persistent-storage'],
+      [{ type: 'monitoring' }, 'plc-monitoring'],
+      [{ type: 'agent-review' }, 'agent-review'],
+      [{ type: 'global-variable-list' }, 'plc-global-variable-list'],
+      [{ type: 'hmi-screen' }, 'plc-hmi'],
+      [{ type: 'hmi-widget' }, 'plc-hmi'],
+      [{ type: 'hmi-settings' }, 'plc-hmi-settings'],
+    ])('opens a %o tab in a %s editor of the same name', (elementType, editor) => {
+      const result = CreateEditorObjectFromTab({ name: 'Tab', elementType })
+      expect(result.type).toBe(editor)
+      expect(result.meta.name).toBe('Tab')
+    })
+
     it('creates editor from program tab', () => {
       const tab: TabsProps = { name: 'Prog', elementType: { type: 'program', language: 'st' } }
       const result = CreateEditorObjectFromTab(tab)

@@ -1,3 +1,4 @@
+import { AgentHistoryFiles } from '@root/backend/editor/agent-history/agent-history-files'
 import {
   fetchPlanCaption as fetchEdgePlanCaption,
   fetchUser as fetchEdgeUser,
@@ -8,6 +9,7 @@ import {
 import {
   type AiStreamHandle,
   type AiStreamSink,
+  clearConversations,
   createConversation,
   deleteConversation,
   type EdgeAiResult,
@@ -17,8 +19,8 @@ import {
   getConversation,
   listConversations,
   renameConversation,
+  requestAgentTicket,
   sendAiTelemetry,
-  streamAiChat,
   streamAiCompletion,
   warmAi,
 } from '@root/backend/editor/edge-ai'
@@ -143,8 +145,8 @@ import { randomUUID } from 'crypto'
 import type { IpcMainEvent, IpcMainInvokeEvent, MessagePortMain, WebContents } from 'electron'
 import { app, dialog, nativeTheme, shell } from 'electron'
 import { readFile, realpathSync, stat, statSync, unwatchFile, watchFile } from 'fs'
-import { unlink, writeFile } from 'fs/promises'
-import { isAbsolute, join, relative, resolve, sep } from 'path'
+import { readFile as readTextFile, unlink, writeFile } from 'fs/promises'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'path'
 import { platform } from 'process'
 import { z } from 'zod'
 
@@ -178,6 +180,7 @@ import { BootloaderApiClient, capabilitiesTimeoutMs } from '../../../backend/edi
 import { RuntimeApiClient } from '../../../backend/editor/runtime/runtime-api-client'
 import { logger } from '../../../backend/editor/services'
 import { createDesktopSimulator } from '../../../backend/editor/simulator/desktop-simulator'
+import { runUnitTestModule } from '../../../backend/editor/testing/unit-test-thread'
 import {
   getOpenProjectPath,
   getPdfExportSavePath,
@@ -204,6 +207,7 @@ import {
   resolveDeviceLicense,
 } from '../../../backend/shared/license/license-flow'
 import { VirtualSerialPort } from '../../../backend/shared/simulator/virtual-serial-port'
+import type { WasiRun } from '../../../backend/shared/testing/strucpp-unit-tests'
 import {
   interpretPluginCommandResponse,
   PLUGIN_COMMAND_TIMEOUT_MS,
@@ -387,6 +391,12 @@ class MainProcessBridge implements MainIpcModule {
   private catalogTransport = createDesktopCatalogTransport()
   // ESI repository service for EtherCAT device descriptions
   private esiFiles = new EsiProjectFiles()
+  private agentHistoryFilesInstance: AgentHistoryFiles | null = null
+  /** The agent history folder in the settings folder, made on first use. */
+  private get agentHistoryFiles(): AgentHistoryFiles {
+    this.agentHistoryFilesInstance ??= new AgentHistoryFiles(join(app.getPath('userData'), 'agent-history'))
+    return this.agentHistoryFilesInstance
+  }
 
   constructor({
     ipcMain,
@@ -985,6 +995,8 @@ class MainProcessBridge implements MainIpcModule {
     this.registerHandle('edge-ai:conversations-create', this.handleEdgeAiConversationsCreate)
     this.registerHandle('edge-ai:conversations-rename', this.handleEdgeAiConversationsRename)
     this.registerHandle('edge-ai:conversations-delete', this.handleEdgeAiConversationsDelete)
+    this.registerHandle('edge-ai:conversations-clear', this.handleEdgeAiConversationsClear)
+    this.registerHandle('edge-ai:agent-ticket', this.handleEdgeAiAgentTicket)
     this.registerHandle('edge-ai:stream-start', this.handleEdgeAiStreamStart)
     this.registerHandle('edge-ai:stream-abort', this.handleEdgeAiStreamAbort)
     this.registerHandle('catalog:install-many', this.handleCatalogInstallMany)
@@ -1040,6 +1052,8 @@ class MainProcessBridge implements MainIpcModule {
     this.registerHandle('hmi-preview:read-sources', this.handleHmiPreviewReadSources)
     this.registerHandle('hmi-preview:read-runtime-headers', this.handleHmiPreviewReadRuntimeHeaders)
     this.registerHandle('hmi-preview:read-shipped', this.handleHmiPreviewReadShipped)
+    this.registerHandle('unit-tests:read-test-header', this.handleUnitTestsReadTestHeader)
+    this.registerHandle('unit-tests:run', this.handleUnitTestsRun)
 
     this.registerHandle('debugger:verify-md5', this.handleDebuggerVerifyMd5)
     this.registerHandle('debugger:plc-control', this.handleDebuggerPlcControl)
@@ -1103,6 +1117,12 @@ class MainProcessBridge implements MainIpcModule {
     this.registerHandle('esi:file-write', this.handleESIFileWrite)
     this.registerHandle('esi:file-remove', this.handleESIFileRemove)
     this.registerHandle('esi:file-list', this.handleESIFileList)
+    this.registerHandle('agent-history:read', this.handleAgentHistoryRead)
+    this.registerHandle('agent-history:write', this.handleAgentHistoryWrite)
+    this.registerHandle('agent-history:remove', this.handleAgentHistoryRemove)
+    this.registerHandle('agent-history:remove-tree', this.handleAgentHistoryRemoveTree)
+    this.registerHandle('agent-history:list', this.handleAgentHistoryList)
+    this.registerHandle('agent-history:location-exists', this.handleAgentHistoryLocationExists)
 
     this.registerHandle('simulator:load-firmware', this.handleSimulatorLoadFirmware)
     this.registerHandle('simulator:stop', this.handleSimulatorStop)
@@ -1879,8 +1899,11 @@ class MainProcessBridge implements MainIpcModule {
   handleEdgeAiConversationsList = (_event: IpcMainInvokeEvent, options: unknown) => {
     const source = MainProcessBridge.vcRecord(options)
 
+    const kind = source.kind === 'assistant' || source.kind === 'agent' ? source.kind : undefined
+
     return listConversations({
       projectId: MainProcessBridge.vcString(source.projectId),
+      kind,
       limit: MainProcessBridge.aiCount(source.limit),
       offset: MainProcessBridge.aiCount(source.offset),
     })
@@ -1911,13 +1934,25 @@ class MainProcessBridge implements MainIpcModule {
     return id ? deleteConversation(id) : Promise.resolve(MainProcessBridge.AI_BAD_REQUEST)
   }
 
+  /** Clears a project's agent conversations; only the agent kind can be cleared. */
+  handleEdgeAiConversationsClear = (_event: IpcMainInvokeEvent, options: unknown) => {
+    const source = MainProcessBridge.vcRecord(options)
+    const projectId = MainProcessBridge.vcString(source.projectId)
+
+    return projectId && source.kind === 'agent'
+      ? clearConversations({ projectId, kind: 'agent' })
+      : Promise.resolve(MainProcessBridge.AI_BAD_REQUEST)
+  }
+
+  handleEdgeAiAgentTicket = () => requestAgentTicket()
+
   /** Opens a stream and answers with the id its events will carry, generated here. */
   handleEdgeAiStreamStart = (event: IpcMainInvokeEvent, params: unknown): EdgeAiResult<{ streamId: string }> => {
     const source = MainProcessBridge.vcRecord(params)
     const kind = source.kind
     const body = MainProcessBridge.aiBody(source.body)
 
-    if ((kind !== 'chat' && kind !== 'completion') || !body) {
+    if (kind !== 'completion' || !body) {
       return MainProcessBridge.AI_BAD_REQUEST
     }
 
@@ -1950,7 +1985,7 @@ class MainProcessBridge implements MainIpcModule {
     }
 
     try {
-      handle = kind === 'chat' ? streamAiChat(body, sink) : streamAiCompletion(body, sink)
+      handle = streamAiCompletion(body, sink)
     } catch (error) {
       this.forgetAiStream(streamId)
 
@@ -2362,6 +2397,15 @@ class MainProcessBridge implements MainIpcModule {
 
   handleHmiPreviewReadRuntimeHeaders = (): Promise<Record<string, string>> =>
     readFolderText(this.compilerModule.strucppRuntimeDir)
+
+  /** The STruC++ test runner header, next to the runtime headers in `runtime/test/`. */
+  handleUnitTestsReadTestHeader = (): Promise<string> =>
+    readTextFile(join(dirname(this.compilerModule.strucppRuntimeDir), 'test', 'iec_test.hpp'), 'utf-8')
+
+  handleUnitTestsRun = (_event: IpcMainInvokeEvent, wasm: unknown): Promise<WasiRun> =>
+    wasm instanceof Uint8Array
+      ? runUnitTestModule(wasm)
+      : Promise.reject(new Error('unit-tests:run takes the test module bytes'))
 
   handleHmiPreviewReadShipped = (_event: IpcMainInvokeEvent, name: unknown): Promise<Uint8Array | null> =>
     typeof name === 'string'
@@ -3277,6 +3321,25 @@ class MainProcessBridge implements MainIpcModule {
 
   handleESIFileList = (_event: IpcMainInvokeEvent, projectPath: string) =>
     this.esiFileCall(() => this.esiFiles.list(projectPath))
+
+  // The arguments come from the renderer unchecked; `AgentHistoryFiles` checks their types and sizes.
+  handleAgentHistoryRead = (_event: IpcMainInvokeEvent, path: unknown) =>
+    this.esiFileCall(() => this.agentHistoryFiles.read(path))
+
+  handleAgentHistoryWrite = (_event: IpcMainInvokeEvent, path: unknown, data: unknown) =>
+    this.esiFileCall(() => this.agentHistoryFiles.write(path, data))
+
+  handleAgentHistoryRemove = (_event: IpcMainInvokeEvent, path: unknown) =>
+    this.esiFileCall(() => this.agentHistoryFiles.remove(path))
+
+  handleAgentHistoryRemoveTree = (_event: IpcMainInvokeEvent, path: unknown) =>
+    this.esiFileCall(() => this.agentHistoryFiles.removeTree(path))
+
+  handleAgentHistoryList = (_event: IpcMainInvokeEvent, path: unknown) =>
+    this.esiFileCall(() => this.agentHistoryFiles.list(path))
+
+  handleAgentHistoryLocationExists = (_event: IpcMainInvokeEvent, location: unknown) =>
+    this.esiFileCall(() => this.agentHistoryFiles.locationExists(location))
 
   /** Start the emulator, then open its session. */
   handleSimulatorLoadFirmware = async (

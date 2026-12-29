@@ -102,6 +102,7 @@ describe('GraphicalPlacementProvider', () => {
 
   it.each([
     ['the debugger is visible', { debugger: true }],
+    ['the store is a diff drawn review-only', { reviewOnly: true }],
     ['the editor is read-only', { readOnly: true }],
     ['the editor is not the active tab', { isActive: false }],
   ])('does nothing when %s', (_, flags) => {
@@ -111,6 +112,9 @@ describe('GraphicalPlacementProvider', () => {
       language: 'ld',
     })
     if ('debugger' in flags) act(() => store.getState().workspaceActions.setDebuggerVisible(true))
+    if ('reviewOnly' in flags) {
+      act(() => store.setState({ workspace: { ...store.getState().workspace, isReviewOnly: true } }))
+    }
     openMenuAt()
     altDigit(1)
     expect(screen.queryByTestId('radial-menu')).toBeNull()

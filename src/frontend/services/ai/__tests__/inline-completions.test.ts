@@ -28,8 +28,6 @@ function makePort(warmCache: () => void): AIPort {
     hasUserConsented: true,
     inlineCompletionsEnabled: true,
     streamCompletion: unreachable,
-    streamChat: unreachable,
-    streamChatEvents: unreachable,
     fetchEntitlements: unreachable,
     fetchUsage: unreachable,
     fetchCredits: unreachable,

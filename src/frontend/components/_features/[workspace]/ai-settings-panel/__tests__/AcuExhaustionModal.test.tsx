@@ -8,9 +8,9 @@ const TEST_UPGRADE_URL = 'http://localhost:5173/profile/settings?tab=usage'
 const insufficientAcu: BillingErrorPayload = {
   code: 'insufficient_acu',
   message: 'Out of ACU — upgrade to keep chatting',
-  remaining: 0,
-  required: 12,
-  monthlyLimit: 613,
+  remaining: 0.004,
+  required: 0.25,
+  monthlyLimit: 10,
 }
 
 const subscriptionInactive: BillingErrorPayload = {
@@ -28,13 +28,57 @@ describe('AcuExhaustionModal', () => {
     expect(container.firstChild).toBeNull()
   })
 
-  it('renders the "Out of ACU" variant with frontend copy + ACU figures', () => {
+  it('offers the buy-credits link with the out-of-credits variant only', () => {
+    const onDismiss = vi.fn()
+    const buy = 'http://localhost:5173/profile/settings/buy-credits'
+    const { unmount } = render(
+      <AcuExhaustionModal
+        billingError={insufficientAcu}
+        onDismiss={onDismiss}
+        upgradeUrl={TEST_UPGRADE_URL}
+        buyCreditsUrl={buy}
+      />,
+    )
+    const link = screen.getByTestId('acu-exhaustion-buy-credits')
+    expect(link.textContent).toBe('Buy credits')
+    expect(link.getAttribute('href')).toBe(buy)
+    expect(link.className).toContain('cursor-pointer')
+    fireEvent.click(link)
+    expect(onDismiss).toHaveBeenCalledTimes(1)
+    unmount()
+    render(
+      <AcuExhaustionModal
+        billingError={subscriptionInactive}
+        onDismiss={vi.fn()}
+        upgradeUrl={TEST_UPGRADE_URL}
+        buyCreditsUrl={buy}
+      />,
+    )
+    expect(screen.queryByTestId('acu-exhaustion-buy-credits')).toBeNull()
+  })
+
+  it('renders the past-due variant with the payment CTA', () => {
+    render(
+      <AcuExhaustionModal
+        billingError={{ code: 'subscription_past_due', message: 'x', subscriptionStatus: 'past_due' }}
+        onDismiss={vi.fn()}
+        upgradeUrl={TEST_UPGRADE_URL}
+      />,
+    )
+    expect(screen.getByText('Payment past due')).toBeTruthy()
+    expect(screen.getByText(/payment is past due/)).toBeTruthy()
+    const cta = screen.getByTestId('acu-exhaustion-cta')
+    expect(cta.textContent).toBe('Update payment details')
+    expect(cta.getAttribute('href')).toBe(TEST_UPGRADE_URL)
+  })
+
+  it('renders the "Out of credits" variant with frontend copy and the credit figures unrounded', () => {
     render(<AcuExhaustionModal billingError={insufficientAcu} onDismiss={vi.fn()} upgradeUrl={TEST_UPGRADE_URL} />)
-    expect(screen.getByText("You're out of ACU")).toBeTruthy()
+    expect(screen.getByText("You're out of credits")).toBeTruthy()
     // Frontend copy — ignores the backend message which still mentions the
     // descoped Haiku quick-switch.
-    expect(screen.getByText(/used all 613 ACU.*Buy more ACU or upgrade your plan/)).toBeTruthy()
-    expect(screen.getByText(/This request needed 12 ACU; only 0 remaining/)).toBeTruthy()
+    expect(screen.getByText(/used all 10.00 credits.*Buy more credits or upgrade your plan/)).toBeTruthy()
+    expect(screen.getByText(/This request needed 0.250 credits; only 0.0040 remaining/)).toBeTruthy()
     const cta = screen.getByTestId('acu-exhaustion-cta') as HTMLAnchorElement
     expect(cta.textContent).toBe('Upgrade plan')
     expect(cta.href).toBe(TEST_UPGRADE_URL)
@@ -76,7 +120,7 @@ describe('AcuExhaustionModal', () => {
     }
     render(<AcuExhaustionModal billingError={stalePayload} onDismiss={vi.fn()} upgradeUrl={TEST_UPGRADE_URL} />)
     expect(screen.queryByText(/Switch to Haiku/)).toBeNull()
-    expect(screen.getByText(/Buy more ACU or upgrade your plan/)).toBeTruthy()
+    expect(screen.getByText(/Buy more credits or upgrade your plan/)).toBeTruthy()
   })
 
   it('falls back to a generic out-of-ACU description when monthlyLimit is missing', () => {
@@ -87,7 +131,7 @@ describe('AcuExhaustionModal', () => {
         upgradeUrl={TEST_UPGRADE_URL}
       />,
     )
-    expect(screen.getByText(/out of ACU for this billing period/)).toBeTruthy()
+    expect(screen.getByText(/out of credits for this billing period/)).toBeTruthy()
   })
 
   it('omits the "needed N / M remaining" line when remaining/required are missing', () => {

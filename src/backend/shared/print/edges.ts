@@ -77,7 +77,7 @@ export function edgeToDrawOp(
   return { kind: 'path', d: path, x: 0, y: 0, scale: 1, stroke: color, strokeWidthPt: strokeWidth }
 }
 
-/** Node types whose edges (as endpoints) are structural-only and never rendered — mirrors `graphical-diff-viewer.tsx`. */
+/** Node types whose edges (as endpoints) are structural-only and never rendered. */
 const HIDDEN_EDGE_NODE_TYPES = new Set(['placeholder', 'parallelPlaceholder', 'mockNode'])
 
 export function isVisibleEdge(nodesById: Map<string, Node>, edge: Edge): boolean {

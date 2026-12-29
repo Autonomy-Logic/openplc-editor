@@ -27,8 +27,8 @@ import {
   useState,
 } from 'react'
 
+import { useIsEditingLocked } from '../../../../../../hooks/use-editing-lock'
 import { i18n } from '../../../../../../locales/i18n'
-import { useOpenPLCStore } from '../../../../../../store'
 import {
   formatPlacementShortcut,
   getPlacementElementForShortcut,
@@ -74,11 +74,11 @@ const hasOpenDialog = (): boolean => document.querySelector('[role="dialog"][dat
 const placementLabel = (id: PlacementElementId): string => i18n.t(`editorTools:placement.elements.${id}`)
 
 export function GraphicalPlacementProvider({ language, isActive, readOnly = false, children }: ProviderProps) {
-  const isDebuggerVisible = useOpenPLCStore((state) => state.workspace.isDebuggerVisible)
+  const isEditingLocked = useIsEditingLocked()
 
   const elements = getPlacementElements(language)
   const modifier = getShortcutModifier(navigator.platform)
-  const canEdit = isActive && !readOnly && !isDebuggerVisible && elements.length > 0
+  const canEdit = isActive && !readOnly && !isEditingLocked && elements.length > 0
 
   const [menuPosition, setMenuPosition] = useState<Point | null>(null)
   const [armed, setArmed] = useState<{ id: PlacementElementId; origin: Point } | null>(null)

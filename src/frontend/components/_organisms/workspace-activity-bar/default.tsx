@@ -29,6 +29,7 @@ import {
 } from '../../../../middleware/shared/providers'
 import { usePackages, useRuntimeProvisioning } from '../../../../middleware/shared/providers/platform-context'
 import { StopIcon } from '../../../assets/icons/interface/Stop'
+import { useAgentDebugger } from '../../../hooks/use-agent-debugger'
 import { useDeviceConnect } from '../../../hooks/use-device-connect'
 import { useRuntimeConnect } from '../../../hooks/use-runtime-connect'
 import { useSimulatorDebugRun } from '../../../hooks/use-simulator-debug-run'
@@ -50,6 +51,7 @@ import { refreshRuntimeAccount } from '../../../services/runtime-account'
 import { isRuntimeTargetSelected } from '../../../services/runtime-target'
 import { executeSaveProject } from '../../../services/save-actions'
 import { type OpenPLCStore, useOpenPLCStore, useOpenPLCStoreApi } from '../../../store'
+import { hasPendingAgentChanges } from '../../../store/slices/ai-shell'
 import type { RuntimeConnection } from '../../../store/slices/device/types'
 import { cn } from '../../../utils/cn'
 import { logCompilerEvent } from '../../../utils/debugger-session'
@@ -71,10 +73,14 @@ import { TooltipSidebarWrapperButton } from '../../_molecules/workspace-activity
 const AI_PENDING_CHANGES_REFUSAL =
   'The AI assistant has changes waiting for review. Keep or undo them in the AI chat before building.'
 
-// True while an AI review is pending or the agentic loop is running.
-const aiChangesUnreviewed = (store: OpenPLCStore): boolean => {
-  const { ai } = store.getState()
-  return ai.pendingReview !== null || ai.isAgenticLoopRunning
+// True while an AI review is pending, the agentic loop is running, or the agent's shell has unreviewed changes.
+// A build the agent itself asked for is refused only for changes that wait for review.
+const aiChangesUnreviewed = (store: OpenPLCStore, agentDriven = false): boolean => {
+  const state = store.getState()
+  if (!agentDriven) {
+    return state.ai.pendingReview !== null || state.ai.isAgenticLoopRunning || hasPendingAgentChanges(state)
+  }
+  return state.ai.pendingReview !== null || state.aiShell.textChanges.length > 0 || state.aiShell.changeItems.length > 0
 }
 
 const disabledButtonClass = 'cursor-not-allowed opacity-50 [&>*:first-child]:hover:bg-transparent'
@@ -111,8 +117,15 @@ export const DefaultWorkspaceActivityBar = ({ zoom }: DefaultWorkspaceActivityBa
   useDebugPolling({ debugTreesRef: debugSession.debugTreesRef })
 
   const [isCompiling, setIsCompiling] = useState(false)
-  const [isDebuggerProcessing, setIsDebuggerProcessing] = useState(false)
+  const [isDebuggerProcessing, setDebuggerProcessing] = useState(false)
+  const debuggerProcessingRef = useRef(false)
+  const setIsDebuggerProcessing = useCallback((processing: boolean): void => {
+    debuggerProcessingRef.current = processing
+    setDebuggerProcessing(processing)
+  }, [])
   const pendingSimulatorDebugRef = useRef(false)
+  const agentDrivenRef = useRef(false)
+  const simulatorLaunchRef = useRef<Promise<boolean> | null>(null)
   const debugSessionRidesDeviceRef = useRef(false)
 
   const connectionStatus = useOpenPLCStore((state) => state.runtimeConnection.connectionStatus)
@@ -256,7 +269,7 @@ export const DefaultWorkspaceActivityBar = ({ zoom }: DefaultWorkspaceActivityBa
         }
       }
 
-      if (aiChangesUnreviewed(store)) {
+      if (aiChangesUnreviewed(store, agentDrivenRef.current)) {
         addLog({ level: 'error', message: AI_PENDING_CHANGES_REFUSAL })
         return false
       }
@@ -294,7 +307,7 @@ export const DefaultWorkspaceActivityBar = ({ zoom }: DefaultWorkspaceActivityBa
             setIsCompiling(false)
             return false
           }
-          if (aiChangesUnreviewed(store)) {
+          if (aiChangesUnreviewed(store, agentDrivenRef.current)) {
             addLog({ level: 'error', message: AI_PENDING_CHANGES_REFUSAL })
             setIsCompiling(false)
             return false
@@ -316,7 +329,7 @@ export const DefaultWorkspaceActivityBar = ({ zoom }: DefaultWorkspaceActivityBa
         }
       }
 
-      if (aiChangesUnreviewed(store)) {
+      if (aiChangesUnreviewed(store, agentDrivenRef.current)) {
         addLog({ level: 'error', message: AI_PENDING_CHANGES_REFUSAL })
         setIsCompiling(false)
         return false
@@ -417,7 +430,9 @@ export const DefaultWorkspaceActivityBar = ({ zoom }: DefaultWorkspaceActivityBa
             if (event.firmwarePath && isSimulatorBoard) {
               const attachDebugger = pendingSimulatorDebugRef.current
               pendingSimulatorDebugRef.current = false
-              void simulatorRun.launch(event.firmwarePath, { attachDebugger, projectData: freshProjectData })
+              const launch = simulatorRun.launch(event.firmwarePath, { attachDebugger, projectData: freshProjectData })
+              simulatorLaunchRef.current = launch
+              void launch
             }
           },
         )
@@ -907,7 +922,7 @@ export const DefaultWorkspaceActivityBar = ({ zoom }: DefaultWorkspaceActivityBa
           }
         }
 
-        if (aiChangesUnreviewed(store)) {
+        if (aiChangesUnreviewed(store, agentDrivenRef.current)) {
           consoleActions.addLog({ level: 'error', message: AI_PENDING_CHANGES_REFUSAL })
           setIsDebuggerProcessing(false)
           return
@@ -921,7 +936,7 @@ export const DefaultWorkspaceActivityBar = ({ zoom }: DefaultWorkspaceActivityBa
           ['Yes', 'No'],
         )
         if (response === 0) {
-          if (aiChangesUnreviewed(store)) {
+          if (aiChangesUnreviewed(store, agentDrivenRef.current)) {
             consoleActions.addLog({ level: 'error', message: AI_PENDING_CHANGES_REFUSAL })
             setIsDebuggerProcessing(false)
             return
@@ -969,7 +984,7 @@ export const DefaultWorkspaceActivityBar = ({ zoom }: DefaultWorkspaceActivityBa
       return
     }
 
-    if (aiChangesUnreviewed(store)) {
+    if (aiChangesUnreviewed(store, agentDrivenRef.current)) {
       consoleActions.addLog({ level: 'error', message: AI_PENDING_CHANGES_REFUSAL })
       return
     }
@@ -1141,6 +1156,19 @@ export const DefaultWorkspaceActivityBar = ({ zoom }: DefaultWorkspaceActivityBa
     currentBoardInfo,
     store,
   ])
+
+  const isCompilingRef = useRef(isCompiling)
+  isCompilingRef.current = isCompiling
+  useAgentDebugger({
+    debugSession,
+    simulatorRun,
+    build: () => handleBuildRef.current(),
+    startDeviceSession: handleDebuggerClick,
+    isBusy: () => isCompilingRef.current || debuggerProcessingRef.current,
+    agentDrivenRef,
+    pendingSimulatorDebugRef,
+    simulatorLaunchRef,
+  })
 
   return (
     <>

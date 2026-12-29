@@ -14,6 +14,8 @@ export interface AssistantAccess {
   /** The account is known good (or the build has none), so reads that need a session may run. */
   ready: boolean
   reason: 'expired' | 'signed-out'
+  /** The signed-in account's id; null when none is known. */
+  userId: string | null
   /** Record a refused request. True when it was a sign-in refusal and the gate now shows. */
   noteRefusal: (status: number | undefined) => boolean
   /** `sessionRestored`: the account hook already re-read on the session's restoration. */
@@ -22,8 +24,30 @@ export interface AssistantAccess {
 
 export function useAssistantAccess(capabilities: PlatformCapabilities, account?: EdgeAccountPort): AssistantAccess {
   const gated = capabilities.hasEdgeAccount && account !== undefined
-  const { status, signedOutReason, refresh } = useEdgeAccount(gated, account)
+  const { status, user, signedOutReason, refresh } = useEdgeAccount(gated, account)
   const [refused, setRefused] = useState(false)
+  const quiet = !gated && account !== undefined && capabilities.hasEdgeSessionWithoutAccountUi === true
+  const [quietUserId, setQuietUserId] = useState<string | null>(null)
+
+  // No account UI here, but a session may exist: its id keys what the assistant keeps per user.
+  useEffect(() => {
+    if (!quiet || !account) {
+      setQuietUserId(null)
+      return
+    }
+
+    let current = true
+    account.fetchUser().then(
+      (read) => {
+        if (current) setQuietUserId(read.status === 'signed-in' ? read.user.id : null)
+      },
+      () => undefined,
+    )
+
+    return () => {
+      current = false
+    }
+  }, [quiet, account])
 
   useEffect(() => {
     if (status === 'signed-in') {
@@ -61,6 +85,7 @@ export function useAssistantAccess(capabilities: PlatformCapabilities, account?:
     needsSignIn: gated && (status === 'signed-out' || refused),
     ready: !gated || status === 'signed-in',
     reason: signedOutReason,
+    userId: user?.id ?? quietUserId,
     noteRefusal,
     signedIn,
   }

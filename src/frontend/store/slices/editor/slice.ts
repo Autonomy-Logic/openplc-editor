@@ -1,6 +1,7 @@
 import { produce } from 'immer'
 import { StateCreator } from 'zustand'
 
+import { mayShow } from '../../quiet-open'
 import type { EditorSlice, EditorState, StructureTableType } from './types'
 
 const applyStructureView = (
@@ -21,7 +22,7 @@ const applyStructureView = (
   return { display: 'code', code: data.code !== undefined ? data.code : existingCode }
 }
 
-export const createEditorSlice: StateCreator<EditorSlice, [], [], EditorSlice> = (setState, getState) => ({
+export const createEditorSlice: StateCreator<EditorSlice, [], [], EditorSlice> = (setState, getState, store) => ({
   editors: [],
   editor: {
     type: 'available',
@@ -276,7 +277,8 @@ export const createEditorSlice: StateCreator<EditorSlice, [], [], EditorSlice> =
       )
     },
 
-    setEditor: (newEditor) =>
+    setEditor: (newEditor) => {
+      if (newEditor.type !== 'available' && !mayShow(store, newEditor.meta.name)) return
       setState(
         produce((state: EditorState) => {
           const oldEditor = state.editor
@@ -307,7 +309,8 @@ export const createEditorSlice: StateCreator<EditorSlice, [], [], EditorSlice> =
           if (oldEditor.meta.name === newEditor.meta.name) return
           state.editor = newEditor
         }),
-      ),
+      )
+    },
 
     clearEditor: () =>
       setState(

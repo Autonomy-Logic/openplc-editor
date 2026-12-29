@@ -84,6 +84,8 @@ export type LibraryActions = {
     archives: StlibArchiveDTO[],
     installed: ReadonlyArray<{ name: string; bundled: boolean }>,
   ) => void
+  /** Replaces the source files kept for the installed libraries. */
+  setLibrarySources: (sources: Record<string, LibrarySourceFile[]>) => void
 }
 
 export type LibrarySliceExtra = {
@@ -101,7 +103,11 @@ export type LibrarySliceExtra = {
   missingLibraries: MissingLibrary[]
   /** Every installed library's POUs with their requirements (`libraryPouRequirements`); decides what a build can use. */
   pouRequirements: LibraryPouRequirements[]
+  /** The authored source files each installed library ships, by library name; absent when published without source. */
+  librarySources: Record<string, LibrarySourceFile[]>
 }
+
+export type LibrarySourceFile = { fileName: string; source: string }
 
 export type LibrarySlice = import('../../../../middleware/shared/ports/library-types').LibraryState &
   LibrarySliceExtra & {

@@ -75,6 +75,8 @@
     "src/middleware/shared/**/*.ts",
     "src/middleware/adapters/editor/**/*.ts",
     "src/frontend/services/ai/**/*.ts",
+    "src/frontend/services/ai-agent/**/*.ts",
+    "src/frontend/services/pou-diff/**/*.ts",
     "src/frontend/hooks/**/*.ts",
     "!src/**/*.d.ts",
     "!src/**/__tests__/**",

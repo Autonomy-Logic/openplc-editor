@@ -42,6 +42,8 @@ import {
 import { applyVariablesToText } from '../../../utils/variable-text-edits'
 import { Select, SelectContent, SelectItem, SelectTrigger } from '../../_atoms/select'
 import { toast } from '../../_features/[app]/toast/use-toast'
+import { usePouDiff } from '../../_features/[workspace]/editor/pou-diff/context'
+import { VariablesDiff } from '../../_features/[workspace]/editor/pou-diff/variables-diff'
 import { RungMenu, type RungMenuItem } from '../../_molecules/graphical-editor/ladder/rung/rung-menu'
 import { RenameImpactModal } from '../../_molecules/rename-impact-modal'
 import { TypeChangeModal } from '../../_molecules/type-change-modal'
@@ -148,7 +150,7 @@ const POU_TYPE_LABEL: Record<string, string> = {
   'function-block': 'Function block',
 }
 
-const VariablesEditor = ({
+const VariablesTableEditor = ({
   name: propName,
   pou: declaringPou,
   isActive: _isActive = true,
@@ -1447,6 +1449,13 @@ const VariablesEditor = ({
       </div>
     </>
   )
+}
+
+/** The variables of a POU: its table or code view, or, under a diff that changed them, the declarations as a diff. */
+const VariablesEditor = (props: VariablesEditorProps = {}) => {
+  const pouDiff = usePouDiff()
+  if (pouDiff && pouDiff.diff.variablesText.before !== pouDiff.diff.variablesText.after) return <VariablesDiff />
+  return <VariablesTableEditor {...props} />
 }
 
 export { VariablesEditor }

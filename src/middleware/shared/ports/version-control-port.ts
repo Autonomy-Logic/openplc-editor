@@ -243,45 +243,4 @@ export interface VersionControlPort {
 
   /** Permanently remove a stash without applying it. */
   dropStash(projectId: string, ref: string): Promise<void>
-
-  /** Compute graphical diff between two file versions (LD/FBD). */
-  computeGraphicalDiff(originalContent: string, currentContent: string, filePath: string): GraphicalDiffResult
-}
-
-export type DiffStatus = 'added' | 'removed' | 'modified' | 'unchanged'
-
-export interface FlowData {
-  nodes: unknown[]
-  edges: unknown[]
-}
-
-export interface ParsedVariable {
-  name: string
-  type: string
-  class: string
-  location?: string
-  initialValue?: string
-}
-
-export interface VarDiffEntry {
-  name: string
-  status: DiffStatus
-  original?: ParsedVariable
-  current?: ParsedVariable
-}
-
-export interface GraphicalDiffResult {
-  flows: {
-    original: FlowData | null
-    current: FlowData | null
-    originalHeight: number
-    currentHeight: number
-    originalWidth: number
-    currentWidth: number
-  }[]
-  changedIndexes: number[]
-  variableDiff: VarDiffEntry[]
-  nodeDiffMaps: { original: Map<string, DiffStatus>; current: Map<string, DiffStatus> }
-  edgeDiffMaps: { original: Map<string, DiffStatus>; current: Map<string, DiffStatus> }[]
-  isLadder: boolean
 }

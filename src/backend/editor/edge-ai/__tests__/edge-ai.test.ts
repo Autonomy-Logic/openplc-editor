@@ -1,6 +1,6 @@
 /**
  * The AI proxy, with the transport stubbed and the parsing real: SSE reassembly across
- * chunk boundaries, non-prose frames (`tool_use`) reaching the consumer, and the
+ * chunk boundaries, every frame reaching the consumer, and the
  * failure taxonomy (signed-out / billing / http / unreachable) staying intact.
  */
 
@@ -11,6 +11,7 @@ import { EdgeStreamHttpError, edgeStreamRequest } from '../../edge-account/edge-
 import type { AiStreamSink, EdgeAiFailure } from '..'
 import {
   createConversation,
+  clearConversations,
   deleteConversation,
   fetchAiCredits,
   fetchAiEntitlements,
@@ -18,8 +19,8 @@ import {
   getConversation,
   listConversations,
   renameConversation,
+  requestAgentTicket,
   sendAiTelemetry,
-  streamAiChat,
   streamAiCompletion,
   warmAi,
 } from '..'
@@ -112,7 +113,7 @@ const ENTITLEMENTS = {
     maxOrgMembers: 5,
     maxTeamWorkspaces: 1,
   },
-  acu: { monthlyAcu: 1000, rateLimitWindowHours: 6, rateLimitWindowPercent: 25, marginPercent: null },
+  credits: { monthlyCredits: 10, rateLimitWindowHours: 6, rateLimitWindowPercent: 25, marginPercent: null },
   features: { hasAiChat: true, hasVersionControl: false },
 }
 
@@ -139,7 +140,7 @@ describe('streaming an answer', () => {
   it('reassembles a frame that arrived split across two chunks', async () => {
     const sink = recordingSink()
 
-    streamAiChat({ messages: [] }, sink)
+    streamAiCompletion({ messages: [] }, sink)
 
     const { sink: transport } = await nthStream(0)
 
@@ -155,7 +156,7 @@ describe('streaming an answer', () => {
   it('emits a trailing frame that never got its newline', async () => {
     const sink = recordingSink()
 
-    streamAiChat({}, sink)
+    streamAiCompletion({}, sink)
 
     const { sink: transport } = await nthStream(0)
 
@@ -171,7 +172,7 @@ describe('streaming an answer', () => {
   it('ends on [DONE] and stops the upstream request there', async () => {
     const sink = recordingSink()
 
-    streamAiChat({}, sink)
+    streamAiCompletion({}, sink)
 
     const { sink: transport, cancel } = await nthStream(0)
 
@@ -192,56 +193,10 @@ describe('streaming an answer', () => {
     expect(deltas(sink.events)).toEqual(['hi'])
   })
 
-  it('carries a tool call through with its input intact', async () => {
-    const sink = recordingSink()
-
-    streamAiChat({}, sink)
-
-    const { sink: transport } = await nthStream(0)
-
-    // The arguments are the tool call. A frame that arrives with `input` emptied is
-    // worse than one that never arrived: the loop runs the tool against nothing.
-    const input = { path: 'programs/main.st', ranges: [{ start: 1, end: 40 }], dryRun: false }
-
-    transport.onChunk(`data: ${JSON.stringify({ type: 'tool_use', id: 't1', name: 'read_pou', input })}\n`)
-
-    expect(sink.events).toEqual([{ type: 'tool_use', id: 't1', name: 'read_pou', input }])
-    // A tool call is followed by more of the same answer.
-    expect(sink.calls).toEqual(['event'])
-
-    transport.onChunk('data: {"type":"content_block_delta","delta":" done"}\ndata: [DONE]\n')
-    await settle()
-
-    expect(sink.calls).toEqual(['event', 'event', 'event', 'end'])
-  })
-
-  it('forwards the conversation id ahead of the answer, and keeps reading', async () => {
-    const sink = recordingSink()
-
-    streamAiChat({ projectId: 'p1' }, sink)
-
-    const { sink: transport } = await nthStream(0)
-
-    // Sent first when /ai/chat creates the conversation implicitly. Lose it and the
-    // next turn of the loop opens a second conversation instead of appending.
-    transport.onChunk(
-      'data: {"type":"conversation_started","conversationId":"c1","conversationTitle":"Motor control"}\n' +
-        'data: {"type":"content_block_delta","delta":"Sure"}\n',
-    )
-    transport.onEnd()
-    await settle()
-
-    expect(sink.events).toEqual([
-      { type: 'conversation_started', conversationId: 'c1', conversationTitle: 'Motor control' },
-      { type: 'content_block_delta', delta: 'Sure' },
-    ])
-    expect(sink.calls).toEqual(['event', 'event', 'end'])
-  })
-
   it('drops a frame it cannot read rather than guessing at it', async () => {
     const sink = recordingSink()
 
-    streamAiChat({}, sink)
+    streamAiCompletion({}, sink)
 
     const { sink: transport } = await nthStream(0)
 
@@ -282,22 +237,25 @@ describe('streaming an answer', () => {
   it('hands the 402 billing payload to the caller intact', async () => {
     const sink = recordingSink()
 
-    streamAiChat({}, sink)
+    streamAiCompletion({}, sink)
 
     const { sink: transport } = await nthStream(0)
 
     // Wrapped under `error` the way Edge's global exception filter writes it.
     const body = JSON.stringify({
       timestamp: '2026-09-08T00:00:00.000Z',
-      path: '/ai/chat',
+      path: '/ai/complete',
       statusCode: 402,
       error: {
         error: 'insufficient_acu',
         status: 402,
+        code: 'insufficient_credits',
         message: 'You are out of credits for this month.',
-        remaining: 3,
-        required: 10,
-        monthlyLimit: 1000,
+        // In ACU for older editors; never read.
+        remaining: 1875,
+        required: 6250,
+        monthlyLimit: 625000,
+        credits: { remaining: 3, required: 10, monthlyLimit: 1000 },
         reactivateUrl: 'https://billing.example/upgrade',
       },
     })
@@ -324,10 +282,44 @@ describe('streaming an answer', () => {
     ])
   })
 
+  it('leaves the credit numbers out of a 402 without a credits block, never showing the ACU ones', async () => {
+    request.mockResolvedValueOnce({
+      status: 402,
+      body: JSON.stringify({
+        error: {
+          error: 'insufficient_acu',
+          message: 'Out of credits.',
+          remaining: 1875,
+          required: 6250,
+          monthlyLimit: 625000,
+        },
+      }),
+    })
+
+    await expect(fetchAiCredits()).resolves.toEqual({
+      ok: false,
+      failure: {
+        kind: 'billing',
+        status: 402,
+        message: 'Out of credits.',
+        billing: {
+          code: 'insufficient_acu',
+          message: 'Out of credits.',
+          remaining: undefined,
+          required: undefined,
+          monthlyLimit: undefined,
+          subscriptionStatus: undefined,
+          reactivateUrl: undefined,
+          resetsAt: undefined,
+        },
+      },
+    })
+  })
+
   it('treats a structured 429 as billing too, so the same modal can explain it', async () => {
     const sink = recordingSink()
 
-    streamAiChat({}, sink)
+    streamAiCompletion({}, sink)
 
     const { sink: transport } = await nthStream(0)
 
@@ -356,7 +348,7 @@ describe('streaming an answer', () => {
   it('surfaces the reason Edge gave, from under the envelope its filter wraps it in', async () => {
     const sink = recordingSink()
 
-    streamAiChat({}, sink)
+    streamAiCompletion({}, sink)
 
     const { sink: transport } = await nthStream(0)
 
@@ -366,7 +358,7 @@ describe('streaming an answer', () => {
         400,
         JSON.stringify({
           timestamp: '2026-09-11T12:00:00.000Z',
-          path: '/ai/chat',
+          path: '/ai/complete',
           method: 'POST',
           statusCode: 400,
           error: { message: ['messages must contain no more than 100 elements'], error: 'Bad Request' },
@@ -383,7 +375,7 @@ describe('streaming an answer', () => {
   it('still reads a bare failure body, which is what the guard itself throws', async () => {
     const sink = recordingSink()
 
-    streamAiChat({}, sink)
+    streamAiCompletion({}, sink)
 
     const { sink: transport } = await nthStream(0)
 
@@ -396,7 +388,7 @@ describe('streaming an answer', () => {
   it('reads a lapsed payment method as a billing refusal, so the modal can offer the fix', async () => {
     const sink = recordingSink()
 
-    streamAiChat({}, sink)
+    streamAiCompletion({}, sink)
 
     const { sink: transport } = await nthStream(0)
 
@@ -433,7 +425,7 @@ describe('streaming an answer', () => {
   it('leaves an unrecognised 429 as an ordinary failure', async () => {
     const sink = recordingSink()
 
-    streamAiChat({}, sink)
+    streamAiCompletion({}, sink)
 
     const { sink: transport } = await nthStream(0)
 
@@ -449,7 +441,7 @@ describe('streaming an answer', () => {
 
     const sink = recordingSink()
 
-    streamAiChat({ messages: [] }, sink)
+    streamAiCompletion({ messages: [] }, sink)
 
     const first = await nthStream(0)
 
@@ -473,7 +465,7 @@ describe('streaming an answer', () => {
   it('gives up as signed out when the retry is refused too', async () => {
     const sink = recordingSink()
 
-    streamAiChat({}, sink)
+    streamAiCompletion({}, sink)
 
     const first = await nthStream(0)
     first.sink.onError(new EdgeStreamHttpError(401, '{}'))
@@ -492,7 +484,7 @@ describe('streaming an answer', () => {
 
     const sink = recordingSink()
 
-    streamAiChat({}, sink)
+    streamAiCompletion({}, sink)
     await settle()
 
     expect(stream).not.toHaveBeenCalled()
@@ -502,7 +494,7 @@ describe('streaming an answer', () => {
   it('surfaces a transport failure as unreachable, never as a denial', async () => {
     const sink = recordingSink()
 
-    streamAiChat({}, sink)
+    streamAiCompletion({}, sink)
 
     const { sink: transport } = await nthStream(0)
 
@@ -517,7 +509,7 @@ describe('streaming an answer', () => {
 
     const sink = recordingSink()
 
-    streamAiChat({}, sink)
+    streamAiCompletion({}, sink)
     await settle()
 
     // Offline is not signed out.
@@ -527,7 +519,7 @@ describe('streaming an answer', () => {
   it('cancels the upstream request and stops delivering', async () => {
     const sink = recordingSink()
 
-    const handle = streamAiChat({}, sink)
+    const handle = streamAiCompletion({}, sink)
 
     const { sink: transport, cancel } = await nthStream(0)
 
@@ -552,7 +544,7 @@ describe('streaming an answer', () => {
     token.mockReturnValue(new Promise<string>((resolve) => (release = resolve)))
 
     const sink = recordingSink()
-    const handle = streamAiChat({}, sink)
+    const handle = streamAiCompletion({}, sink)
 
     handle.cancel()
     release('live-token')
@@ -605,11 +597,20 @@ describe('the buffered routes', () => {
       privateProjects: { used: 2, limit: 10, remaining: 8 },
       publicProjects: { used: 0, limit: null, remaining: null },
       organizations: { used: 0, allowed: true },
-      acu: { used: 100, monthlyLimit: 1000, remaining: 900, rateLimitWindowHours: 6, rateLimitWindowPercent: 25 },
+      credits: { used: 1.5, monthlyLimit: 10, remaining: 8.5, rateLimitWindowHours: 6, rateLimitWindowPercent: 25 },
+    }
+    const legacy = {
+      used: 937.5,
+      monthlyLimit: 6250,
+      remaining: 5312.5,
+      rateLimitWindowHours: 6,
+      rateLimitWindowPercent: 25,
     }
 
-    request.mockResolvedValueOnce(ok(usage))
-    await expect(fetchAiUsage()).resolves.toEqual({ ok: true, data: usage })
+    request.mockResolvedValueOnce(ok({ ...usage, acu: legacy }))
+    const read = await fetchAiUsage()
+    expect(read).toEqual({ ok: true, data: usage })
+    expect(read.ok && 'acu' in read.data).toBe(false)
     expect(request).toHaveBeenCalledWith('/me/usage', {})
 
     const credits = { credits_used: 4, credits_total: 50, tier: 'pro', current_period_end: null }
@@ -617,6 +618,28 @@ describe('the buffered routes', () => {
     request.mockResolvedValueOnce(ok(credits))
     await expect(fetchAiCredits()).resolves.toEqual({ ok: true, data: credits })
     expect(request).toHaveBeenCalledWith('/ai/credits', {})
+  })
+
+  it('reads usage without credits from a server that sends only the ACU block', async () => {
+    const usage = {
+      source: ENTITLEMENTS.source,
+      orchestrators: { used: 1, limit: 3, remaining: 2 },
+      devices: { used: 0, limit: null, remaining: null },
+      privateProjects: { used: 2, limit: 10, remaining: 8 },
+      publicProjects: { used: 0, limit: null, remaining: null },
+      organizations: { used: 0, allowed: true },
+    }
+
+    request.mockResolvedValueOnce(
+      ok({
+        ...usage,
+        acu: { used: 100, monthlyLimit: 1000, remaining: 900, rateLimitWindowHours: 6, rateLimitWindowPercent: 25 },
+      }),
+    )
+    const read = await fetchAiUsage()
+
+    expect(read).toEqual({ ok: true, data: usage })
+    expect(read.ok ? read.data.credits : 'failed').toBeUndefined()
   })
 
   it('rejects a 2xx whose body is not the shape it claims to be', async () => {
@@ -724,6 +747,14 @@ describe('conversations', () => {
     expect(request).toHaveBeenCalledWith('/ai/conversations?projectId=p1&limit=10', {})
   })
 
+  it("lists the account's agent conversations, with no project, by kind", async () => {
+    const agent = { ...SUMMARY, kind: 'agent', projectId: null, lastModel: null }
+    request.mockResolvedValueOnce(ok({ conversations: [agent] }))
+
+    await expect(listConversations({ kind: 'agent' })).resolves.toEqual({ ok: true, data: { conversations: [agent] } })
+    expect(request).toHaveBeenCalledWith('/ai/conversations?kind=agent', {})
+  })
+
   it('reads one transcript', async () => {
     request.mockResolvedValueOnce(ok({ conversation: DETAIL }))
 
@@ -758,12 +789,74 @@ describe('conversations', () => {
     expect(request).toHaveBeenCalledWith('/ai/conversations/c1', { method: 'DELETE' })
   })
 
+  it("clears a project's agent conversations with one DELETE", async () => {
+    request.mockResolvedValueOnce({ status: 204, body: '' })
+
+    await expect(clearConversations({ projectId: 'p 1', kind: 'agent' })).resolves.toEqual({ ok: true, data: null })
+    expect(request).toHaveBeenCalledWith('/ai/conversations?projectId=p+1&kind=agent', { method: 'DELETE' })
+  })
+
   it('still reports a real failure on a delete', async () => {
     request.mockResolvedValueOnce({ status: 403, body: JSON.stringify({ message: 'Not yours' }) })
 
     await expect(deleteConversation('c1')).resolves.toEqual({
       ok: false,
       failure: { kind: 'http', status: 403, message: 'Not yours' },
+    })
+  })
+})
+
+describe('the agent session ticket', () => {
+  const env = process.env
+
+  beforeEach(() => {
+    process.env = { ...env }
+    delete process.env.OPENPLC_EDGE_API_URL
+    delete process.env.OPENPLC_EDGE_AGENT_SOCKET_URL
+  })
+
+  afterAll(() => {
+    process.env = env
+  })
+
+  it('posts an empty body and passes the answer on with the API origin as the socket origin', async () => {
+    request.mockResolvedValueOnce({ status: 201, body: JSON.stringify({ ticket: 't', protocol: 1 }) })
+
+    await expect(requestAgentTicket()).resolves.toEqual({
+      ok: true,
+      data: { status: 201, body: { ticket: 't', protocol: 1 }, socketUrl: 'https://api.autonomylogic.com' },
+    })
+    expect(request).toHaveBeenCalledWith('/ai/agent/tickets', { method: 'POST', json: {} })
+  })
+
+  it('takes the socket origin from the environment', async () => {
+    process.env.OPENPLC_EDGE_API_URL = 'http://localhost:3333'
+    process.env.OPENPLC_EDGE_AGENT_SOCKET_URL = 'http://localhost:3002/'
+    request.mockResolvedValueOnce({ status: 503, body: 'not json' })
+
+    await expect(requestAgentTicket()).resolves.toEqual({
+      ok: true,
+      data: { status: 503, body: null, socketUrl: 'http://localhost:3002' },
+    })
+  })
+
+  it('refuses a cleartext socket origin on another machine', async () => {
+    process.env.OPENPLC_EDGE_AGENT_SOCKET_URL = 'http://edge.example.com:3002'
+
+    const result = await requestAgentTicket()
+
+    expect(result.ok).toBe(false)
+    expect(request).not.toHaveBeenCalled()
+  })
+
+  it('answers 401 with no session, and unreachable when Edge did not answer', async () => {
+    request.mockResolvedValueOnce(null)
+    await expect(requestAgentTicket()).resolves.toMatchObject({ ok: true, data: { status: 401, body: null } })
+
+    request.mockRejectedValueOnce(new Error('ECONNREFUSED'))
+    await expect(requestAgentTicket()).resolves.toEqual({
+      ok: false,
+      failure: { kind: 'unreachable', message: 'ECONNREFUSED' },
     })
   })
 })

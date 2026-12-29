@@ -233,7 +233,16 @@ type Item = { kind: 'code'; text: string } | { kind: 'name'; text: string; call:
 class Reader {
   position = 0
 
-  constructor(readonly source: string) {}
+  constructor(
+    readonly source: string,
+    /** Filled with the 1-based line each element and action starts on, by id, when given. */
+    private readonly lines?: Map<string, number>,
+  ) {}
+
+  /** Records that the element or action `id` starts at `at`. */
+  mark(id: string, at: number) {
+    this.lines?.set(id, this.source.slice(0, at).split('\n').length)
+  }
 
   fail(reason: string, at = this.position): never {
     const before = this.source.slice(0, at)
@@ -313,7 +322,7 @@ class Reader {
   }
 }
 
-function readAction(reader: Reader, qualifier: SfcQualifier): SfcAction {
+function readAction(reader: Reader, qualifier: SfcQualifier, start: number): SfcAction {
   const first = reader.item('a variable, an action block or inline code')
   reader.skipSpaces()
   let time = ''
@@ -325,7 +334,9 @@ function readAction(reader: Reader, qualifier: SfcQualifier): SfcAction {
   }
   reader.endOfLine()
   const type = target.kind === 'code' ? 'inline' : target.call ? 'block' : 'variable'
-  return { id: newSfcId('action'), qualifier, time, type, text: target.text }
+  const action: SfcAction = { id: newSfcId('action'), qualifier, time, type, text: target.text }
+  reader.mark(action.id, start)
+  return action
 }
 
 function readStep(reader: Reader, initial: boolean): SfcStep {
@@ -340,8 +351,9 @@ function readStep(reader: Reader, initial: boolean): SfcStep {
   for (;;) {
     const qualifier = qualifierOf(reader.peekWord())
     if (!qualifier) return step
+    const start = reader.position
     reader.takeWord()
-    step.actions.push(readAction(reader, qualifier))
+    step.actions.push(readAction(reader, qualifier, start))
   }
 }
 
@@ -404,6 +416,7 @@ function readSequence(
     if (word === 'JUMP' && expected !== 'step') reader.fail('a JUMP comes after a transition', start)
     if (slot !== undefined) expected = slot === 'step' ? 'transition' : 'step'
     reader.takeWord()
+    const count = sequence.length
     switch (word) {
       case 'STEP':
       case 'INITIAL_STEP':
@@ -441,10 +454,15 @@ function readSequence(
           start,
         )
     }
+    const added = sequence[count]
+    if (added) reader.mark(added.id, start)
   }
 }
 
-/** The chart `text` describes, with new ids. Throws `SfcTextError` with the line and column of what it refuses. */
-export function parseSfcChart(text: string): SfcChart {
-  return { sequence: readSequence(new Reader(text.replace(/\r\n/g, '\n')), []) }
+/**
+ * The chart `text` describes, with new ids. Throws `SfcTextError` with the line and column of what it refuses.
+ * `lines`, when given, receives the line each element and action starts on, by id.
+ */
+export function parseSfcChart(text: string, lines?: Map<string, number>): SfcChart {
+  return { sequence: readSequence(new Reader(text.replace(/\r\n/g, '\n'), lines), []) }
 }
