@@ -78,13 +78,16 @@ import {
   type StackView,
 } from '@root/middleware/shared/utils/hmi/designer/designer-span'
 import {
+  addWidgetVariable,
   blockBase,
   COMPOSITE_BASE,
   fromWidgetDesign,
+  removeWidgetVariable,
   toWidgetDesign,
   WIDGET_DESIGN_AREA,
   widgetDesignScreen,
   widgetInterface,
+  type WidgetInterfaceEdit,
 } from '@root/middleware/shared/utils/hmi/designer/widget-design'
 import { widgetOverflow } from '@root/middleware/shared/utils/hmi/designer/widget-overflow'
 import { HMI_DEVICE_PRESETS, hmiDevicePreset } from '@root/middleware/shared/utils/hmi/device-presets'
@@ -109,6 +112,7 @@ import {
 } from './parts'
 import { previewProgress } from './preview-progress'
 import { usePreviewSession } from './use-preview-session'
+import { WidgetInterfacePanel } from './widget-interface'
 
 const EMPTY_CATALOG: HmiWidgetCatalog = { widgets: new Map(), colors: [] }
 const NO_WIDGET_BLOCKS: HmiPreviewRequest['widgets'] = []
@@ -494,6 +498,15 @@ function BlockDesigner({ name, kind }: { name: string; kind: 'screen' | 'widget'
     [actions, name, kind, stored, isWidget],
   )
 
+  const editInterface = (edit: WidgetInterfaceEdit): boolean => {
+    if (!edit.ok) {
+      toast({ title: 'Not changed', description: edit.message, variant: 'fail' })
+      return false
+    }
+    actions.applySource(kind, name, edit.source)
+    return true
+  }
+
   const select = useCallback(
     (names: string[]) =>
       actions.select(kind, name, kind === 'widget' ? names.filter((n) => !same(n, WIDGET_DESIGN_AREA)) : names),
@@ -804,9 +817,20 @@ function BlockDesigner({ name, kind }: { name: string; kind: 'screen' | 'widget'
                   disabled={locked || mode === 'run'}
                 />
               )}
-              {panel === 'variables' && (
+              {panel === 'variables' && ownVariables && (
+                <WidgetInterfacePanel
+                  variables={ownVariables}
+                  filter={filter}
+                  disabled={locked || mode === 'run'}
+                  onAdd={(direction, variable, type) =>
+                    editInterface(addWidgetVariable(stored, direction, variable, type))
+                  }
+                  onRemove={(variable) => editInterface(removeWidgetVariable(stored, variable))}
+                />
+              )}
+              {panel === 'variables' && !ownVariables && (
                 <VariableList
-                  variables={ownVariables ?? request.plcVariables}
+                  variables={request.plcVariables}
                   filter={filter}
                   disabled={locked || mode === 'run'}
                   collapsed={variablesCollapsed}

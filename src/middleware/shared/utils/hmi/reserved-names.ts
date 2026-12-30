@@ -68,6 +68,7 @@ export const HMI_LIBRARY_NAMES: readonly string[] = [
   'HmiAlarmBanner',
   'HmiAlarmList',
   'HmiAnimator',
+  'HmiArc',
   'HmiBarGraph',
   'HmiButton',
   'HmiCalendar',

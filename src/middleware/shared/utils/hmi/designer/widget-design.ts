@@ -73,18 +73,103 @@ export function fromWidgetDesign(
     .replace(EMPTY_VAR_AFTER_HEADER, '$1')
 }
 
-/** The inputs, outputs and in-outs of the widget block `source`, as variables its parts can be bound to. */
-export function widgetInterface(source: string): Array<{ path: string; type: string }> {
+export type WidgetVariableDirection = 'input' | 'output'
+
+/** One variable of a widget block's interface. */
+export interface WidgetVariable {
+  /** Name as written. */
+  path: string
+  /** Type as written. */
+  type: string
+  direction: WidgetVariableDirection
+}
+
+const BLOCK_OF = { input: 'VAR_INPUT', output: 'VAR_OUTPUT' } as const
+const IDENTIFIER = /^[A-Za-z_]\w*$/
+const TYPE_TEXT = /^[A-Za-z_][\w.]*(\s*[[(][\w\s.,#+-]*[\])])?(\s+OF\s+[A-Za-z_][\w.]*)?$/i
+const PRAGMA_LINE = /^[ \t]*\{[^}\n]*\}[ \t]*$/
+
+const lineStart = (text: string, at: number): number => text.lastIndexOf('\n', at - 1) + 1
+const lineEnd = (text: string, at: number): number => {
+  const end = text.indexOf('\n', at)
+  return end < 0 ? text.length : end + 1
+}
+
+/** The inputs and outputs of the widget block `source`, which its parts can be bound to. */
+export function widgetInterface(source: string): WidgetVariable[] {
   const fb = parse(source).ast?.functionBlocks[0]
   if (!fb) return []
   const text = new SourceText(source)
-  return fb.varBlocks
-    .filter((b) => b.blockType === 'VAR_INPUT' || b.blockType === 'VAR_OUTPUT' || b.blockType === 'VAR_IN_OUT')
-    .flatMap((b) => b.declarations)
-    .flatMap((d) =>
+  return fb.varBlocks.flatMap((block) => {
+    const direction = block.blockType === 'VAR_INPUT' ? 'input' : block.blockType === 'VAR_OUTPUT' ? 'output' : null
+    if (direction === null) return []
+    return block.declarations.flatMap((d) =>
       d.names.map((n, i) => ({
         path: d.nameSpans?.[i] ? text.slice(d.nameSpans[i]) : n,
         type: text.slice(d.type.sourceSpan),
+        direction,
       })),
     )
+  })
+}
+
+export type WidgetInterfaceEdit = { ok: true; source: string } | { ok: false; message: string }
+
+/** Declares a new input or output of the widget block `source`, after the last one of its kind. */
+export function addWidgetVariable(
+  source: string,
+  direction: WidgetVariableDirection,
+  name: string,
+  type: string,
+): WidgetInterfaceEdit {
+  const fb = parse(source).ast?.functionBlocks[0]
+  const header = HEADER.exec(source)
+  if (!fb || !header) return { ok: false, message: 'The widget block does not parse.' }
+  if (!IDENTIFIER.test(name)) return { ok: false, message: `'${name}' is not a name.` }
+  if (!TYPE_TEXT.test(type.trim())) return { ok: false, message: `'${type}' is not a type.` }
+  const taken = fb.varBlocks.some((b) => b.declarations.some((d) => d.names.some((n) => same(n, name))))
+  if (taken || fb.methods.some((m) => same(m.name, name)))
+    return { ok: false, message: `${name} is already declared in this widget.` }
+  const text = new SourceText(source)
+  const declaration = `    ${name} : ${type.trim()};\n`
+  const blocks = fb.varBlocks.filter((b) => b.blockType === BLOCK_OF[direction])
+  const block = blocks[blocks.length - 1]
+  if (block) {
+    const endVar = source.toUpperCase().lastIndexOf('END_VAR', text.end(block.sourceSpan))
+    const at = lineStart(source, endVar)
+    return { ok: true, source: `${source.slice(0, at)}${declaration}${source.slice(at)}` }
+  }
+  const inputs = fb.varBlocks.filter((b) => b.blockType === 'VAR_INPUT')
+  const lastInput = inputs[inputs.length - 1]
+  const at =
+    direction === 'output' && lastInput
+      ? lineEnd(source, text.end(lastInput.sourceSpan) - 1)
+      : lineEnd(source, header.index + header[0].length)
+  return {
+    ok: true,
+    source: `${source.slice(0, at)}  ${BLOCK_OF[direction]}\n${declaration}  END_VAR\n${source.slice(at)}`,
+  }
+}
+
+/** Takes the input or output `name` out of the widget block `source`, with the pragmas written above it. */
+export function removeWidgetVariable(source: string, name: string): WidgetInterfaceEdit {
+  const fb = parse(source).ast?.functionBlocks[0]
+  if (!fb) return { ok: false, message: 'The widget block does not parse.' }
+  const text = new SourceText(source)
+  for (const block of fb.varBlocks) {
+    if (block.blockType !== 'VAR_INPUT' && block.blockType !== 'VAR_OUTPUT') continue
+    const declaration = block.declarations.find((d) => d.names.some((n) => same(n, name)))
+    if (!declaration) continue
+    if (declaration.names.length > 1)
+      return { ok: false, message: `${name} is declared with others: remove it in the code view.` }
+    let start = lineStart(source, text.start(declaration.sourceSpan))
+    const end = lineEnd(source, source.indexOf(';', text.end(declaration.sourceSpan) - 1))
+    while (start > 0) {
+      const previous = lineStart(source, start - 1)
+      if (!PRAGMA_LINE.test(source.slice(previous, start - 1))) break
+      start = previous
+    }
+    return { ok: true, source: `${source.slice(0, start)}${source.slice(end)}` }
+  }
+  return { ok: false, message: `${name} is not an input or output of this widget.` }
 }

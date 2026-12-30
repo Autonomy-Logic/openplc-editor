@@ -1,5 +1,12 @@
 import { parseDesignerBlock } from '../designer-model'
-import { fromWidgetDesign, toWidgetDesign, WIDGET_DESIGN_AREA } from '../widget-design'
+import {
+  addWidgetVariable,
+  fromWidgetDesign,
+  removeWidgetVariable,
+  toWidgetDesign,
+  WIDGET_DESIGN_AREA,
+  widgetInterface,
+} from '../widget-design'
 
 const WIDGETS = new Set(['HMITANK', 'HMILABEL', 'HMIDIAGRAM'])
 const isWidget = (type: string) => WIDGETS.has(type.toUpperCase())
@@ -38,5 +45,23 @@ describe('a widget made of parts in the designer', () => {
     expect(fromWidgetDesign(design, 'TankUnit', 'HmiComposite', isWidget)).toBe(
       UNIT.replace('    Name : HmiLabel;', '    Extra : HmiLabel := (X := 40, Y := 8);\n    Name : HmiLabel;'),
     )
+  })
+
+  it('adds and removes its inputs and outputs, with the pragmas written above them', () => {
+    const added = addWidgetVariable(UNIT, 'output', 'Start', 'BOOL')
+    const more = added.ok ? addWidgetVariable(added.source, 'input', 'Recipe', 'BatchRecipe') : added
+    expect(more.ok && widgetInterface(more.source)).toEqual([
+      { path: 'Level', type: 'REAL', direction: 'input' },
+      { path: 'Recipe', type: 'BatchRecipe', direction: 'input' },
+      { path: 'Start', type: 'BOOL', direction: 'output' },
+    ])
+    expect(more.ok && more.source).toContain('  END_VAR\n  VAR_OUTPUT\n    Start : BOOL;\n  END_VAR\n  VAR\n')
+    expect(addWidgetVariable(UNIT, 'input', 'Tank', 'BOOL')).toEqual({
+      ok: false,
+      message: 'Tank is already declared in this widget.',
+    })
+    const tagged = UNIT.replace('    Level : REAL;', "    {attribute 'hmi_main'}\n    Level : REAL;")
+    const removed = removeWidgetVariable(tagged, 'level')
+    expect(removed.ok && removed.source).toBe(UNIT.replace('    Level : REAL;\n', ''))
   })
 })

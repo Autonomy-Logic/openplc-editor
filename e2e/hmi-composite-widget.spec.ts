@@ -137,6 +137,15 @@ test.describe('HMI widgets made of widgets', () => {
       if (!area) throw new Error('no canvas')
       await htmlDrag(page, 'hmi-palette-HmiLamp', 300, 200)
       await waitFor(page, 'the dropped lamp', async () => (await page.getByTestId('hmi-selected-Lamp1').count()) > 0)
+
+      await page.getByTestId('hmi-palette-tab-variables').click()
+      await expect(page.getByTestId('hmi-widget-variable-Level')).toBeVisible()
+      await page.getByTestId('hmi-widget-variable-name').fill('Alarm')
+      await page.getByTestId('hmi-widget-variable-add').click()
+      await expect(page.getByTestId('hmi-widget-variable-Alarm')).toBeVisible()
+      await waitFor(page, 'the lamp again', async () => (await page.getByTestId('hmi-selected-Lamp1').count()) > 0)
+      const lamp = await centre(page, 'hmi-selected-Lamp1')
+      await htmlDrag(page, 'hmi-widget-variable-Alarm', lamp.x - area.x, lamp.y - area.y)
       await waitFor(page, 'the preview after the edits', async () => (await status(page)).startsWith('ready'), 60000)
       await page.screenshot({ path: join(F.shots, 'widget-designer.png') })
       await save(app)
@@ -146,6 +155,8 @@ test.describe('HMI widgets made of widgets', () => {
       expect(saved).not.toContain('HmiDesignArea')
       expect(saved).not.toContain("Go : HmiButton := (Text := 'Start', X := 100, Y := 0,")
       expect(saved).toContain('Tank.Value := Level;')
+      expect(saved).toContain('    Alarm : BOOL;')
+      expect(saved).toContain('Lamp1.Value := Alarm;')
 
       await leaf(page, 'Plant').click()
       await waitFor(

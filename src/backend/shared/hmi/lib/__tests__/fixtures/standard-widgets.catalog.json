@@ -972,6 +972,175 @@
       ]
     },
     {
+      "name": "HmiArc",
+      "library": "standard-widgets",
+      "extends": "HMIELEMENT",
+      "properties": [
+        {
+          "name": "Parent",
+          "type": "STRING",
+          "kind": "elementRef",
+          "group": "layout",
+          "declaredBy": "HmiElement",
+          "maxLength": 64
+        },
+        {
+          "name": "PrefWidth",
+          "type": "DINT",
+          "kind": "number",
+          "group": "layout",
+          "declaredBy": "HmiElement"
+        },
+        {
+          "name": "PrefHeight",
+          "type": "DINT",
+          "kind": "number",
+          "group": "layout",
+          "declaredBy": "HmiElement"
+        },
+        {
+          "name": "MinWidth",
+          "type": "DINT",
+          "kind": "number",
+          "group": "layout",
+          "declaredBy": "HmiElement"
+        },
+        {
+          "name": "MaxWidth",
+          "type": "DINT",
+          "kind": "number",
+          "group": "layout",
+          "declaredBy": "HmiElement"
+        },
+        {
+          "name": "MinHeight",
+          "type": "DINT",
+          "kind": "number",
+          "group": "layout",
+          "declaredBy": "HmiElement"
+        },
+        {
+          "name": "MaxHeight",
+          "type": "DINT",
+          "kind": "number",
+          "group": "layout",
+          "declaredBy": "HmiElement"
+        },
+        {
+          "name": "AutoSize",
+          "type": "BOOL",
+          "kind": "bool",
+          "group": "layout",
+          "declaredBy": "HmiElement",
+          "defaultValue": "TRUE"
+        },
+        {
+          "name": "Span",
+          "type": "DINT",
+          "kind": "number",
+          "group": "layout",
+          "declaredBy": "HmiElement",
+          "defaultValue": "100",
+          "enabledBy": "AutoSize"
+        },
+        {
+          "name": "Floating",
+          "type": "BOOL",
+          "kind": "bool",
+          "group": "layout",
+          "declaredBy": "HmiElement"
+        },
+        {
+          "name": "X",
+          "type": "DINT",
+          "kind": "number",
+          "group": "layout",
+          "declaredBy": "HmiElement"
+        },
+        {
+          "name": "Y",
+          "type": "DINT",
+          "kind": "number",
+          "group": "layout",
+          "declaredBy": "HmiElement"
+        },
+        {
+          "name": "Visible",
+          "type": "BOOL",
+          "kind": "bool",
+          "group": "display",
+          "declaredBy": "HmiElement",
+          "defaultValue": "TRUE"
+        },
+        {
+          "name": "Enabled",
+          "type": "BOOL",
+          "kind": "bool",
+          "group": "display",
+          "declaredBy": "HmiElement",
+          "defaultValue": "TRUE"
+        },
+        {
+          "name": "StartAngle",
+          "type": "DINT",
+          "kind": "number",
+          "group": "display",
+          "declaredBy": "HmiArc",
+          "defaultValue": "180"
+        },
+        {
+          "name": "EndAngle",
+          "type": "DINT",
+          "kind": "number",
+          "group": "display",
+          "declaredBy": "HmiArc",
+          "defaultValue": "360"
+        },
+        {
+          "name": "Thickness",
+          "type": "DINT",
+          "kind": "number",
+          "group": "display",
+          "declaredBy": "HmiArc",
+          "defaultValue": "4"
+        },
+        {
+          "name": "LineColor",
+          "type": "UDINT",
+          "kind": "color",
+          "group": "display",
+          "declaredBy": "HmiArc",
+          "defaultValue": "COLOR.Text"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "Left",
+          "type": "DINT"
+        },
+        {
+          "name": "Top",
+          "type": "DINT"
+        },
+        {
+          "name": "Width",
+          "type": "DINT"
+        },
+        {
+          "name": "Height",
+          "type": "DINT"
+        }
+      ],
+      "events": [],
+      "palette": "Shapes",
+      "typeDefaults": [
+        {
+          "name": "AutoSize",
+          "value": "TRUE"
+        }
+      ]
+    },
+    {
       "name": "HmiPolygon",
       "library": "standard-widgets",
       "extends": "HMIELEMENT",
