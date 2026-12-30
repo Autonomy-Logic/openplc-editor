@@ -781,6 +781,13 @@ describe('HMI unit generator', () => {
         archives,
       ).errors.map((e) => e.message),
     ).toEqual(['Run: HmiComposite already has a member of that name; rename it'])
+    expect(
+      completeCompositeWidgets(
+        [{ name: 'Dosing', source: `{attribute 'hmi_size' := '300x200'}\n${dosing}` }],
+        catalog,
+        archives,
+      ).sources[0].source,
+    ).toContain('Build : BOOL DesignSize(300, 200); AddPart(ADR(Line));')
     expect(completed).toContain(
       'METHOD PROTECTED OVERRIDE Build : BOOL AddPart(ADR(Line)); AddPart(ADR(Tank)); AddPart(ADR(Feed)); AddPart(ADR(Go)); Connect(ADR(Line), ADR(Feed), ADR(Tank), 0); Build := TRUE; END_METHOD',
     )

@@ -137,19 +137,43 @@ test.describe('HMI widgets made of widgets', () => {
       await waitFor(page, 'the preview', async () => (await status(page)).startsWith('ready'), 60000)
       await expect(page.getByTestId('hmi-palette-HmiDiagram'), 'no containers in a widget').toHaveCount(0)
 
+      await expect(page.getByTestId('hmi-device'), 'a widget has no device list').toBeHidden()
+      const drawing = async () => {
+        const box = await page.getByTestId('hmi-canvas-overlay').boundingBox()
+        if (!box) throw new Error('no canvas')
+        return box
+      }
+      const before = await drawing()
+      await page.getByTestId('hmi-widget-width').fill('480')
+      await page.getByTestId('hmi-widget-width').press('Enter')
+      await page.getByTestId('hmi-widget-height').fill('240')
+      await page.getByTestId('hmi-widget-height').press('Enter')
+      await waitFor(page, 'the drawing at its new size', async () => {
+        const now = await drawing()
+        return Math.round((now.width / now.height) * 10) === 20 && now.width !== before.width
+      })
+      await waitFor(page, 'the preview at the new size', async () => (await status(page)).startsWith('ready'), 60000)
+
       await pickLayer(page, 'Go')
       await expect(page.getByTestId(`hmi-outline-HmiDesignArea`), 'the drawing itself is not listed').toHaveCount(0)
       const go = await centre(page, 'hmi-selected-Go')
+      const pixels = () => page.evaluate(() => document.querySelector('canvas')?.toDataURL() ?? '')
+      const still = await pixels()
+      await page.waitForTimeout(500)
+      expect(await pixels(), 'nothing moves by itself').toBe(still)
+      await page.screenshot({ path: join(F.shots, 'widget-size-card.png') })
       await page.mouse.move(go.x, go.y)
       await page.mouse.down()
-      await page.mouse.move(go.x + 30, go.y + 60, { steps: 4 })
-      await page.mouse.move(go.x + 60, go.y + 120, { steps: 4 })
+      await page.mouse.move(go.x + 20, go.y + 15, { steps: 4 })
+      await waitFor(page, 'the part drawn where it is dragged', async () => (await pixels()) !== still, 5000)
+      await page.screenshot({ path: join(F.shots, 'widget-drag-live.png') })
+      await page.mouse.move(go.x + 40, go.y + 30, { steps: 4 })
       await page.mouse.up()
 
       await page.getByTestId('hmi-palette-tab-widgets').click()
       const area = await page.getByTestId('hmi-canvas-overlay').boundingBox()
       if (!area) throw new Error('no canvas')
-      await htmlDrag(page, 'hmi-palette-HmiLamp', 300, 200)
+      await htmlDrag(page, 'hmi-palette-HmiLamp', area.width * 0.7, area.height * 0.7)
       await waitFor(page, 'the dropped lamp', async () => (await page.getByTestId('hmi-selected-Lamp1').count()) > 0)
 
       await page.getByTestId('hmi-palette-tab-variables').click()
@@ -165,7 +189,7 @@ test.describe('HMI widgets made of widgets', () => {
       await save(app)
       await waitFor(page, 'the lamp on disk', async () => widgetOnDisk().includes('Lamp1 : HmiLamp'))
       const saved = widgetOnDisk()
-      expect(saved).toContain('FUNCTION_BLOCK Dosing EXTENDS HmiComposite')
+      expect(saved).toContain("{attribute 'hmi_size' := '480x240'}\nFUNCTION_BLOCK Dosing EXTENDS HmiComposite")
       expect(saved).not.toContain('HmiDesignArea')
       expect(saved).not.toContain("Go : HmiButton := (Text := 'Start', X := 100, Y := 0,")
       expect(saved).toContain('Tank.Value := Level;')

@@ -3,8 +3,10 @@ import {
   addWidgetVariable,
   fromWidgetDesign,
   removeWidgetVariable,
+  setWidgetDesignSize,
   toWidgetDesign,
   WIDGET_DESIGN_AREA,
+  widgetDesignSize,
   widgetInterface,
 } from '../widget-design'
 
@@ -35,6 +37,16 @@ describe('a widget made of parts in the designer', () => {
       ['Name', WIDGET_DESIGN_AREA],
     ])
     expect(fromWidgetDesign(design, 'TankUnit', 'HmiComposite', isWidget)).toBe(UNIT)
+  })
+
+  it('states the size of its drawing before its header, and keeps it through the designer', () => {
+    expect(widgetDesignSize(UNIT)).toBeNull()
+    const sized = setWidgetDesignSize(`{attribute 'hmi_palette' := 'Plant'}\n${UNIT}`, { width: 200, height: 2 })
+    expect(sized).toBe(`{attribute 'hmi_palette' := 'Plant'}\n{attribute 'hmi_size' := '200x8'}\n${UNIT}`)
+    expect(widgetDesignSize(sized)).toEqual({ width: 200, height: 8 })
+    expect(widgetDesignSize(setWidgetDesignSize(sized, { width: 90, height: 60 }))).toEqual({ width: 90, height: 60 })
+    expect(fromWidgetDesign(toWidgetDesign(sized, isWidget), 'TankUnit', 'HmiComposite', isWidget)).toBe(sized)
+    expect(setWidgetDesignSize(sized, null)).toBe(`{attribute 'hmi_palette' := 'Plant'}\n${UNIT}`)
   })
 
   it('takes an element the designer put on the diagram as a part', () => {

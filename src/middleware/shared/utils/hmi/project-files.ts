@@ -138,13 +138,14 @@ export function newHmiWidgetSource(name: string, paletteGroup?: string): string 
   const group = paletteGroup?.replace(/['$\r\n]/g, '').trim()
   return [
     ...(group ? [`{attribute 'hmi_palette' := '${group}'}`] : []),
+    "{attribute 'hmi_size' := '320x320'}",
     `FUNCTION_BLOCK ${name} EXTENDS HmiComposite`,
     '  VAR_INPUT',
     "    {attribute 'hmi_main'}",
     '    Value : BOOL;',
     '  END_VAR',
     '  VAR',
-    '    Lamp1 : HmiLamp := (X := 0, Y := 0, PrefWidth := 48, PrefHeight := 48);',
+    '    Lamp1 : HmiLamp := (X := 16, Y := 16, PrefWidth := 288, PrefHeight := 288);',
     '  END_VAR',
     '  Lamp1.Value := Value;',
     'END_FUNCTION_BLOCK',

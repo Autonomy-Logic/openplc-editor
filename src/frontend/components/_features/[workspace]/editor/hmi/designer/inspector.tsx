@@ -33,6 +33,11 @@ import {
   stringLiteralValue,
 } from '@root/middleware/shared/utils/hmi/designer/designer-model'
 import { propertyIgnored, shownSpan, SPAN } from '@root/middleware/shared/utils/hmi/designer/designer-span'
+import {
+  WIDGET_SIZE_MAX,
+  WIDGET_SIZE_MIN,
+  type WidgetDesignSize,
+} from '@root/middleware/shared/utils/hmi/designer/widget-design'
 import { lastOf } from '@root/middleware/shared/utils/hmi/last-of'
 import { useEffect, useState } from 'react'
 
@@ -199,6 +204,49 @@ const TABS: ReadonlyArray<[PropertyTab, string]> = [
 const Empty = ({ children }: { children: string }) => (
   <p className='font-caption text-xs text-neutral-700 dark:text-neutral-400'>{children}</p>
 )
+
+/** The widget block's own drawing size, shown while none of its parts is selected. */
+export function WidgetCard(props: {
+  name: string
+  /** The size the block states; null when it states none. */
+  size: WidgetDesignSize | null
+  /** The size the designer shows. */
+  shown: WidgetDesignSize
+  locked: boolean
+  onSize: (size: WidgetDesignSize) => void
+}) {
+  const side = (label: string, key: 'width' | 'height') => (
+    <Field label={label} hint={`${WIDGET_SIZE_MIN} to ${WIDGET_SIZE_MAX}`}>
+      <CommitField
+        value={props.size ? String(props.size[key]) : ''}
+        placeholder={String(props.shown[key])}
+        testId={`hmi-widget-${key}`}
+        onCommit={(text) => {
+          const value = Number.parseInt(text, 10)
+          if (Number.isFinite(value)) props.onSize({ ...props.shown, ...props.size, [key]: value })
+        }}
+      />
+    </Field>
+  )
+  return (
+    <div
+      className='absolute right-3 top-3 z-10 flex w-64 flex-col overflow-hidden rounded-lg border border-neutral-200 bg-white shadow-[0_8px_24px_rgba(1,30,75,0.14)] dark:border-neutral-850 dark:bg-neutral-950'
+      data-testid='hmi-widget-card'
+      onPointerDown={(e) => e.stopPropagation()}
+    >
+      <div className='flex shrink-0 items-center gap-2 bg-neutral-50 px-3 py-2 dark:bg-neutral-900'>
+        <span className='min-w-0 flex-1 truncate font-caption text-xs font-medium text-neutral-1000 dark:text-white'>
+          {props.name}
+        </span>
+        <span className='shrink-0 font-caption text-[11px] text-neutral-850 dark:text-neutral-400'>Widget</span>
+      </div>
+      <fieldset disabled={props.locked} className='grid grid-cols-2 gap-2 p-3'>
+        {side('Width', 'width')}
+        {side('Height', 'height')}
+      </fieldset>
+    </div>
+  )
+}
 
 /** The selected element's properties, pinned to the canvas's top-right corner; collapses to its header. */
 export function PropertiesCard(props: {

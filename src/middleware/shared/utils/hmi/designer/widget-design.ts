@@ -24,6 +24,41 @@ const EMPTY_VAR_AFTER_HEADER = /(EXTENDS\s+[A-Za-z_]\w*)\s+VAR\s+END_VAR/i
 
 const same = (a: string, b: string): boolean => a.toUpperCase() === b.toUpperCase()
 
+/** Size of a widget's drawing, in logical units. */
+export interface WidgetDesignSize {
+  width: number
+  height: number
+}
+
+/** Smallest and largest side a widget's drawing can be given. */
+export const WIDGET_SIZE_MIN = 8
+export const WIDGET_SIZE_MAX = 4096
+/** The drawing the designer shows for a widget block that states no size. */
+export const WIDGET_SIZE_DEFAULT: WidgetDesignSize = { width: 320, height: 240 }
+
+const SIZE_PRAGMA = /^[ \t]*\{attribute\s+'hmi_size'\s*:=\s*'\s*(\d+)\s*x\s*(\d+)\s*'\}[ \t]*\r?\n?/im
+
+const sizeSide = (value: number): number =>
+  Math.min(WIDGET_SIZE_MAX, Math.max(WIDGET_SIZE_MIN, Math.round(Number.isFinite(value) ? value : WIDGET_SIZE_MIN)))
+
+/** The size the widget block `source` gives its drawing with the `hmi_size` pragma; null without one. */
+export function widgetDesignSize(source: string): WidgetDesignSize | null {
+  const header = HEADER.exec(source)
+  const pragma = SIZE_PRAGMA.exec(header ? source.slice(0, header.index) : source)
+  if (!pragma) return null
+  return { width: sizeSide(Number(pragma[1])), height: sizeSide(Number(pragma[2])) }
+}
+
+/** The widget block `source` with its drawing's size written before its header; null takes the size out. */
+export function setWidgetDesignSize(source: string, size: WidgetDesignSize | null): string {
+  const header = HEADER.exec(source)
+  if (!header) return source
+  const before = source.slice(0, header.index).replace(SIZE_PRAGMA, '')
+  const line = size === null ? '' : `{attribute 'hmi_size' := '${sizeSide(size.width)}x${sizeSide(size.height)}'}\n`
+  const at = before.lastIndexOf('\n') + 1
+  return `${before.slice(0, at)}${line}${before.slice(at)}${source.slice(header.index)}`
+}
+
 /** The block `source` extends, as written; empty when it extends none. */
 export function blockBase(source: string): string {
   return HEADER.exec(source)?.[4] ?? ''

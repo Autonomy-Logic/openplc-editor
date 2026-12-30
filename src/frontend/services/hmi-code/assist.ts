@@ -79,11 +79,14 @@ export function attachHmiCodeAssist(options: HmiCodeAssistOptions): { dispose():
   }
   let timer: ReturnType<typeof setTimeout> | null = null
   let disposed = false
+  /** The catalogue of the last check: completions read it, so a keystroke compiles no widget block. */
+  let lastCatalog: Awaited<ReturnType<typeof catalogNow>> | null = null
 
   const markAll = async (): Promise<void> => {
     const models = api.editor.getModels().filter((m) => parseHmiFileUri(m.uri.toString()) !== null)
     if (models.length === 0) return
     const catalog = await catalogNow()
+    lastCatalog = catalog
     const settings = hmi()?.settings ?? defaultHmiSettings()
     for (const model of models) {
       const file = parseHmiFileUri(model.uri.toString())
@@ -146,7 +149,7 @@ export function attachHmiCodeAssist(options: HmiCodeAssistOptions): { dispose():
     triggerCharacters: ['(', ',', "'", ' '],
     async provideCompletionItems(model, position) {
       if (parseHmiFileUri(model.uri.toString()) === null) return { suggestions: [] }
-      const catalog = await catalogNow()
+      const catalog = lastCatalog ?? (lastCatalog = await catalogNow())
       const settings = hmi()?.settings ?? defaultHmiSettings()
       const items = hmiCompletions(model.getValue(), model.getOffsetAt(position), catalog, settings)
       if (!items) return { suggestions: [] }

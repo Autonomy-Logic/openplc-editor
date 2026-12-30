@@ -22,7 +22,11 @@ import {
 import { isContainerType, widgetIsA as isA } from '@root/middleware/shared/utils/hmi/designer/designer-canvas'
 import { parsePath, RUNTIME_PATH_POINTS } from '@root/middleware/shared/utils/hmi/designer/designer-diagram'
 import { parseDesignerBlock } from '@root/middleware/shared/utils/hmi/designer/designer-model'
-import { blockBase } from '@root/middleware/shared/utils/hmi/designer/widget-design'
+import {
+  blockBase,
+  WIDGET_DESIGN_AREA,
+  widgetDesignSize,
+} from '@root/middleware/shared/utils/hmi/designer/widget-design'
 import { HMI_ARRAY_ELEMENTS_MAX, HMI_NESTING_MAX } from '@root/middleware/shared/utils/hmi/plc-variables'
 import { maskStComments } from '@root/middleware/shared/utils/hmi/references'
 import { hmiReservedName } from '@root/middleware/shared/utils/hmi/reserved-names'
@@ -626,8 +630,11 @@ function requiredCapabilities(plan: ScreenPlan, catalog: HmiWidgetCatalog, capab
 
 /** The screen's source with Build and WriteBack added on the line where its declarations end. */
 function screenSource(plan: ScreenPlan): string {
+  // The screen that shows a widget's drawing has no margin of its own: the drawing is the whole screen.
+  const design = plan.model.elements.some((e) => e.name.toUpperCase() === WIDGET_DESIGN_AREA.toUpperCase())
   const build = [
     `UseTheme(${plan.theme});`,
+    ...(design ? ['Root.Padding := 0;'] : []),
     ...plan.defaults,
     ...plan.attach.map((a) => `Attach(ADR(${a.element.name}), ${a.parent ? `ADR(${a.parent.name})` : '0'});`),
     ...connectCalls(plan),
@@ -697,7 +704,9 @@ export function completeCompositeWidgets(
     }
     elementTree(plan, catalog)
     const parts = plan.attach.map((a) => a.element)
+    const size = widgetDesignSize(written.source)
     const build = [
+      ...(size ? [`DesignSize(${size.width}, ${size.height});`] : []),
       ...plan.defaults,
       ...[
         ...parts.filter((e) => isA(catalog, e.type, 'HMIPIPE')),
