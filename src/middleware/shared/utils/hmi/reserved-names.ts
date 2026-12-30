@@ -74,6 +74,7 @@ export const HMI_LIBRARY_NAMES: readonly string[] = [
   'HmiCheckBox',
   'HmiCheckValve',
   'HmiClock',
+  'HmiComposite',
   'HmiContainer',
   'HmiControlValve',
   'HmiConveyor',

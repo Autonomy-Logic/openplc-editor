@@ -56,8 +56,8 @@ void *container_of(hmi::HMISCREEN *screen, int parent, int kind) {
 }
 
 /**
- * Puts `element` into `container` before child `before` and into the drawing order before `draw_before` (0: last);
- * false when either is not there.
+ * Puts `element` into `container` before child `before` and into the drawing order before `draw_before` (0: last),
+ * followed by the parts it is made of; false when either is not there.
  */
 bool place(hmi::HMISCREEN *screen, void *container, void *element, int before, int draw_before) {
     hmi::HMIELEMENT *next_child = before > 0 ? item(screen, before) : nullptr;
@@ -65,11 +65,13 @@ bool place(hmi::HMISCREEN *screen, void *container, void *element, int before, i
     if ((before > 0 && !next_child) || (draw_before > 0 && !next_drawn)) return false;
     if (!static_cast<hmi::HMICONTAINER *>(container)->INSERTCHILD(as_element(element), next_child).get()) return false;
     screen->INSERTITEM(as_element(element), next_drawn);
+    screen->ADOPT(as_element(element));
     return true;
 }
 
-/** Takes `element` out of the drawing order and out of `container`. */
+/** Takes `element` and the parts it is made of out of the drawing order, and `element` out of `container`. */
 void unplace(hmi::HMISCREEN *screen, void *container, void *element) {
+    screen->DISOWN(as_element(element));
     screen->REMOVEITEM(as_element(element));
     static_cast<hmi::HMICONTAINER *>(container)->REMOVECHILD(as_element(element));
 }

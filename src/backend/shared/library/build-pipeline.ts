@@ -33,6 +33,8 @@ import { checkPathId } from '@root/backend/shared/utils/path-safety'
 import { type KnownPou, splitProgramSt } from '@root/backend/shared/utils/PLC/split-program-st'
 import { hmiFixedDrawCalls } from '@root/middleware/shared/utils/hmi/widget-draw-checks'
 
+import { loadHmiWidgetLibraries } from '../hmi/lib/widget-libraries'
+import { completeCompositeWidgets } from '../hmi/unit/generate-hmi-unit'
 import { compileStlib, type CompileStlibError, type CompileStlibSource } from './compile-stlib'
 import { buildKnownPous } from './program-build-helpers'
 
@@ -426,7 +428,12 @@ export function libraryBuildFromTranspiledSt(
   // recovers each block's interface from its ST header and emits no chunk.
   const hasRealSources = sources.some((s) => s.fileName !== GLOBALS_SPLIT_FILENAME)
   const nativeSources = aux?.nativeSources ?? []
-  const widgetSources = (aux?.widgetSources ?? []).map((w) => ({ fileName: `${w.name}.st`, source: w.source }))
+  // Widget blocks made of parts get their generated methods, as in a project's HMI build.
+  const completedWidgets = completeCompositeWidgets(
+    aux?.widgetSources ?? [],
+    loadHmiWidgetLibraries(aux?.dependencyArchives ?? []).catalog,
+  )
+  const widgetSources = completedWidgets.sources.map((w) => ({ fileName: `${w.name}.st`, source: w.source }))
   if (!hasRealSources && nativeSources.length === 0 && widgetSources.length === 0) {
     return {
       success: false,
@@ -439,9 +446,12 @@ export function libraryBuildFromTranspiledSt(
     }
   }
 
-  const drawErrors = (aux?.widgetSources ?? []).flatMap((w) =>
-    hmiFixedDrawCalls(w.source).map((f) => ({ message: f.message, line: f.line, file: `${w.name}.st` })),
-  )
+  const drawErrors = [
+    ...completedWidgets.errors.map((e) => ({ message: e.message, file: `${e.file}.st` })),
+    ...(aux?.widgetSources ?? []).flatMap((w) =>
+      hmiFixedDrawCalls(w.source).map((f) => ({ message: f.message, line: f.line, file: `${w.name}.st` })),
+    ),
+  ]
   if (drawErrors.length > 0) return { success: false, errors: drawErrors }
 
   const headers = declaredHeaders(manifest)

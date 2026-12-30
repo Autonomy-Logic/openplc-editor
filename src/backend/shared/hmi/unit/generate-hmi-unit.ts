@@ -627,19 +627,10 @@ function screenSource(plan: ScreenPlan): string {
     `UseTheme(${plan.theme});`,
     ...plan.defaults,
     ...plan.attach.map((a) => `Attach(ADR(${a.element.name}), ${a.parent ? `ADR(${a.parent.name})` : '0'});`),
-    ...plan.connects.map(
-      (c) => `Connect(ADR(${c.pipe}), ADR(${c.source}), ADR(${c.target}), ${c.prior ? `ADR(${c.prior})` : '0'});`,
-    ),
-    ...plan.shapes.map(({ pipe, pairs }) => {
-      const points = pairs.length / 2
-      return `PipeTables(ADR(${pipe}), ADR(${shapeTable(pipe)}), ${points}, ${points}, ADR(${routeTable(pipe)}), ${routeRoom(points)});`
-    }),
+    ...connectCalls(plan),
     ...plan.feeds.map((f) => f.bind),
   ]
-  const tables = plan.shapes.flatMap(({ pipe, pairs }) => [
-    `${shapeTable(pipe)} : ARRAY[0..${pairs.length - 1}] OF DINT := [${pairs.join(', ')}];`,
-    `${routeTable(pipe)} : ARRAY[0..${2 * routeRoom(pairs.length / 2) - 1}] OF DINT;`,
-  ])
+  const tables = shapeTables(plan)
   const members = [...plan.feeds.map((f) => `${f.instance} : ${f.type};`), ...tables]
   const feeds = members.length > 0 ? ` VAR ${members.join(' ')} END_VAR` : ''
   const generated =
@@ -647,13 +638,104 @@ function screenSource(plan: ScreenPlan): string {
     ` METHOD PROTECTED OVERRIDE Build : BOOL ${build.join(' ')} Build := TRUE; END_METHOD` +
     ` METHOD PROTECTED OVERRIDE WriteBack : BOOL ${plan.writeBacks.join(' ')} WriteBack := TRUE; END_METHOD `
   const { source } = plan.file
-  // A shape given as a table leaves its pipe's Path empty: the text would not fit it, and the table has the points.
-  let declarations = source.slice(0, plan.model.insertAt)
+  return `${withoutShapePaths(source.slice(0, plan.model.insertAt), plan)}${generated}${source.slice(plan.model.insertAt)}`
+}
+
+/** The base of the widgets made of parts. */
+const COMPOSITE = 'HmiComposite'
+
+/**
+ * Completes the widget blocks made of parts (`EXTENDS HmiComposite`) the way a screen is completed: a generated
+ * Build adds the parts, pipes first, and connects the pipes, and the block's code becomes its Run. Other blocks are
+ * returned as written. `catalog` is the catalogue of the libraries the blocks compile against.
+ */
+export function completeCompositeWidgets(
+  widgets: readonly HmiSourceFile[],
+  catalog: HmiWidgetCatalog,
+): { sources: HmiSourceFile[]; errors: HmiDiagnostic[] } {
+  const names = new Set(widgets.map((w) => w.name.toUpperCase()))
+  const errors: HmiDiagnostic[] = []
+  const sources = widgets.map((file): HmiSourceFile => {
+    const parsed = parseHmiBlock(file.source, (t) => catalog.widgets.has(t.toUpperCase()) || names.has(t.toUpperCase()))
+    if (!parsed.ok || !isA(catalog, parsed.model.extends, COMPOSITE)) return file
+    const { model } = parsed
+    const fail = (message: string): HmiSourceFile => {
+      errors.push({ file: file.name, message })
+      return file
+    }
+    const container = model.elements.find((e) => isContainerType(catalog, e.type))
+    if (container) return fail(`${container.name}: a widget's parts are placed freely; it cannot hold a container`)
+    if (model.methodAfterBody) return fail("write the methods before the block's code")
+    const plan: ScreenPlan = {
+      file,
+      model,
+      attach: [],
+      defaults: [],
+      connects: [],
+      shapes: [],
+      writeBacks: [],
+      feeds: [],
+      limits: new Map(),
+      theme: 0,
+    }
+    elementTree(plan, catalog)
+    const parts = plan.attach.map((a) => a.element)
+    const build = [
+      ...plan.defaults,
+      ...[
+        ...parts.filter((e) => isA(catalog, e.type, 'HMIPIPE')),
+        ...parts.filter((e) => !isA(catalog, e.type, 'HMIPIPE')),
+      ].map((e) => `AddPart(ADR(${e.name}));`),
+      ...connectCalls(plan),
+    ]
+    const tables = shapeTables(plan)
+    const generated =
+      (tables.length > 0 ? ` VAR ${tables.join(' ')} END_VAR` : '') +
+      (model.methods.has('BUILD')
+        ? ''
+        : ` METHOD PROTECTED OVERRIDE Build : BOOL ${build.join(' ')} Build := TRUE; END_METHOD `)
+    const { source } = file
+    const start = model.bodyStart ?? model.bodyEnd
+    const run = model.methods.has('RUN')
+      ? source.slice(start)
+      : ` METHOD PROTECTED OVERRIDE Run : BOOL ${source.slice(start, model.bodyEnd)} Run := TRUE; END_METHOD ${source.slice(model.bodyEnd)}`
+    return {
+      name: file.name,
+      source: `${withoutShapePaths(source.slice(0, model.insertAt), plan)}${generated}${source.slice(model.insertAt, start)}${run}`,
+    }
+  })
+  return { sources, errors }
+}
+
+/** The Connect and PipeTables calls of a block's pipes. */
+function connectCalls(plan: ScreenPlan): string[] {
+  return [
+    ...plan.connects.map(
+      (c) => `Connect(ADR(${c.pipe}), ADR(${c.source}), ADR(${c.target}), ${c.prior ? `ADR(${c.prior})` : '0'});`,
+    ),
+    ...plan.shapes.map(({ pipe, pairs }) => {
+      const points = pairs.length / 2
+      return `PipeTables(ADR(${pipe}), ADR(${shapeTable(pipe)}), ${points}, ${points}, ADR(${routeTable(pipe)}), ${routeRoom(points)});`
+    }),
+  ]
+}
+
+/** The tables a block declares for its pipes' shapes and routes. */
+function shapeTables(plan: ScreenPlan): string[] {
+  return plan.shapes.flatMap(({ pipe, pairs }) => [
+    `${shapeTable(pipe)} : ARRAY[0..${pairs.length - 1}] OF DINT := [${pairs.join(', ')}];`,
+    `${routeTable(pipe)} : ARRAY[0..${2 * routeRoom(pairs.length / 2) - 1}] OF DINT;`,
+  ])
+}
+
+/** A shape given as a table leaves its pipe's Path empty: the text would not fit it, and the table has the points. */
+function withoutShapePaths(declarations: string, plan: ScreenPlan): string {
+  let out = declarations
   for (const { written } of plan.shapes) {
-    const at = declarations.indexOf(written)
-    if (at >= 0) declarations = `${declarations.slice(0, at)}''${declarations.slice(at + written.length)}`
+    const at = out.indexOf(written)
+    if (at >= 0) out = `${out.slice(0, at)}''${out.slice(at + written.length)}`
   }
-  return `${declarations}${generated}${source.slice(plan.model.insertAt)}`
+  return out
 }
 
 /** Names of the tables the build declares in a screen for a pipe's shape and route. */
@@ -1393,9 +1475,11 @@ function compileHmiWidgetsUncached(
   const errors: HmiDiagnostic[] = widgets.flatMap((w) =>
     stackBaseErrors(w.source).map((message) => ({ file: w.name, message })),
   )
+  const completed = completeCompositeWidgets(widgets, libraryCatalog)
+  errors.push(...completed.errors)
   if (widgets.length > 0 && errors.length === 0) {
     const compiled = strucpp.compileStlib(
-      widgets.map((w) => ({ fileName: w.name, source: w.source })),
+      completed.sources.map((w) => ({ fileName: w.name, source: w.source })),
       {
         name: PROJECT_WIDGETS,
         version: '1.0.0',

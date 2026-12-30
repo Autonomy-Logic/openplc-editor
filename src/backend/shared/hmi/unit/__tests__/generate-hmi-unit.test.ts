@@ -5,6 +5,8 @@ import { NEW_SCREEN_STACK, newHmiScreenSource } from '../../../../../middleware/
 import { hmiSettingsSchema } from '../../../../../middleware/shared/utils/hmi/settings'
 import { hmiDebugPath } from '../../artefact/tag-resolver'
 import {
+  buildHmiWidgetCatalog,
+  completeCompositeWidgets,
   generateHmiUnit,
   HMI_GALLERY_SCREEN,
   HMI_THEME_PREVIEW_SCREEN,
@@ -745,6 +747,45 @@ describe('HMI unit generator', () => {
     expect(overview).toContain("Target := 'B', Path := '');")
     expect(overview).toContain("Path := '10,10;10,90');")
     expect(overview).not.toContain('HmiShapeOfShort')
+  })
+
+  it('completes a widget made of parts: its Build adds the parts and its code becomes Run', () => {
+    const dosing = [
+      'FUNCTION_BLOCK Dosing EXTENDS HmiComposite',
+      '  VAR_INPUT',
+      '    Level : REAL;',
+      '  END_VAR',
+      '  VAR_OUTPUT',
+      '    Start : BOOL;',
+      '  END_VAR',
+      '  VAR',
+      '    Tank : HmiTank := (X := 0, Y := 0, PrefWidth := 80, PrefHeight := 120);',
+      '    Feed : HmiPump := (X := 120, Y := 60);',
+      "    Line : HmiPipe := (Source := 'Feed', Target := 'Tank');",
+      "    Go : HmiButton := (Text := 'Start', X := 100, Y := 0);",
+      '  END_VAR',
+      '  Tank.Value := Level;',
+      '  Start := Go.Clicked;',
+      'END_FUNCTION_BLOCK',
+    ].join('\n')
+    const project = sampleProject()
+    const completed = completeCompositeWidgets(
+      [{ name: 'Dosing', source: dosing }],
+      buildHmiWidgetCatalog([], project.projectLibraries).catalog,
+    ).sources[0].source
+    expect(completed).toContain(
+      'METHOD PROTECTED OVERRIDE Build : BOOL AddPart(ADR(Line)); AddPart(ADR(Tank)); AddPart(ADR(Feed)); AddPart(ADR(Go)); Connect(ADR(Line), ADR(Feed), ADR(Tank), 0); Build := TRUE; END_METHOD',
+    )
+    expect(completed).toMatch(
+      /METHOD PROTECTED OVERRIDE Run : BOOL Tank\.Value := Level;\s+Start := Go\.Clicked;\s+Run := TRUE; END_METHOD END_FUNCTION_BLOCK/,
+    )
+    const result = generateHmiUnit(
+      withScreen(screen('    Unit1 : Dosing;', '  Unit1.Level := instance0.Main.Level;'), {
+        widgets: [...project.widgets, { name: 'Dosing', source: dosing }],
+      }),
+    )
+    expect(messages(result)).toEqual([])
+    expect(result.ok).toBe(true)
   })
 
   it('checks containers, parents and pipe ends', () => {

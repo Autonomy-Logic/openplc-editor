@@ -67,6 +67,30 @@ describe('a library project with a widget block', () => {
     )
   })
 
+  it('builds a widget made of parts with its parts added and its code run as generated methods', () => {
+    const made = [
+      'FUNCTION_BLOCK TankUnit EXTENDS HmiComposite',
+      '  VAR_INPUT Level : REAL; END_VAR',
+      '  VAR',
+      '    Tank : HmiTank := (X := 0, Y := 0);',
+      "    Name : HmiLabel := (Text := 'T-1', X := 0, Y := 130);",
+      '  END_VAR',
+      '  Tank.Value := Level;',
+      'END_FUNCTION_BLOCK',
+      '',
+    ].join('\n')
+    const result = libraryBuildFromTranspiledSt(PLAIN, [{ name: 'Counter', kind: 'FUNCTION_BLOCK' }], manifest, {
+      widgetSources: [{ name: 'TankUnit', source: made }],
+      dependencyArchives: installedWidgetArchives(),
+    })
+    expect(result.errors).toEqual([])
+    const { catalog } = loadHmiWidgetLibraries([...installedWidgetArchives(), result.archive], loadStrucpp())
+    expect(catalog.widgets.get('TANKUNIT')).toEqual(
+      expect.objectContaining({ library: 'tank-lib', extends: 'HMICOMPOSITE' }),
+    )
+    expect(JSON.stringify(result.archive)).toContain('ADDPART')
+  })
+
   it('declares the headers library.json names for its own external code', () => {
     const archive = buildTankLibrary({ headers: [{ name: 'tank_io.h', version: '2' }] })
     expect(archive.manifest.headers).toEqual(['tank_io.h'])

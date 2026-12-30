@@ -45,6 +45,11 @@ export interface HmiBlockModel {
   methods: ReadonlySet<string>
   /** Offset where generated methods are inserted: after the declarations, before methods and body. */
   insertAt: number
+  /** Offsets of the block's code: from its first statement, absent when it has none, to its END_FUNCTION_BLOCK. */
+  bodyStart?: number
+  bodyEnd: number
+  /** A method is written after the block's code starts. */
+  methodAfterBody: boolean
 }
 
 export type HmiBlockParse = { ok: true; model: HmiBlockModel } | { ok: false; errors: string[] }
@@ -178,6 +183,13 @@ function modelOf(
     assigned,
     methods: new Set(fb.methods.map((m) => m.name.toUpperCase())),
     insertAt: lastVar ? text.end(lastVar.sourceSpan) : (firstAfter ?? end),
+    bodyEnd: end,
+    methodAfterBody: false,
+  }
+  const bodyStart = fb.body.map((statement) => text.start(statement.sourceSpan)).sort((a, b) => a - b)[0]
+  if (bodyStart !== undefined) {
+    model.bodyStart = bodyStart
+    model.methodAfterBody = fb.methods.some((m) => text.start(m.sourceSpan) > bodyStart)
   }
   const theme = fb.attributes?.find((a) => a.name.toLowerCase() === 'hmi_theme')?.value
   if (theme !== undefined) model.theme = theme
