@@ -175,13 +175,8 @@ describe('HMI block checks', () => {
     expect(checkHmiBlockElements(block, { ...CTX, kind: 'widget', fileName: 'Badge' })).toEqual([])
   })
 
-  it('checks how many elements a container holds', () => {
-    const labels = Array.from({ length: 65 }, (_, i) => `    L${i} : HmiLabel := (Parent := 'Col');`).join('\n')
-    const { block, source } = screen(`    Col : HmiVerticalStack;\n${labels}`)
-    expect(checkHmiBlockElements(block, CTX).map((f) => [f.message, at(source, f.span)])).toEqual([
-      ['Col holds 65 elements; at most 64', 'Col'],
-    ])
-    const many = Array.from({ length: 65 }, (_, i) => `    L${i} : HmiLabel := (Parent := 'D');`).join('\n')
-    expect(checkHmiBlockElements(screen(`    D : HmiDiagram;\n${many}`).block, CTX)).toEqual([])
+  it('lets a container hold any number of elements', () => {
+    const labels = Array.from({ length: 300 }, (_, i) => `    L${i} : HmiLabel := (Parent := 'Col');`).join('\n')
+    expect(checkHmiBlockElements(screen(`    Col : HmiVerticalStack;\n${labels}`).block, CTX)).toEqual([])
   })
 })

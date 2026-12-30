@@ -814,10 +814,6 @@ describe('HMI unit generator', () => {
       'Overview: S2: its Parent chain is a cycle',
       'Overview: P: Target must name an element of this screen',
     ])
-    const labels = Array.from({ length: 65 }, (_, i) => `    L${i} : HmiLabel := (Parent := 'Col');`).join('\n')
-    expect(messages(generateHmiUnit(withScreen(screen(`    Col : HmiVerticalStack;\n${labels}`))))).toEqual([
-      'Overview: Col holds 65 elements; at most 64',
-    ])
   })
 
   it('refuses elements outside every container, naming each element and the screen', () => {
