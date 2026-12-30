@@ -15,10 +15,7 @@
  * declares, whether a POU needs preprocessing, what shape the pipeline expects).
  */
 
-import {
-  findLibrariesMissingNativeSources,
-  injectLibraryBlocks,
-} from '../../../backend/shared/library/inject-library-blocks'
+import { graftLibraryBlocks } from '../../../backend/shared/library/inject-library-blocks'
 import { buildLibraryArchives, listedLibraryNames } from '../../../backend/shared/library/select-library-archives'
 import { preprocessPous } from '../../../backend/shared/utils/PLC/preprocess-pous'
 import { hmiBuildSources } from '../../../frontend/utils/PLC/hmi-build-sources'
@@ -143,17 +140,12 @@ export async function compileProgramFlow(
     await transport.loadBuildLibraries(listedLibraryNames(args.projectData.libraries)),
   )
 
-  // A native block with no source cannot be built by any consumer.
-  const missingSources = findLibrariesMissingNativeSources(args.projectData, archives)
-  if (missingSources.length > 0) {
-    const error =
-      `These libraries ship C/C++ or Python blocks without their source, so they cannot be built: ${missingSources.join(', ')}. ` +
-      'Reinstall them from a build that includes sources.'
-    onProgress({ stage: 'st', message: error, level: 'error' })
-    return { success: false, error }
+  const grafted = graftLibraryBlocks(args.projectData, archives)
+  if ('error' in grafted) {
+    onProgress({ stage: 'st', message: grafted.error, level: 'error' })
+    return { success: false, error: grafted.error }
   }
-
-  const dataWithLibCpp = injectLibraryBlocks(args.projectData, archives)
+  const dataWithLibCpp = grafted.projectData
 
   // Preprocess POUs (comment wrapping, Python->ST stubs, C++ validation/ST generation)
   const {
