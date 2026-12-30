@@ -1,5 +1,11 @@
 import type { PLCVariable } from '../../../ports/types'
-import { filterHmiVariableTree, HMI_GLOBALS_NODE, hmiPlcVariables, hmiVariableTree } from '../plc-variables'
+import {
+  filterHmiVariableTree,
+  HMI_GLOBALS_NODE,
+  hmiLibraryBlocksOfArchives,
+  hmiPlcVariables,
+  hmiVariableTree,
+} from '../plc-variables'
 
 const v = (name: string, value: string, extra: Partial<PLCVariable> = {}): PLCVariable => ({
   name,
@@ -96,6 +102,61 @@ describe('hmiPlcVariables', () => {
       { path: 'instance0.Main.Note', type: 'STRING(20)', initialValue: "'shift A'" },
       { path: 'instance0.Main.Batch', type: 'Recipe', struct: true },
       { path: 'instance0.Main.Batch.Label', type: 'WSTRING[8]' },
+    ])
+  })
+
+  it('lists the fields of a structure declared by a library', () => {
+    const library = hmiLibraryBlocksOfArchives([
+      {
+        manifest: {
+          functionBlocks: [],
+          types: [
+            {
+              name: 'MOTOR',
+              displayName: 'Motor',
+              kind: 'struct',
+              fields: [
+                { name: 'RUNNING', displayName: 'Running', type: 'BOOL' },
+                { name: 'SPEED', displayName: 'Speed', type: 'REAL' },
+              ],
+            },
+          ],
+        },
+      },
+    ])
+    const variables = hmiPlcVariables(
+      {
+        pous: [
+          {
+            name: 'Main',
+            pouType: 'program',
+            body: { language: 'st', value: '' },
+            interface: {
+              variables: [
+                {
+                  name: 'Pump',
+                  type: { definition: 'user-data-type', value: 'Motor' },
+                  location: '',
+                  documentation: '',
+                },
+              ],
+            },
+          },
+        ],
+        configurations: {
+          resource: {
+            tasks: [],
+            instances: [{ name: 'instance0', program: 'Main', task: 'task0' }],
+            globalVariables: [],
+          },
+        },
+      },
+      library,
+    )
+    expect(variables).toEqual([
+      { path: 'instance0.Main.Pump', type: 'Motor', struct: true },
+      { path: 'instance0.Main.Pump.Running', type: 'BOOL' },
+      { path: 'instance0.Main.Pump.Speed', type: 'REAL' },
     ])
   })
 

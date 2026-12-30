@@ -57,6 +57,8 @@ function elementaryOf(type: PLCVariableType): string | null {
 export interface HmiBlockPins {
   inputs: ReadonlyArray<{ name: string; type: string }>
   outputs: ReadonlyArray<{ name: string; type: string }>
+  /** Set for a library structure instead of a block: its name as written and its fields. */
+  struct?: { name: string; fields: ReadonlyArray<{ name: string; type: string }> }
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
@@ -71,7 +73,7 @@ function pinsOf(value: unknown): Array<{ name: string; type: string }> {
   )
 }
 
-/** The function blocks of the PLC's libraries with their pins, by upper-case name; archives that do not read are skipped. */
+/** The function blocks of the PLC's libraries with their pins, and their structures, by upper-case name; archives that do not read are skipped. */
 export function hmiLibraryBlocks(archives: readonly HmiLibraryArchive[]): Map<string, HmiBlockPins> {
   const loaded: unknown[] = []
   for (const archive of archives) {
@@ -84,7 +86,7 @@ export function hmiLibraryBlocks(archives: readonly HmiLibraryArchive[]): Map<st
   return hmiLibraryBlocksOfArchives(loaded)
 }
 
-/** The function blocks of loaded `.stlib` archives (objects with a `manifest`) with their pins, by upper-case name. */
+/** The function blocks of loaded `.stlib` archives (objects with a `manifest`) with their pins, and their structures, by upper-case name. */
 export function hmiLibraryBlocksOfArchives(archives: readonly unknown[]): Map<string, HmiBlockPins> {
   const blocks = new Map<string, HmiBlockPins>()
   for (const archive of archives) {
@@ -95,6 +97,13 @@ export function hmiLibraryBlocksOfArchives(archives: readonly unknown[]): Map<st
     for (const fb of entries) {
       if (!isRecord(fb) || typeof fb.name !== 'string') continue
       blocks.set(fb.name.toUpperCase(), { inputs: pinsOf(fb.inputs), outputs: pinsOf(fb.outputs) })
+    }
+    const types: unknown = manifest?.types
+    const typeEntries: unknown[] = Array.isArray(types) ? types : []
+    for (const type of typeEntries) {
+      if (!isRecord(type) || typeof type.name !== 'string' || type.kind !== 'struct') continue
+      const name = typeof type.displayName === 'string' ? type.displayName : type.name
+      blocks.set(type.name.toUpperCase(), { inputs: [], outputs: [], struct: { name, fields: pinsOf(type.fields) } })
     }
   }
   return blocks
@@ -171,6 +180,14 @@ function expandNamed(
     return
   }
   const pins = at.library.get(key)
+  if (pins?.struct) {
+    emit(path, pins.struct.name, output, undefined, true)
+    for (const field of pins.struct.fields) {
+      if (isElementary(field.type)) emit(`${path}.${field.name}`, field.type.toUpperCase(), output)
+      else expandNamed(`${path}.${field.name}`, field.type, at, emit, inner, output)
+    }
+    return
+  }
   if (pins)
     for (const [list, isOutput] of [
       [pins.inputs, false],

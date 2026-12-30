@@ -103,7 +103,12 @@ import {
 import { widgetOverflow } from '@root/middleware/shared/utils/hmi/designer/widget-overflow'
 import { HMI_DEVICE_PRESETS, hmiDevicePreset } from '@root/middleware/shared/utils/hmi/device-presets'
 import { lastOf } from '@root/middleware/shared/utils/hmi/last-of'
-import { hmiLibraryBlocks, hmiPlcVariables, hmiVariablesBelow } from '@root/middleware/shared/utils/hmi/plc-variables'
+import {
+  type HmiBlockPins,
+  hmiLibraryBlocks,
+  hmiPlcVariables,
+  hmiVariablesBelow,
+} from '@root/middleware/shared/utils/hmi/plc-variables'
 import { defaultHmiSettings, HMI_BUILTIN_THEMES } from '@root/middleware/shared/utils/hmi/settings'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
@@ -179,7 +184,12 @@ export type ProjectPreviewRequest = Omit<HmiPreviewRequest, 'widgetPreview'>
  * What every preview request carries: the project's HMI and what screens may refer to. `ready` is false until the PLC's
  * libraries are loaded, which give the pins of library blocks; a preview waits for them.
  */
-export function useProjectRequest(): { request: ProjectPreviewRequest; ready: boolean } {
+export function useProjectRequest(): {
+  request: ProjectPreviewRequest
+  ready: boolean
+  /** The blocks and structures of the project's PLC libraries. */
+  libraryBlocks: ReadonlyMap<string, HmiBlockPins>
+} {
   const hmi = useOpenPLCStore((s) => s.project.data.hmi)
   const libraries = useProjectLibraryNames()
   const installedPlcLibraries = usePlcLibraries()
@@ -218,7 +228,7 @@ export function useProjectRequest(): { request: ProjectPreviewRequest; ready: bo
     }),
     [hmi, plcVariables, plcDeclarations, projectNames, libraries],
   )
-  return { request, ready: plcLibraries !== null }
+  return { request, ready: plcLibraries !== null, libraryBlocks }
 }
 
 /** The project's data types as ST, which widget blocks may use. */
@@ -435,8 +445,11 @@ function BlockDesigner({ name, kind }: { name: string; kind: 'screen' | 'widget'
   const projectTypes = useOpenPLCStore((s) => s.project.data.dataTypes)
   const projectPous = useOpenPLCStore((s) => s.project.data.pous)
   const ownBindable = useMemo(
-    () => (ownVariables ? hmiVariablesBelow(ownVariables, { dataTypes: projectTypes, pous: projectPous }) : null),
-    [ownVariables, projectTypes, projectPous],
+    () =>
+      ownVariables
+        ? hmiVariablesBelow(ownVariables, { dataTypes: projectTypes, pous: projectPous }, liveRequest.libraryBlocks)
+        : null,
+    [ownVariables, projectTypes, projectPous, liveRequest.libraryBlocks],
   )
   const bindable = ownBindable ?? request.plcVariables
 
