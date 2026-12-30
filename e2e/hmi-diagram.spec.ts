@@ -51,8 +51,56 @@ async function drag(page: Page, from: { x: number; y: number }, to: { x: number;
   await page.mouse.up()
 }
 
+const FREE = `FUNCTION_BLOCK Plant EXTENDS HmiScreen
+  VAR
+    Area : HmiDiagram := (AutoSize := TRUE, Span := 100);
+    T1 : HmiVessel := (Parent := 'Area', Caption := 'T-1', X := 40, Y := 40, PrefWidth := 80, PrefHeight := 120);
+    T2 : HmiVessel := (Parent := 'Area', Caption := 'T-2', X := 200, Y := 40, PrefWidth := 80, PrefHeight := 120);
+  END_VAR
+END_FUNCTION_BLOCK
+`
+
 test.describe('HMI diagram', () => {
   test.setTimeout(180000)
+
+  test('keeps every element at its size when the drawing grows past the room', async () => {
+    writeHmiFixture(F, {
+      main: 'PROGRAM Main\n  VAR\n    Flow : BOOL;\n  END_VAR\n  Flow := Flow;\nEND_PROGRAM\n',
+      screens: { Plant: FREE },
+      startScreen: 'Plant',
+    })
+    const { app, page } = await launchHmiApp(F)
+    try {
+      await page.getByText(F.name, { exact: true }).first().click({ timeout: 30000 })
+      await waitFor(page, 'the HMI branch', async () => (await leaf(page, 'Plant').count()) > 0)
+      await leaf(page, 'Plant').click()
+      await waitFor(page, 'the preview', async () => (await status(page)).startsWith('ready'), 60000)
+
+      const boxOf = async (name: string) => {
+        await pickLayer(page, name)
+        const box = await page.getByTestId(`hmi-selected-${name}`).boundingBox()
+        if (!box) throw new Error(`${name} is not on the canvas`)
+        return box
+      }
+      const before = await boxOf('T1')
+      const area = await page.getByTestId('hmi-canvas-overlay').boundingBox()
+      if (!area) throw new Error('no canvas')
+      await boxOf('T2')
+      const t2 = await centre(page, 'hmi-selected-T2')
+      await drag(page, t2, { x: area.x + area.width - 6, y: area.y + area.height - 6 })
+      await waitFor(page, 'the preview after the move', async () => (await status(page)).startsWith('ready'))
+      await save(app)
+      await waitFor(page, 'the move on disk', async () => !plantOnDisk().includes('X := 200, Y := 40'))
+      await page.screenshot({ path: join(F.shots, 'free-diagram.png') })
+      const after = await boxOf('T1')
+      expect(Math.round(after.width)).toBe(Math.round(before.width))
+      expect(Math.round(after.height)).toBe(Math.round(before.height))
+      expect(Math.round(after.x)).toBe(Math.round(before.x))
+      expect(Math.round(after.y)).toBe(Math.round(before.y))
+    } finally {
+      app.process().kill('SIGKILL')
+    }
+  })
 
   test('draws pipes between ports with bends and hops, places symbols on the grid (TC03)', async () => {
     writeHmiFixture(F, {
