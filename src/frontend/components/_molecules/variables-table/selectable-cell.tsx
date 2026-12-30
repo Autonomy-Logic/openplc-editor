@@ -14,6 +14,7 @@ import { syncNodesWithVariables, syncNodesWithVariablesFBD } from '../../../util
 import { PYTHON_UNSUPPORTED_CLASSES } from '../../../utils/python/block-interface'
 import { safeUpper } from '../../../utils/safe-upper'
 import { InputWithRef } from '../../_atoms/input'
+import { LibraryDataTypesMenu } from '../../_atoms/library-data-types-menu'
 import { Select, SelectContent, SelectItem, SelectTrigger } from '../../_atoms/select'
 import { TypeChangeModal } from '../type-change-modal'
 import { ArrayModal } from './elements/array-modal'
@@ -300,6 +301,8 @@ const SelectableTypeCell = ({
               >
                 <span className='font-caption text-xs font-normal text-neutral-700 dark:text-neutral-500'>Array</span>
               </PrimitiveDropdown.Item>
+
+              <LibraryDataTypesMenu onSelect={(type) => onSelect('user-data-type', type)} />
 
               {availableLibraryTypes.map((scope) => {
                 const filteredValues = scope.definition === 'system' ? filteredSystemLibraries : filteredUserLibraries

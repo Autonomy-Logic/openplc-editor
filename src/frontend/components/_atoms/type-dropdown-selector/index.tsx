@@ -4,6 +4,7 @@ import { useState } from 'react'
 
 import { ArrowIcon } from '../../../assets/icons/interface/Arrow'
 import { DropdownSearchInput } from '../dropdown-search-input'
+import { LibraryDataTypesMenu } from '../library-data-types-menu'
 
 type TypeDropdownSelectorProps = {
   value: string
@@ -95,6 +96,7 @@ export const TypeDropdownSelector = ({
               </PrimitiveDropdown.Sub>
             )
           })}
+          <LibraryDataTypesMenu onSelect={(type) => onSelect('user-data-type', type)} />
         </PrimitiveDropdown.Content>
       </PrimitiveDropdown.Portal>
     </PrimitiveDropdown.Root>

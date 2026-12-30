@@ -84,7 +84,13 @@ function writeFixture(): void {
           resource: {
             tasks: [{ name: 'task0', triggering: 'Cyclic', interval: 'T#20ms', priority: 1 }],
             instances: [{ name: 'instance0', program: PROGRAM, task: 'task0' }],
-            globalVariables: [variable('R0', INT), variable('Speed', INT), variable('Level', INT), variable('R3', INT)],
+            globalVariables: [
+              variable('R0', INT),
+              variable('Speed', INT),
+              variable('Level', INT),
+              variable('R3', INT),
+              variable('R4', INT),
+            ],
           },
         },
         libraries: [],
@@ -265,4 +271,18 @@ test('a Resource global type change still updates the POU VAR_EXTERNAL of the sa
   await expect(typeCellOf('Level')).toHaveText('REAL')
   await expectSaved(() => savedExternalType('Level'), 'REAL')
   await expect.poll(() => savedResourceGlobalType('Level')).toBe('REAL')
+})
+
+test('a data type of a library is picked under its library and saved on the variable', async () => {
+  await openTable('Resource')
+  await openTypeMenu('R4')
+  await page.getByTestId('library-data-types').click()
+  await page.getByTestId('library-data-types-oscat-basic').click()
+  const item = page.getByTestId('library-data-type-COMPLEX')
+  await expect(item, 'the types of the library are listed').toBeVisible()
+  await page.screenshot({ path: join(ROOT, '..', 'library-data-types.png') })
+  await item.click()
+
+  await expect(typeCellOf('R4')).toHaveText('COMPLEX')
+  await expectSaved(() => savedResourceGlobalType('R4'), 'COMPLEX')
 })

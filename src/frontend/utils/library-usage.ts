@@ -32,16 +32,25 @@ export type InstalledLibraryShape = {
   name: string
   version: string
   pous: readonly { name: string }[]
+  structs?: readonly { name: string }[]
+  enums?: readonly { name: string }[]
 }
 
-/** The installed library that provides `pouName`, matched the way the editors resolve blocks: case-insensitively. */
+/**
+ * The installed library that provides `pouName`, a block or a data type, matched the way the editors resolve blocks:
+ * case-insensitively.
+ */
 export function findOwningLibrary(
   system: readonly InstalledLibraryShape[],
   pouName: string,
 ): InstalledLibraryShape | undefined {
   const needle = pouName.toLowerCase()
 
-  return system.find((library) => library.pous.some((pou) => pou.name.toLowerCase() === needle))
+  return system.find((library) =>
+    [...library.pous, ...(library.structs ?? []), ...(library.enums ?? [])].some(
+      (declared) => declared.name.toLowerCase() === needle,
+    ),
+  )
 }
 
 /**
