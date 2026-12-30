@@ -722,6 +722,31 @@ describe('HMI unit generator', () => {
     expect(overview).toContain('Connect(ADR(P2), ADR(B), ADR(A), ADR(P1));')
   })
 
+  it('gives a pipe whose shape has more points than its Path reads tables of exactly that shape', () => {
+    const path = Array.from({ length: 9 }, (_, i) => `${10 * i},${i}`).join(';')
+    const result = generateHmiUnit(
+      withScreen(
+        screen(
+          [
+            '    D1 : HmiDiagram;',
+            "    A : HmiPump := (Parent := 'D1');",
+            "    B : HmiValve := (Parent := 'D1');",
+            `    Long : HmiPipe := (Parent := 'D1', Source := 'A', Target := 'B', Path := '${path}');`,
+            "    Short : HmiPipe := (Parent := 'D1', Source := 'B', Target := 'A', Path := '10,10;10,90');",
+          ].join('\n'),
+        ),
+      ),
+    )
+    expect(messages(result)).toEqual([])
+    const overview = Object.values(result.sources).find((t) => t.includes('FUNCTION_BLOCK Overview')) ?? ''
+    expect(overview).toContain('HmiShapeOfLong : ARRAY[0..17] OF DINT := [0, 0, 10, 1, 20, 2,')
+    expect(overview).toContain('HmiRouteOfLong : ARRAY[0..41] OF DINT;')
+    expect(overview).toContain('PipeTables(ADR(Long), ADR(HmiShapeOfLong), 9, 9, ADR(HmiRouteOfLong), 21);')
+    expect(overview).toContain("Target := 'B', Path := '');")
+    expect(overview).toContain("Path := '10,10;10,90');")
+    expect(overview).not.toContain('HmiShapeOfShort')
+  })
+
   it('checks containers, parents and pipe ends', () => {
     expect(
       messages(

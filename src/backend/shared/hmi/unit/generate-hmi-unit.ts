@@ -20,6 +20,7 @@ import {
   hmiSourceKind,
 } from '@root/middleware/shared/utils/hmi/data-sources'
 import { isContainerType, widgetIsA as isA } from '@root/middleware/shared/utils/hmi/designer/designer-canvas'
+import { parsePath, RUNTIME_PATH_POINTS } from '@root/middleware/shared/utils/hmi/designer/designer-diagram'
 import { HMI_ARRAY_ELEMENTS_MAX, HMI_NESTING_MAX } from '@root/middleware/shared/utils/hmi/plc-variables'
 import { maskStComments } from '@root/middleware/shared/utils/hmi/references'
 import { hmiReservedName } from '@root/middleware/shared/utils/hmi/reserved-names'
@@ -354,6 +355,8 @@ interface ScreenPlan {
   /** `Element.Input := Value;` for each type default (`typeDefaults`) the element's initializer leaves out. */
   defaults: string[]
   connects: Array<{ pipe: string; source: string; target: string; prior: string | null }>
+  /** Pipes whose shape has more points than a pipe reads from its Path: the Path as written and its x, y pairs. */
+  shapes: Array<{ pipe: string; written: string; pairs: number[] }>
   writeBacks: string[]
   /** Generated feed blocks of the screen's data elements: their type, instance and source, and the SetFeed call. */
   feeds: Array<{ type: string; instance: string; source: string; bind: string }>
@@ -406,6 +409,10 @@ function elementTree(plan: ScreenPlan, catalog: HmiWidgetCatalog): void {
     const prior = priorPipe.get(parent) ?? null
     priorPipe.set(parent, e.name)
     if (source !== undefined && target !== undefined) plan.connects.push({ pipe: e.name, source, target, prior })
+    const written = e.props.get('PATH')
+    const points = parsePath(textLiteral(written) ?? '')
+    if (written !== undefined && points.length > RUNTIME_PATH_POINTS)
+      plan.shapes.push({ pipe: e.name, written, pairs: points.flatMap((p) => [p.x, p.y]) })
   }
 }
 
@@ -623,17 +630,37 @@ function screenSource(plan: ScreenPlan): string {
     ...plan.connects.map(
       (c) => `Connect(ADR(${c.pipe}), ADR(${c.source}), ADR(${c.target}), ${c.prior ? `ADR(${c.prior})` : '0'});`,
     ),
+    ...plan.shapes.map(({ pipe, pairs }) => {
+      const points = pairs.length / 2
+      return `PipeTables(ADR(${pipe}), ADR(${shapeTable(pipe)}), ${points}, ${points}, ADR(${routeTable(pipe)}), ${routeRoom(points)});`
+    }),
     ...plan.feeds.map((f) => f.bind),
   ]
-  const feeds =
-    plan.feeds.length > 0 ? ` VAR ${plan.feeds.map((f) => `${f.instance} : ${f.type};`).join(' ')} END_VAR` : ''
+  const tables = plan.shapes.flatMap(({ pipe, pairs }) => [
+    `${shapeTable(pipe)} : ARRAY[0..${pairs.length - 1}] OF DINT := [${pairs.join(', ')}];`,
+    `${routeTable(pipe)} : ARRAY[0..${2 * routeRoom(pairs.length / 2) - 1}] OF DINT;`,
+  ])
+  const members = [...plan.feeds.map((f) => `${f.instance} : ${f.type};`), ...tables]
+  const feeds = members.length > 0 ? ` VAR ${members.join(' ')} END_VAR` : ''
   const generated =
     feeds +
     ` METHOD PROTECTED OVERRIDE Build : BOOL ${build.join(' ')} Build := TRUE; END_METHOD` +
     ` METHOD PROTECTED OVERRIDE WriteBack : BOOL ${plan.writeBacks.join(' ')} WriteBack := TRUE; END_METHOD `
   const { source } = plan.file
-  return `${source.slice(0, plan.model.insertAt)}${generated}${source.slice(plan.model.insertAt)}`
+  // A shape given as a table leaves its pipe's Path empty: the text would not fit it, and the table has the points.
+  let declarations = source.slice(0, plan.model.insertAt)
+  for (const { written } of plan.shapes) {
+    const at = declarations.indexOf(written)
+    if (at >= 0) declarations = `${declarations.slice(0, at)}''${declarations.slice(at + written.length)}`
+  }
+  return `${declarations}${generated}${source.slice(plan.model.insertAt)}`
 }
+
+/** Names of the tables the build declares in a screen for a pipe's shape and route. */
+const shapeTable = (pipe: string): string => `HmiShapeOf${pipe}`
+const routeTable = (pipe: string): string => `HmiRouteOf${pipe}`
+/** Route points a shape of `points` points can need: an elbow before each and before the target, and the two ports. */
+const routeRoom = (points: number): number => 2 * points + 3
 
 function glueSource(names: readonly string[], settings: HmiSettings): string {
   const themes = [...HMI_BUILTIN_THEMES, ...settings.themes.map((t) => t.name)]
@@ -1698,6 +1725,7 @@ export function generateHmiUnit(input: HmiUnitInput): HmiUnitResult {
       attach: [],
       defaults: [],
       connects: [],
+      shapes: [],
       writeBacks: [],
       feeds: [],
       limits: new Map(),

@@ -38,6 +38,8 @@ export const HMI_LIBRARY_NAMES: readonly string[] = [
   'HMI_PolyFill',
   'HMI_PolyPoint',
   'HMI_PolyStroke',
+  'HMI_PIPE_ROUTING',
+  'HMI_PIPE_TABLE',
   'HMI_PORT',
   'HMI_PtrConsume',
   'HMI_PtrDown',

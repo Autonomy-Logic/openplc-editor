@@ -32,6 +32,7 @@ import {
   insertionParent,
   isContainerType,
   placementRefusal,
+  widgetIsA,
 } from '@root/middleware/shared/utils/hmi/designer/designer-canvas'
 import {
   copyElements,
@@ -40,9 +41,16 @@ import {
   pasteElements,
 } from '@root/middleware/shared/utils/hmi/designer/designer-clipboard'
 import {
+  bendsOf,
   designRecords,
+  diagramOf,
   formatPath,
+  MAX_POINTS,
+  MIN_POINTS,
+  pathSetsLive,
   pipeProps,
+  spreadPoints,
+  toDesign,
   withTheirPipes,
 } from '@root/middleware/shared/utils/hmi/designer/designer-diagram'
 import {
@@ -460,6 +468,19 @@ export function HmiScreenDesigner({ name }: { name: string }) {
   const inspectorActions: InspectorActions = {
     setProperty: (element, property, value) => {
       if (!model) return
+      const pipe = model.elements.find((e) => same(e.name, element) && widgetIsA(catalog, e.type, 'HmiPipe'))
+      if (pipe && value !== null && same(property, 'Points')) {
+        // A pipe that has a shape gets it again in as many points as it now offers.
+        const count = Math.min(MAX_POINTS, Math.max(MIN_POINTS, Math.round(Number(value)) || MIN_POINTS))
+        const diagram = diagramOf(model, catalog, pipe.name)
+        const frame = diagram ? records.frames.get(diagram.name.toUpperCase()) : undefined
+        const route = frame ? (records.routes.get(pipe.name.toUpperCase()) ?? []).map((q) => toDesign(frame, q)) : []
+        const points = bendsOf(pipe).length > 0 ? spreadPoints(route, count) : []
+        const entries: Array<readonly [string, string]> = [['Points', String(count)]]
+        if (points.length > 0) entries.push(['Path', stString(formatPath(points))])
+        apply(setProperties(source, model, element, entries, isWidget))
+        return
+      }
       if (value === null) {
         apply(removeProperty(source, model, element, property))
         return
@@ -589,12 +610,12 @@ export function HmiScreenDesigner({ name }: { name: string }) {
       const result = addElement(source, model, { type: 'HmiPipe', parent: diagram, props: pipeProps(from, to) })
       if (apply(result) && result.ok && result.name) select([result.name])
     },
-    bends: (pipe, bends, commit) => {
+    shape: (pipe, points, commit) => {
       if (!model) return
-      const path = stString(formatPath(bends))
-      const live = preview.setLive(name, pipe, 'Path', path)
+      const path = stString(formatPath(points))
+      const live = pathSetsLive(points) && preview.setLive(name, pipe, 'Path', path)
       if (!commit) return
-      if (bends.length === 0) apply(removeProperty(source, model, pipe, 'Path'), { rebuild: !live })
+      if (points.length === 0) apply(removeProperty(source, model, pipe, 'Path'), { rebuild: !live })
       else apply(setProperty(source, model, pipe, 'Path', path), { rebuild: !live })
     },
     pointer: preview.pointer,

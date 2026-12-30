@@ -9568,6 +9568,26 @@
           "maxLength": 160
         },
         {
+          "name": "Points",
+          "type": "DINT",
+          "kind": "number",
+          "group": "layout",
+          "declaredBy": "HmiPipe",
+          "defaultValue": "8"
+        },
+        {
+          "name": "Routing",
+          "type": "HMI_PIPE_ROUTING",
+          "kind": "enum",
+          "group": "layout",
+          "declaredBy": "HmiPipe",
+          "defaultValue": "HMI_PIPE_ROUTING#RightAngle",
+          "enumMembers": [
+            "RightAngle",
+            "Straight"
+          ]
+        },
+        {
           "name": "Thickness",
           "type": "DINT",
           "kind": "number",

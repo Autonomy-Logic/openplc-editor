@@ -23,7 +23,7 @@ import {
   momentaryOf,
   writesMain,
 } from '@root/middleware/shared/utils/hmi/designer/designer-binding'
-import { propertyText } from '@root/middleware/shared/utils/hmi/designer/designer-canvas'
+import { propertyText, widgetIsA } from '@root/middleware/shared/utils/hmi/designer/designer-canvas'
 import { seriesCount, stString } from '@root/middleware/shared/utils/hmi/designer/designer-edits'
 import {
   type DesignerElement,
@@ -387,8 +387,25 @@ export function PropertiesCard(props: {
         return rows.length > 0 ? rows.map(row) : <Empty>This widget has no style properties.</Empty>
       }
       case 'layout': {
-        const rows = editable('layout')
-        return rows.length > 0 ? rows.map(row) : <Empty>This widget has no layout properties.</Empty>
+        // A pipe's Path is its shape, dragged on the canvas: the panel only offers to drop it.
+        const shaped = widgetIsA(catalog, element.type, 'HmiPipe')
+        const rows = editable('layout').filter((p) => !(shaped && same(p.name, 'Path')))
+        if (rows.length === 0) return <Empty>This widget has no layout properties.</Empty>
+        return (
+          <>
+            {rows.map(row)}
+            {shaped && element.props.some((p) => same(p.name, 'Path')) && (
+              <button
+                type='button'
+                onClick={() => actions.setProperty(element.name, 'Path', null)}
+                className='self-start font-caption text-xs font-medium text-brand-medium hover:text-brand-medium-dark'
+                data-testid='hmi-pipe-reset-shape'
+              >
+                Reset shape
+              </button>
+            )}
+          </>
+        )
       }
       case 'actions': {
         const events = info?.events ?? []

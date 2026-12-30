@@ -12,6 +12,7 @@ import type {
 } from '../../../ports/hmi-preview-types'
 import { hmiTextLiteral } from '../block-checks'
 import { isContainerType, liveValue, widgetIsA } from './designer-canvas'
+import { bendsOf, pathSetsLive } from './designer-diagram'
 import type { DesignerElement, DesignerModel } from './designer-model'
 
 /** What the running module holds of the shown screen, by element name. */
@@ -169,6 +170,17 @@ function codeText(source: string, model: DesignerModel, gone: ReadonlySet<string
   return `${text}${source.slice(at)}`.replace(/\s+/g, ' ').trim()
 }
 
+const pathText = (e: DesignerElement | undefined): string => e?.props.find((p) => upper(p.name) === 'PATH')?.value ?? ''
+
+/**
+ * Whether a pipe's shape can be shown without a build: a shape too long for the pipe to read from its Path reaches it
+ * as a table the build makes, so such a shape must be the one the module was built with.
+ */
+function longShapeKept(shown: DesignerElement | undefined, next: DesignerElement): boolean {
+  const live = (e: DesignerElement | undefined): boolean => (e ? pathSetsLive(bendsOf(e)) : true)
+  return (live(shown) && live(next)) || pathText(shown) === pathText(next)
+}
+
 /**
  * How the running preview makes the screen it shows into the screen the source now declares, or null when it cannot
  * show the result exactly as the build will. It takes off removed elements and their contents, and takes off and puts
@@ -230,6 +242,7 @@ export function planLiveSync(input: LiveSyncInput): LiveSyncPlan | null {
   for (const [name, e] of next.byName) {
     if (isPipe(e) && !off.has(name) && shown.byName.has(name) && next.prior.get(name) !== shown.prior.get(name))
       return null
+    if (isPipe(e) && !longShapeKept(shown.byName.get(name), e)) return null
     for (const p of e.props) {
       if (upper(p.name) === PARENT) continue
       const kind = catalog.widgets.get(upper(e.type))?.properties.find((d) => upper(d.name) === upper(p.name))?.kind
