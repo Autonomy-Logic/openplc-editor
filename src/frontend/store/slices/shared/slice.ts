@@ -665,7 +665,7 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
   },
 
   hmiActions: {
-    create: (kind, name) => {
+    create: (kind, name, options) => {
       const state = getState()
       const collision = elementNameCollision(state, name, hmiNameKind(kind))
       if (collision) return { ok: false, message: collision }
@@ -676,9 +676,10 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
       state.projectActions.createHmiElement(
         kind,
         name,
-        kind === 'screen'
-          ? newHmiScreenSource(name)
-          : newHmiWidgetSource(name, isLibraryProject(state.project.meta) ? state.project.meta.name : undefined),
+        options?.source ??
+          (kind === 'screen'
+            ? newHmiScreenSource(name)
+            : newHmiWidgetSource(name, isLibraryProject(state.project.meta) ? state.project.meta.name : undefined)),
       )
       if (!hadHmi && !isLibraryProject(state.project.meta)) {
         state.fileActions.addFile({
@@ -689,7 +690,14 @@ const createSharedSlice: StateCreator<SharedRootState, [], [], SharedSlice> = (s
         })
         state.sharedWorkspaceActions.handleFileAndWorkspaceSavedState(HMI_SETTINGS_TAB_NAME)
       }
-      openHmiTab(getState(), kind, name, true)
+      if (options?.background)
+        state.fileActions.addFile({
+          name,
+          type: kind === 'screen' ? 'hmi-screen' : 'hmi-widget',
+          filePath: name,
+          isNew: true,
+        })
+      else openHmiTab(getState(), kind, name, true)
       state.sharedWorkspaceActions.handleFileAndWorkspaceSavedState(name)
       return { ok: true }
     },

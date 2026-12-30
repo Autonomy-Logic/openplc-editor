@@ -84,6 +84,7 @@ import {
   resizeProperties,
   type StackView,
 } from '@root/middleware/shared/utils/hmi/designer/designer-span'
+import { groupIntoWidget } from '@root/middleware/shared/utils/hmi/designer/group-widget'
 import {
   addWidgetVariable,
   blockBase,
@@ -521,6 +522,24 @@ function BlockDesigner({ name, kind }: { name: string; kind: 'screen' | 'widget'
     [actions, name, kind, stored, isWidget],
   )
 
+  const createHmiFile = useOpenPLCStore((s) => s.hmiActions.create)
+  const groupSelection = (widget: string): boolean => {
+    if (!model) return false
+    const result = groupIntoWidget(source, model, catalog, entry.selection, widget, request.plcVariables)
+    if (!result.ok) {
+      toast({ title: 'Not grouped', description: result.message, variant: 'fail' })
+      return false
+    }
+    const created = createHmiFile('widget', widget, { source: result.widget, background: true })
+    if (!created.ok) {
+      toast({ title: 'Not grouped', description: created.message ?? `${widget} cannot be created`, variant: 'fail' })
+      return false
+    }
+    actions.applySource(kind, name, result.screen)
+    actions.select(kind, name, [result.instance])
+    return true
+  }
+
   const editInterface = (edit: WidgetInterfaceEdit): boolean => {
     if (!edit.ok) {
       toast({ title: 'Not changed', description: edit.message, variant: 'fail' })
@@ -881,7 +900,10 @@ function BlockDesigner({ name, kind }: { name: string; kind: 'screen' | 'widget'
                   model={model}
                   root={kind === 'widget' ? WIDGET_DESIGN_AREA : null}
                   selection={entry.selection}
-                  onSelect={(n) => select([n])}
+                  onSelect={(n, add) => {
+                    const others = entry.selection.filter((s) => !same(s, n))
+                    select(!add ? [n] : others.length < entry.selection.length ? others : [...entry.selection, n])
+                  }}
                   onShift={shift}
                   isContainer={(type) => isContainerType(catalog, type)}
                   collapsed={entry.collapsedLayers}
@@ -957,6 +979,7 @@ function BlockDesigner({ name, kind }: { name: string; kind: 'screen' | 'widget'
                 actions={inspectorActions}
                 locked={locked}
                 onShowInCode={showInCode}
+                onGroup={kind === 'screen' ? groupSelection : undefined}
               />
             )}
             <CanvasControls

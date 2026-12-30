@@ -777,7 +777,7 @@ describe('HMI unit generator', () => {
       'METHOD PROTECTED OVERRIDE Build : BOOL AddPart(ADR(Line)); AddPart(ADR(Tank)); AddPart(ADR(Feed)); AddPart(ADR(Go)); Connect(ADR(Line), ADR(Feed), ADR(Tank), 0); Build := TRUE; END_METHOD',
     )
     expect(completed).toMatch(
-      /METHOD PROTECTED OVERRIDE Run : BOOL Tank\.Value := Level;\s+Start := Go\.Clicked;\s+Run := TRUE; END_METHOD END_FUNCTION_BLOCK/,
+      /METHOD PROTECTED OVERRIDE Run : BOOL Tank\.Value := Level;\s+Start := Go\.Clicked;\s+IF Feed\.Changed THEN Feed\.Value := Feed\.NewValue; END_IF; Run := TRUE; END_METHOD END_FUNCTION_BLOCK/,
     )
     const result = generateHmiUnit(
       withScreen(screen('    Unit1 : Dosing;', '  Unit1.Level := instance0.Main.Level;'), {

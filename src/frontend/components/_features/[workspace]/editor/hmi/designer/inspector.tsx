@@ -210,8 +210,11 @@ export function PropertiesCard(props: {
   actions: InspectorActions
   locked: boolean
   onShowInCode: (element: string) => void
+  /** Groups the selection into a new widget of this name; absent where grouping is not offered. */
+  onGroup?: (widget: string) => boolean
 }) {
   const { element, catalog, actions } = props
+  const [groupName, setGroupName] = useState<string | null>(null)
   const [tab, setTab] = useState<PropertyTab>('data')
   const [collapsed, setCollapsed] = useState(false)
   const info: HmiWidgetInfo | undefined = catalog.widgets.get(element.type.toUpperCase())
@@ -537,6 +540,47 @@ export function PropertiesCard(props: {
             >
               Show in code
             </button>
+            {props.onGroup && groupName === null && (
+              <button
+                type='button'
+                disabled={props.locked}
+                onClick={() => setGroupName('')}
+                className='font-caption text-xs font-medium text-brand-medium hover:text-brand-medium-dark disabled:opacity-40'
+                data-testid='hmi-group'
+              >
+                Group into widget
+              </button>
+            )}
+            {props.onGroup && groupName !== null && (
+              <form
+                className='flex min-w-0 items-center gap-1'
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  if (groupName.trim() !== '' && props.onGroup?.(groupName.trim())) setGroupName(null)
+                }}
+              >
+                <input
+                  autoFocus
+                  aria-label='Widget name'
+                  placeholder='Widget name'
+                  value={groupName}
+                  data-testid='hmi-group-name'
+                  onChange={(e) => setGroupName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') setGroupName(null)
+                    e.stopPropagation()
+                  }}
+                  className='h-6 w-28 rounded border border-neutral-200 bg-white px-1.5 font-caption text-xs text-neutral-1000 outline-none focus:border-brand dark:border-neutral-850 dark:bg-neutral-950 dark:text-neutral-300'
+                />
+                <button
+                  type='submit'
+                  data-testid='hmi-group-create'
+                  className='font-caption text-xs font-medium text-brand-medium hover:text-brand-medium-dark'
+                >
+                  Create
+                </button>
+              </form>
+            )}
             <div className='flex-1' />
             <button
               type='button'

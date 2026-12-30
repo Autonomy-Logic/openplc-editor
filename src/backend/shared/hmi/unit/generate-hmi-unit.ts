@@ -699,9 +699,16 @@ export function completeCompositeWidgets(
         : ` METHOD PROTECTED OVERRIDE Build : BOOL ${build.join(' ')} Build := TRUE; END_METHOD `)
     const { source } = file
     const start = model.bodyStart ?? model.bodyEnd
+    const code = maskStComments(source)
+    // A part the operator changes keeps its new value unless the block's code gives it one.
+    const kept = model.elements.flatMap((e) => {
+      const twoWay = catalog.widgets.get(e.type.toUpperCase())?.twoWay
+      if (!twoWay || new RegExp(`\\b${e.name}\\s*\\.\\s*${twoWay.value}\\s*:=`, 'i').test(code)) return []
+      return [`IF ${e.name}.${twoWay.changed} THEN ${e.name}.${twoWay.value} := ${e.name}.${twoWay.newValue}; END_IF;`]
+    })
     const run = model.methods.has('RUN')
       ? source.slice(start)
-      : ` METHOD PROTECTED OVERRIDE Run : BOOL ${source.slice(start, model.bodyEnd)} Run := TRUE; END_METHOD ${source.slice(model.bodyEnd)}`
+      : ` METHOD PROTECTED OVERRIDE Run : BOOL ${source.slice(start, model.bodyEnd)} ${kept.join(' ')} Run := TRUE; END_METHOD ${source.slice(model.bodyEnd)}`
     return {
       name: file.name,
       source: `${withoutShapePaths(source.slice(0, model.insertAt), plan)}${generated}${source.slice(model.insertAt, start)}${run}`,

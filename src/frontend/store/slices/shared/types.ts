@@ -155,8 +155,11 @@ export type PendingHmiRename = {
 
 /** Screens and widget blocks (`hmi/`). */
 export type HmiActions = {
-  /** Creates it from its template and opens its tab; the first one also creates HMI Settings. */
-  create: (kind: HmiElementKind, name: string) => SharedResponse
+  /**
+   * Creates it from its template, or from `source`, and opens its tab unless `background`; the first one also creates
+   * HMI Settings.
+   */
+  create: (kind: HmiElementKind, name: string, options?: { source?: string; background?: boolean }) => SharedResponse
   deleteRequest: (kind: HmiElementKind, name: string) => void
   delete: (kind: HmiElementKind, name: string) => SharedResponse
   /**

@@ -5,7 +5,7 @@
  * Running it needs a production build plus the preload at the path a NON-packaged app looks for it; see "Electron
  * e2e" in CLAUDE.md.
  */
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import type { Page } from '@playwright/test'
@@ -53,6 +53,20 @@ const PLANT = `FUNCTION_BLOCK Plant EXTENDS HmiScreen
   END_VAR
   Unit1.Level := 4.0;
   Unit2.Level := 8.0;
+END_FUNCTION_BLOCK
+`
+
+const LINE = `FUNCTION_BLOCK Line EXTENDS HmiScreen
+  VAR
+    Area : HmiDiagram;
+    Tank : HmiTank := (Parent := 'Area', X := 60, Y := 40, PrefWidth := 80, PrefHeight := 120, MaxValue := 10.0);
+    Feed : HmiPump := (Parent := 'Area', X := 200, Y := 110, PrefWidth := 48, PrefHeight := 48);
+    Pipe : HmiPipe := (Parent := 'Area', Source := 'Feed', SourcePort := HMI_PORT#Left, Target := 'Tank', TargetPort := HMI_PORT#Right);
+    Rate : HmiSlider := (Parent := 'Area', X := 60, Y := 190, PrefWidth := 200);
+    Note : HmiLabel := (Parent := 'Area', X := 360, Y := 40, Text := 'Line 1');
+  END_VAR
+  Tank.Value := instance0.Main.Level;
+  Rate.Value := instance0.Main.Speed;
 END_FUNCTION_BLOCK
 `
 
@@ -166,6 +180,52 @@ test.describe('HMI widgets made of widgets', () => {
         60000,
       )
       await page.screenshot({ path: join(F.shots, 'screen-after-widget-edit.png') })
+    } finally {
+      app.process().kill('SIGKILL')
+    }
+  })
+
+  test('groups selected elements into a new widget and keeps their bindings in the screen', async () => {
+    writeHmiFixture(F, {
+      main: 'PROGRAM Main\n  VAR\n    Level : REAL;\n    Speed : INT;\n  END_VAR\n  Level := Level;\nEND_PROGRAM\n',
+      screens: { Line: LINE },
+      startScreen: 'Line',
+    })
+    const { app, page } = await launchHmiApp(F)
+    try {
+      await page.getByText(F.name, { exact: true }).first().click({ timeout: 30000 })
+      await waitFor(page, 'the HMI branch', async () => (await leaf(page, 'Line').count()) > 0)
+      await leaf(page, 'Line').click()
+      await waitFor(page, 'the preview', async () => (await status(page)).startsWith('ready'), 60000)
+
+      await pickLayer(page, 'Tank')
+      await page.getByTestId('hmi-outline-Feed').click({ modifiers: ['Shift'] })
+      await page.getByTestId('hmi-outline-Rate').click({ modifiers: ['Shift'] })
+      await expect(page.getByTestId('hmi-also-selected-Feed')).toBeVisible()
+      await page.getByTestId('hmi-group').click()
+      await page.getByTestId('hmi-group-name').fill('Station')
+      await page.getByTestId('hmi-group-create').click()
+      await waitFor(
+        page,
+        'the group on the canvas',
+        async () => (await page.getByTestId('hmi-selected-Station1').count()) > 0,
+        60000,
+      )
+      await waitFor(page, 'the preview with the group', async () => (await status(page)).startsWith('ready'), 60000)
+      await expect(leaf(page, 'Station')).toBeVisible()
+      await page.screenshot({ path: join(F.shots, 'grouped.png') })
+      await save(app)
+      const widgetFile = join(F.project, 'hmi', 'widgets', 'Station.st')
+      await waitFor(page, 'the widget on disk', async () => existsSync(widgetFile))
+      const widget = readFileSync(widgetFile, 'utf-8')
+      expect(widget).toContain('FUNCTION_BLOCK Station EXTENDS HmiComposite')
+      expect(widget).toContain("Pipe : HmiPipe := (Source := 'Feed'")
+      expect(widget).toContain('Rate_Value : INT;')
+      const screen = readFileSync(join(F.project, 'hmi', 'Line.st'), 'utf-8')
+      expect(screen).toContain("Station1 : Station := (Parent := 'Area', X := 60, Y := 40);")
+      expect(screen).toContain('Station1.Tank_Value := instance0.Main.Level;')
+      expect(screen).toContain('Station1.Rate_Value := instance0.Main.Speed;')
+      expect(screen).not.toContain('HmiTank')
     } finally {
       app.process().kill('SIGKILL')
     }

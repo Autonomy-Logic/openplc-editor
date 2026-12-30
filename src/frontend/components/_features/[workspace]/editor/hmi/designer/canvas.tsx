@@ -184,6 +184,11 @@ export function DesignerCanvas(props: {
       }
     }
     const name = elementAt(elements, p.x, p.y)
+    if (name && (e.shiftKey || e.metaKey || e.ctrlKey)) {
+      const others = props.selection.filter((s) => !same(s, name))
+      props.actions.select(others.length < props.selection.length ? others : [...props.selection, name])
+      return
+    }
     const reselected = name !== null && props.selection.length === 1 && same(props.selection[0], name)
     if (!reselected) props.actions.select(name ? [name] : [])
     if (!name) return
@@ -418,6 +423,17 @@ export function DesignerCanvas(props: {
               data-testid='hmi-drop-line'
             />
           )}
+          {props.mode === 'design' &&
+            props.selection
+              .slice(1)
+              .map((also) => (
+                <div
+                  key={also}
+                  className='pointer-events-none absolute border-2 border-brand'
+                  style={style(also) ?? undefined}
+                  data-testid={`hmi-also-selected-${also}`}
+                />
+              ))}
           {selectedStyle && (
             <div
               className='pointer-events-none absolute border-2 border-brand'
