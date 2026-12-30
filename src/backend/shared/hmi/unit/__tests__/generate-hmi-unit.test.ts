@@ -4,6 +4,7 @@ import { join } from 'path'
 import { NEW_SCREEN_STACK, newHmiScreenSource } from '../../../../../middleware/shared/utils/hmi/project-files'
 import { hmiSettingsSchema } from '../../../../../middleware/shared/utils/hmi/settings'
 import { hmiDebugPath } from '../../artefact/tag-resolver'
+import { loadHmiWidgetLibraries } from '../../lib/widget-libraries'
 import {
   buildHmiWidgetCatalog,
   completeCompositeWidgets,
@@ -769,10 +770,17 @@ describe('HMI unit generator', () => {
       'END_FUNCTION_BLOCK',
     ].join('\n')
     const project = sampleProject()
-    const completed = completeCompositeWidgets(
-      [{ name: 'Dosing', source: dosing }],
-      buildHmiWidgetCatalog([], project.projectLibraries).catalog,
-    ).sources[0].source
+    const archives = loadHmiWidgetLibraries(project.projectLibraries).libraries.map((l) => l.archive)
+    const catalog = buildHmiWidgetCatalog([], project.projectLibraries).catalog
+    const completed = completeCompositeWidgets([{ name: 'Dosing', source: dosing }], catalog, archives).sources[0]
+      .source
+    expect(
+      completeCompositeWidgets(
+        [{ name: 'Dosing', source: dosing.replace(/\bGo\b/g, 'Run') }],
+        catalog,
+        archives,
+      ).errors.map((e) => e.message),
+    ).toEqual(['Run: HmiComposite already has a member of that name; rename it'])
     expect(completed).toContain(
       'METHOD PROTECTED OVERRIDE Build : BOOL AddPart(ADR(Line)); AddPart(ADR(Tank)); AddPart(ADR(Feed)); AddPart(ADR(Go)); Connect(ADR(Line), ADR(Feed), ADR(Tank), 0); Build := TRUE; END_METHOD',
     )

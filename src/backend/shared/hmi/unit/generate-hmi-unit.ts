@@ -21,6 +21,8 @@ import {
 } from '@root/middleware/shared/utils/hmi/data-sources'
 import { isContainerType, widgetIsA as isA } from '@root/middleware/shared/utils/hmi/designer/designer-canvas'
 import { parsePath, RUNTIME_PATH_POINTS } from '@root/middleware/shared/utils/hmi/designer/designer-diagram'
+import { parseDesignerBlock } from '@root/middleware/shared/utils/hmi/designer/designer-model'
+import { blockBase } from '@root/middleware/shared/utils/hmi/designer/widget-design'
 import { HMI_ARRAY_ELEMENTS_MAX, HMI_NESTING_MAX } from '@root/middleware/shared/utils/hmi/plc-variables'
 import { maskStComments } from '@root/middleware/shared/utils/hmi/references'
 import { hmiReservedName } from '@root/middleware/shared/utils/hmi/reserved-names'
@@ -654,12 +656,14 @@ const COMPOSITE = 'HmiComposite'
 export function completeCompositeWidgets(
   widgets: readonly HmiSourceFile[],
   catalog: HmiWidgetCatalog,
+  archives: readonly StlibArchive[],
 ): { sources: HmiSourceFile[]; errors: HmiDiagnostic[] } {
   const names = new Set(widgets.map((w) => w.name.toUpperCase()))
   const errors: HmiDiagnostic[] = []
   const sources = widgets.map((written): HmiSourceFile => {
     const file = { name: written.name, source: inOutAsInputs(written.source) }
-    const parsed = parseHmiBlock(file.source, (t) => catalog.widgets.has(t.toUpperCase()) || names.has(t.toUpperCase()))
+    const isKnown = (t: string) => catalog.widgets.has(t.toUpperCase()) || names.has(t.toUpperCase())
+    const parsed = parseHmiBlock(file.source, isKnown)
     if (!parsed.ok || !isA(catalog, parsed.model.extends, COMPOSITE)) return file
     const { model } = parsed
     const fail = (message: string): HmiSourceFile => {
@@ -668,6 +672,16 @@ export function completeCompositeWidgets(
     }
     const container = model.elements.find((e) => isContainerType(catalog, e.type))
     if (container) return fail(`${container.name}: a widget's parts are placed freely; it cannot hold a container`)
+    const inherited = hmiBlockMembers(archives, model.extends)
+    const declared = parseDesignerBlock(file.source, isKnown)
+    const taken = declared.ok
+      ? [...declared.model.members].find((m) => inherited.has(m) && !model.methods.has(m))
+      : undefined
+    if (taken !== undefined) {
+      const written = model.elements.find((e) => e.name.toUpperCase() === taken)?.name ?? taken
+      const base = blockBase(file.source) || model.extends
+      return fail(`${written}: ${base} already has a member of that name; rename it`)
+    }
     if (model.methodAfterBody) return fail("write the methods before the block's code")
     const plan: ScreenPlan = {
       file,
@@ -1492,7 +1506,7 @@ function compileHmiWidgetsUncached(
   const errors: HmiDiagnostic[] = widgets.flatMap((w) =>
     stackBaseErrors(w.source).map((message) => ({ file: w.name, message })),
   )
-  const completed = completeCompositeWidgets(widgets, libraryCatalog)
+  const completed = completeCompositeWidgets(widgets, libraryCatalog, archives)
   errors.push(...completed.errors)
   let typesIncluded = false
   if (widgets.length > 0 && errors.length === 0) {
@@ -1671,6 +1685,23 @@ function themePreviewSource(theme: string): string {
 /** The navigation and theme declarations the HMI build generates for these screens; empty without screens. */
 export function hmiGlueSource(screens: readonly string[], settings: HmiSettings): string {
   return screens.length === 0 ? '' : glueSource(screens, settings)
+}
+
+/** Upper-case names of the inputs, outputs, variables and methods of `block` and of the blocks it extends. */
+export function hmiBlockMembers(archives: readonly StlibArchive[], block: string): ReadonlySet<string> {
+  const blocks = archives.flatMap((a) => a.manifest.functionBlocks)
+  const members = new Set<string>()
+  const seen = new Set<string>()
+  let name: string | undefined = block.toUpperCase()
+  while (name !== undefined && !seen.has(name)) {
+    seen.add(name)
+    const upper: string = name
+    const fb = blocks.find((b) => b.name.toUpperCase() === upper)
+    for (const m of [...(fb?.inputs ?? []), ...(fb?.outputs ?? []), ...(fb?.locals ?? []), ...(fb?.methods ?? [])])
+      members.add(m.name.toUpperCase())
+    name = fb?.extends?.toUpperCase()
+  }
+  return members
 }
 
 /** Upper-case names of HmiScreen's inputs, variables and methods in a StandardWidgets archive. */
