@@ -429,10 +429,11 @@ export function libraryBuildFromTranspiledSt(
   const hasRealSources = sources.some((s) => s.fileName !== GLOBALS_SPLIT_FILENAME)
   const nativeSources = aux?.nativeSources ?? []
   // Widget blocks made of parts get their generated methods, as in a project's HMI build.
-  const completedWidgets = completeCompositeWidgets(
-    aux?.widgetSources ?? [],
-    loadHmiWidgetLibraries(aux?.dependencyArchives ?? []).catalog,
-  )
+  const writtenWidgets = aux?.widgetSources ?? []
+  const completedWidgets =
+    writtenWidgets.length > 0
+      ? completeCompositeWidgets(writtenWidgets, loadHmiWidgetLibraries(aux?.dependencyArchives ?? []).catalog)
+      : { sources: [], errors: [] }
   const widgetSources = completedWidgets.sources.map((w) => ({ fileName: `${w.name}.st`, source: w.source }))
   if (!hasRealSources && nativeSources.length === 0 && widgetSources.length === 0) {
     return {

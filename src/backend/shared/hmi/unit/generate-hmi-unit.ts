@@ -62,6 +62,7 @@ import {
 import { type HmiAstWalk, hmiBitAssignments, type HmiLimitOf, hmiPageAccess, type HmiTagWrite } from './page-access'
 import { previewFactoryDispatch, type PreviewFactoryPart, previewFactoryTable, setterKind } from './preview-factory'
 import { type HmiBlockModel, type HmiElementDecl, parseHmiBlock } from './screen-model'
+import { expandStructAccess, HMI_TYPES_FILE, inOutAsInputs, splitPlcTypes } from './struct-access'
 import { type HmiElementLimit, hmiElementLimit, hmiLiteralOf, type HmiWriteLimit } from './write-limits'
 
 export interface HmiTagAddress {
@@ -647,7 +648,8 @@ const COMPOSITE = 'HmiComposite'
 /**
  * Completes the widget blocks made of parts (`EXTENDS HmiComposite`) the way a screen is completed: a generated
  * Build adds the parts, pipes first, and connects the pipes, and the block's code becomes its Run. Other blocks are
- * returned as written. `catalog` is the catalogue of the libraries the blocks compile against.
+ * returned as written. Every block's VAR_IN_OUT becomes inputs marked `hmi_inout`. `catalog` is the catalogue of the
+ * libraries the blocks compile against.
  */
 export function completeCompositeWidgets(
   widgets: readonly HmiSourceFile[],
@@ -655,7 +657,8 @@ export function completeCompositeWidgets(
 ): { sources: HmiSourceFile[]; errors: HmiDiagnostic[] } {
   const names = new Set(widgets.map((w) => w.name.toUpperCase()))
   const errors: HmiDiagnostic[] = []
-  const sources = widgets.map((file): HmiSourceFile => {
+  const sources = widgets.map((written): HmiSourceFile => {
+    const file = { name: written.name, source: inOutAsInputs(written.source) }
     const parsed = parseHmiBlock(file.source, (t) => catalog.widgets.has(t.toUpperCase()) || names.has(t.toUpperCase()))
     if (!parsed.ok || !isA(catalog, parsed.model.extends, COMPOSITE)) return file
     const { model } = parsed
@@ -1394,6 +1397,8 @@ export interface HmiWidgetLibrary {
   archives: StlibArchive[]
   catalog: HmiWidgetCatalog
   errors: HmiDiagnostic[]
+  /** The project's data types compiled into the widget blocks' library, so the unit takes them from there. */
+  typesIncluded?: boolean
 }
 
 /** Name of the library a project's widget blocks compile into. */
@@ -1436,10 +1441,12 @@ export function compileHmiWidgets(
   widgets: readonly HmiSourceFile[],
   libraries: readonly HmiWidgetLibraryArchive[],
   libraryCatalog: HmiWidgetCatalog,
+  types = '',
 ): HmiWidgetLibrary {
   const last = widgetsCache
   if (
     last !== null &&
+    last.types === types &&
     last.catalog === libraryCatalog &&
     last.libraries.length === libraries.length &&
     last.libraries.every((l, i) => l === libraries[i]) &&
@@ -1447,8 +1454,9 @@ export function compileHmiWidgets(
     last.widgets.every((w, i) => w.name === widgets[i].name && w.source === widgets[i].source)
   )
     return last.result
-  const result = compileHmiWidgetsUncached(widgets, libraries, libraryCatalog)
+  const result = compileHmiWidgetsUncached(widgets, libraries, libraryCatalog, types)
   widgetsCache = {
+    types,
     widgets: widgets.map((w) => ({ name: w.name, source: w.source })),
     libraries: [...libraries],
     catalog: libraryCatalog,
@@ -1459,6 +1467,7 @@ export function compileHmiWidgets(
 
 /** The last `compileHmiWidgets` inputs and result: widget sources by value, libraries and catalogue by identity. */
 let widgetsCache: {
+  types: string
   widgets: HmiSourceFile[]
   libraries: HmiWidgetLibraryArchive[]
   catalog: HmiWidgetCatalog
@@ -1469,6 +1478,7 @@ function compileHmiWidgetsUncached(
   widgets: readonly HmiSourceFile[],
   libraries: readonly HmiWidgetLibraryArchive[],
   libraryCatalog: HmiWidgetCatalog,
+  types: string,
 ): HmiWidgetLibrary {
   const strucpp = loadStrucpp()
   const archives: StlibArchive[] = libraries.map((l) => l.archive)
@@ -1477,16 +1487,24 @@ function compileHmiWidgetsUncached(
   )
   const completed = completeCompositeWidgets(widgets, libraryCatalog)
   errors.push(...completed.errors)
+  let typesIncluded = false
   if (widgets.length > 0 && errors.length === 0) {
-    const compiled = strucpp.compileStlib(
-      completed.sources.map((w) => ({ fileName: w.name, source: w.source })),
-      {
-        name: PROJECT_WIDGETS,
-        version: '1.0.0',
-        namespace: 'hmi_project_widgets',
-        dependencies: [...archives],
-      },
+    const blocks = completed.sources.map((w) => ({ fileName: w.name, source: w.source }))
+    const options = {
+      name: PROJECT_WIDGETS,
+      version: '1.0.0',
+      namespace: 'hmi_project_widgets',
+      dependencies: [...archives],
+    }
+    typesIncluded = types.trim() !== ''
+    let compiled = strucpp.compileStlib(
+      typesIncluded ? [{ fileName: HMI_TYPES_FILE, source: types }, ...blocks] : blocks,
+      options,
     )
+    if (typesIncluded && compiled.errors.some((e) => e.file === HMI_TYPES_FILE)) {
+      typesIncluded = false
+      compiled = strucpp.compileStlib(blocks, options)
+    }
     for (const e of compiled.errors) errors.push({ file: e.file ?? UNIT, message: e.message, line: e.line })
     if (errors.length === 0)
       archives.push(strucpp.loadStlibFromString(JSON.stringify(compiled.archive), PROJECT_WIDGETS))
@@ -1505,16 +1523,20 @@ function compileHmiWidgetsUncached(
         })
   for (const w of widgets)
     for (const f of hmiFixedDrawCalls(w.source)) errors.push({ file: w.name, message: f.message, line: f.line })
-  return { archives, catalog, errors }
+  return { archives, catalog, errors, typesIncluded: typesIncluded && errors.length === 0 }
 }
 
-/** The catalogue of the project's libraries and its widget blocks, for the designer. */
+/**
+ * The catalogue of the project's libraries and its widget blocks, for the designer. `types` are the project's data
+ * types as ST, which the widget blocks may use.
+ */
 export function buildHmiWidgetCatalog(
   widgets: readonly HmiSourceFile[],
   projectLibraries: readonly unknown[],
+  types = '',
 ): HmiWidgetLibrary {
   const loaded = loadHmiWidgetLibraries(projectLibraries)
-  const compiled = compileHmiWidgets(widgets, loaded.libraries, loaded.catalog)
+  const compiled = compileHmiWidgets(widgets, loaded.libraries, loaded.catalog, splitPlcTypes(types).types)
   return { ...compiled, errors: [...loaded.errors, ...compiled.errors] }
 }
 
@@ -1771,7 +1793,8 @@ export function generateHmiUnit(input: HmiUnitInput): HmiUnitResult {
   if (d.errors.length > 0) return result
 
   const strucpp = loadStrucpp()
-  const widgetLibrary = compileHmiWidgets(input.widgets, libraries, libraryCatalog)
+  const plc = splitPlcTypes(input.plcDeclarations ?? '')
+  const widgetLibrary = compileHmiWidgets(input.widgets, libraries, libraryCatalog, plc.types)
   for (const e of widgetLibrary.errors) d.error(e.file, withSkippedLibraryCause(e.message, skipped), e.line)
   if (d.errors.length > 0) return result
   const { archives, catalog } = widgetLibrary
@@ -1849,10 +1872,11 @@ export function generateHmiUnit(input: HmiUnitInput): HmiUnitResult {
       plans.map((p) => p.model.name),
       input.settings,
     ),
-    [PLC_FILE]: input.plcDeclarations ?? '',
+    [PLC_FILE]: widgetLibrary.typesIncluded ? plc.rest : (input.plcDeclarations ?? ''),
   }
   for (const plan of plans) {
-    sources[`${plan.model.name}.st`] = `${INSTANCE_PATHS} ${screenSource(plan)}`
+    const screen = expandStructAccess(inOutAsInputs(screenSource(plan)), input.plcVariables, catalog)
+    sources[`${plan.model.name}.st`] = `${INSTANCE_PATHS} ${screen}`
     if (plan.feeds.length > 0) sources[feedFile(plan)] = plan.feeds.map((f) => f.source).join('\n')
   }
   sources[MAIN_FILE] = mainSource(

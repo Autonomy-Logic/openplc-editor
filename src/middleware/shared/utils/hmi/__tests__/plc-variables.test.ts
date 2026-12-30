@@ -94,6 +94,7 @@ describe('hmiPlcVariables', () => {
     })
     expect(variables).toEqual([
       { path: 'instance0.Main.Note', type: 'STRING(20)', initialValue: "'shift A'" },
+      { path: 'instance0.Main.Batch', type: 'Recipe', struct: true },
       { path: 'instance0.Main.Batch.Label', type: 'WSTRING[8]' },
     ])
   })

@@ -27,6 +27,8 @@ export interface HmiPlcVariable {
   scope?: 'global'
   /** The variable is a whole table, log, summary or array a data widget can be fed from; `type` is as declared. */
   source?: HmiPlcSource
+  /** The variable is a whole structure, listed besides its fields; `type` is the structure's name. */
+  struct?: true
 }
 
 /** The data an `hmi_source` input takes. */
@@ -266,6 +268,8 @@ export interface HmiWidgetProperty {
   enumMembers?: readonly string[]
   /** Block that declares the property. */
   declaredBy: string
+  /** Declared VAR_IN_OUT: a PLC variable bound to it is read every frame and written when the widget changes it. */
+  inOut?: true
 }
 
 export interface HmiWidgetOutput {

@@ -254,8 +254,9 @@ describe('HMI library sources', () => {
       'src/backend/shared/hmi/unit/generate-hmi-unit.ts',
     ])
     const unit = files.find((f) => f.file === 'src/backend/shared/hmi/unit/generate-hmi-unit.ts')?.text ?? ''
-    expect(unit.match(/compileStlib\(/g)).toHaveLength(1)
-    expect(unit).toMatch(/compileStlib\(\s*completed\.sources\.map[\s\S]{0,200}name: PROJECT_WIDGETS/)
+    expect(unit.match(/compileStlib\(/g)).toHaveLength(2)
+    expect(unit).toMatch(/const blocks = completed\.sources\.map[\s\S]{0,200}name: PROJECT_WIDGETS/)
+    expect(unit).toMatch(/compileStlib\(blocks, options\)/)
     for (const removed of ['STANDARD_WIDGETS_SOURCES', 'HMI_ALARMS_ST', 'buildStandardWidgets', 'buildHmiAlarms'])
       expect(files.filter((f) => f.text.includes(removed)).map((f) => f.file)).toEqual([])
   })

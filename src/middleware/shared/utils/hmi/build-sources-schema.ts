@@ -10,6 +10,7 @@ const plcVariable = z.object({
   type: z.string(),
   initialValue: z.string().optional(),
   constant: z.literal(true).optional(),
+  struct: z.literal(true).optional(),
   source: z
     .object({
       kind: z.enum(['alarms', 'events', 'summary', 'numbers']),

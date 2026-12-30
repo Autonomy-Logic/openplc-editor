@@ -3,6 +3,7 @@
  * bind it, removed, and new ones are declared from the form below the list.
  */
 import { useOpenPLCStore } from '@root/frontend/store'
+import type { HmiPlcVariable } from '@root/middleware/shared/ports/hmi-preview-types'
 import type { WidgetVariable, WidgetVariableDirection } from '@root/middleware/shared/utils/hmi/designer/widget-design'
 import { useId, useState } from 'react'
 
@@ -14,11 +15,18 @@ const FIELD =
   'h-7 w-full rounded-md border border-neutral-200 bg-white px-2 font-caption text-xs text-neutral-1000 outline-none focus:border-brand dark:border-neutral-850 dark:bg-neutral-950 dark:text-neutral-300'
 const DIRECTIONS = [
   { value: 'input', label: 'Input' },
+  { value: 'inout', label: 'In-out' },
   { value: 'output', label: 'Output' },
 ] as const
+const below = (path: string, field: string): boolean =>
+  field.length > path.length &&
+  field.toUpperCase().startsWith(path.toUpperCase()) &&
+  (field[path.length] === '.' || field[path.length] === '[')
 
 export function WidgetInterfacePanel(props: {
   variables: readonly WidgetVariable[]
+  /** What the designer lists below the variables: the fields of those of a structure type. */
+  fields: readonly HmiPlcVariable[]
   filter: string
   disabled: boolean
   onAdd: (direction: WidgetVariableDirection, name: string, type: string) => boolean
@@ -44,31 +52,50 @@ export function WidgetInterfacePanel(props: {
           {title}
         </p>
         {rows.map((v) => (
-          <div
-            key={v.path}
-            draggable={!props.disabled}
-            title={`Drop on a part to bind it to ${v.path}`}
-            data-testid={`hmi-widget-variable-${v.path}`}
-            onDragStart={(e) => {
-              e.dataTransfer.setData(VARIABLE_MIME, v.path)
-              e.dataTransfer.effectAllowed = 'copy'
-            }}
-            className='group flex cursor-grab items-center gap-2 rounded-md px-1.5 py-1.5 font-caption text-xs text-neutral-1000 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-900'
-          >
-            <span className='min-w-0 flex-1 truncate'>{v.path}</span>
-            <span className='shrink-0 rounded bg-neutral-100 px-1 text-[10px] font-semibold text-neutral-850 dark:bg-neutral-900 dark:text-neutral-400'>
-              {v.type}
-            </span>
-            <button
-              type='button'
-              aria-label={`Remove ${v.path}`}
-              data-testid={`hmi-widget-variable-remove-${v.path}`}
-              disabled={props.disabled}
-              onClick={() => props.onRemove(v.path)}
-              className='shrink-0 px-1 text-neutral-600 opacity-0 hover:text-red-500 focus:opacity-100 group-hover:opacity-100'
+          <div key={v.path} className='flex flex-col'>
+            <div
+              draggable={!props.disabled}
+              title={`Drop on a part to bind it to ${v.path}`}
+              data-testid={`hmi-widget-variable-${v.path}`}
+              onDragStart={(e) => {
+                e.dataTransfer.setData(VARIABLE_MIME, v.path)
+                e.dataTransfer.effectAllowed = 'copy'
+              }}
+              className='group flex cursor-grab items-center gap-2 rounded-md px-1.5 py-1.5 font-caption text-xs text-neutral-1000 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-900'
             >
-              ×
-            </button>
+              <span className='min-w-0 flex-1 truncate'>{v.path}</span>
+              <span className='shrink-0 rounded bg-neutral-100 px-1 text-[10px] font-semibold text-neutral-850 dark:bg-neutral-900 dark:text-neutral-400'>
+                {v.type}
+              </span>
+              <button
+                type='button'
+                aria-label={`Remove ${v.path}`}
+                data-testid={`hmi-widget-variable-remove-${v.path}`}
+                disabled={props.disabled}
+                onClick={() => props.onRemove(v.path)}
+                className='shrink-0 px-1 text-neutral-600 opacity-0 hover:text-red-500 focus:opacity-100 group-hover:opacity-100'
+              >
+                ×
+              </button>
+            </div>
+            {props.fields
+              .filter((f) => !f.struct && below(v.path, f.path))
+              .map((f) => (
+                <div
+                  key={f.path}
+                  draggable={!props.disabled}
+                  title={`Drop on a part to bind it to ${f.path}`}
+                  data-testid={`hmi-widget-variable-${f.path}`}
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData(VARIABLE_MIME, f.path)
+                    e.dataTransfer.effectAllowed = 'copy'
+                  }}
+                  className='flex cursor-grab items-center gap-2 rounded-md py-1 pl-5 pr-1.5 font-caption text-xs text-neutral-850 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:bg-neutral-900'
+                >
+                  <span className='min-w-0 flex-1 truncate'>{f.path.slice(v.path.length + 1)}</span>
+                  <span className='shrink-0 text-[10px] font-semibold'>{f.type}</span>
+                </div>
+              ))}
           </div>
         ))}
       </div>
@@ -77,6 +104,7 @@ export function WidgetInterfacePanel(props: {
   return (
     <div className='flex flex-col gap-3' data-testid='hmi-widget-interface'>
       {group('input', 'Inputs')}
+      {group('inout', 'In-outs')}
       {group('output', 'Outputs')}
       {props.variables.length === 0 && (
         <p className='px-1 font-caption text-xs text-neutral-700'>This widget has no input or output yet.</p>
@@ -118,7 +146,7 @@ export function WidgetInterfacePanel(props: {
               value={direction}
               testId='hmi-widget-variable-direction'
               options={DIRECTIONS}
-              onChange={(d) => setDirection(d === 'output' ? 'output' : 'input')}
+              onChange={(d) => setDirection(d === 'output' ? 'output' : d === 'inout' ? 'inout' : 'input')}
             />
           </div>
           <button

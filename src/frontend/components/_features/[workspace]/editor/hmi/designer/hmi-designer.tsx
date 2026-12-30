@@ -9,6 +9,7 @@ import { loadHmiPlcLibraries } from '@root/frontend/services/hmi-code/plc-librar
 import { useOpenPLCStore } from '@root/frontend/store'
 import { hmiDesignerEntry } from '@root/frontend/store/slices/hmi-designer'
 import { cn } from '@root/frontend/utils/cn'
+import { serializeDataTypesToST } from '@root/frontend/utils/PLC/data-type-serializer'
 import { hmiPlcDeclarations } from '@root/frontend/utils/PLC/hmi-plc-declarations'
 import { toast } from '@root/frontend/utils/toast'
 import {
@@ -25,7 +26,13 @@ import {
 import { useHmiPreview, usePlatform } from '@root/middleware/shared/providers'
 import { hmiTextLiteral } from '@root/middleware/shared/utils/hmi/block-checks'
 import { hmiSourceForDrop, hmiSourceLiteral } from '@root/middleware/shared/utils/hmi/data-sources'
-import { bindRefusal, momentaryCode, momentaryOf } from '@root/middleware/shared/utils/hmi/designer/designer-binding'
+import {
+  bindableInputs,
+  bindRefusal,
+  inputAccepts,
+  momentaryCode,
+  momentaryOf,
+} from '@root/middleware/shared/utils/hmi/designer/designer-binding'
 import {
   canvasElements,
   type DropTarget,
@@ -92,7 +99,7 @@ import {
 import { widgetOverflow } from '@root/middleware/shared/utils/hmi/designer/widget-overflow'
 import { HMI_DEVICE_PRESETS, hmiDevicePreset } from '@root/middleware/shared/utils/hmi/device-presets'
 import { lastOf } from '@root/middleware/shared/utils/hmi/last-of'
-import { hmiLibraryBlocks, hmiPlcVariables } from '@root/middleware/shared/utils/hmi/plc-variables'
+import { hmiLibraryBlocks, hmiPlcVariables, hmiVariablesBelow } from '@root/middleware/shared/utils/hmi/plc-variables'
 import { defaultHmiSettings, HMI_BUILTIN_THEMES } from '@root/middleware/shared/utils/hmi/settings'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
@@ -209,17 +216,24 @@ export function useProjectRequest(): { request: ProjectPreviewRequest; ready: bo
   return { request, ready: plcLibraries !== null }
 }
 
+/** The project's data types as ST, which widget blocks may use. */
+function useHmiDataTypes(): string {
+  const dataTypes = useOpenPLCStore((s) => s.project.data.dataTypes)
+  return useMemo(() => serializeDataTypesToST(dataTypes), [dataTypes])
+}
+
 /** The project's widget catalogue; the last good one stays while widget blocks do not compile. */
 function useCatalog(
   widgets: HmiPreviewRequest['widgets'],
   libraries: HmiPreviewRequest['libraries'],
+  types: string,
 ): HmiCatalogResult {
   const port = useHmiPreview()
   const [result, setResult] = useState<HmiCatalogResult>({ catalog: EMPTY_CATALOG, errors: [] })
   useEffect(() => {
     if (!port) return
     let live = true
-    void port.catalog(widgets, libraries).then((next) => {
+    void port.catalog(widgets, libraries, types).then((next) => {
       if (!live) return
       setResult((previous) =>
         next.errors.length > 0 && previous.catalog.widgets.size > next.catalog.widgets.size
@@ -230,7 +244,7 @@ function useCatalog(
     return () => {
       live = false
     }
-  }, [port, widgets, libraries])
+  }, [port, widgets, libraries, types])
   return result
 }
 
@@ -252,7 +266,7 @@ interface PaletteThumbnails {
 }
 
 /** The palette's thumbnails, redrawn a moment after the widget blocks change. */
-function useThumbnails(request: HmiPreviewRequest): PaletteThumbnails {
+function useThumbnails(request: HmiPreviewRequest, types: string): PaletteThumbnails {
   const port = useHmiPreview()
   const [thumbnails, setThumbnails] = useState<PaletteThumbnails>({ urls: new Map(), naturals: new Map() })
   const { widgets, settings, projectNames, libraries } = request
@@ -260,7 +274,8 @@ function useThumbnails(request: HmiPreviewRequest): PaletteThumbnails {
     if (!port) return
     let live = true
     const timer = setTimeout(() => {
-      void port.thumbnails({ widgets, settings, projectNames, libraries }, THUMBNAIL_SCALE).then((result) => {
+      const sources = { widgets, settings, projectNames, libraries, plcDeclarations: types }
+      void port.thumbnails(sources, THUMBNAIL_SCALE).then((result) => {
         if (live && result.thumbnails.length > 0)
           setThumbnails({
             urls: new Map(result.thumbnails.map((t) => [t.widget.toUpperCase(), thumbnailUrl(t)])),
@@ -272,7 +287,7 @@ function useThumbnails(request: HmiPreviewRequest): PaletteThumbnails {
       live = false
       clearTimeout(timer)
     }
-  }, [port, widgets, settings, projectNames, libraries])
+  }, [port, widgets, settings, projectNames, libraries, types])
   return thumbnails
 }
 
@@ -362,7 +377,8 @@ function BlockDesigner({ name, kind }: { name: string; kind: 'screen' | 'widget'
   const debugging = useOpenPLCStore((s) => s.workspace.isDebuggerVisible)
   const widgetBlocks = useOpenPLCStore((s) => s.project.data.hmi?.widgets)
   const libraryNames = useProjectLibraryNames()
-  const { catalog, errors: catalogErrors } = useCatalog(widgetBlocks ?? NO_WIDGET_BLOCKS, libraryNames)
+  const dataTypes = useHmiDataTypes()
+  const { catalog, errors: catalogErrors } = useCatalog(widgetBlocks ?? NO_WIDGET_BLOCKS, libraryNames, dataTypes)
   const targetCapabilities = useTargetCapabilities()
   const isWidget = useCallback((type: string) => catalog.widgets.has(type.toUpperCase()), [catalog])
   const source = useMemo(
@@ -372,7 +388,7 @@ function BlockDesigner({ name, kind }: { name: string; kind: 'screen' | 'widget'
   const screenName = kind === 'widget' ? widgetDesignScreen(name) : name
   const projectRequest = useProjectRequest()
   const { ready } = projectRequest
-  const thumbnails = useThumbnails(projectRequest.request)
+  const thumbnails = useThumbnails(projectRequest.request, dataTypes)
   const request = useMemo(
     () =>
       kind === 'widget'
@@ -381,6 +397,13 @@ function BlockDesigner({ name, kind }: { name: string; kind: 'screen' | 'widget'
     [kind, projectRequest.request, screenName, source],
   )
   const ownVariables = useMemo(() => (kind === 'widget' ? widgetInterface(stored) : null), [kind, stored])
+  const projectTypes = useOpenPLCStore((s) => s.project.data.dataTypes)
+  const projectPous = useOpenPLCStore((s) => s.project.data.pous)
+  const ownBindable = useMemo(
+    () => (ownVariables ? hmiVariablesBelow(ownVariables, { dataTypes: projectTypes, pous: projectPous }) : null),
+    [ownVariables, projectTypes, projectPous],
+  )
+  const bindable = ownBindable ?? request.plcVariables
 
   const parsed = useMemo(() => parseDesignerBlock(source, isWidget), [source, isWidget])
   const fallback = useMemo(
@@ -610,7 +633,22 @@ function BlockDesigner({ name, kind }: { name: string; kind: 'screen' | 'widget'
       const type = target?.type
       const info = type ? catalog.widgets.get(type.toUpperCase()) : undefined
       const main = info?.main
-      const plcVariable = request.plcVariables.find((v) => same(v.path, variable))
+      const plcVariable = bindable.find((v) => same(v.path, variable))
+      const input =
+        info && plcVariable && (plcVariable.struct || !main)
+          ? bindableInputs(
+              info,
+              (block) => !same(block, COMPOSITE_BASE) && widgetIsA(catalog, block, COMPOSITE_BASE),
+            ).find((p) => inputAccepts(p, plcVariable))
+          : undefined
+      if (input && model) {
+        apply(setBinding(source, model, element, input.name, variable))
+        return
+      }
+      if (plcVariable?.struct) {
+        toast({ title: 'Not wired', description: `${element} takes no ${plcVariable.type}`, variant: 'warn' })
+        return
+      }
       if (plcVariable?.source && info && model && target) {
         const input = hmiSourceForDrop(
           info,
@@ -820,6 +858,7 @@ function BlockDesigner({ name, kind }: { name: string; kind: 'screen' | 'widget'
               {panel === 'variables' && ownVariables && (
                 <WidgetInterfacePanel
                   variables={ownVariables}
+                  fields={ownBindable ?? []}
                   filter={filter}
                   disabled={locked || mode === 'run'}
                   onAdd={(direction, variable, type) =>
@@ -913,7 +952,7 @@ function BlockDesigner({ name, kind }: { name: string; kind: 'screen' | 'widget'
                 model={model}
                 element={selected}
                 catalog={catalog}
-                variables={ownVariables ?? request.plcVariables}
+                variables={bindable}
                 screens={screens}
                 actions={inspectorActions}
                 locked={locked}
@@ -959,7 +998,7 @@ export function HmiWidgetEditor({ name }: { name: string }) {
     blockBase(s.project.data.hmi?.widgets.find((f) => same(f.name, name))?.source ?? ''),
   )
   const { request } = useProjectRequest()
-  const { catalog } = useCatalog(request.widgets, request.libraries)
+  const { catalog } = useCatalog(request.widgets, request.libraries, useHmiDataTypes())
   return same(base, COMPOSITE_BASE) || widgetIsA(catalog, base, COMPOSITE_BASE) ? (
     <BlockDesigner name={name} kind='widget' />
   ) : (

@@ -312,7 +312,7 @@ export function VariableList(props: {
           </div>
         )
       const open = searching || !props.collapsed.includes(node.key)
-      const source = node.source
+      const source = node.source ?? node.struct
       return (
         <div key={node.key}>
           <button
@@ -321,7 +321,7 @@ export function VariableList(props: {
             data-testid={`hmi-variable-node-${node.key}`}
             onClick={() => props.onToggle(node.key)}
             draggable={source !== undefined && !props.disabled}
-            title={source ? `Drop on a data widget to show ${source.path}` : undefined}
+            title={source ? `Drop on a widget to show ${source.path}` : undefined}
             onDragStart={(e) => {
               if (!source) return
               e.dataTransfer.setData(VARIABLE_MIME, source.path)

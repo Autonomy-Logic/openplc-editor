@@ -18,7 +18,9 @@ import {
   type HmiAction,
 } from '@root/middleware/shared/utils/hmi/designer/designer-actions'
 import {
+  bindableInputs,
   bindableVariables,
+  inputAccepts,
   momentaryCode,
   momentaryOf,
   writesMain,
@@ -274,7 +276,25 @@ export function PropertiesCard(props: {
     switch (tab) {
       case 'data': {
         const rows = editable('data')
-        if (!info?.main && rows.length === 0) return <Empty>This widget shows no data.</Empty>
+        const inputs = info
+          ? bindableInputs(info, (block) => !same(block, 'HmiComposite') && widgetIsA(catalog, block, 'HmiComposite'))
+          : []
+        const inputRows = inputs.map((p) => (
+          <Field key={p.name} label={p.inOut ? `${p.name} (the widget can change it)` : p.name} hint={p.type}>
+            <DesignerSelect
+              value={binding(p.name) ?? NONE}
+              testId={`hmi-input-binding-${p.name}`}
+              options={[
+                { value: NONE, label: 'Not bound' },
+                ...props.variables
+                  .filter((v) => inputAccepts(p, v))
+                  .map((v) => ({ value: v.path, label: `${v.path} : ${v.type}` })),
+              ]}
+              onChange={(v) => actions.bind(element.name, p.name, v === NONE ? null : v)}
+            />
+          </Field>
+        ))
+        if (!info?.main && rows.length === 0 && inputs.length === 0) return <Empty>This widget shows no data.</Empty>
         if (info?.main && series) {
           const countProperty = info.properties.find((p) => same(p.name, series.count))
           const count = seriesCount(element, series, Number.parseInt(countProperty?.defaultValue ?? '1', 10))
@@ -335,6 +355,7 @@ export function PropertiesCard(props: {
                 + Add series
               </button>
               {rows.map(row)}
+              {inputRows}
             </>
           )
         }
@@ -379,6 +400,7 @@ export function PropertiesCard(props: {
             )}
             {mainBound === undefined && mainProperty && row(mainProperty)}
             {rows.map(row)}
+            {inputRows}
           </>
         )
       }
@@ -416,7 +438,7 @@ export function PropertiesCard(props: {
             event={event}
             code={eventCode(event)}
             screens={props.screens}
-            variables={props.variables}
+            variables={props.variables.filter((v) => !v.struct)}
             onChange={(code) => actions.setEvent(element.name, event, code)}
           />
         ))

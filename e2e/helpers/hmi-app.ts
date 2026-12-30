@@ -24,6 +24,8 @@ export interface HmiProject {
   /** ST of the Main program. */
   main: string
   globals?: Array<{ name: string; type: string; initialValue?: string; constant?: boolean }>
+  /** The project's data types, as project.json stores them; none by default. */
+  dataTypes?: object[]
   screens: Record<string, string>
   widgets?: Record<string, string>
   startScreen: string
@@ -53,7 +55,7 @@ export function writeHmiFixture(f: HmiFixture, project: HmiProject): void {
     JSON.stringify({
       meta: { name: f.name, type: 'plc-project' },
       data: {
-        dataTypes: [],
+        dataTypes: project.dataTypes ?? [],
         pous: [],
         configuration: {
           resource: {

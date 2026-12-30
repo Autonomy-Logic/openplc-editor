@@ -66,7 +66,7 @@ export function cropThumbnails(
 
 /** Builds the gallery of `sources`' widgets and draws it in a session of its own, closed before this returns. */
 export async function renderHmiThumbnails(
-  sources: Pick<HmiPreviewRequest, 'widgets' | 'settings' | 'projectNames' | 'libraries'>,
+  sources: Pick<HmiPreviewRequest, 'widgets' | 'settings' | 'projectNames' | 'libraries' | 'plcDeclarations'>,
   scale: number,
   build: (request: HmiPreviewRequest) => Promise<HmiPreviewBuild>,
   openSession: () => HmiPreviewSession,

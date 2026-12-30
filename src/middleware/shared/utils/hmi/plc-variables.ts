@@ -139,7 +139,7 @@ interface Lookup {
 }
 
 /** Takes a leaf, or with `source` a whole table, summary or array: its path, type and whether it is a block output or below one. */
-type Emit = (path: string, type: string, output: boolean, source?: HmiPlcSource) => void
+type Emit = (path: string, type: string, output: boolean, source?: HmiPlcSource, struct?: true) => void
 
 /** The leaves under a value of a named type: struct fields, block pins or array elements; none for other types. */
 function expandNamed(
@@ -155,6 +155,7 @@ function expandNamed(
   const inner = [...seen, key]
   const dt = at.dataTypes.get(key)
   if (dt?.derivation === 'structure') {
+    emit(path, dt.name, output, undefined, true)
     for (const field of dt.variable) expandType(`${path}.${field.name}`, field.type, at, emit, inner, output)
     return
   }
@@ -262,13 +263,14 @@ export function hmiPlcVariables(
       path,
       v.type,
       at,
-      (leaf, type, output, source) =>
+      (leaf, type, output, source, struct) =>
         variables.push({
           path: leaf,
           type,
           ...marks,
           ...(output ? { blockOutput: true as const } : {}),
           ...(source ? { source } : {}),
+          ...(struct ? { struct } : {}),
         }),
       [],
     )
@@ -286,6 +288,49 @@ export function hmiPlcVariables(
   return variables
 }
 
+/**
+ * The variables below typed names that are not PLC variables (a widget block's inputs and outputs): each name when
+ * its type is elementary, else the structure whole and what `hmiPlcVariables` lists below it.
+ */
+export function hmiVariablesBelow(
+  roots: ReadonlyArray<{ path: string; type: string }>,
+  project: Partial<Pick<PLCProjectData, 'pous' | 'dataTypes'>>,
+  libraryBlocks: ReadonlyMap<string, HmiBlockPins> = new Map(),
+): HmiPlcVariable[] {
+  const at: Lookup = {
+    dataTypes: new Map((project.dataTypes ?? []).map((d) => [d.name.toUpperCase(), d])),
+    dataTypeList: project.dataTypes ?? [],
+    blocks: new Map(
+      (project.pous ?? []).filter((p) => p.pouType === 'function-block').map((p) => [p.name.toUpperCase(), p]),
+    ),
+    library: libraryBlocks,
+  }
+  const variables: HmiPlcVariable[] = []
+  for (const root of roots) {
+    if (isElementary(root.type)) {
+      variables.push({ path: root.path, type: root.type.trim().toUpperCase() })
+      continue
+    }
+    const before = variables.length
+    expandNamed(
+      root.path,
+      root.type,
+      at,
+      (path, type, output, source, struct) =>
+        variables.push({
+          path,
+          type,
+          ...(output ? { blockOutput: true as const } : {}),
+          ...(source ? { source } : {}),
+          ...(struct ? { struct } : {}),
+        }),
+      [],
+    )
+    if (variables.length === before) variables.push({ path: root.path, type: root.type.trim(), struct: true })
+  }
+  return variables
+}
+
 /** A branch or leaf of the designer's variable tree. */
 export interface HmiVariableNode {
   /** The path prefix a branch stands for, or the variable's path for a leaf; the globals branch is `#globals`. */
@@ -295,6 +340,8 @@ export interface HmiVariableNode {
   variable?: HmiPlcVariable
   /** On a branch: the whole of it as a data widget's source. */
   source?: HmiPlcVariable
+  /** On a branch: the whole structure it stands for. */
+  struct?: HmiPlcVariable
 }
 
 /** Key of the branch that holds the configuration globals. */
@@ -308,7 +355,8 @@ export const HMI_GLOBALS_NODE = '#globals'
 export function hmiVariableTree(variables: readonly HmiPlcVariable[]): HmiVariableNode[] {
   const roots: HmiVariableNode[] = []
   const globals: HmiVariableNode = { key: HMI_GLOBALS_NODE, label: 'Globals', children: [] }
-  for (const variable of [...variables.filter((v) => !v.source), ...variables.filter((v) => v.source)]) {
+  const whole = (v: HmiPlcVariable): boolean => v.source !== undefined || v.struct === true
+  for (const variable of [...variables.filter((v) => !whole(v)), ...variables.filter(whole)]) {
     const parts = pathParts(variable.path)
     let level = roots
     if (variable.scope === 'global' || parts.length === 1) {
@@ -324,10 +372,12 @@ export function hmiVariableTree(variables: readonly HmiPlcVariable[]): HmiVariab
       level = node.children
     }
     const leaf = parts[parts.length - 1]
-    const branch = variable.source
+    const branch = whole(variable)
       ? level.find((n) => n.variable === undefined && n.key.toUpperCase() === variable.path.toUpperCase())
       : undefined
-    if (branch) branch.source = variable
+    if (branch && variable.struct) branch.struct = variable
+    else if (branch) branch.source = variable
+    else if (variable.struct) continue
     else level.push({ key: variable.path, label: leaf.label, children: [], variable })
   }
   return roots

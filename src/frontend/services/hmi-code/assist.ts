@@ -13,6 +13,7 @@ import { defaultHmiSettings } from '../../../middleware/shared/utils/hmi/setting
 import { hmiFixedDrawCalls } from '../../../middleware/shared/utils/hmi/widget-draw-checks'
 import { projectLibraryNames } from '../../../middleware/shared/utils/library/project-libraries'
 import type { OpenPLCStore } from '../../store'
+import { serializeDataTypesToST } from '../../utils/PLC/data-type-serializer'
 import { parseHmiFileUri } from './uris'
 
 const MARKER_OWNER = 'hmi-checks'
@@ -71,8 +72,9 @@ export function attachHmiCodeAssist(options: HmiCodeAssistOptions): { dispose():
   const { store, preview, monaco: api } = options
   const hmi = () => store.getState().project.data.hmi
   const catalogNow = async () => {
-    const { bundledLibraryNames, enabledLibraries } = store.getState()
-    return (await preview.catalog(hmi()?.widgets ?? [], projectLibraryNames(bundledLibraryNames, enabledLibraries)))
+    const { bundledLibraryNames, enabledLibraries, project } = store.getState()
+    const libraries = projectLibraryNames(bundledLibraryNames, enabledLibraries)
+    return (await preview.catalog(hmi()?.widgets ?? [], libraries, serializeDataTypesToST(project.data.dataTypes)))
       .catalog
   }
   let timer: ReturnType<typeof setTimeout> | null = null
