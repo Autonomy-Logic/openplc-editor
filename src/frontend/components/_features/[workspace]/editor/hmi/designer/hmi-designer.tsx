@@ -74,6 +74,7 @@ import {
   setEvent,
   setProperties,
   setProperty,
+  setStates,
   setTheme,
   stString,
 } from '@root/middleware/shared/utils/hmi/designer/designer-edits'
@@ -642,6 +643,7 @@ function BlockDesigner({ name, kind }: { name: string; kind: 'screen' | 'widget'
     },
     bind: (element, property, variable) => model && apply(setBinding(source, model, element, property, variable)),
     setEvent: (element, event, code) => model && apply(setEvent(source, model, element, event, code)),
+    setStates: (element, property, states) => model && apply(setStates(source, model, element, property, states)),
     rename: (element, newName) => {
       if (!model || newName === element) return
       const refers = (type: string, property: string) =>

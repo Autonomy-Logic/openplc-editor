@@ -4,7 +4,14 @@
  */
 import type { HmiWidgetSeries } from '../../../ports/hmi-preview-types'
 import { lastOf } from '../last-of'
-import { type DesignerElement, type DesignerModel, type DesignerSpan, parseDesignerBlock } from './designer-model'
+import {
+  type DesignerElement,
+  type DesignerModel,
+  type DesignerSpan,
+  type DesignerStateRow,
+  parseDesignerBlock,
+  STATE_OPERATORS,
+} from './designer-model'
 
 export type DesignerEdit = { ok: true; source: string } | { ok: false; message: string }
 
@@ -228,6 +235,7 @@ export function deleteElements(source: string, model: DesignerModel, names: read
     ...[...doomed.values()].map((e) => ({ ...e.lines, text: '' })),
     ...model.bindings.filter((b) => gone(b.element)).map((b) => ({ ...b.lines, text: '' })),
     ...model.events.filter((e) => gone(e.element)).map((e) => ({ ...e.lines, text: '' })),
+    ...model.states.filter((s) => gone(s.element)).map((s) => ({ ...s.lines, text: '' })),
   ]
   return ok(applyPatches(source, patches))
 }
@@ -319,6 +327,52 @@ export function setBinding(
 /** `Element.Property := Variable;` as a body line. */
 export function bindingStatement(model: DesignerModel, element: string, property: string, variable: string): string {
   return `${model.statementIndent}${element}.${property} := ${variable};\n`
+}
+
+/** The states a property is given: its value per condition, first match first, and its value otherwise. */
+export interface StatesSpec {
+  rows: readonly DesignerStateRow[]
+  otherwise: string
+}
+
+const STATE_VARIABLE = /^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*|\[-?\d+(?:,-?\d+)*\])*$/
+/** One ST expression on one line: no statement end, no comment. */
+const stateText = (text: string): boolean => text.trim() !== '' && !/[;\r\n]|\(\*|\/\//.test(text)
+
+/** The states of a property as one IF chain of body lines. */
+export function statesStatement(model: DesignerModel, element: string, property: string, spec: StatesSpec): string {
+  const indent = model.statementIndent
+  const assign = (value: string) => `${indent}  ${element}.${property} := ${value.trim()};\n`
+  const clauses = spec.rows.map(
+    (row, i) =>
+      `${indent}${i === 0 ? 'IF' : 'ELSIF'} ${row.variable} ${row.operator} ${row.operand.trim()} THEN\n${assign(row.value)}`,
+  )
+  return `${clauses.join('')}${indent}ELSE\n${assign(spec.otherwise)}${indent}END_IF;\n`
+}
+
+/** Gives a property its states, replaces them, or with no state left takes them out of the body. */
+export function setStates(
+  source: string,
+  model: DesignerModel,
+  element: string,
+  property: string,
+  spec: StatesSpec | null,
+): DesignerEdit {
+  const target = editable(model, element)
+  if (typeof target === 'string') return refuse(target)
+  const existing = model.states.find((s) => same(s.element, element) && same(s.property, property))
+  if (spec === null || spec.rows.length === 0)
+    return ok(existing ? applyPatches(source, [{ ...existing.lines, text: '' }]) : source)
+  for (const row of spec.rows) {
+    if (!STATE_VARIABLE.test(row.variable)) return refuse(`${row.variable} is not a variable`)
+    if (!STATE_OPERATORS.includes(row.operator)) return refuse(`${row.operator} is not a comparison`)
+    if (!stateText(row.operand)) return refuse(`Give ${row.variable} a value to be compared with`)
+    if (!stateText(row.value)) return refuse(`Give ${property} a value for each condition`)
+  }
+  if (!stateText(spec.otherwise)) return refuse(`Give ${property} the value it has otherwise`)
+  const text = statesStatement(model, target.name, property, spec)
+  if (existing) return ok(applyPatches(source, [{ ...existing.lines, text }]))
+  return ok(applyPatches(source, [{ start: model.statementAt, end: model.statementAt, text }]))
 }
 
 /** `IF Element.Event THEN code END_IF;` as body lines; empty for no code. */

@@ -18,7 +18,9 @@ export const WIDGET_DESIGN_AREA = 'HmiDesignArea'
 export const widgetDesignScreen = (widget: string): string => `WidgetDesign__${widget}`
 
 const HEADER = /(FUNCTION_BLOCK\s+)([A-Za-z_]\w*)(\s+EXTENDS\s+)([A-Za-z_]\w*)/i
-const AREA_DECLARATION = ` VAR ${WIDGET_DESIGN_AREA} : HmiDiagram := (AutoSize := TRUE, Span := 100); END_VAR`
+/** The diagram is a fixed drawing of the widget's size, so it shows the parts at their size and never pans. */
+const areaDeclaration = (size: WidgetDesignSize): string =>
+  ` VAR ${WIDGET_DESIGN_AREA} : HmiDiagram := (AutoSize := TRUE, Span := 100, DesignW := ${size.width}, DesignH := ${size.height}); END_VAR`
 const AREA_WRITTEN = new RegExp(`\\s*\\b${WIDGET_DESIGN_AREA}\\s*:\\s*HmiDiagram\\b[^;]*;`, 'i')
 const EMPTY_VAR_AFTER_HEADER = /(EXTENDS\s+[A-Za-z_]\w*)\s+VAR\s+END_VAR/i
 
@@ -76,7 +78,7 @@ export function toWidgetDesign(source: string, isWidget: (type: string) => boole
     if (edit.ok) text = edit.source
   }
   const end = header.index + header[0].length
-  return `${text.slice(0, header.index)}${header[1]}${widgetDesignScreen(header[2])}${header[3]}HmiScreen${AREA_DECLARATION}${text.slice(end)}`
+  return `${text.slice(0, header.index)}${header[1]}${widgetDesignScreen(header[2])}${header[3]}HmiScreen${areaDeclaration(widgetDesignSize(source) ?? WIDGET_SIZE_DEFAULT)}${text.slice(end)}`
 }
 
 /**

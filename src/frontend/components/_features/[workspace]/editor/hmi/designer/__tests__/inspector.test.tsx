@@ -30,6 +30,7 @@ function setup(source: string) {
     },
     bind: ignore,
     setEvent: ignore,
+    setStates: ignore,
     rename: (_element, name) => {
       renamed.push(name)
     },
@@ -155,6 +156,7 @@ function trend(decl: string, body = '', variables: HmiPlcVariable[] = []) {
         },
         bind: ignore,
         setEvent: ignore,
+        setStates: ignore,
         rename: ignore,
         remove: ignore,
         removeSeries: (e, i) => {

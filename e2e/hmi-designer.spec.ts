@@ -138,7 +138,7 @@ test.describe('HMI designer', () => {
 
       await page.getByTestId('hmi-prop-tab-layout').click()
       await expect(page.getByRole('checkbox', { name: 'AutoSize' })).toBeChecked({ timeout: 5000 })
-      await expect(page.getByTestId('hmi-prop-row-PrefHeight')).toBeDisabled()
+      await expect(page.getByTestId('hmi-prop-PrefHeight')).toBeDisabled()
       const span = await propertyField(page, 'Span')
       const dropped = Number(await span.inputValue())
       expect(dropped).toBeGreaterThanOrEqual(5)

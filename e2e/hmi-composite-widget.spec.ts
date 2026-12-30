@@ -184,6 +184,15 @@ test.describe('HMI widgets made of widgets', () => {
       await waitFor(page, 'the lamp again', async () => (await page.getByTestId('hmi-selected-Lamp1').count()) > 0)
       const lamp = await centre(page, 'hmi-selected-Lamp1')
       await htmlDrag(page, 'hmi-widget-variable-Alarm', lamp.x - area.x, lamp.y - area.y)
+      await page.getByTestId('hmi-prop-tab-style').click()
+      await page.getByTestId('hmi-prop-when-OnColor').click()
+      await page.getByTestId('hmi-state-OnColor-1-operator').click()
+      await page.getByRole('option', { name: 'above', exact: true }).click()
+      await page.getByTestId('hmi-state-OnColor-1-operand').fill('8.0')
+      await page.getByTestId('hmi-state-OnColor-1-operand').press('Enter')
+      await page.getByTestId('hmi-state-OnColor-1-value').click()
+      await page.getByRole('option', { name: 'Danger', exact: true }).click()
+      await expect(page.getByTestId('hmi-state-OnColor-otherwise')).toBeVisible()
       await waitFor(page, 'the preview after the edits', async () => (await status(page)).startsWith('ready'), 60000)
       await page.screenshot({ path: join(F.shots, 'widget-designer.png') })
       await save(app)
@@ -195,6 +204,9 @@ test.describe('HMI widgets made of widgets', () => {
       expect(saved).toContain('Tank.Value := Level;')
       expect(saved).toContain('    Alarm : BOOL;')
       expect(saved).toContain('Lamp1.Value := Alarm;')
+      expect(saved).toContain(
+        '  IF Level > 8.0 THEN\n    Lamp1.OnColor := COLOR.Danger;\n  ELSE\n    Lamp1.OnColor := COLOR.Success;\n  END_IF;',
+      )
 
       await leaf(page, 'Plant').click()
       await waitFor(
