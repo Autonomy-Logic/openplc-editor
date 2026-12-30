@@ -87,7 +87,6 @@ import {
 } from '@root/middleware/shared/utils/hmi/designer/designer-span'
 import { groupIntoWidget } from '@root/middleware/shared/utils/hmi/designer/group-widget'
 import {
-  addWidgetVariable,
   blockBase,
   COMPOSITE_BASE,
   fromWidgetDesign,
@@ -125,6 +124,7 @@ import {
 import { previewProgress } from './preview-progress'
 import { usePreviewSession } from './use-preview-session'
 import { WidgetInterfacePanel } from './widget-interface'
+import { WidgetVariablesTable } from './widget-variables'
 
 const EMPTY_CATALOG: HmiWidgetCatalog = { widgets: new Map(), colors: [] }
 const NO_WIDGET_BLOCKS: HmiPreviewRequest['widgets'] = []
@@ -992,9 +992,6 @@ function BlockDesigner({ name, kind }: { name: string; kind: 'screen' | 'widget'
                   fields={ownBindable ?? []}
                   filter={filter}
                   disabled={locked || mode === 'run'}
-                  onAdd={(direction, variable, type) =>
-                    editInterface(addWidgetVariable(stored, direction, variable, type))
-                  }
                   onRemove={(variable) => editInterface(removeWidgetVariable(stored, variable))}
                 />
               )}
@@ -1112,18 +1109,7 @@ function BlockDesigner({ name, kind }: { name: string; kind: 'screen' | 'widget'
                   actions.applySource(kind, name, setWidgetDesignSize(stored, size))
                 }}
               >
-                {ownVariables && (
-                  <WidgetInterfacePanel
-                    variables={ownVariables}
-                    fields={ownBindable ?? []}
-                    filter=''
-                    disabled={locked}
-                    onAdd={(direction, variable, type) =>
-                      editInterface(addWidgetVariable(stored, direction, variable, type))
-                    }
-                    onRemove={(variable) => editInterface(removeWidgetVariable(stored, variable))}
-                  />
-                )}
+                <WidgetVariablesTable source={stored} isWidget={isWidget} disabled={locked} onEdit={editInterface} />
               </WidgetCard>
             )}
             <CanvasControls

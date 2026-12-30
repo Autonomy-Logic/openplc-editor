@@ -29,7 +29,8 @@ export function WidgetInterfacePanel(props: {
   fields: readonly HmiPlcVariable[]
   filter: string
   disabled: boolean
-  onAdd: (direction: WidgetVariableDirection, name: string, type: string) => boolean
+  /** Declares a variable from the form below the list; no form when absent. */
+  onAdd?: (direction: WidgetVariableDirection, name: string, type: string) => boolean
   onRemove: (name: string) => void
 }) {
   const projectTypes = useOpenPLCStore((s) => s.project.data.dataTypes)
@@ -41,7 +42,7 @@ export function WidgetInterfacePanel(props: {
   const shown = props.variables.filter((v) => v.path.toUpperCase().includes(wanted))
   const add = () => {
     if (name.trim() === '' || type.trim() === '') return
-    if (props.onAdd(direction, name.trim(), type.trim())) setName('')
+    if (props.onAdd?.(direction, name.trim(), type.trim())) setName('')
   }
   const group = (which: WidgetVariableDirection, title: string) => {
     const rows = shown.filter((v) => v.direction === which)
@@ -109,56 +110,58 @@ export function WidgetInterfacePanel(props: {
       {props.variables.length === 0 && (
         <p className='px-1 font-caption text-xs text-neutral-700'>This widget has no input or output yet.</p>
       )}
-      <form
-        className='flex flex-col gap-1.5 border-t border-neutral-100 pt-3 dark:border-neutral-850'
-        onSubmit={(e) => {
-          e.preventDefault()
-          add()
-        }}
-      >
-        <input
-          aria-label='Name'
-          placeholder='Name'
-          value={name}
-          disabled={props.disabled}
-          data-testid='hmi-widget-variable-name'
-          onChange={(e) => setName(e.target.value)}
-          className={FIELD}
-        />
-        <input
-          aria-label='Type'
-          placeholder='Type'
-          value={type}
-          list={types}
-          disabled={props.disabled}
-          data-testid='hmi-widget-variable-type'
-          onChange={(e) => setType(e.target.value)}
-          className={FIELD}
-        />
-        <datalist id={types}>
-          {[...ELEMENTARY_TYPES, ...projectTypes.map((t) => t.name)].map((t) => (
-            <option key={t} value={t} />
-          ))}
-        </datalist>
-        <div className='flex gap-1.5'>
-          <div className='min-w-0 flex-1'>
-            <DesignerSelect
-              value={direction}
-              testId='hmi-widget-variable-direction'
-              options={DIRECTIONS}
-              onChange={(d) => setDirection(d === 'output' ? 'output' : d === 'inout' ? 'inout' : 'input')}
-            />
+      {props.onAdd && (
+        <form
+          className='flex flex-col gap-1.5 border-t border-neutral-100 pt-3 dark:border-neutral-850'
+          onSubmit={(e) => {
+            e.preventDefault()
+            add()
+          }}
+        >
+          <input
+            aria-label='Name'
+            placeholder='Name'
+            value={name}
+            disabled={props.disabled}
+            data-testid='hmi-widget-variable-name'
+            onChange={(e) => setName(e.target.value)}
+            className={FIELD}
+          />
+          <input
+            aria-label='Type'
+            placeholder='Type'
+            value={type}
+            list={types}
+            disabled={props.disabled}
+            data-testid='hmi-widget-variable-type'
+            onChange={(e) => setType(e.target.value)}
+            className={FIELD}
+          />
+          <datalist id={types}>
+            {[...ELEMENTARY_TYPES, ...projectTypes.map((t) => t.name)].map((t) => (
+              <option key={t} value={t} />
+            ))}
+          </datalist>
+          <div className='flex gap-1.5'>
+            <div className='min-w-0 flex-1'>
+              <DesignerSelect
+                value={direction}
+                testId='hmi-widget-variable-direction'
+                options={DIRECTIONS}
+                onChange={(d) => setDirection(d === 'output' ? 'output' : d === 'inout' ? 'inout' : 'input')}
+              />
+            </div>
+            <button
+              type='submit'
+              disabled={props.disabled || name.trim() === ''}
+              data-testid='hmi-widget-variable-add'
+              className='h-7 shrink-0 rounded-md bg-brand px-3 font-caption text-xs font-medium text-white disabled:opacity-40'
+            >
+              Add
+            </button>
           </div>
-          <button
-            type='submit'
-            disabled={props.disabled || name.trim() === ''}
-            data-testid='hmi-widget-variable-add'
-            className='h-7 shrink-0 rounded-md bg-brand px-3 font-caption text-xs font-medium text-white disabled:opacity-40'
-          >
-            Add
-          </button>
-        </div>
-      </form>
+        </form>
+      )}
     </div>
   )
 }

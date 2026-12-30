@@ -26,6 +26,12 @@ const AREA_WRITTEN = new RegExp(`\\s*\\b${WIDGET_DESIGN_AREA}\\s*:\\s*HmiDiagram
 const VAR_ON_HEADER_LINE = /(EXTENDS[ \t]+[A-Za-z_]\w*)[ \t]+VAR\b((?:(?!END_VAR)[\s\S])*?)\s*END_VAR/i
 const EMPTY_VAR_AFTER_HEADER = /(EXTENDS\s+[A-Za-z_]\w*)\s+VAR\s+END_VAR/i
 
+const EMPTY_VAR_BLOCK =
+  /^[ \t]*VAR(?:_INPUT|_OUTPUT|_IN_OUT|_TEMP)?(?:[ \t]+(?:RETAIN|CONSTANT))?[ \t]*\r?\n(?:[ \t]*\r?\n)*[ \t]*END_VAR[ \t]*(?:\r?\n|$)/gim
+
+/** `source` without the VAR blocks that declare nothing. */
+export const dropEmptyVarBlocks = (source: string): string => source.replace(EMPTY_VAR_BLOCK, '')
+
 const same = (a: string, b: string): boolean => a.toUpperCase() === b.toUpperCase()
 
 /** Size of a widget's drawing, in logical units. */
@@ -103,7 +109,7 @@ export function fromWidgetDesign(
     const edit = removeProperty(source, parsed.model, part.name, 'Parent')
     if (edit.ok) source = edit.source
   }
-  return source
+  const block = source
     .replace(
       HEADER,
       (_all, keyword: string, _name: string, extending: string) => `${keyword}${name}${extending}${base}`,
@@ -117,6 +123,7 @@ export function fromWidgetDesign(
         .filter((line) => line !== '')
       return `${heading}\n  VAR\n${lines.map((line) => `    ${line}`).join('\n')}\n  END_VAR`
     })
+  return dropEmptyVarBlocks(block)
 }
 
 export type WidgetVariableDirection = 'input' | 'inout' | 'output'

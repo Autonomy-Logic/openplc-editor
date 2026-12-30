@@ -261,11 +261,12 @@ const EditableNameCell = ({
 
   useEffect(() => {
     setVariable(
+      // A table over text that is not a POU of the project has its variables only in its rows.
       getVariable({
         rowId: index,
         scope,
         associatedPou: editor.meta.name,
-      }),
+      }) ?? table.options.data[index],
     )
   }, [editor.meta.name, index, table.options.data, scope, getVariable])
 
@@ -402,11 +403,12 @@ const EditableInitialValueCell = ({
 
   useEffect(() => {
     setVariable(
+      // A table over text that is not a POU of the project has its variables only in its rows.
       getVariable({
         rowId: index,
         scope,
         associatedPou: editor.meta.name,
-      }),
+      }) ?? table.options.data[index],
     )
   }, [editor.meta.name, index, table.options.data, scope, getVariable])
 
@@ -546,11 +548,12 @@ const EditableLocationCell = ({
 
   useEffect(() => {
     setVariable(
+      // A table over text that is not a POU of the project has its variables only in its rows.
       getVariable({
         rowId: index,
         scope,
         associatedPou: editor.meta.name,
-      }),
+      }) ?? table.options.data[index],
     )
   }, [editor.meta.name, index, table.options.data, scope, getVariable])
 
