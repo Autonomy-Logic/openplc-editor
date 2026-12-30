@@ -2,9 +2,10 @@
  * A widget block's variables on its card: the cells of the POU variables table (name, class, type picker, initial
  * value), one variable per card, editing the block's text.
  */
+import { TrashIcon } from '@radix-ui/react-icons'
 import type { PLCVariable } from '@root/middleware/shared/ports/types'
 import { createColumnHelper, flexRender, getCoreRowModel, useReactTable } from '@tanstack/react-table'
-import { useMemo, useState } from 'react'
+import { type MouseEvent, useMemo, useState } from 'react'
 
 import { useOpenPLCStore } from '../../../../../../store'
 import { buildTypeContext } from '../../../../../../utils/generate-iec-string-to-variables'
@@ -26,7 +27,12 @@ const COLUMNS = [
   helper.accessor('initialValue', { cell: EditableInitialValueCell }),
 ]
 const BOX =
-  'flex h-7 min-w-0 items-center overflow-hidden rounded-md border border-neutral-200 bg-white font-caption text-xs dark:border-neutral-850 dark:bg-neutral-950'
+  'flex h-8 min-w-0 items-center overflow-hidden rounded-md border border-neutral-200 bg-white font-caption text-xs dark:border-neutral-850 dark:bg-neutral-950'
+/** A cell turns into its text field on a click: the field takes the focus at once, so one click edits it. */
+const focusField = (event: MouseEvent<HTMLDivElement>) => {
+  const box = event.currentTarget
+  requestAnimationFrame(() => box.querySelector('input')?.focus())
+}
 const CAPTION = 'w-12 shrink-0 font-caption text-[11px] text-neutral-850 dark:text-neutral-400'
 
 export function WidgetVariablesTable(props: {
@@ -77,22 +83,24 @@ export function WidgetVariablesTable(props: {
         return (
           <div
             key={`${name}-${refused}`}
-            className='flex flex-col gap-1 rounded-md border border-neutral-200 p-2 dark:border-neutral-850'
+            className='relative flex flex-col gap-1 rounded-md border border-neutral-200 px-2 pb-2 pt-7 dark:border-neutral-850'
             data-testid={`hmi-widget-variable-row-${name}`}
           >
+            <button
+              type='button'
+              aria-label={`Delete ${name}`}
+              title={`Delete ${name}`}
+              data-testid={`hmi-widget-variable-delete-${name}`}
+              onClick={() => props.onEdit(removeWidgetVariableRow(source, context, row.index))}
+              className='absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded text-neutral-700 hover:bg-neutral-100 hover:text-red-500 dark:text-neutral-400 dark:hover:bg-neutral-850'
+            >
+              <TrashIcon />
+            </button>
             <div className='flex items-center gap-1'>
-              <div className={`${BOX} flex-1`} data-testid={`hmi-widget-variable-name-${name}`}>
+              <span className={CAPTION}>Name</span>
+              <div className={`${BOX} flex-1`} data-testid={`hmi-widget-variable-name-${name}`} onClick={focusField}>
                 {cell('name')}
               </div>
-              <button
-                type='button'
-                aria-label={`Remove ${name}`}
-                data-testid={`hmi-widget-variable-delete-${name}`}
-                onClick={() => props.onEdit(removeWidgetVariableRow(source, context, row.index))}
-                className='flex h-6 w-6 shrink-0 items-center justify-center rounded text-neutral-700 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:bg-neutral-850'
-              >
-                ×
-              </button>
             </div>
             <div className='flex items-center gap-1'>
               <span className={CAPTION}>Class</span>
@@ -108,7 +116,7 @@ export function WidgetVariablesTable(props: {
             </div>
             <div className='flex items-center gap-1'>
               <span className={CAPTION}>Initial</span>
-              <div className={`${BOX} flex-1`} data-testid={`hmi-widget-variable-initial-${name}`}>
+              <div className={`${BOX} flex-1`} data-testid={`hmi-widget-variable-initial-${name}`} onClick={focusField}>
                 {cell('initialValue')}
               </div>
             </div>
