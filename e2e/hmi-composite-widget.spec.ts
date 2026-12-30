@@ -154,6 +154,17 @@ test.describe('HMI widgets made of widgets', () => {
       })
       await waitFor(page, 'the preview at the new size', async () => (await status(page)).startsWith('ready'), 60000)
 
+      await page.getByTestId('hmi-widget-variable-new').click()
+      await page.getByTestId('hmi-widget-variable-name-Value').click()
+      const nameField = page.getByTestId('hmi-widget-variable-name-Value').locator('input')
+      await expect(nameField, 'one click edits the name').toBeFocused()
+      await nameField.fill('Alarm')
+      await nameField.press('Tab')
+      await expect(page.getByTestId('hmi-widget-variable-row-Alarm'), 'the variable under its new name').toBeVisible()
+      await expect(page.getByTestId('hmi-widget-variable-type-Alarm')).toContainText('BOOL')
+      await page.waitForTimeout(2000)
+      await waitFor(page, 'the preview with the variable', async () => (await status(page)).startsWith('ready'), 60000)
+
       await pickLayer(page, 'Go')
       await expect(page.getByTestId(`hmi-outline-HmiDesignArea`), 'the drawing itself is not listed').toHaveCount(0)
       const go = await centre(page, 'hmi-selected-Go')
@@ -177,9 +188,6 @@ test.describe('HMI widgets made of widgets', () => {
       await waitFor(page, 'the dropped lamp', async () => (await page.getByTestId('hmi-selected-Lamp1').count()) > 0)
 
       await page.getByTestId('hmi-palette-tab-variables').click()
-      await expect(page.getByTestId('hmi-widget-variable-Level')).toBeVisible()
-      await page.getByTestId('hmi-widget-variable-name').fill('Alarm')
-      await page.getByTestId('hmi-widget-variable-add').click()
       await expect(page.getByTestId('hmi-widget-variable-Alarm')).toBeVisible()
       await waitFor(page, 'the lamp again', async () => (await page.getByTestId('hmi-selected-Lamp1').count()) > 0)
       const lamp = await centre(page, 'hmi-selected-Lamp1')

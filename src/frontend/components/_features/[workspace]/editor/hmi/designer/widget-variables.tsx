@@ -31,7 +31,7 @@ const BOX =
 /** A cell turns into its text field on a click: the field takes the focus at once, so one click edits it. */
 const focusField = (event: MouseEvent<HTMLDivElement>) => {
   const box = event.currentTarget
-  requestAnimationFrame(() => box.querySelector('input')?.focus())
+  setTimeout(() => box.querySelector('input')?.focus(), 0)
 }
 const CAPTION = 'w-12 shrink-0 font-caption text-[11px] text-neutral-850 dark:text-neutral-400'
 

@@ -60,6 +60,13 @@ describe('a widget made of parts in the designer', () => {
     )
   })
 
+  it('drops the VAR block its last part leaves empty', () => {
+    const emptied = 'FUNCTION_BLOCK Bare EXTENDS HmiScreen\n  VAR\n  END_VAR\n  ;\nEND_FUNCTION_BLOCK\n'
+    expect(fromWidgetDesign(emptied, 'Bare', 'HmiComposite', isWidget)).toBe(
+      'FUNCTION_BLOCK Bare EXTENDS HmiComposite\n  ;\nEND_FUNCTION_BLOCK\n',
+    )
+  })
+
   it('takes an element the designer put on the diagram as a part', () => {
     const design = toWidgetDesign(UNIT, isWidget).replace(
       '    Name : HmiLabel',
