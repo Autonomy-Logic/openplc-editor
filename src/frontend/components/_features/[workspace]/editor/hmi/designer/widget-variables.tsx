@@ -16,6 +16,7 @@ import {
   readWidgetVariables,
   removeWidgetVariableRow,
   updateWidgetVariable,
+  WIDGET_VARIABLE_CLASSES,
   type WidgetVariablesEdit,
 } from './widget-variables-edit'
 
@@ -57,6 +58,7 @@ export function WidgetVariablesTable(props: {
     columns: COLUMNS,
     getCoreRowModel: getCoreRowModel(),
     meta: {
+      variableClasses: WIDGET_VARIABLE_CLASSES,
       updateData: (row, column, value) => {
         const edit = updateWidgetVariable(source, context, row, { [column]: value })
         const done = props.onEdit(edit)

@@ -33,6 +33,8 @@ declare module '@tanstack/react-table' {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   interface TableMeta<TData extends RowData> {
     updateData: (rowIndex: number, columnId: string, value: unknown) => ProjectResponse
+    /** The classes the Class cell offers; every class when absent. */
+    variableClasses?: readonly string[]
   }
 }
 

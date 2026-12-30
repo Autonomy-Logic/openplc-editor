@@ -386,8 +386,11 @@ const SelectableClassCell = ({
    * about what a Python block accepts, and a class that stops being refused
    * should reappear in the dropdown by deleting one entry, not two.
    */
+  const offered = table.options.meta?.variableClasses
   const variableClasses = ALL_VARIABLE_CLASSES.filter(
-    (variableClass) => language !== 'python' || !(variableClass in PYTHON_UNSUPPORTED_CLASSES),
+    (variableClass) =>
+      (language !== 'python' || !(variableClass in PYTHON_UNSUPPORTED_CLASSES)) &&
+      (offered === undefined || offered.includes(variableClass)),
   )
 
   // Get the current value from the table
