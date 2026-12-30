@@ -855,6 +855,21 @@ load does not. A run keeps at most as many interpreters as fit in half of the co
   `e2e/hmi-diagram.spec.ts` drive it on the real preview; `e2e/hmi-live-add.spec.ts` holds every compile back and
   checks that dropped, pasted, removed, reordered, moved and edited widgets, undone and redone, show at once and
   survive the build that replaces the module, and that only edits that wait for a build show its progress.
+- **Widgets made of parts:** a widget block that extends `HmiComposite` declares other elements as its parts, placed
+  at X and Y and scaled with the widget's box. The HMI build completes it like a screen (`completeCompositeWidgets`:
+  a generated Build adds the parts, the block's code becomes Run) and refuses a part named like a member of its base
+  blocks. The designer edits it as a screen whose one diagram holds the parts (`designer/widget-design.ts`,
+  `toWidgetDesign` and back), with its inputs, in-outs and outputs on the Variables tab; a block with another base
+  keeps the code editor. `groupIntoWidget` (`designer/group-widget.ts`) moves selected elements of a screen into a new
+  such widget: what the screen binds or handles on them becomes its inputs, in-outs and outputs.
+  `e2e/hmi-composite-widget.spec.ts` covers the three.
+- **Structures in the HMI:** `unit/struct-access.ts` turns a whole-structure assignment between a screen and a PLC
+  path into one per field, and every `VAR_IN_OUT` of a widget into an input marked `hmi_inout`: a screen statement
+  `Element.InOut := <PLC path>;` reads the variable and writes back each field the widget's code changed. The
+  project's data types compile with its widget blocks (`hmi_types`). `e2e/hmi-struct-binding.spec.ts` covers it.
+- **Diagrams and pipes:** a diagram draws its children at the size they have and never scales by itself (only one
+  with both `DesignW` and `DesignH` scales). A selected pipe offers `Points` (8 to 128) spots to drag; the dragged
+  shape is its `Path`. Containers keep their children in lists, so no count is limited.
 - **Manual:** the developer's manual test is required for every demand.
 
 ## Code Style
