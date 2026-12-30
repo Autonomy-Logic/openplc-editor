@@ -19,6 +19,8 @@ function childrenOf(model: DesignerModel, parent: string | null): DesignerElemen
 export function Outline(props: {
   model: DesignerModel
   selection: readonly string[]
+  /** The element whose children are listed, itself left out; null or absent lists the screen's elements. */
+  root?: string | null
   onSelect: (name: string) => void
   /** Moves an element one place up (-1) or down (1) among its siblings. */
   onShift: (name: string, step: -1 | 1) => void
@@ -81,7 +83,7 @@ export function Outline(props: {
     })
   return (
     <ul role='tree' aria-label='Elements' className='flex flex-col py-1' data-testid='hmi-outline'>
-      {render(null, 0)}
+      {render(props.root ?? null, 0)}
     </ul>
   )
 }

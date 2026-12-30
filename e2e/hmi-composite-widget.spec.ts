@@ -5,12 +5,14 @@
  * Running it needs a production build plus the preload at the path a NON-packaged app looks for it; see "Electron
  * e2e" in CLAUDE.md.
  */
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import type { Page } from '@playwright/test'
 import { expect, test } from '@playwright/test'
 
 import {
+  centre,
   hmiFixture,
   htmlDrag,
   launchHmiApp,
@@ -99,6 +101,60 @@ test.describe('HMI widgets made of widgets', () => {
       await waitFor(page, 'the preview after the drop', async () => (await status(page)).startsWith('ready'), 60000)
       await save(app)
       await waitFor(page, 'the drop on disk', async () => screenOnDisk(F, 'Plant').includes('Dosing1 : Dosing'))
+    } finally {
+      app.process().kill('SIGKILL')
+    }
+  })
+
+  test('edits a widget made of parts in the designer: a part is moved, another is dropped, the block is saved', async () => {
+    writeHmiFixture(F, {
+      main: 'PROGRAM Main\n  VAR\n    Flow : BOOL;\n  END_VAR\n  Flow := Flow;\nEND_PROGRAM\n',
+      screens: { Plant: PLANT },
+      widgets: { Dosing: DOSING },
+      startScreen: 'Plant',
+    })
+    const widgetOnDisk = () => readFileSync(join(F.project, 'hmi', 'widgets', 'Dosing.st'), 'utf-8')
+    const { app, page } = await launchHmiApp(F)
+    try {
+      await page.getByText(F.name, { exact: true }).first().click({ timeout: 30000 })
+      await waitFor(page, 'the HMI branch', async () => (await leaf(page, 'Dosing').count()) > 0)
+      await leaf(page, 'Dosing').click()
+      await waitFor(page, 'the widget designer', async () => (await page.getByTestId('hmi-designer').count()) > 0)
+      await waitFor(page, 'the preview', async () => (await status(page)).startsWith('ready'), 60000)
+      await expect(page.getByTestId('hmi-palette-HmiDiagram'), 'no containers in a widget').toHaveCount(0)
+
+      await pickLayer(page, 'Go')
+      await expect(page.getByTestId(`hmi-outline-HmiDesignArea`), 'the drawing itself is not listed').toHaveCount(0)
+      const go = await centre(page, 'hmi-selected-Go')
+      await page.mouse.move(go.x, go.y)
+      await page.mouse.down()
+      await page.mouse.move(go.x + 30, go.y + 60, { steps: 4 })
+      await page.mouse.move(go.x + 60, go.y + 120, { steps: 4 })
+      await page.mouse.up()
+
+      await page.getByTestId('hmi-palette-tab-widgets').click()
+      const area = await page.getByTestId('hmi-canvas-overlay').boundingBox()
+      if (!area) throw new Error('no canvas')
+      await htmlDrag(page, 'hmi-palette-HmiLamp', 300, 200)
+      await waitFor(page, 'the dropped lamp', async () => (await page.getByTestId('hmi-selected-Lamp1').count()) > 0)
+      await waitFor(page, 'the preview after the edits', async () => (await status(page)).startsWith('ready'), 60000)
+      await page.screenshot({ path: join(F.shots, 'widget-designer.png') })
+      await save(app)
+      await waitFor(page, 'the lamp on disk', async () => widgetOnDisk().includes('Lamp1 : HmiLamp'))
+      const saved = widgetOnDisk()
+      expect(saved).toContain('FUNCTION_BLOCK Dosing EXTENDS HmiComposite')
+      expect(saved).not.toContain('HmiDesignArea')
+      expect(saved).not.toContain("Go : HmiButton := (Text := 'Start', X := 100, Y := 0,")
+      expect(saved).toContain('Tank.Value := Level;')
+
+      await leaf(page, 'Plant').click()
+      await waitFor(
+        page,
+        'the screen with the changed widget',
+        async () => (await status(page)).startsWith('ready'),
+        60000,
+      )
+      await page.screenshot({ path: join(F.shots, 'screen-after-widget-edit.png') })
     } finally {
       app.process().kill('SIGKILL')
     }

@@ -77,6 +77,15 @@ import {
   resizeProperties,
   type StackView,
 } from '@root/middleware/shared/utils/hmi/designer/designer-span'
+import {
+  blockBase,
+  COMPOSITE_BASE,
+  fromWidgetDesign,
+  toWidgetDesign,
+  WIDGET_DESIGN_AREA,
+  widgetDesignScreen,
+  widgetInterface,
+} from '@root/middleware/shared/utils/hmi/designer/widget-design'
 import { widgetOverflow } from '@root/middleware/shared/utils/hmi/designer/widget-overflow'
 import { HMI_DEVICE_PRESETS, hmiDevicePreset } from '@root/middleware/shared/utils/hmi/device-presets'
 import { lastOf } from '@root/middleware/shared/utils/hmi/last-of'
@@ -102,6 +111,7 @@ import { previewProgress } from './preview-progress'
 import { usePreviewSession } from './use-preview-session'
 
 const EMPTY_CATALOG: HmiWidgetCatalog = { widgets: new Map(), colors: [] }
+const NO_WIDGET_BLOCKS: HmiPreviewRequest['widgets'] = []
 const REBUILD_DELAY_MS = 300
 /** How long the build of an edit the preview already shows waits for the next edit, so it does not slow them down. */
 const BACKGROUND_REBUILD_DELAY_MS = 1500
@@ -329,17 +339,44 @@ function Notices(props: { warnings: readonly HmiDiagnostic[] }) {
 }
 
 export function HmiScreenDesigner({ name }: { name: string }) {
-  const kind = 'screen'
-  const source = useOpenPLCStore((s) => s.project.data.hmi?.screens.find((f) => same(f.name, name))?.source ?? '')
+  return <BlockDesigner name={name} kind='screen' />
+}
+
+/**
+ * The designer of a screen, or of a widget block made of parts: that one is edited as a screen whose diagram holds
+ * the parts (`toWidgetDesign`), and every edit is written back to the block (`fromWidgetDesign`).
+ */
+function BlockDesigner({ name, kind }: { name: string; kind: 'screen' | 'widget' }) {
+  const stored = useOpenPLCStore(
+    (s) =>
+      (kind === 'screen' ? s.project.data.hmi?.screens : s.project.data.hmi?.widgets)?.find((f) => same(f.name, name))
+        ?.source ?? '',
+  )
   const entry = useOpenPLCStore((s) => hmiDesignerEntry(s, kind, name))
   const actions = useOpenPLCStore((s) => s.hmiDesignerActions)
   const variablesCollapsed = useOpenPLCStore((s) => s.hmiVariablesCollapsed)
   const debugging = useOpenPLCStore((s) => s.workspace.isDebuggerVisible)
-  const { request, ready } = useProjectRequest()
-  const { catalog, errors: catalogErrors } = useCatalog(request.widgets, request.libraries)
+  const widgetBlocks = useOpenPLCStore((s) => s.project.data.hmi?.widgets)
+  const libraryNames = useProjectLibraryNames()
+  const { catalog, errors: catalogErrors } = useCatalog(widgetBlocks ?? NO_WIDGET_BLOCKS, libraryNames)
   const targetCapabilities = useTargetCapabilities()
-  const thumbnails = useThumbnails(request)
   const isWidget = useCallback((type: string) => catalog.widgets.has(type.toUpperCase()), [catalog])
+  const source = useMemo(
+    () => (kind === 'widget' ? toWidgetDesign(stored, isWidget) : stored),
+    [kind, stored, isWidget],
+  )
+  const screenName = kind === 'widget' ? widgetDesignScreen(name) : name
+  const projectRequest = useProjectRequest()
+  const { ready } = projectRequest
+  const thumbnails = useThumbnails(projectRequest.request)
+  const request = useMemo(
+    () =>
+      kind === 'widget'
+        ? { ...projectRequest.request, screens: [...projectRequest.request.screens, { name: screenName, source }] }
+        : projectRequest.request,
+    [kind, projectRequest.request, screenName, source],
+  )
+  const ownVariables = useMemo(() => (kind === 'widget' ? widgetInterface(stored) : null), [kind, stored])
 
   const parsed = useMemo(() => parseDesignerBlock(source, isWidget), [source, isWidget])
   const fallback = useMemo(
@@ -349,7 +386,7 @@ export function HmiScreenDesigner({ name }: { name: string }) {
   const model: DesignerModel | null = parsed.ok ? parsed.model : fallback?.ok ? fallback.model : null
   useEffect(() => {
     if (parsed.ok && entry.lastValidSource !== source) actions.setLastValidSource(kind, name, source)
-  }, [parsed.ok, source, entry.lastValidSource, actions, name])
+  }, [parsed.ok, source, entry.lastValidSource, actions, name, kind])
   const locked = !parsed.ok || debugging
 
   const device = hmiDevicePreset(entry.device)
@@ -362,7 +399,7 @@ export function HmiScreenDesigner({ name }: { name: string }) {
   const zoom = entry.zoom ?? fit
   const preview = usePreviewSession({
     request: ready ? request : null,
-    screen: name,
+    screen: screenName,
     device,
     design: mode === 'design',
     framePeriodMs: request.settings.framePeriodMs,
@@ -372,12 +409,12 @@ export function HmiScreenDesigner({ name }: { name: string }) {
     catalog,
   })
   const elements = useMemo(
-    () => (model && preview.built ? canvasElements(preview.bounds, preview.built.elementIds, name, model) : []),
-    [model, preview.built, preview.bounds, name],
+    () => (model && preview.built ? canvasElements(preview.bounds, preview.built.elementIds, screenName, model) : []),
+    [model, preview.built, preview.bounds, screenName],
   )
   const records = useMemo(
-    () => designRecords(preview.bounds, preview.built?.elementIds ?? [], name),
-    [preview.built, preview.bounds, name],
+    () => designRecords(preview.bounds, preview.built?.elementIds ?? [], screenName),
+    [preview.built, preview.bounds, screenName],
   )
 
   const rebuildTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -444,14 +481,24 @@ export function HmiScreenDesigner({ name }: { name: string }) {
         toast({ title: 'Not changed', description: result.message, variant: 'fail' })
         return false
       }
+      const text =
+        kind === 'widget' ? fromWidgetDesign(result.source, name, blockBase(stored), isWidget) : result.source
+      if (text === null) {
+        toast({ title: 'Not changed', description: 'The widget block does not parse.', variant: 'fail' })
+        return false
+      }
       if (!options.rebuild) builtSource.current = result.source
-      actions.applySource(kind, name, result.source, options.merge ? { key: options.merge, at: Date.now() } : undefined)
+      actions.applySource(kind, name, text, options.merge ? { key: options.merge, at: Date.now() } : undefined)
       return true
     },
-    [actions, name],
+    [actions, name, kind, stored, isWidget],
   )
 
-  const select = useCallback((names: string[]) => actions.select(kind, name, names), [actions, name])
+  const select = useCallback(
+    (names: string[]) =>
+      actions.select(kind, name, kind === 'widget' ? names.filter((n) => !same(n, WIDGET_DESIGN_AREA)) : names),
+    [actions, name, kind],
+  )
   const modelNow = useRef(model)
   modelNow.current = model
   useEffect(() => {
@@ -462,7 +509,7 @@ export function HmiScreenDesigner({ name }: { name: string }) {
       name,
       entry.selection.flatMap((s) => ancestors(current, s)),
     )
-  }, [entry.selection, actions, name])
+  }, [entry.selection, actions, name, kind])
   const selected = model?.elements.find((e) => entry.selection.some((s) => same(s, e.name))) ?? null
 
   const inspectorActions: InspectorActions = {
@@ -716,7 +763,7 @@ export function HmiScreenDesigner({ name }: { name: string }) {
         <ViewModeToggle
           display={entry.view === 'design' ? 'table' : 'code'}
           onDisplayChange={(d) => actions.setView(kind, name, d === 'table' ? 'design' : 'code')}
-          containerLabel='Screen view'
+          containerLabel={kind === 'widget' ? 'Widget view' : 'Screen view'}
           tableLabel='Designer'
           codeLabel='Code'
           tableIcon='layout'
@@ -748,13 +795,18 @@ export function HmiScreenDesigner({ name }: { name: string }) {
                   thumbnails={thumbnails.urls}
                   filter={filter}
                   capabilities={targetCapabilities}
+                  leftOut={
+                    kind === 'widget'
+                      ? (info) => isContainerType(catalog, info.name) || same(info.name, name)
+                      : undefined
+                  }
                   onAdd={addFromPalette}
                   disabled={locked || mode === 'run'}
                 />
               )}
               {panel === 'variables' && (
                 <VariableList
-                  variables={request.plcVariables}
+                  variables={ownVariables ?? request.plcVariables}
                   filter={filter}
                   disabled={locked || mode === 'run'}
                   collapsed={variablesCollapsed}
@@ -764,6 +816,7 @@ export function HmiScreenDesigner({ name }: { name: string }) {
               {panel === 'layers' && model && (
                 <Outline
                   model={model}
+                  root={kind === 'widget' ? WIDGET_DESIGN_AREA : null}
                   selection={entry.selection}
                   onSelect={(n) => select([n])}
                   onShift={shift}
@@ -795,7 +848,7 @@ export function HmiScreenDesigner({ name }: { name: string }) {
                       onChange={(id) => actions.setDevice(kind, name, id)}
                     />
                   </div>
-                  <div className='w-56'>
+                  <div className={kind === 'widget' ? 'hidden' : 'w-56'}>
                     <DesignerSelect
                       value={model?.theme ?? DEFAULT_THEME}
                       testId='hmi-theme'
@@ -836,7 +889,7 @@ export function HmiScreenDesigner({ name }: { name: string }) {
                 model={model}
                 element={selected}
                 catalog={catalog}
-                variables={request.plcVariables}
+                variables={ownVariables ?? request.plcVariables}
                 screens={screens}
                 actions={inspectorActions}
                 locked={locked}
@@ -878,6 +931,19 @@ const WIDGET_PANEL = { width: 332, height: 320 }
 const WIDGET_MAX_ZOOM = 8
 
 export function HmiWidgetEditor({ name }: { name: string }) {
+  const base = useOpenPLCStore((s) =>
+    blockBase(s.project.data.hmi?.widgets.find((f) => same(f.name, name))?.source ?? ''),
+  )
+  const { request } = useProjectRequest()
+  const { catalog } = useCatalog(request.widgets, request.libraries)
+  return same(base, COMPOSITE_BASE) || widgetIsA(catalog, base, COMPOSITE_BASE) ? (
+    <BlockDesigner name={name} kind='widget' />
+  ) : (
+    <WidgetCodeEditor name={name} />
+  )
+}
+
+function WidgetCodeEditor({ name }: { name: string }) {
   const { request, ready } = useProjectRequest()
   const widgetRequest = useMemo(() => ({ ...request, widgetPreview: name }), [request, name])
   const [box, setBox] = useState(WIDGET_START)

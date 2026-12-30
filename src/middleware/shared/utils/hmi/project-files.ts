@@ -130,26 +130,23 @@ export function newHmiScreenSource(name: string): string {
   ].join('\n')
 }
 
-/** Source of a new widget block; with `paletteGroup`, the palette group it is offered under (a library's widgets). */
+/**
+ * Source of a new widget block, made of parts so it opens in the designer; with `paletteGroup`, the palette group it
+ * is offered under (a library's widgets).
+ */
 export function newHmiWidgetSource(name: string, paletteGroup?: string): string {
   const group = paletteGroup?.replace(/['$\r\n]/g, '').trim()
   return [
     ...(group ? [`{attribute 'hmi_palette' := '${group}'}`] : []),
-    `FUNCTION_BLOCK ${name} EXTENDS HmiElement`,
+    `FUNCTION_BLOCK ${name} EXTENDS HmiComposite`,
     '  VAR_INPUT',
     "    {attribute 'hmi_main'}",
     '    Value : BOOL;',
     '  END_VAR',
-    '  METHOD PROTECTED OVERRIDE NaturalWidth : DINT',
-    '    NaturalWidth := 48;',
-    '  END_METHOD',
-    '  METHOD PROTECTED OVERRIDE NaturalHeight : DINT',
-    '    NaturalHeight := 48;',
-    '  END_METHOD',
-    '  METHOD PROTECTED OVERRIDE Draw : BOOL',
-    '    HMI_FillCircle(CenterX(), CenterY(), MIN(Width, Height) / 2, SEL(Value, COLOR.Border, COLOR.Success));',
-    '    Draw := TRUE;',
-    '  END_METHOD',
+    '  VAR',
+    '    Lamp1 : HmiLamp := (X := 0, Y := 0, PrefWidth := 48, PrefHeight := 48);',
+    '  END_VAR',
+    '  Lamp1.Value := Value;',
     'END_FUNCTION_BLOCK',
     '',
   ].join('\n')

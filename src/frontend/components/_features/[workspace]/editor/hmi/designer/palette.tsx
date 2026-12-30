@@ -152,10 +152,11 @@ function groups(
   projectWidgets: ReadonlySet<string>,
   filter: string,
   capabilities: object,
+  leftOut?: (info: HmiWidgetInfo) => boolean,
 ): Array<[string, HmiWidgetInfo[]]> {
   const byGroup = new Map<string, HmiWidgetInfo[]>()
   for (const info of catalog.widgets.values()) {
-    if (!hmiWidgetAvailable(info, capabilities)) continue
+    if (!hmiWidgetAvailable(info, capabilities) || leftOut?.(info)) continue
     const group = projectWidgets.has(info.name.toUpperCase()) ? PROJECT_GROUP : info.palette
     const wanted = filter.toUpperCase()
     const matches = info.name.toUpperCase().includes(wanted) || tileLabel(info.name).toUpperCase().includes(wanted)
@@ -208,12 +209,15 @@ export function WidgetPalette(props: {
   filter: string
   /** The target's capabilities: widgets that need one it lacks are left out. */
   capabilities: object
+  /** Widgets the palette does not offer here. */
+  leftOut?: (info: HmiWidgetInfo) => boolean
   onAdd: (type: string) => void
   disabled: boolean
 }) {
+  const { leftOut } = props
   const grouped = useMemo(
-    () => groups(props.catalog, props.projectWidgets, props.filter, props.capabilities),
-    [props.catalog, props.projectWidgets, props.filter, props.capabilities],
+    () => groups(props.catalog, props.projectWidgets, props.filter, props.capabilities, leftOut),
+    [props.catalog, props.projectWidgets, props.filter, props.capabilities, leftOut],
   )
   return (
     <div className='flex flex-col gap-3'>
