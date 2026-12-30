@@ -30,7 +30,7 @@ export function DesignerSelect(props: {
         placeholder={props.placeholder}
         data-testid={props.testId}
         className={cn(
-          'flex h-[28px] w-full items-center justify-between gap-1 rounded-md border border-neutral-300 bg-white px-2 font-caption !text-xs text-neutral-850 outline-none data-[state=open]:border-brand-medium-dark dark:border-neutral-850 dark:bg-neutral-950 dark:text-neutral-300',
+          'flex min-h-[28px] w-full items-center justify-between gap-1 rounded-md py-1 text-left [overflow-wrap:anywhere] border border-neutral-300 bg-white px-2 font-caption !text-xs text-neutral-850 outline-none data-[state=open]:border-brand-medium-dark dark:border-neutral-850 dark:bg-neutral-950 dark:text-neutral-300',
           props.className,
         )}
       />
