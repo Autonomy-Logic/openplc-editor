@@ -233,6 +233,10 @@ tab, so click the `Console` tab before reading block output.
 Every open tab keeps its Monaco editor mounted (hidden with `display: none`), so read
 body text from `.view-lines:visible`, never `.view-lines` alone.
 
+`OPENPLC_E2E_WINDOW=1920x1080` gives the window of a spec launched through the `e2e/helpers/` launchers that size
+(`window-size.ts`). Pictures for the user documentation are taken at 1920x1080, never from a maximized
+window.
+
 ## Architecture
 
 ### Layer Overview
@@ -859,10 +863,15 @@ load does not. A run keeps at most as many interpreters as fit in half of the co
   at X and Y and scaled with the widget's box. The HMI build completes it like a screen (`completeCompositeWidgets`:
   a generated Build adds the parts, the block's code becomes Run) and refuses a part named like a member of its base
   blocks. The designer edits it as a screen whose one diagram holds the parts (`designer/widget-design.ts`,
-  `toWidgetDesign` and back), with its inputs, in-outs and outputs on the Variables tab; a block with another base
+  `toWidgetDesign` and back). Its drawing has a size (`hmi_size` pragma, 8 to 4096 per side, set on the widget's
+  card), and the card lists its variables with the cells of the POU variables table (`widget-variables.tsx` over
+  `designer/widget-variables-edit.ts`; classes input, in-out, output and local). A block with another base
   keeps the code editor. `groupIntoWidget` (`designer/group-widget.ts`) moves selected elements of a screen into a new
   such widget: what the screen binds or handles on them becomes its inputs, in-outs and outputs.
   `e2e/hmi-composite-widget.spec.ts` covers the three.
+- **Conditions on properties:** the Behavior tab of the properties card (screens and widgets) lists conditions: a
+  property, a variable, a comparison and the value. The designer writes them in the block's code as one IF chain per
+  property, with the property's normal value in the ELSE, and reads that form back (`DesignerModel.states`).
 - **Structures in the HMI:** `unit/struct-access.ts` turns a whole-structure assignment between a screen and a PLC
   path into one per field, and every `VAR_IN_OUT` of a widget into an input marked `hmi_inout`: a screen statement
   `Element.InOut := <PLC path>;` reads the variable and writes back each field the widget's code changed. The

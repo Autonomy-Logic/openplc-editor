@@ -14,6 +14,7 @@ import { join, resolve } from 'node:path'
 import { _electron as electron, test as base, type ElectronApplication, expect, type Page } from '@playwright/test'
 
 import { shutdown } from './electron-editor'
+import { sizeWindowFromEnv } from './window-size'
 
 const RELEASE_APP = join(__dirname, '..', '..', 'release', 'app')
 const MAIN = join(RELEASE_APP, 'dist', 'main', 'main.js')
@@ -122,6 +123,7 @@ export async function launchEditor(label: string, userData: string = freshProfil
       const win = BrowserWindow.getAllWindows().find((b) => b.webContents.getURL().includes('index.html'))
       win?.setSize(1500, 950)
     })
+    await sizeWindowFromEnv(app)
     return { app, page }
   } catch (error) {
     await shutdown(app)

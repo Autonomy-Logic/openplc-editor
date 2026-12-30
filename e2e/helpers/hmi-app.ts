@@ -10,6 +10,8 @@ import { join } from 'node:path'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { _electron as electron } from '@playwright/test'
 
+import { sizeWindowFromEnv } from './window-size'
+
 /** Where one spec keeps its project, user data and screenshots. */
 export interface HmiFixture {
   root: string
@@ -158,6 +160,7 @@ export async function launchHmiApp(f: HmiFixture): Promise<{ app: ElectronApplic
         if (w.url().includes('index.html')) {
           await w.waitForLoadState('domcontentloaded')
           await countPreviewBuilds(w)
+          await sizeWindowFromEnv(app)
           return { app, page: w }
         }
       } catch {

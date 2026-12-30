@@ -94,4 +94,23 @@ describe('a widget made of parts in the designer', () => {
     const removed = removeWidgetVariable(tagged, 'level')
     expect(removed.ok && removed.source).toBe(UNIT.replace('    Level : REAL;\n', ''))
   })
+
+  it('puts an in-out after the inputs, an input first in a block with none, and refuses what it cannot remove', () => {
+    const inOut = addWidgetVariable(UNIT, 'inout', 'Setpoint', 'REAL')
+    expect(inOut.ok && inOut.source).toContain('  END_VAR\n  VAR_IN_OUT\n    Setpoint : REAL;\n  END_VAR\n  VAR\n')
+    const bare = 'FUNCTION_BLOCK Bare EXTENDS HmiComposite\nEND_FUNCTION_BLOCK\n'
+    const first = addWidgetVariable(bare, 'input', 'Value', 'BOOL')
+    expect(first.ok && first.source).toBe(
+      'FUNCTION_BLOCK Bare EXTENDS HmiComposite\n  VAR_INPUT\n    Value : BOOL;\n  END_VAR\nEND_FUNCTION_BLOCK\n',
+    )
+    expect(removeWidgetVariable(UNIT.replace('Level : REAL;', 'Level, Limit : REAL;'), 'Level')).toEqual({
+      ok: false,
+      message: 'Level is declared with others: remove it in the code view.',
+    })
+    expect(removeWidgetVariable(UNIT, 'Tank')).toEqual({
+      ok: false,
+      message: 'Tank is not an input or output of this widget.',
+    })
+    expect(removeWidgetVariable('not a block', 'Level').ok).toBe(false)
+  })
 })

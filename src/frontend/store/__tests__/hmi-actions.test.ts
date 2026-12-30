@@ -33,7 +33,7 @@ describe('HMI actions', () => {
     expect(state.editor).toEqual({ type: 'plc-hmi', meta: { name: 'Overview', kind: 'screen' } })
 
     expect(store.getState().hmiActions.create('widget', 'Badge')).toEqual({ ok: true })
-    expect(source('widget', 'Badge')).toMatch(/^FUNCTION_BLOCK Badge EXTENDS HmiComposite/)
+    expect(source('widget', 'Badge')).toMatch(/^FUNCTION_BLOCK Badge EXTENDS HmiComposite/m)
   })
 
   it('refuses names that are not identifiers or are taken by a POU, another HMI element or the HMI library', () => {
@@ -115,7 +115,7 @@ describe('HMI actions', () => {
     store.getState().projectActions.updateHmiSource('screen', 'Overview', 'VAR b : Badge; END_VAR')
     const cancelled = await answerRename(store.getState().hmiActions.rename('widget', 'Badge', 'Lamp2'), null)
     expect(cancelled).toEqual({ ok: false, cancelled: true, message: 'Rename cancelled' })
-    expect(source('widget', 'Badge')).toMatch(/^FUNCTION_BLOCK Badge /)
+    expect(source('widget', 'Badge')).toMatch(/^FUNCTION_BLOCK Badge /m)
     expect(source('widget', 'Lamp2')).toBeUndefined()
     expect(source('screen', 'Overview')).toBe('VAR b : Badge; END_VAR')
     expect(store.getState().pendingHmiRename).toBeNull()
@@ -140,7 +140,7 @@ describe('HMI actions', () => {
     const { hmiActions } = store.getState()
     hmiActions.create('widget', 'Badge')
     expect(hmiActions.duplicate('widget', 'Badge', 'Badge2')).toEqual({ ok: true })
-    expect(source('widget', 'Badge2')).toMatch(/^FUNCTION_BLOCK Badge2 EXTENDS HmiComposite/)
+    expect(source('widget', 'Badge2')).toMatch(/^FUNCTION_BLOCK Badge2 EXTENDS HmiComposite/m)
     expect(hmiActions.duplicate('widget', 'Nope', 'X')).toEqual({ ok: false, message: 'Widget block not found' })
     store.getState().hmiActions.delete('widget', 'Badge')
     expect(hmi()?.widgets.map((w) => w.name)).toEqual(['Badge2'])

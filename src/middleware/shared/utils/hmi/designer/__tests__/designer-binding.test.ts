@@ -1,5 +1,15 @@
-import type { HmiWidgetBinding } from '../../../../ports/hmi-preview-types'
-import { bindableVariables, bindRefusal, canBind, momentaryCode, momentaryOf, writesMain } from '../designer-binding'
+import type { HmiWidgetBinding, HmiWidgetProperty } from '../../../../ports/hmi-preview-types'
+import {
+  bindableInputs,
+  bindableVariables,
+  bindRefusal,
+  canBind,
+  inputAccepts,
+  isStructuredType,
+  momentaryCode,
+  momentaryOf,
+  writesMain,
+} from '../designer-binding'
 
 const pressed: HmiWidgetBinding = { name: 'Pressed', direction: 'output', type: 'BOOL' }
 const level: HmiWidgetBinding = { name: 'Value', direction: 'input', type: 'REAL' }
@@ -122,5 +132,31 @@ describe('designer binding', () => {
       variable: 'instance0.Main.Arr[3]',
       whilePressed: false,
     })
+  })
+
+  it('offers in-outs, structure inputs and the inputs of a widget made of parts, and matches variables to them', () => {
+    const prop = (name: string, type: string, extra: Partial<HmiWidgetProperty> = {}): HmiWidgetProperty => ({
+      name,
+      type,
+      kind: 'other',
+      group: 'data',
+      declaredBy: 'Face',
+      ...extra,
+    })
+    const pump = prop('Pump', 'Motor', { inOut: true })
+    const recipe = prop('Recipe', 'Batch')
+    const limit = prop('Limit', 'REAL', { kind: 'number' })
+    const properties = [prop('Value', 'REAL'), pump, recipe, limit, prop('Tint', 'UDINT', { kind: 'color' })]
+    const info = { main: { name: 'Value', direction: 'input' as const, type: 'REAL' }, properties }
+    expect(bindableInputs(info, () => false).map((p) => p.name)).toEqual(['Pump', 'Recipe'])
+    expect(bindableInputs(info, (block) => block === 'Face').map((p) => p.name)).toEqual(['Pump', 'Recipe', 'Limit'])
+    expect(isStructuredType('ARRAY[0..3] OF INT')).toBe(false)
+    expect(isStructuredType('WSTRING(20)')).toBe(false)
+
+    expect(inputAccepts(pump, { path: 'a.Pump', type: 'MOTOR', struct: true })).toBe(true)
+    expect(inputAccepts(pump, { path: 'a.Pump', type: 'Motor', struct: true, constant: true })).toBe(false)
+    expect(inputAccepts(recipe, { path: 'a.Speed', type: 'REAL' })).toBe(false)
+    expect(inputAccepts(limit, { path: 'a.Count', type: 'INT' })).toBe(true)
+    expect(inputAccepts(limit, { path: 'a.Pump', type: 'Motor', struct: true })).toBe(false)
   })
 })

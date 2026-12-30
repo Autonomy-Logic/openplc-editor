@@ -9,6 +9,8 @@ import { basename, join } from 'node:path'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { _electron as electron } from '@playwright/test'
 
+import { sizeWindowFromEnv } from './window-size'
+
 export const PROJECT_NAME = 'ethercat-project'
 
 /** A UR20 coupler with modules in slots 1, 2 and 4; slot 1 input drives slot 2 output. */
@@ -150,6 +152,7 @@ export async function launch(
         try {
           if (w.url().includes('index.html')) {
             await w.waitForLoadState('domcontentloaded')
+            await sizeWindowFromEnv(app)
             return { app, page: w }
           }
         } catch {

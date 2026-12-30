@@ -32,10 +32,10 @@ const PLANT = `FUNCTION_BLOCK Plant EXTENDS HmiScreen
 END_FUNCTION_BLOCK
 `
 
-function group(names: string[]) {
-  const parsed = parseDesignerBlock(PLANT, isWidget)
+function group(names: string[], source = PLANT) {
+  const parsed = parseDesignerBlock(source, isWidget)
   if (!parsed.ok) throw new Error('the screen does not parse')
-  return groupIntoWidget(PLANT, parsed.model, catalog, names, 'Dosing', [
+  return groupIntoWidget(source, parsed.model, catalog, names, 'Dosing', [
     { path: 'instance0.Main.Level', type: 'REAL' },
     { path: 'instance0.Main.Speed', type: 'INT' },
   ])
@@ -82,5 +82,32 @@ END_FUNCTION_BLOCK
     expect(result.ok && result.widget).toContain('  Go_Clicked := Go.Clicked;')
     expect(result.ok && result.screen).toContain('IF Dosing1.Go_Clicked THEN HMI_Show(HMI_SCREEN#Details); END_IF;')
     expect(group(['Feed'])).toEqual({ ok: false, message: 'Line names Feed: add it to the group, or take Feed out.' })
+  })
+
+  it('refuses a group that is empty, holds a container, spans containers or is not placed on a diagram', () => {
+    const mixed = `FUNCTION_BLOCK Mixed EXTENDS HmiScreen
+  VAR
+    Area : HmiDiagram;
+    Row : HmiHorizontalStack;
+    Tank : HmiTank := (Parent := 'Area', X := 100, Y := 40);
+    Lamp : HmiLamp := (Parent := 'Row');
+    Dot : HmiLamp := (Parent := 'Row');
+  END_VAR
+END_FUNCTION_BLOCK
+`
+    expect(group([])).toEqual({ ok: false, message: 'Select the elements to group.' })
+    expect(group(['Line'])).toEqual({ ok: false, message: 'Select the elements to group.' })
+    expect(group(['Area', 'Tank'])).toEqual({
+      ok: false,
+      message: "Area is a container: a widget's parts are placed freely.",
+    })
+    expect(group(['Tank', 'Lamp'], mixed)).toEqual({
+      ok: false,
+      message: 'The elements to group must be in the same container.',
+    })
+    expect(group(['Lamp', 'Dot'], mixed)).toEqual({
+      ok: false,
+      message: 'Only elements placed on a diagram can be grouped.',
+    })
   })
 })

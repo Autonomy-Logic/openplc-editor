@@ -4,6 +4,7 @@ import {
   HMI_GLOBALS_NODE,
   hmiLibraryBlocksOfArchives,
   hmiPlcVariables,
+  hmiVariablesBelow,
   hmiVariableTree,
 } from '../plc-variables'
 
@@ -250,5 +251,67 @@ describe('hmiVariableTree', () => {
     expect(shape(filterHmiVariableTree(hmiVariableTree(VARS), 'lev'))).toEqual([['instance0', [['Main', ['Level']]]]])
     expect(shape(filterHmiVariableTree(hmiVariableTree(VARS), 'alarm'))).toEqual([['Globals', ['AlarmOn']]])
     expect(filterHmiVariableTree(hmiVariableTree(VARS), 'nothing')).toEqual([])
+  })
+})
+
+describe('hmiVariablesBelow', () => {
+  it("lists a widget's variables: elementary ones as they are, structures whole with their fields", () => {
+    const library = hmiLibraryBlocksOfArchives([
+      {
+        manifest: {
+          functionBlocks: [],
+          types: [
+            {
+              name: 'POINT',
+              displayName: 'Point',
+              kind: 'struct',
+              fields: [{ name: 'X', displayName: 'X', type: 'REAL' }],
+            },
+            {
+              name: 'MOTOR',
+              displayName: 'Motor',
+              kind: 'struct',
+              fields: [
+                { name: 'RUNNING', displayName: 'Running', type: 'BOOL' },
+                { name: 'AT', displayName: 'At', type: 'Point' },
+              ],
+            },
+            { name: 'MODE', displayName: 'Mode', kind: 'enum' },
+            { kind: 'struct' },
+          ],
+        },
+      },
+    ])
+    const variables = hmiVariablesBelow(
+      [
+        { path: 'Running', type: 'bool' },
+        { path: 'Pump', type: 'Motor' },
+        { path: 'Tank', type: 'TankData' },
+        { path: 'Other', type: 'Unknown' },
+      ],
+      {
+        dataTypes: [
+          {
+            name: 'TankData',
+            derivation: 'structure',
+            variable: [{ name: 'Level', type: { definition: 'base-type', value: 'real' } }],
+          },
+        ],
+      },
+      library,
+    )
+    expect(variables).toEqual([
+      { path: 'Running', type: 'BOOL' },
+      { path: 'Pump', type: 'Motor', struct: true },
+      { path: 'Pump.Running', type: 'BOOL' },
+      { path: 'Pump.At', type: 'Point', struct: true },
+      { path: 'Pump.At.X', type: 'REAL' },
+      { path: 'Tank', type: 'TankData', struct: true },
+      { path: 'Tank.Level', type: 'REAL' },
+      { path: 'Other', type: 'Unknown', struct: true },
+    ])
+    expect(hmiVariablesBelow([{ path: 'Pump', type: 'Motor' }], {})).toEqual([
+      { path: 'Pump', type: 'Motor', struct: true },
+    ])
   })
 })

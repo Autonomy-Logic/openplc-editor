@@ -4,6 +4,8 @@ import { join } from 'node:path'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { _electron as electron } from '@playwright/test'
 
+import { sizeWindowFromEnv } from './window-size'
+
 const MAIN = join(__dirname, '..', '..', 'release', 'app', 'dist', 'main', 'main.js')
 
 /** Writes a user profile whose recent projects list holds `projectPath` under `projectName`. */
@@ -70,6 +72,7 @@ export async function launch(userData: string): Promise<{ app: ElectronApplicati
             const win = BrowserWindow.getAllWindows().find((b) => b.webContents.getURL().includes('index.html'))
             win?.setSize(1500, 950)
           })
+          await sizeWindowFromEnv(app)
           return { app, page: w }
         }
       } catch {}

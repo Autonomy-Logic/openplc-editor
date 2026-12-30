@@ -150,7 +150,8 @@ test.describe('HMI widgets made of widgets', () => {
       await page.getByTestId('hmi-widget-height').press('Enter')
       await waitFor(page, 'the drawing at its new size', async () => {
         const now = await drawing()
-        return Math.round((now.width / now.height) * 10) === 20 && now.width !== before.width
+        const resized = now.width !== before.width || now.height !== before.height
+        return Math.round((now.width / now.height) * 10) === 20 && resized
       })
       await waitFor(page, 'the preview at the new size', async () => (await status(page)).startsWith('ready'), 60000)
 
@@ -164,6 +165,7 @@ test.describe('HMI widgets made of widgets', () => {
       await expect(page.getByTestId('hmi-widget-variable-type-Alarm')).toContainText('BOOL')
       await page.waitForTimeout(2000)
       await waitFor(page, 'the preview with the variable', async () => (await status(page)).startsWith('ready'), 60000)
+      await page.screenshot({ path: join(F.shots, 'widget-variables-card.png') })
 
       await pickLayer(page, 'Go')
       await expect(page.getByTestId(`hmi-outline-HmiDesignArea`), 'the drawing itself is not listed').toHaveCount(0)
