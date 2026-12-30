@@ -49,6 +49,17 @@ describe('a widget made of parts in the designer', () => {
     expect(setWidgetDesignSize(sized, null)).toBe(`{attribute 'hmi_palette' := 'Plant'}\n${UNIT}`)
   })
 
+  it('gives the first part of a widget without parts a VAR block of its own lines', () => {
+    const empty = 'FUNCTION_BLOCK Bare EXTENDS HmiComposite\nEND_FUNCTION_BLOCK\n'
+    const design = toWidgetDesign(empty, isWidget).replace(
+      '; END_VAR',
+      `;    Name : HmiLabel := (Parent := '${WIDGET_DESIGN_AREA}', X := 4);\n END_VAR`,
+    )
+    expect(fromWidgetDesign(design, 'Bare', 'HmiComposite', isWidget)).toBe(
+      'FUNCTION_BLOCK Bare EXTENDS HmiComposite\n  VAR\n    Name : HmiLabel := (X := 4);\n  END_VAR\nEND_FUNCTION_BLOCK\n',
+    )
+  })
+
   it('takes an element the designer put on the diagram as a part', () => {
     const design = toWidgetDesign(UNIT, isWidget).replace(
       '    Name : HmiLabel',

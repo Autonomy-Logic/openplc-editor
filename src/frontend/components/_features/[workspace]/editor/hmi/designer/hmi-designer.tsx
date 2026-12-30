@@ -643,7 +643,37 @@ function BlockDesigner({ name, kind }: { name: string; kind: 'screen' | 'widget'
     },
     bind: (element, property, variable) => model && apply(setBinding(source, model, element, property, variable)),
     setEvent: (element, event, code) => model && apply(setEvent(source, model, element, event, code)),
-    setStates: (element, property, states) => model && apply(setStates(source, model, element, property, states)),
+    setStates: (element, changes) => {
+      if (!model) return
+      let edit: DesignerEdit = { ok: true, source }
+      let current = model
+      const step = (change: (text: string, parsed: DesignerModel) => DesignerEdit): boolean => {
+        if (!edit.ok) return false
+        edit = change(edit.source, current)
+        const parsed = edit.ok ? parseDesignerBlock(edit.source, isWidget) : null
+        if (parsed?.ok) current = parsed.model
+        return edit.ok && parsed?.ok === true
+      }
+      for (const { property, states } of changes) {
+        const had = current.states.find((s) => same(s.element, element) && same(s.property, property))
+        // Without its states the property keeps the value it had outside them.
+        const target = current.elements.find((e) => same(e.name, element))
+        const written = target?.props.find((p) => same(p.name, property))?.value
+        const byDefault = catalog.widgets
+          .get(target?.type.toUpperCase() ?? '')
+          ?.properties.find((p) => same(p.name, property))?.defaultValue
+        const keeps = had !== undefined && had.otherwise.trim() !== (written ?? byDefault ?? '').trim()
+        if (
+          states === null &&
+          had &&
+          keeps &&
+          !step((text, m) => setProperty(text, m, element, property, had.otherwise))
+        )
+          break
+        if (!step((text, m) => setStates(text, m, element, property, states))) break
+      }
+      apply(edit)
+    },
     rename: (element, newName) => {
       if (!model || newName === element) return
       const refers = (type: string, property: string) =>
@@ -1081,7 +1111,20 @@ function BlockDesigner({ name, kind }: { name: string; kind: 'screen' | 'widget'
                   }
                   actions.applySource(kind, name, setWidgetDesignSize(stored, size))
                 }}
-              />
+              >
+                {ownVariables && (
+                  <WidgetInterfacePanel
+                    variables={ownVariables}
+                    fields={ownBindable ?? []}
+                    filter=''
+                    disabled={locked}
+                    onAdd={(direction, variable, type) =>
+                      editInterface(addWidgetVariable(stored, direction, variable, type))
+                    }
+                    onRemove={(variable) => editInterface(removeWidgetVariable(stored, variable))}
+                  />
+                )}
+              </WidgetCard>
             )}
             <CanvasControls
               zoom={zoom}

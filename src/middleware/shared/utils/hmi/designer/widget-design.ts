@@ -22,6 +22,8 @@ const HEADER = /(FUNCTION_BLOCK\s+)([A-Za-z_]\w*)(\s+EXTENDS\s+)([A-Za-z_]\w*)/i
 const areaDeclaration = (size: WidgetDesignSize): string =>
   ` VAR ${WIDGET_DESIGN_AREA} : HmiDiagram := (AutoSize := TRUE, Span := 100, DesignW := ${size.width}, DesignH := ${size.height}); END_VAR`
 const AREA_WRITTEN = new RegExp(`\\s*\\b${WIDGET_DESIGN_AREA}\\s*:\\s*HmiDiagram\\b[^;]*;`, 'i')
+/** Parts declared where the diagram stood, on the header's line: they get a VAR block of their own lines. */
+const VAR_ON_HEADER_LINE = /(EXTENDS[ \t]+[A-Za-z_]\w*)[ \t]+VAR\b((?:(?!END_VAR)[\s\S])*?)\s*END_VAR/i
 const EMPTY_VAR_AFTER_HEADER = /(EXTENDS\s+[A-Za-z_]\w*)\s+VAR\s+END_VAR/i
 
 const same = (a: string, b: string): boolean => a.toUpperCase() === b.toUpperCase()
@@ -108,6 +110,13 @@ export function fromWidgetDesign(
     )
     .replace(AREA_WRITTEN, '')
     .replace(EMPTY_VAR_AFTER_HEADER, '$1')
+    .replace(VAR_ON_HEADER_LINE, (_all, heading: string, declarations: string) => {
+      const lines = declarations
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line !== '')
+      return `${heading}\n  VAR\n${lines.map((line) => `    ${line}`).join('\n')}\n  END_VAR`
+    })
 }
 
 export type WidgetVariableDirection = 'input' | 'inout' | 'output'

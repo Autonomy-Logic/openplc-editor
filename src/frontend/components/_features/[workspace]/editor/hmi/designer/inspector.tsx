@@ -31,7 +31,6 @@ import {
   type DesignerElement,
   type DesignerModel,
   type DesignerStateRow,
-  type DesignerStates,
   type StateOperator,
   stringLiteralValue,
 } from '@root/middleware/shared/utils/hmi/designer/designer-model'
@@ -42,7 +41,7 @@ import {
   type WidgetDesignSize,
 } from '@root/middleware/shared/utils/hmi/designer/widget-design'
 import { lastOf } from '@root/middleware/shared/utils/hmi/last-of'
-import { useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 
 import { DesignerSelect, Field, FIELD_CLASS } from './parts'
 
@@ -50,8 +49,8 @@ export interface InspectorActions {
   setProperty: (element: string, property: string, value: string | null) => void
   bind: (element: string, property: string, variable: string | null) => void
   setEvent: (element: string, event: string, code: string | null) => void
-  /** Gives a property its states; null takes them away. */
-  setStates: (element: string, property: string, states: StatesSpec | null) => void
+  /** Gives properties their states, in one step; null takes a property's states away. */
+  setStates: (element: string, changes: ReadonlyArray<{ property: string; states: StatesSpec | null }>) => void
   rename: (element: string, newName: string) => void
   remove: (element: string) => void
   /** Removes a data series (from 1; the first stays), moving the later ones down. */
@@ -205,7 +204,7 @@ const OPERATOR_LABELS: ReadonlyArray<[StateOperator, string]> = [
   ['<', 'below'],
   ['<=', 'at most'],
 ]
-const LINK_CLASS = 'font-caption text-xs font-medium text-brand-medium hover:text-brand-medium-dark disabled:opacity-50'
+const LINK_CLASS = 'font-caption text-xs font-medium text-brand-medium hover:text-brand-medium-dark'
 const CAPTION_CLASS = 'font-caption text-xs text-neutral-700 dark:text-neutral-300'
 
 const isBool = (variable: HmiPlcVariable | undefined): boolean => variable?.type.trim().toUpperCase() === 'BOOL'
@@ -221,120 +220,120 @@ function valueWithoutStates(property: HmiWidgetProperty, element: DesignerElemen
   return property.kind === 'bool' ? 'FALSE' : property.kind === 'string' ? "''" : '0'
 }
 
-/** A property's states: its value while a variable meets a condition, first match first, and its value otherwise. */
-function StatesEditor(props: {
+/** One condition: the property it changes, the variable and comparison it waits for, and the value it gives. */
+function ConditionCard(props: {
+  /** Place in the list, from 1. */
+  number: number
   property: HmiWidgetProperty
+  /** The properties a condition can change. */
+  properties: readonly HmiWidgetProperty[]
   element: DesignerElement
   model: DesignerModel
   catalog: HmiWidgetCatalog
   variables: readonly HmiPlcVariable[]
-  states: DesignerStates
-  onChange: (states: StatesSpec | null) => void
+  row: DesignerStateRow
+  onChange: (change: Partial<DesignerStateRow>) => void
+  onProperty: (property: string) => void
+  onRemove: () => void
 }) {
-  const { property, states } = props
-  const id = `hmi-state-${property.name}`
+  const { property, row } = props
+  const id = `hmi-state-${props.number}`
   const variableOf = (path: string) => props.variables.find((v) => same(v.path, path))
-  const setRow = (index: number, change: Partial<DesignerStateRow>) =>
-    props.onChange({
-      rows: states.rows.map((row, i) => (i === index ? { ...row, ...change } : row)),
-      otherwise: states.otherwise,
-    })
-  const value = (current: string, testId: string, onChange: (value: string) => void) => (
-    <PropertyEditor
-      property={property}
-      element={props.element}
-      model={props.model}
-      catalog={props.catalog}
-      value={current}
-      testId={testId}
-      onChange={(next) => onChange(next ?? property.defaultValue ?? current)}
-    />
-  )
+  const variable = variableOf(row.variable)
   return (
-    <div className='flex flex-col gap-2' data-testid={`hmi-states-${property.name}`}>
-      {states.rows.map((row, i) => {
-        const variable = variableOf(row.variable)
-        const choices = [
-          ...(variable ? [] : [{ value: row.variable, label: row.variable }]),
-          ...props.variables.map((v) => ({ value: v.path, label: `${v.path} : ${v.type}` })),
-        ]
-        return (
-          <div
-            key={i}
-            className='flex flex-col gap-1 rounded-md border border-neutral-200 p-2 dark:border-neutral-850'
-            data-testid={`${id}-${i + 1}`}
-          >
-            <div className='flex items-center gap-1'>
-              <span className={cn(CAPTION_CLASS, 'shrink-0')}>When</span>
-              <div className='min-w-0 flex-1'>
-                <DesignerSelect
-                  value={row.variable}
-                  testId={`${id}-${i + 1}-variable`}
-                  options={choices}
-                  onChange={(path) => {
-                    const next = variableOf(path)
-                    const sameKind = isBool(next) === isBool(variable) && firstOperand(next) === firstOperand(variable)
-                    setRow(i, {
-                      variable: path,
-                      ...(sameKind ? {} : { operand: firstOperand(next) }),
-                      ...(isBool(next) ? { operator: '=' } : {}),
-                    })
-                  }}
-                />
-              </div>
-              <button
-                type='button'
-                aria-label={`Remove condition ${i + 1}`}
-                data-testid={`${id}-${i + 1}-remove`}
-                onClick={() =>
-                  props.onChange(
-                    states.rows.length === 1
-                      ? null
-                      : { rows: states.rows.filter((_, at) => at !== i), otherwise: states.otherwise },
-                  )
-                }
-                className='flex h-6 w-6 shrink-0 items-center justify-center rounded text-neutral-700 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:bg-neutral-850'
-              >
-                ×
-              </button>
-            </div>
-            {isBool(variable) ? (
-              <DesignerSelect
-                value={row.operand.trim().toUpperCase() === 'FALSE' ? 'FALSE' : 'TRUE'}
-                testId={`${id}-${i + 1}-operand`}
-                options={[
-                  { value: 'TRUE', label: 'is TRUE' },
-                  { value: 'FALSE', label: 'is FALSE' },
-                ]}
-                onChange={(operand) => setRow(i, { operator: '=', operand })}
-              />
-            ) : (
-              <div className='flex gap-1'>
-                <div className='w-24 shrink-0'>
-                  <DesignerSelect
-                    value={row.operator}
-                    testId={`${id}-${i + 1}-operator`}
-                    options={OPERATOR_LABELS.map(([operator, label]) => ({ value: operator, label }))}
-                    onChange={(chosen) => {
-                      const operator = OPERATOR_LABELS.find(([o]) => o === chosen)?.[0]
-                      if (operator) setRow(i, { operator })
-                    }}
-                  />
-                </div>
-                <CommitField
-                  value={row.operand}
-                  testId={`${id}-${i + 1}-operand`}
-                  onCommit={(operand) => operand.trim() !== '' && setRow(i, { operand: operand.trim() })}
-                />
-              </div>
-            )}
-            {value(row.value, `${id}-${i + 1}-value`, (next) => setRow(i, { value: next }))}
+    <div
+      className='flex flex-col gap-1 rounded-md border border-neutral-200 p-2 dark:border-neutral-850'
+      data-testid={id}
+    >
+      <div className='flex items-center gap-1'>
+        <div className='min-w-0 flex-1'>
+          <DesignerSelect
+            value={property.name}
+            testId={`${id}-property`}
+            options={props.properties.map((p) => ({ value: p.name, label: p.name }))}
+            onChange={props.onProperty}
+          />
+        </div>
+        <button
+          type='button'
+          aria-label={`Remove condition ${props.number}`}
+          data-testid={`${id}-remove`}
+          onClick={props.onRemove}
+          className='flex h-6 w-6 shrink-0 items-center justify-center rounded text-neutral-700 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:bg-neutral-850'
+        >
+          ×
+        </button>
+      </div>
+      <div className='flex items-center gap-1'>
+        <span className={cn(CAPTION_CLASS, 'w-9 shrink-0')}>When</span>
+        <div className='min-w-0 flex-1'>
+          <DesignerSelect
+            value={row.variable}
+            testId={`${id}-variable`}
+            options={[
+              ...(variable ? [] : [{ value: row.variable, label: row.variable }]),
+              ...props.variables.map((v) => ({ value: v.path, label: `${v.path} : ${v.type}` })),
+            ]}
+            onChange={(path) => {
+              const next = variableOf(path)
+              const sameKind = firstOperand(next) === firstOperand(variable)
+              props.onChange({
+                variable: path,
+                ...(sameKind ? {} : { operand: firstOperand(next) }),
+                ...(isBool(next) ? { operator: '=' } : {}),
+              })
+            }}
+          />
+        </div>
+      </div>
+      <div className='flex items-center gap-1'>
+        <span className='w-9 shrink-0' />
+        {isBool(variable) ? (
+          <div className='min-w-0 flex-1'>
+            <DesignerSelect
+              value={row.operand.trim().toUpperCase() === 'FALSE' ? 'FALSE' : 'TRUE'}
+              testId={`${id}-operand`}
+              options={[
+                { value: 'TRUE', label: 'is TRUE' },
+                { value: 'FALSE', label: 'is FALSE' },
+              ]}
+              onChange={(operand) => props.onChange({ operator: '=', operand })}
+            />
           </div>
-        )
-      })}
-      <div className='flex flex-col gap-1'>
-        <span className={CAPTION_CLASS}>Otherwise</span>
-        {value(states.otherwise, `${id}-otherwise`, (otherwise) => props.onChange({ rows: states.rows, otherwise }))}
+        ) : (
+          <>
+            <div className='w-[84px] shrink-0'>
+              <DesignerSelect
+                value={row.operator}
+                testId={`${id}-operator`}
+                options={OPERATOR_LABELS.map(([operator, label]) => ({ value: operator, label }))}
+                onChange={(chosen) => {
+                  const operator = OPERATOR_LABELS.find(([o]) => o === chosen)?.[0]
+                  if (operator) props.onChange({ operator })
+                }}
+              />
+            </div>
+            <CommitField
+              value={row.operand}
+              testId={`${id}-operand`}
+              onCommit={(operand) => operand.trim() !== '' && props.onChange({ operand: operand.trim() })}
+            />
+          </>
+        )}
+      </div>
+      <div className='flex items-center gap-1'>
+        <span className={cn(CAPTION_CLASS, 'w-9 shrink-0')}>Set to</span>
+        <div className='min-w-0 flex-1'>
+          <PropertyEditor
+            property={property}
+            element={props.element}
+            model={props.model}
+            catalog={props.catalog}
+            value={row.value}
+            testId={`${id}-value`}
+            onChange={(next) => props.onChange({ value: next ?? property.defaultValue ?? row.value })}
+          />
+        </div>
       </div>
     </div>
   )
@@ -349,7 +348,7 @@ const TABS: ReadonlyArray<[PropertyTab, string]> = [
   ['data', 'Data'],
   ['style', 'Style'],
   ['layout', 'Layout'],
-  ['actions', 'Actions'],
+  ['actions', 'Behavior'],
 ]
 
 const Empty = ({ children }: { children: string }) => (
@@ -365,6 +364,8 @@ export function WidgetCard(props: {
   shown: WidgetDesignSize
   locked: boolean
   onSize: (size: WidgetDesignSize) => void
+  /** The widget's variables table, below its size. */
+  children?: ReactNode
 }) {
   const side = (label: string, key: 'width' | 'height') => (
     <Field label={label} hint={`${WIDGET_SIZE_MIN} to ${WIDGET_SIZE_MAX}`}>
@@ -381,7 +382,7 @@ export function WidgetCard(props: {
   )
   return (
     <div
-      className='absolute right-3 top-3 z-10 flex w-64 flex-col overflow-hidden rounded-lg border border-neutral-200 bg-white shadow-[0_8px_24px_rgba(1,30,75,0.14)] dark:border-neutral-850 dark:bg-neutral-950'
+      className='absolute right-3 top-3 z-10 flex max-h-[calc(100%-24px)] w-64 flex-col overflow-hidden rounded-lg border border-neutral-200 bg-white shadow-[0_8px_24px_rgba(1,30,75,0.14)] dark:border-neutral-850 dark:bg-neutral-950'
       data-testid='hmi-widget-card'
       onPointerDown={(e) => e.stopPropagation()}
     >
@@ -391,10 +392,21 @@ export function WidgetCard(props: {
         </span>
         <span className='shrink-0 font-caption text-[11px] text-neutral-850 dark:text-neutral-400'>Widget</span>
       </div>
-      <fieldset disabled={props.locked} className='grid grid-cols-2 gap-2 p-3'>
-        {side('Width', 'width')}
-        {side('Height', 'height')}
-      </fieldset>
+      <div className='flex min-h-0 flex-col overflow-y-auto'>
+        <fieldset disabled={props.locked} className='grid grid-cols-2 gap-2 p-3'>
+          {side('Width', 'width')}
+          {side('Height', 'height')}
+        </fieldset>
+        {props.children && (
+          <div
+            className='border-t border-neutral-200 p-2 dark:border-neutral-850'
+            data-testid='hmi-widget-card-variables'
+          >
+            <p className='px-1 pb-2 font-caption text-xs font-medium text-neutral-1000 dark:text-white'>Variables</p>
+            {props.children}
+          </div>
+        )}
+      </div>
     </div>
   )
 }
@@ -431,6 +443,8 @@ export function PropertiesCard(props: {
         !inSeries(p.name),
     )
   const conditionVariables = props.variables.filter((v) => !v.struct && !v.source)
+  const statesOf = (property: string) =>
+    props.model.states.find((s) => same(s.element, element.name) && same(s.property, property))
   const mainProperty = info?.main ? info.properties.find((p) => same(p.name, info.main?.name ?? '')) : undefined
   const row = (p: HmiWidgetProperty) => {
     const ignored = propertyIgnored(props.model, catalog, element, p.name)
@@ -438,69 +452,51 @@ export function PropertiesCard(props: {
     const declared = propertyText(element, catalog, p.name)
     const shown = same(p.name, SPAN) ? shownSpan(props.model, catalog, element) : null
     const scaled = shown !== null && declared !== undefined && String(shown) !== declared.trim()
-    const states = props.model.states.find((s) => same(s.element, element.name) && same(s.property, p.name))
-    const first = conditionVariables[0]
-    const addState = () => {
-      if (!first) return
-      const otherwise = states?.otherwise ?? valueWithoutStates(p, element)
-      actions.setStates(element.name, p.name, {
-        rows: [
-          ...(states?.rows ?? []),
-          { variable: first.path, operator: '=', operand: firstOperand(first), value: otherwise },
-        ],
-        otherwise,
-      })
-    }
+    const states = statesOf(p.name)
     return (
-      <div key={p.name} className='flex flex-col gap-1'>
-        <div className='flex items-center justify-between gap-2'>
-          <span
-            className={CAPTION_CLASS}
-            title={`${p.type}${p.defaultValue ? ` = ${p.defaultValue}` : ''}${scaled ? `, shown at ${shown}%` : ''}`}
-          >
-            {p.name}
-          </span>
-          {enabled && p.kind !== 'elementRef' && (
-            <button
-              type='button'
-              disabled={!first || props.locked}
-              title={first ? 'Give this property another value while a variable meets a condition' : 'No variable yet'}
-              data-testid={`hmi-prop-when-${p.name}`}
-              onClick={addState}
-              className={LINK_CLASS}
-            >
-              + Condition
-            </button>
-          )}
-        </div>
+      <Field
+        key={p.name}
+        label={p.name}
+        hint={`${p.type}${p.defaultValue ? ` = ${p.defaultValue}` : ''}${scaled ? `, shown at ${shown}%` : ''}${states ? '; the Behavior tab changes it on conditions' : ''}`}
+      >
         <fieldset
           disabled={!enabled}
           data-testid={`hmi-prop-row-${p.name}`}
           title={ignored ?? undefined}
           className={cn('min-w-0', !enabled && 'opacity-50')}
         >
-          {states ? (
-            <StatesEditor
-              property={p}
-              element={element}
-              model={props.model}
-              catalog={catalog}
-              variables={conditionVariables}
-              states={states}
-              onChange={(next) => actions.setStates(element.name, p.name, next)}
-            />
-          ) : (
-            <PropertyEditor
-              property={p}
-              element={element}
-              model={props.model}
-              catalog={catalog}
-              onChange={(value) => actions.setProperty(element.name, p.name, value)}
-            />
-          )}
+          <PropertyEditor
+            property={p}
+            element={element}
+            model={props.model}
+            catalog={catalog}
+            {...(states ? { value: states.otherwise } : {})}
+            onChange={(value) =>
+              states
+                ? actions.setStates(element.name, [
+                    {
+                      property: p.name,
+                      states: { rows: states.rows, otherwise: value ?? p.defaultValue ?? states.otherwise },
+                    },
+                  ])
+                : actions.setProperty(element.name, p.name, value)
+            }
+          />
         </fieldset>
-      </div>
+      </Field>
     )
+  }
+  /** A property's states with one more condition, which starts from another value than the property has. */
+  const withState = (p: HmiWidgetProperty, row?: DesignerStateRow): StatesSpec | null => {
+    const first = conditionVariables[0]
+    if (!first) return null
+    const states = statesOf(p.name)
+    const otherwise = states?.otherwise ?? valueWithoutStates(p, element)
+    const value = p.kind === 'bool' ? (otherwise.trim().toUpperCase() === 'TRUE' ? 'FALSE' : 'TRUE') : otherwise
+    const added = row
+      ? { ...row, value }
+      : { variable: first.path, operator: '=' as const, operand: firstOperand(first), value }
+    return { rows: [...(states?.rows ?? []), added], otherwise }
   }
   const eventCode = (event: string) =>
     props.model.events.find((e) => same(e.element, element.name) && same(e.event, event))?.code ?? ''
@@ -675,17 +671,90 @@ export function PropertiesCard(props: {
       }
       case 'actions': {
         const events = info?.events ?? []
-        if (events.length === 0) return <Empty>This widget has no actions.</Empty>
-        return events.map((event) => (
-          <ActionEditor
-            key={event}
-            event={event}
-            code={eventCode(event)}
-            screens={props.screens}
-            variables={props.variables.filter((v) => !v.struct)}
-            onChange={(code) => actions.setEvent(element.name, event, code)}
-          />
-        ))
+        const changeable = (info?.properties ?? []).filter(
+          (p) =>
+            !MANAGED.has(p.name.toUpperCase()) &&
+            p.kind !== 'elementRef' &&
+            !inSeries(p.name) &&
+            binding(p.name) === undefined,
+        )
+        const conditions = changeable.flatMap((p) => (statesOf(p.name)?.rows ?? []).map((row, at) => ({ p, row, at })))
+        const without = (p: HmiWidgetProperty, at: number): StatesSpec | null => {
+          const states = statesOf(p.name)
+          const rows = states?.rows.filter((_, i) => i !== at) ?? []
+          return states && rows.length > 0 ? { rows, otherwise: states.otherwise } : null
+        }
+        const add = () => {
+          const p = changeable.find((c) => same(c.name, 'Visible')) ?? changeable[0]
+          const states = p ? withState(p) : null
+          if (p && states) actions.setStates(element.name, [{ property: p.name, states }])
+        }
+        return (
+          <>
+            {conditions.map(({ p, row, at }, n) => (
+              <ConditionCard
+                key={`${p.name}-${at}`}
+                number={n + 1}
+                property={p}
+                properties={changeable}
+                element={element}
+                model={props.model}
+                catalog={catalog}
+                variables={conditionVariables}
+                row={row}
+                onChange={(change) => {
+                  const states = statesOf(p.name)
+                  if (states)
+                    actions.setStates(element.name, [
+                      {
+                        property: p.name,
+                        states: {
+                          rows: states.rows.map((r, i) => (i === at ? { ...r, ...change } : r)),
+                          otherwise: states.otherwise,
+                        },
+                      },
+                    ])
+                }}
+                onProperty={(name) => {
+                  const target = changeable.find((c) => c.name === name)
+                  const moved = target && !same(name, p.name) ? withState(target, row) : null
+                  if (target && moved)
+                    actions.setStates(element.name, [
+                      { property: p.name, states: without(p, at) },
+                      { property: target.name, states: moved },
+                    ])
+                }}
+                onRemove={() => actions.setStates(element.name, [{ property: p.name, states: without(p, at) }])}
+              />
+            ))}
+            {changeable.length > 0 && (
+              <button
+                type='button'
+                disabled={conditionVariables.length === 0}
+                title={
+                  conditionVariables.length === 0
+                    ? 'A condition needs a variable: there is none yet'
+                    : 'Change a property while a variable meets a condition'
+                }
+                data-testid='hmi-state-new'
+                onClick={add}
+                className={cn(LINK_CLASS, 'self-start disabled:opacity-50')}
+              >
+                + Condition
+              </button>
+            )}
+            {events.map((event) => (
+              <ActionEditor
+                key={event}
+                event={event}
+                code={eventCode(event)}
+                screens={props.screens}
+                variables={props.variables.filter((v) => !v.struct)}
+                onChange={(code) => actions.setEvent(element.name, event, code)}
+              />
+            ))}
+          </>
+        )
       }
       default: {
         const unhandled: never = tab
