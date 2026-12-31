@@ -1,4 +1,4 @@
-import type { HmiPlcVariable } from '../../../../../middleware/shared/ports/hmi-preview-types'
+import type { HmiPlcCut, HmiPlcVariable } from '../../../../../middleware/shared/ports/hmi-preview-types'
 import { generateHmiUnit } from '../generate-hmi-unit'
 import { inOutAsInputs, splitPlcTypes } from '../struct-access'
 import { PLC_DECLARATIONS, sampleProject } from './fixtures/sample-project'
@@ -93,5 +93,40 @@ describe('structures on screens', () => {
     expect(result.errors).toEqual([])
     expect(result.pages[0].reads).toEqual([0, 1, 2])
     expect(result.pages[0].writes.map((w) => w.tag)).toEqual([0, 1, 2])
+  })
+
+  it('copies every element of an array listed in part, and refuses a whole copy it cannot complete', () => {
+    const samples = 'instance0.Main.Samples'
+    const copy = (cut: HmiPlcCut) => {
+      const project = sampleProject()
+      return generateHmiUnit({
+        ...project,
+        resolve: undefined,
+        plcDeclarations:
+          TYPES + PLC_DECLARATIONS.replace('Unused : DINT;', 'Unused : DINT;\n    Samples : ARRAY[0..99] OF REAL;'),
+        plcVariables: Array.from({ length: 32 }, (_, i) => ({ path: `${samples}[${i}]`, type: 'REAL' })),
+        plcCuts: [cut],
+        screens: [
+          {
+            name: 'Plant',
+            source: screen('Local := instance0.Main.Samples;').replace(
+              'Copy : Motor;',
+              'Local : ARRAY[0..99] OF REAL;',
+            ),
+          },
+        ],
+        widgets: [...project.widgets, { name: 'Face', source: FACE }],
+        settings: { ...project.settings, startScreen: 'Plant' },
+      })
+    }
+    const whole = copy({ path: samples, ranges: [[0, 99]] })
+    expect(whole.errors).toEqual([])
+    expect(whole.pages[0].reads).toHaveLength(100)
+    expect(copy({ path: samples }).errors.map((e) => e.message)).toEqual([
+      expect.stringContaining('instance0.Main.Samples cannot be copied whole'),
+    ])
+    expect(copy({ path: samples, ranges: [[0, 4999]] }).errors.map((e) => e.message)).toEqual([
+      expect.stringContaining('more than 1024 values'),
+    ])
   })
 })

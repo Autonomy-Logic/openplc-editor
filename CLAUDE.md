@@ -876,7 +876,10 @@ load does not. A run keeps at most as many interpreters as fit in half of the co
   property, with the property's normal value in the ELSE, and reads that form back (`DesignerModel.states`).
 - **Structures in the HMI:** `unit/struct-access.ts` turns a whole-structure assignment between a screen and a PLC
   path into one per field, and every `VAR_IN_OUT` of a widget into an input marked `hmi_inout`: a screen statement
-  `Element.InOut := <PLC path>;` reads the variable and writes back each field the widget's code changed. The
+  `Element.InOut := <PLC path>;` reads the variable and writes back each field the widget's code changed. A whole
+  copy takes every value or the build refuses it: the request's `plcCuts` (`hmiPlcListing`) names the arrays and
+  structures the variable list holds only in part, an array past the listed elements is completed from its bounds,
+  and one with no literal bounds, nested past the list's depth or over `HMI_TRANSFER_VALUES_MAX` values is an error. The
   project's data types compile with its widget blocks (`hmi_types`); a type that does not compile there is left to the
   PLC declarations, with a warning naming it. `e2e/hmi-struct-binding.spec.ts` covers it.
 - **Diagrams and pipes:** a diagram draws its children at the size they have and never scales by itself (only one

@@ -2,13 +2,14 @@
  * Structures and in-outs in screens and widget blocks, as source rewrites made before STruC++ compiles them.
  *
  * A PLC variable is reached one elementary value at a time, so an assignment of a whole structure, array or block
- * to or from a PLC variable is written out as one assignment per value below it. A widget's VAR_IN_OUT is compiled
+ * to or from a PLC variable is written out as one assignment per value below it: every value, or the build refuses
+ * the statement. A widget's VAR_IN_OUT is compiled
  * as an input marked `hmi_inout`; a screen that binds a PLC variable to it reads the variable every frame and writes
  * back only the values the widget changed.
  */
 import type { ASTNode, Statement, VariableExpression } from 'strucpp'
 
-import type { HmiPlcVariable } from '../../../../middleware/shared/ports/hmi-preview-types'
+import type { HmiPlcCut, HmiPlcVariable } from '../../../../middleware/shared/ports/hmi-preview-types'
 import { HMI_ARRAY_ELEMENTS_MAX, HMI_NESTING_MAX } from '../../../../middleware/shared/utils/hmi/plc-variables'
 import { maskStComments } from '../../../../middleware/shared/utils/hmi/references'
 import { SourceText } from '../../../../middleware/shared/utils/hmi/st-source-text'
@@ -17,6 +18,8 @@ import type { HmiWidgetCatalog } from '../lib/widget-catalog'
 
 /** The pragma that marks an input compiled from a VAR_IN_OUT. */
 export const HMI_INOUT_ATTRIBUTE = 'hmi_inout'
+/** Most elementary values one whole assignment or one in-out binding may take. */
+export const HMI_TRANSFER_VALUES_MAX = 1024
 /** Name of the file the project's data types compile from, in the project's widget library. */
 export const HMI_TYPES_FILE = 'hmi_types'
 
@@ -144,6 +147,53 @@ function leafIndex(variables: readonly HmiPlcVariable[]): {
   return { below, exact }
 }
 
+/** What follows the first `length` characters of `path`'s key, as `path` writes it. */
+function suffixAfter(path: string, length: number): string {
+  const clean = path.replace(/\s+/g, '')
+  return clean.slice(clean.length - pathKey(clean).length + length)
+}
+
+/** Every index of an array with these bounds, in row-major order, the first `max` of them. */
+function indexesOf(ranges: ReadonlyArray<readonly [number, number]>, max: number): number[][] {
+  let indexes: number[][] = [[]]
+  for (const [low, high] of ranges) {
+    const next: number[][] = []
+    for (const prefix of indexes) for (let i = low; i <= high && next.length < max; i++) next.push([...prefix, i])
+    indexes = next
+  }
+  return indexes
+}
+
+/**
+ * The values a whole copy of the path with key `key` takes: the listed ones, with the elements a cut array leaves
+ * out written after the first one's shape. A message instead when a part has no listing or the values are too many.
+ */
+function wholeLeaves(key: string, listed: readonly Leaf[], cuts: readonly HmiPlcCut[]): Leaf[] | string {
+  const inside = cuts
+    .map((cut) => ({ cut, cutKey: pathKey(cut.path) }))
+    .filter(({ cutKey }) => cutKey === key || cutKey.startsWith(`${key}.`) || cutKey.startsWith(`${key}[`))
+    .sort((a, b) => b.cutKey.length - a.cutKey.length)
+  const leaves = [...listed]
+  for (const { cut } of inside) {
+    if (!cut.ranges)
+      return `${cut.path} is reached only in part (array bounds must be literals, and structures are followed ${HMI_NESTING_MAX} levels deep)`
+    const at = suffixAfter(cut.path, key.length)
+    const count = cut.ranges.reduce((n, [low, high]) => n * (high - low + 1), 1)
+    const indexes = indexesOf(cut.ranges, Math.min(count, HMI_TRANSFER_VALUES_MAX + 1))
+    const head = `${at}[${indexes[0].join(',')}]`.toUpperCase()
+    const shape = leaves.filter((leaf) => leaf.suffix.toUpperCase().startsWith(head))
+    if (leaves.length + (count - HMI_ARRAY_ELEMENTS_MAX) * shape.length > HMI_TRANSFER_VALUES_MAX)
+      return `it holds more than ${HMI_TRANSFER_VALUES_MAX} values`
+    for (const index of indexes.slice(HMI_ARRAY_ELEMENTS_MAX))
+      for (const leaf of shape)
+        leaves.push({ suffix: `${at}[${index.join(',')}]${leaf.suffix.slice(head.length)}`, variable: leaf.variable })
+  }
+  return leaves.length > HMI_TRANSFER_VALUES_MAX ? `it holds more than ${HMI_TRANSFER_VALUES_MAX} values` : leaves
+}
+
+/** Takes the reason a statement cannot be compiled as written. */
+export type HmiAccessReport = (message: string) => void
+
 const writable = (v: HmiPlcVariable): boolean => !v.constant && !v.blockOutput
 
 /** The type a shadow of `variable` is declared with. */
@@ -157,21 +207,28 @@ export function expandStructAccess(
   source: string,
   variables: readonly HmiPlcVariable[],
   catalog: HmiWidgetCatalog,
+  cuts: readonly HmiPlcCut[] = [],
+  report: HmiAccessReport = () => undefined,
 ): string {
   const isInOut = (type: string, property: string): boolean =>
     catalog.widgets.get(type.toUpperCase())?.properties.some((p) => p.inOut && p.name.toUpperCase() === property) ??
     false
-  return rewriteAccess(source, variables, isInOut, false)
+  return rewriteAccess(source, variables, isInOut, false, cuts, report)
 }
 
-/** The in-outs of the widget block `source`, as written, each with the elementary values below it. */
-export function ownInOutVariables(source: string, structs: HmiStructFields): HmiPlcVariable[] {
+/**
+ * The in-outs of the widget block `source`, as written, each with the elementary values below it; `cuts` takes those
+ * whose values cannot all be told.
+ */
+export function ownInOutVariables(source: string, structs: HmiStructFields, cuts: HmiPlcCut[] = []): HmiPlcVariable[] {
   const fb = loadStrucpp().parse(source).ast?.functionBlocks[0]
   if (!fb) return []
   return fb.varBlocks
     .filter((block) => block.blockType === 'VAR_IN_OUT')
     .flatMap((block) => block.declarations)
-    .flatMap((d) => d.names.flatMap((name) => leavesOf(name, d.type, structs, 0)))
+    .flatMap((d) =>
+      d.names.flatMap((name) => leavesOf(name, d.type, structs, 0, cuts, { left: HMI_TRANSFER_VALUES_MAX + 1 })),
+    )
 }
 
 /** The fields of the structures the TYPE blocks `types` declare, by type name in upper case. */
@@ -202,25 +259,37 @@ export interface TypeShape {
 export type HmiStructFields = ReadonlyMap<string, readonly StructField[]>
 
 /** `path`, of type `type`, as the elementary values below it; itself when the type is no structure and no array. */
-function leavesOf(path: string, type: TypeShape, structs: HmiStructFields, depth: number): HmiPlcVariable[] {
-  if (depth > HMI_NESTING_MAX) return []
+function leavesOf(
+  path: string,
+  type: TypeShape,
+  structs: HmiStructFields,
+  depth: number,
+  cuts: HmiPlcCut[],
+  budget: { left: number },
+): HmiPlcVariable[] {
+  // One value past the limit is enough for the statement that copies it to be refused.
+  if (budget.left <= 0) return []
+  if (depth > HMI_NESTING_MAX) {
+    cuts.push({ path })
+    return []
+  }
   if (type.arrayDimensions && type.arrayDimensions.length > 0) {
     const element = { name: type.elementTypeName ?? '' }
     const ranges = type.arrayDimensions.map((d) => [d.start, d.end])
-    if (element.name === '' || !ranges.every((r): r is [number, number] => r.every((n) => typeof n === 'number')))
+    if (element.name === '' || !ranges.every((r): r is [number, number] => r.every((n) => typeof n === 'number'))) {
+      cuts.push({ path })
       return []
-    let indexes: number[][] = [[]]
-    for (const [low, high] of ranges) {
-      const next: number[][] = []
-      for (const prefix of indexes)
-        for (let i = low; i <= high && next.length < HMI_ARRAY_ELEMENTS_MAX; i++) next.push([...prefix, i])
-      indexes = next
     }
-    return indexes.flatMap((index) => leavesOf(`${path}[${index.join(',')}]`, element, structs, depth + 1))
+    return indexesOf(ranges, HMI_TRANSFER_VALUES_MAX + 1).flatMap((index) =>
+      leavesOf(`${path}[${index.join(',')}]`, element, structs, depth + 1, cuts, budget),
+    )
   }
   const fields = structs.get(type.name.toUpperCase())
-  if (!fields) return [{ path, type: type.name }]
-  return fields.flatMap((f) => leavesOf(`${path}.${f.name}`, f.type, structs, depth + 1))
+  if (!fields) {
+    budget.left--
+    return [{ path, type: type.name }]
+  }
+  return fields.flatMap((f) => leavesOf(`${path}.${f.name}`, f.type, structs, depth + 1, cuts, budget))
 }
 
 /**
@@ -231,8 +300,10 @@ export function bindOwnInOuts(
   source: string,
   own: readonly HmiPlcVariable[],
   isInOut: (type: string, property: string) => boolean,
+  cuts: readonly HmiPlcCut[] = [],
+  report: HmiAccessReport = () => undefined,
 ): string {
-  return own.length === 0 ? source : rewriteAccess(source, own, isInOut, true)
+  return own.length === 0 && cuts.length === 0 ? source : rewriteAccess(source, own, isInOut, true, cuts, report)
 }
 
 function rewriteAccess(
@@ -240,6 +311,8 @@ function rewriteAccess(
   variables: readonly HmiPlcVariable[],
   isInOut: (type: string, property: string) => boolean,
   own: boolean,
+  cuts: readonly HmiPlcCut[],
+  report: HmiAccessReport,
 ): string {
   const strucpp = loadStrucpp()
   const fb = strucpp.parse(source).ast?.functionBlocks[0]
@@ -257,6 +330,17 @@ function rewriteAccess(
   // A name the block declares is the block's own variable, whatever the PLC names: its key matches no PLC path.
   const plcKey = (path: string): string =>
     !own && elementTypes.has(path.replace(/\s+/g, '').split(/[.[]/)[0].toUpperCase()) ? '' : pathKey(path)
+  const wholes = new Map<string, Leaf[] | undefined>()
+  /** The values a whole copy of `path` takes; none when it is one value, no known path, or refused with a report. */
+  const wholeOf = (key: string, path: string): Leaf[] | undefined => {
+    if (key === '') return undefined
+    if (wholes.has(key)) return wholes.get(key)
+    const leaves = wholeLeaves(key, below.get(key) ?? [], cuts)
+    if (typeof leaves === 'string') report(`${path.replace(/\s+/g, '')} cannot be copied whole: ${leaves}`)
+    const whole = typeof leaves === 'string' || leaves.length === 0 ? undefined : leaves
+    wholes.set(key, whole)
+    return whole
+  }
   const topLevel = new Set<ASTNode>(fb.body)
   const patches: Patch[] = []
   const shadows: string[] = []
@@ -273,7 +357,8 @@ function rewriteAccess(
     if (rest) end += rest[0].length
     const lines = '\n'.repeat(source.slice(start, end).split('\n').length - 1)
     const whole = exact.get(valueKey)
-    const leaves: Leaf[] | undefined = below.get(valueKey) ?? (whole ? [{ suffix: '', variable: whole }] : undefined)
+    const read = wholeOf(valueKey, value)
+    const leaves: Leaf[] | undefined = read ?? (whole ? [{ suffix: '', variable: whole }] : undefined)
     if (leaves && topLevel.has(node) && inOutOf(target)) {
       const id = bindings++
       const statements = leaves.map((leaf, i) => {
@@ -287,8 +372,7 @@ function rewriteAccess(
       patches.push({ start, end, text: `${statements.join(' ')}${lines}` })
       return
     }
-    const read = below.get(valueKey)
-    const written = below.get(targetKey)
+    const written = wholeOf(targetKey, target)
     if (!read && !written) return
     const statements = (written ?? read ?? [])
       .filter((leaf) => !written || writable(leaf.variable))

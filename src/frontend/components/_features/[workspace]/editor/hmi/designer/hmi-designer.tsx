@@ -106,7 +106,7 @@ import { lastOf } from '@root/middleware/shared/utils/hmi/last-of'
 import {
   type HmiBlockPins,
   hmiLibraryBlocks,
-  hmiPlcVariables,
+  hmiPlcListing,
   hmiVariablesBelow,
 } from '@root/middleware/shared/utils/hmi/plc-variables'
 import { defaultHmiSettings, HMI_BUILTIN_THEMES } from '@root/middleware/shared/utils/hmi/settings'
@@ -206,8 +206,8 @@ export function useProjectRequest(): {
   const configurations = useOpenPLCStore((s) => s.project.data.configurations)
   const globalVariableLists = useOpenPLCStore((s) => s.project.data.globalVariableLists)
   const libraryBlocks = useMemo(() => hmiLibraryBlocks(plcLibraries ?? []), [plcLibraries])
-  const plcVariables = useMemo(
-    () => hmiPlcVariables({ pous, configurations, globalVariableLists, dataTypes }, libraryBlocks),
+  const { variables: plcVariables, cuts: plcCuts } = useMemo(
+    () => hmiPlcListing({ pous, configurations, globalVariableLists, dataTypes }, libraryBlocks),
     [pous, configurations, globalVariableLists, dataTypes, libraryBlocks],
   )
   const projectNames = useMemo(() => [...pous.map((p) => p.name), ...dataTypes.map((d) => d.name)], [pous, dataTypes])
@@ -222,11 +222,12 @@ export function useProjectRequest(): {
       widgets: hmi?.widgets ?? [],
       settings: hmi?.settings ?? defaultHmiSettings(),
       plcVariables,
+      plcCuts,
       plcDeclarations,
       projectNames,
       libraries,
     }),
-    [hmi, plcVariables, plcDeclarations, projectNames, libraries],
+    [hmi, plcVariables, plcCuts, plcDeclarations, projectNames, libraries],
   )
   return { request, ready: plcLibraries !== null, libraryBlocks }
 }

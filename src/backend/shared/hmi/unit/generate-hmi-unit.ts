@@ -49,6 +49,7 @@ import type { CompileOptions, StlibArchive } from 'strucpp'
 
 import {
   type HmiDiagnostic,
+  type HmiPlcCut,
   type HmiPlcVariable,
   type HmiPreviewFactory,
   type HmiPreviewSetter,
@@ -726,7 +727,9 @@ export function completeCompositeWidgets(
     }
     if (base.toUpperCase() !== COMPOSITE.toUpperCase())
       return fail(`a widget made of parts extends ${COMPOSITE} itself; ${base} is made of parts too`)
-    file.source = bindOwnInOuts(file.source, ownInOutVariables(block.source, structs), isInOut)
+    const cuts: HmiPlcCut[] = []
+    const own = ownInOutVariables(block.source, structs, cuts)
+    file.source = bindOwnInOuts(file.source, own, isInOut, cuts, (message) => errors.push({ file: file.name, message }))
     const parsed = parseHmiBlock(file.source, isKnown)
     if (!parsed.ok) return file
     const { model } = parsed
@@ -2007,7 +2010,13 @@ export function generateHmiUnit(input: HmiUnitInput): HmiUnitResult {
       : (input.plcDeclarations ?? ''),
   }
   for (const plan of plans) {
-    const screen = expandStructAccess(inOutAsInputs(screenSource(plan)), input.plcVariables, catalog)
+    const screen = expandStructAccess(
+      inOutAsInputs(screenSource(plan)),
+      input.plcVariables,
+      catalog,
+      input.plcCuts,
+      (message) => d.error(plan.file.name, message),
+    )
     sources[`${plan.model.name}.st`] = `${INSTANCE_PATHS} ${screen}`
     if (plan.feeds.length > 0) sources[feedFile(plan)] = plan.feeds.map((f) => f.source).join('\n')
   }

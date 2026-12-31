@@ -3,6 +3,7 @@ import {
   filterHmiVariableTree,
   HMI_GLOBALS_NODE,
   hmiLibraryBlocksOfArchives,
+  hmiPlcListing,
   hmiPlcVariables,
   hmiVariablesBelow,
   hmiVariableTree,
@@ -311,5 +312,37 @@ describe('hmiVariablesBelow', () => {
       { path: 'Other', type: 'Unknown' },
     ])
     expect(hmiVariablesBelow([{ path: 'Pump', type: 'Motor' }], {})).toEqual([{ path: 'Pump', type: 'Motor' }])
+  })
+})
+
+describe('hmiPlcListing', () => {
+  it('tells the arrays it lists only in part, with their bounds when they have literal ones', () => {
+    const array = (name: string, dimension: string): PLCVariable => ({
+      ...v(name, 'real'),
+      type: {
+        definition: 'array',
+        value: `ARRAY[${dimension}] OF REAL`,
+        data: { baseType: { definition: 'base-type', value: 'real' }, dimensions: [{ dimension }] },
+      },
+    })
+    const { variables, cuts } = hmiPlcListing({
+      pous: [
+        {
+          name: 'Main',
+          pouType: 'program',
+          body: { language: 'st', value: '' },
+          interface: { variables: [array('Short', '0..31'), array('Long', '0..99'), array('Open', '0..N')] },
+        },
+      ],
+      configurations: {
+        resource: {
+          tasks: [],
+          instances: [{ name: 'instance0', task: 'task0', program: 'Main' }],
+          globalVariables: [],
+        },
+      },
+    })
+    expect(variables.filter((x) => !x.source)).toHaveLength(64)
+    expect(cuts).toEqual([{ path: 'instance0.Main.Long', ranges: [[0, 99]] }, { path: 'instance0.Main.Open' }])
   })
 })

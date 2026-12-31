@@ -31,6 +31,14 @@ export interface HmiPlcVariable {
   struct?: true
 }
 
+/** An array or structure of the PLC that the variable list holds only in part. */
+export interface HmiPlcCut {
+  /** Its path, written as the variable list writes paths. */
+  path: string
+  /** Bounds of each dimension of an array listed up to its first elements; absent when what is missing has no bounds. */
+  ranges?: ReadonlyArray<readonly [number, number]>
+}
+
 /** The data an `hmi_source` input takes. */
 export type HmiSourceKind = 'alarms' | 'events' | 'summary' | 'numbers'
 
@@ -56,6 +64,8 @@ export interface HmiUnitSources {
   widgets: readonly HmiSourceFile[]
   settings: HmiSettings
   plcVariables: readonly HmiPlcVariable[]
+  /** What `plcVariables` lists only in part (`hmiPlcListing`); a whole copy of one is completed or refused. */
+  plcCuts?: readonly HmiPlcCut[]
   /**
    * The PLC program's declarations, data types and configuration as ST, without bodies: what screens' instance paths
    * resolve against. Builds that show no project screens may leave it out.

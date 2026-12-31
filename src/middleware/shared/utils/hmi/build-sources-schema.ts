@@ -29,6 +29,9 @@ export const hmiBuildSourcesSchema = z.object({
   widgets: z.array(sourceFile),
   settings: hmiSettingsSchema,
   plcVariables: z.array(plcVariable),
+  plcCuts: z
+    .array(z.object({ path: z.string(), ranges: z.array(z.tuple([z.number().int(), z.number().int()])).optional() }))
+    .optional(),
   plcDeclarations: z.string().optional(),
   projectNames: z.array(z.string()),
 })

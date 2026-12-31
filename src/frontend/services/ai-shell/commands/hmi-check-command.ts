@@ -4,7 +4,7 @@ import type {
   HmiPreviewBuild,
   HmiPreviewRequest,
 } from '../../../../middleware/shared/ports/hmi-preview-types'
-import { hmiLibraryBlocks, hmiPlcVariables } from '../../../../middleware/shared/utils/hmi/plc-variables'
+import { hmiLibraryBlocks, hmiPlcListing } from '../../../../middleware/shared/utils/hmi/plc-variables'
 import { newHmiScreenSource } from '../../../../middleware/shared/utils/hmi/project-files'
 import { projectLibraryNames } from '../../../../middleware/shared/utils/library/project-libraries'
 import type { OpenPLCStore } from '../../../store'
@@ -49,13 +49,15 @@ export async function checkHmi(store: OpenPLCStore, name: string, signal?: Abort
   const archives = (await unlessCancelled(signal, loadHmiPlcLibraries(checker.stlibSource))).filter((archive) =>
     libraries.includes(archive.name),
   )
+  const listing = hmiPlcListing(project, hmiLibraryBlocks(archives))
   const request: HmiPreviewRequest = {
     screens: hmi.screens.map((each) =>
       each === screen ? each : { name: each.name, source: newHmiScreenSource(each.name) },
     ),
     widgets: hmi.widgets,
     settings: hmi.settings,
-    plcVariables: hmiPlcVariables(project, hmiLibraryBlocks(archives)),
+    plcVariables: listing.variables,
+    plcCuts: listing.cuts,
     plcDeclarations: hmiPlcDeclarations(project),
     projectNames: [...project.pous.map((pou) => pou.name), ...project.dataTypes.map((type) => type.name)],
     libraries,

@@ -4,7 +4,7 @@
  * the elements of one-dimensional arrays below them (`T1.Q`, `P.X`, `Arr[3]`); elementary types only, constants
  * marked read-only.
  */
-import type { HmiLibraryArchive, HmiPlcVariable } from '../../ports/hmi-preview-types'
+import type { HmiLibraryArchive, HmiPlcCut, HmiPlcVariable } from '../../ports/hmi-preview-types'
 import type { PLCDataType, PLCPou, PLCProjectData, PLCVariable, PLCVariableType } from '../../ports/types'
 import { type HmiPlcSource, hmiPlcSourceOf } from './data-sources'
 
@@ -145,6 +145,8 @@ interface Lookup {
   dataTypeList: readonly PLCDataType[]
   blocks: ReadonlyMap<string, PLCPou>
   library: ReadonlyMap<string, HmiBlockPins>
+  /** Told each array or structure listed only in part: with `ranges`, an array listed up to its first elements. */
+  cut?: (path: string, ranges?: ReadonlyArray<readonly [number, number]>) => void
 }
 
 /** Takes a leaf, or with `source` a whole table, summary or array: its path, type and whether it is a block output or below one. */
@@ -160,9 +162,13 @@ function expandNamed(
   output = false,
 ): void {
   const key = name.trim().toUpperCase()
-  if (seen.length >= HMI_NESTING_MAX || seen.includes(key)) return
-  const inner = [...seen, key]
   const dt = at.dataTypes.get(key)
+  if (seen.length >= HMI_NESTING_MAX || seen.includes(key)) {
+    const listable = dt?.derivation === 'structure' || dt?.derivation === 'array'
+    if (listable || at.blocks.has(key) || at.library.has(key)) at.cut?.(path)
+    return
+  }
+  const inner = [...seen, key]
   if (dt?.derivation === 'structure') {
     emit(path, dt.name, output, undefined, true)
     for (const field of dt.variable) expandType(`${path}.${field.name}`, field.type, at, emit, inner, output)
@@ -211,7 +217,11 @@ function expandArray(
   output = false,
 ): void {
   const ranges = bounds(dimensions)
-  if (!ranges) return
+  if (!ranges) {
+    at.cut?.(path)
+    return
+  }
+  if (ranges.reduce((n, [lo, hi]) => n * (hi - lo + 1), 1) > HMI_ARRAY_ELEMENTS_MAX) at.cut?.(path, ranges)
   for (const tuple of indexTuples(ranges, HMI_ARRAY_ELEMENTS_MAX)) {
     const item = `${path}[${tuple.join(',')}]`
     if (element.definition === 'base-type') emit(item, element.value.toUpperCase(), output)
@@ -252,11 +262,22 @@ export function hmiPlcVariables(
     Partial<Pick<PLCProjectData, 'globalVariableLists' | 'dataTypes'>>,
   libraryBlocks: ReadonlyMap<string, HmiBlockPins> = new Map(),
 ): HmiPlcVariable[] {
+  return hmiPlcListing(project, libraryBlocks).variables
+}
+
+/** `hmiPlcVariables`, with the arrays and structures it lists only in part (`cuts`), which a build needs. */
+export function hmiPlcListing(
+  project: Pick<PLCProjectData, 'pous' | 'configurations'> &
+    Partial<Pick<PLCProjectData, 'globalVariableLists' | 'dataTypes'>>,
+  libraryBlocks: ReadonlyMap<string, HmiBlockPins> = new Map(),
+): { variables: HmiPlcVariable[]; cuts: HmiPlcCut[] } {
+  const cuts: HmiPlcCut[] = []
   const at: Lookup = {
     dataTypes: new Map((project.dataTypes ?? []).map((d) => [d.name.toUpperCase(), d])),
     dataTypeList: project.dataTypes ?? [],
     blocks: new Map(project.pous.filter((p) => p.pouType === 'function-block').map((p) => [p.name.toUpperCase(), p])),
     library: libraryBlocks,
+    cut: (path, ranges) => cuts.push({ path, ...(ranges ? { ranges } : {}) }),
   }
   const variables: HmiPlcVariable[] = []
   const add = (path: string, v: PLCVariable, global = false) => {
@@ -302,7 +323,7 @@ export function hmiPlcVariables(
   }
   for (const v of resource.globalVariables) add(v.name, v, true)
   for (const list of project.globalVariableLists ?? []) for (const v of list.variables) add(`${list.name}.${v.name}`, v)
-  return variables
+  return { variables, cuts }
 }
 
 /**
