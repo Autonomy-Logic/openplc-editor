@@ -25,6 +25,7 @@ import {
   hmiScreenMembers,
   type HmiWidgetLibrary,
 } from '../unit/generate-hmi-unit'
+import { splitPlcTypes } from '../unit/struct-access'
 import {
   buildHmiPreview,
   HMI_PREVIEW_PRELUDE_FLAGS,
@@ -106,7 +107,7 @@ export function createHmiPreviewPort(
     types = '',
   ): HmiWidgetLibrary => {
     const key = [
-      types,
+      splitPlcTypes(types).types,
       librariesVersion,
       names.join('\u0000'),
       widgets.map((w) => `${w.name}\u0000${w.source}`).join('\u0001'),

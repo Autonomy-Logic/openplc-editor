@@ -27,7 +27,11 @@ import {
   WIDGET_DESIGN_AREA,
   widgetDesignSize,
 } from '@root/middleware/shared/utils/hmi/designer/widget-design'
-import { HMI_ARRAY_ELEMENTS_MAX, HMI_NESTING_MAX } from '@root/middleware/shared/utils/hmi/plc-variables'
+import {
+  HMI_ARRAY_ELEMENTS_MAX,
+  HMI_NESTING_MAX,
+  hmiLibraryBlocksOfArchives,
+} from '@root/middleware/shared/utils/hmi/plc-variables'
 import { maskStComments } from '@root/middleware/shared/utils/hmi/references'
 import { hmiReservedName } from '@root/middleware/shared/utils/hmi/reserved-names'
 import {
@@ -68,7 +72,16 @@ import {
 import { type HmiAstWalk, hmiBitAssignments, type HmiLimitOf, hmiPageAccess, type HmiTagWrite } from './page-access'
 import { previewFactoryDispatch, type PreviewFactoryPart, previewFactoryTable, setterKind } from './preview-factory'
 import { type HmiBlockModel, type HmiElementDecl, parseHmiBlock } from './screen-model'
-import { expandStructAccess, HMI_TYPES_FILE, inOutAsInputs, splitPlcTypes } from './struct-access'
+import {
+  bindOwnInOuts,
+  dropTypeBlocks,
+  expandStructAccess,
+  HMI_TYPES_FILE,
+  inOutAsInputs,
+  ownInOutVariables,
+  splitPlcTypes,
+  structFieldsOf,
+} from './struct-access'
 import { type HmiElementLimit, hmiElementLimit, hmiLiteralOf, type HmiWriteLimit } from './write-limits'
 
 export interface HmiTagAddress {
@@ -463,6 +476,8 @@ function writeBacks(
     const twoWay = widget?.twoWay
     if (!twoWay || twoWay.value.toUpperCase() !== b.property.toUpperCase()) continue
     const variable = variables.get(shortPath(b.variable))
+    // A variable of the block itself (a widget's own, on the screen that shows its drawing) is no PLC variable.
+    if (!variable && plan.model.declared.has(b.variable.split(/[.[]/)[0].trim().toUpperCase())) continue
     if (!variable) {
       d.error(
         plan.file.name,
@@ -664,19 +679,59 @@ export function completeCompositeWidgets(
   widgets: readonly HmiSourceFile[],
   catalog: HmiWidgetCatalog,
   archives: readonly StlibArchive[],
+  types = '',
 ): { sources: HmiSourceFile[]; errors: HmiDiagnostic[] } {
   const names = new Set(widgets.map((w) => w.name.toUpperCase()))
   const errors: HmiDiagnostic[] = []
-  const sources = widgets.map((written): HmiSourceFile => {
-    const file = { name: written.name, source: inOutAsInputs(written.source) }
+  const structs = new Map([
+    ...[...hmiLibraryBlocksOfArchives(archives)].flatMap(([name, block]) =>
+      block.struct ? [[name, block.struct.fields.map((f) => ({ name: f.name, type: { name: f.type } }))] as const] : [],
+    ),
+    ...structFieldsOf(types),
+  ])
+  // What the project's own widget blocks declare, which the libraries' catalogue does not list.
+  const written = new Map(
+    widgets.map((w) => [
+      w.name.toUpperCase(),
+      {
+        inOuts: new Set(ownInOutVariables(w.source, new Map()).map((v) => v.path.toUpperCase())),
+        fed: /\{\s*attribute\s+'hmi_source'/i.test(maskStComments(w.source)),
+        base: blockBase(w.source).toUpperCase(),
+      },
+    ]),
+  )
+  const isInOut = (type: string, property: string): boolean =>
+    written.get(type.toUpperCase())?.inOuts.has(property) ??
+    catalog.widgets.get(type.toUpperCase())?.properties.some((p) => p.inOut && p.name.toUpperCase() === property) ??
+    false
+  const isFed = (type: string): boolean =>
+    written.get(type.toUpperCase())?.fed ?? (catalog.widgets.get(type.toUpperCase())?.sources?.length ?? 0) > 0
+  /** Whether `type` is a widget made of parts: it extends the base of those, directly or through others. */
+  const isComposite = (type: string, seen = new Set<string>()): boolean => {
+    const key = type.toUpperCase()
+    if (key === COMPOSITE.toUpperCase()) return true
+    if (seen.has(key)) return false
+    seen.add(key)
+    const own = written.get(key)
+    return own ? isComposite(own.base, seen) : isA(catalog, type, COMPOSITE)
+  }
+  const sources = widgets.map((block): HmiSourceFile => {
+    const file = { name: block.name, source: inOutAsInputs(block.source) }
     const isKnown = (t: string) => catalog.widgets.has(t.toUpperCase()) || names.has(t.toUpperCase())
-    const parsed = parseHmiBlock(file.source, isKnown)
-    if (!parsed.ok || !isA(catalog, parsed.model.extends, COMPOSITE)) return file
-    const { model } = parsed
+    const base = blockBase(block.source)
+    if (!isComposite(base)) return file
     const fail = (message: string): HmiSourceFile => {
       errors.push({ file: file.name, message })
       return file
     }
+    if (base.toUpperCase() !== COMPOSITE.toUpperCase())
+      return fail(`a widget made of parts extends ${COMPOSITE} itself; ${base} is made of parts too`)
+    file.source = bindOwnInOuts(file.source, ownInOutVariables(block.source, structs), isInOut)
+    const parsed = parseHmiBlock(file.source, isKnown)
+    if (!parsed.ok) return file
+    const { model } = parsed
+    const fed = model.elements.find((e) => isFed(e.type))
+    if (fed) return fail(`${fed.name}: ${fed.type} takes its data from the screen it is on; it cannot be a part`)
     const container = model.elements.find((e) => isContainerType(catalog, e.type))
     if (container) return fail(`${container.name}: a widget's parts are placed freely; it cannot hold a container`)
     const inherited = hmiBlockMembers(archives, model.extends)
@@ -685,9 +740,8 @@ export function completeCompositeWidgets(
       ? [...declared.model.members].find((m) => inherited.has(m) && !model.methods.has(m))
       : undefined
     if (taken !== undefined) {
-      const written = model.elements.find((e) => e.name.toUpperCase() === taken)?.name ?? taken
-      const base = blockBase(file.source) || model.extends
-      return fail(`${written}: ${base} already has a member of that name; rename it`)
+      const member = model.elements.find((e) => e.name.toUpperCase() === taken)?.name ?? taken
+      return fail(`${member}: ${base} already has a member of that name; rename it`)
     }
     if (model.methodAfterBody) return fail("write the methods before the block's code")
     const plan: ScreenPlan = {
@@ -703,8 +757,10 @@ export function completeCompositeWidgets(
       theme: 0,
     }
     elementTree(plan, catalog)
+    // A written Build makes no PipeTables call: its pipes keep the Path they declare.
+    if (model.methods.has('BUILD')) plan.shapes = []
     const parts = plan.attach.map((a) => a.element)
-    const size = widgetDesignSize(written.source)
+    const size = widgetDesignSize(block.source)
     const build = [
       ...(size ? [`DesignSize(${size.width}, ${size.height});`] : []),
       ...plan.defaults,
@@ -1429,7 +1485,13 @@ export interface HmiWidgetLibrary {
   errors: HmiDiagnostic[]
   /** The project's data types compiled into the widget blocks' library, so the unit takes them from there. */
   typesIncluded?: boolean
+  /** The TYPE blocks that do not compile with the widget blocks, left to the PLC declarations, and their names. */
+  typesLeftOut?: { text: string; names: string[] }
 }
+
+/** Times the data types are compiled again, each without the types that failed the time before. */
+const TYPE_ROUNDS_MAX = 8
+const allLines = (text: string): number[] => text.split('\n').map((_, i) => i + 1)
 
 /** Name of the library a project's widget blocks compile into. */
 const PROJECT_WIDGETS = 'project-widgets'
@@ -1515,9 +1577,10 @@ function compileHmiWidgetsUncached(
   const errors: HmiDiagnostic[] = widgets.flatMap((w) =>
     stackBaseErrors(w.source).map((message) => ({ file: w.name, message })),
   )
-  const completed = completeCompositeWidgets(widgets, libraryCatalog, archives)
+  const completed = completeCompositeWidgets(widgets, libraryCatalog, archives, types)
   errors.push(...completed.errors)
   let typesIncluded = false
+  const leftOut: { text: string; names: string[] } = { text: '', names: [] }
   if (widgets.length > 0 && errors.length === 0) {
     const blocks = completed.sources.map((w) => ({ fileName: w.name, source: w.source }))
     const options = {
@@ -1526,15 +1589,28 @@ function compileHmiWidgetsUncached(
       namespace: 'hmi_project_widgets',
       dependencies: [...archives],
     }
-    typesIncluded = types.trim() !== ''
-    let compiled = strucpp.compileStlib(
-      typesIncluded ? [{ fileName: HMI_TYPES_FILE, source: types }, ...blocks] : blocks,
-      options,
-    )
-    if (typesIncluded && compiled.errors.some((e) => e.file === HMI_TYPES_FILE)) {
-      typesIncluded = false
-      compiled = strucpp.compileStlib(blocks, options)
+    const compile = (text: string) =>
+      strucpp.compileStlib(
+        text.trim() === '' ? blocks : [{ fileName: HMI_TYPES_FILE, source: text }, ...blocks],
+        options,
+      )
+    let usable = types
+    let compiled = compile(usable)
+    // A type that does not compile here (it names a PLC block, say) is left out, then the types that named it.
+    for (let round = 0; round < TYPE_ROUNDS_MAX && usable.trim() !== ''; round++) {
+      const failed = compiled.errors.filter((e) => e.file === HMI_TYPES_FILE)
+      if (failed.length === 0) break
+      const cut = dropTypeBlocks(
+        usable,
+        failed.flatMap((e) => (e.line === undefined ? [] : [e.line])),
+      )
+      const lost = cut.names.length === 0 || round === TYPE_ROUNDS_MAX - 1
+      leftOut.text += lost ? usable : cut.dropped
+      leftOut.names.push(...(lost ? dropTypeBlocks(usable, allLines(usable)).names : cut.names))
+      usable = lost ? '' : cut.kept
+      compiled = compile(usable)
     }
+    typesIncluded = usable.trim() !== ''
     for (const e of compiled.errors) errors.push({ file: e.file ?? UNIT, message: e.message, line: e.line })
     if (errors.length === 0)
       archives.push(strucpp.loadStlibFromString(JSON.stringify(compiled.archive), PROJECT_WIDGETS))
@@ -1553,7 +1629,8 @@ function compileHmiWidgetsUncached(
         })
   for (const w of widgets)
     for (const f of hmiFixedDrawCalls(w.source)) errors.push({ file: w.name, message: f.message, line: f.line })
-  return { archives, catalog, errors, typesIncluded: typesIncluded && errors.length === 0 }
+  const included = typesIncluded && errors.length === 0
+  return { archives, catalog, errors, typesIncluded: included, ...(included ? { typesLeftOut: leftOut } : {}) }
 }
 
 /**
@@ -1843,6 +1920,12 @@ export function generateHmiUnit(input: HmiUnitInput): HmiUnitResult {
   const plc = splitPlcTypes(input.plcDeclarations ?? '')
   const widgetLibrary = compileHmiWidgets(input.widgets, libraries, libraryCatalog, plc.types)
   for (const e of widgetLibrary.errors) d.error(e.file, withSkippedLibraryCause(e.message, skipped), e.line)
+  const unusable = widgetLibrary.typesLeftOut?.names ?? []
+  if (unusable.length > 0)
+    d.warn(
+      UNIT,
+      `Widget blocks cannot use ${unusable.join(', ')}: ${unusable.length > 1 ? 'they do' : 'it does'} not compile for the HMI`,
+    )
   if (d.errors.length > 0) return result
   const { archives, catalog } = widgetLibrary
 
@@ -1919,7 +2002,9 @@ export function generateHmiUnit(input: HmiUnitInput): HmiUnitResult {
       plans.map((p) => p.model.name),
       input.settings,
     ),
-    [PLC_FILE]: widgetLibrary.typesIncluded ? plc.rest : (input.plcDeclarations ?? ''),
+    [PLC_FILE]: widgetLibrary.typesIncluded
+      ? `${widgetLibrary.typesLeftOut?.text ?? ''}${plc.rest}`
+      : (input.plcDeclarations ?? ''),
   }
   for (const plan of plans) {
     const screen = expandStructAccess(inOutAsInputs(screenSource(plan)), input.plcVariables, catalog)

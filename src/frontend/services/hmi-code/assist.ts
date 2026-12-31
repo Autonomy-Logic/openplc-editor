@@ -138,9 +138,15 @@ export function attachHmiCodeAssist(options: HmiCodeAssistOptions): { dispose():
   }
 
   const unsubscribe = store.subscribe((s) => s.project.data.hmi, schedule)
+  // What a block can use changed outside the HMI files: the kept catalogue is dropped, then checked anew.
+  const renew = (): void => {
+    lastCatalog = null
+    schedule()
+  }
+  const unsubscribeDataTypes = store.subscribe((s) => s.project.data.dataTypes, renew)
   const unsubscribeLibraries = store.subscribe(
     (s) => projectLibraryNames(s.bundledLibraryNames, s.enabledLibraries).join('\n'),
-    schedule,
+    renew,
   )
   const created = api.editor.onDidCreateModel((model) => {
     if (parseHmiFileUri(model.uri.toString()) !== null) schedule()
@@ -181,6 +187,7 @@ export function attachHmiCodeAssist(options: HmiCodeAssistOptions): { dispose():
       disposed = true
       if (timer) clearTimeout(timer)
       unsubscribe()
+      unsubscribeDataTypes()
       unsubscribeLibraries()
       created.dispose()
       completions.dispose()

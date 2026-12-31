@@ -5,7 +5,7 @@
 import { TrashIcon } from '@radix-ui/react-icons'
 import type { PLCVariable } from '@root/middleware/shared/ports/types'
 import { createColumnHelper, flexRender, getCoreRowModel, useReactTable } from '@tanstack/react-table'
-import { type MouseEvent, useMemo, useState } from 'react'
+import { type MouseEvent, useMemo, useRef, useState } from 'react'
 
 import { useOpenPLCStore } from '../../../../../../store'
 import { buildTypeContext } from '../../../../../../utils/generate-iec-string-to-variables'
@@ -53,15 +53,21 @@ export function WidgetVariablesTable(props: {
   const data = useMemo(() => read?.all ?? [], [read])
   // A refused edit leaves the text as it was: the cells are drawn anew so they show it again.
   const [refused, setRefused] = useState(0)
+  // A cell may make two updates in one tick: each is made from the text the one before it left.
+  const latest = useRef(source)
+  latest.current = source
   const table = useReactTable({
     data,
     columns: COLUMNS,
     getCoreRowModel: getCoreRowModel(),
     meta: {
       variableClasses: WIDGET_VARIABLE_CLASSES,
+      noArrayType: true,
       updateData: (row, column, value) => {
-        const edit = updateWidgetVariable(source, context, row, { [column]: value })
+        const edit = updateWidgetVariable(latest.current, context, row, { [column]: value })
+        if (edit.ok && edit.source === latest.current) return { ok: true }
         const done = props.onEdit(edit)
+        if (done && edit.ok) latest.current = edit.source
         if (!done) setRefused((n) => n + 1)
         return edit.ok ? { ok: done } : { ok: false, title: edit.title ?? 'Not changed', message: edit.message }
       },

@@ -69,6 +69,25 @@ describe('structures on screens', () => {
     )
   })
 
+  it("takes a name the screen declares as its own variable, and leaves a failing data type to the PLC's side", () => {
+    const own = screen('Copy := Pump;').replace('Copy : Motor;', 'Copy : Motor;\n    Pump : Motor;')
+    const project = sampleProject()
+    const result = generateHmiUnit({
+      ...project,
+      resolve: undefined,
+      plcDeclarations: TYPES + 'TYPE\n  Odd : STRUCT\n    Body : Main;\n  END_STRUCT;\nEND_TYPE\n' + PLC_DECLARATIONS,
+      plcVariables: [...project.plcVariables, { path: 'Pump.Running', type: 'BOOL' }],
+      widgets: [...project.widgets, { name: 'Face', source: FACE }],
+      screens: [{ name: 'Plant', source: own }],
+      settings: { ...project.settings, startScreen: 'Plant' },
+    })
+    expect(result.errors).toEqual([])
+    expect(result.sources['Plant.st']).toContain('Copy := Pump;')
+    expect(result.warnings.map((w) => w.message)).toEqual([
+      'Widget blocks cannot use Odd: it does not compile for the HMI',
+    ])
+  })
+
   it('copies a whole structure from and to a PLC variable one value at a time', () => {
     const result = build('Copy := instance0.Main.Pump;\n  IF Copy.Cmd THEN instance0.Main.Pump := Copy; END_IF;')
     expect(result.errors).toEqual([])

@@ -307,7 +307,7 @@ export function hmiPlcVariables(
 
 /**
  * The variables below typed names that are not PLC variables (a widget block's inputs and outputs): each name when
- * its type is elementary, else the structure whole and what `hmiPlcVariables` lists below it.
+ * its type is elementary or no known structure, else the structure whole and what `hmiPlcVariables` lists below it.
  */
 export function hmiVariablesBelow(
   roots: ReadonlyArray<{ path: string; type: string }>,
@@ -343,7 +343,8 @@ export function hmiVariablesBelow(
         }),
       [],
     )
-    if (variables.length === before) variables.push({ path: root.path, type: root.type.trim(), struct: true })
+    // A type that is no structure the lookup knows (an enumeration, an alias, an array) is a plain variable.
+    if (variables.length === before) variables.push({ path: root.path, type: root.type.trim() })
   }
   return variables
 }

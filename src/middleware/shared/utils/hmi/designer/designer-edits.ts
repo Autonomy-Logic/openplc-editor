@@ -318,6 +318,8 @@ export function setBinding(
   if (variable !== null && !/^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*|\[-?\d+(?:,-?\d+)*\])*$/.test(variable))
     return refuse(`${variable} is not a PLC variable`)
   const existing = model.bindings.find((b) => same(b.element, element) && same(b.property, property))
+  if (variable !== null && model.states.some((s) => same(s.element, element) && same(s.property, property)))
+    return refuse(`${property} has conditions: remove them to bind it to a variable`)
   const line = variable === null ? '' : bindingStatement(model, target.name, property, variable)
   if (existing) return ok(applyPatches(source, [{ ...existing.lines, text: line }]))
   if (variable === null) return ok(source)
@@ -363,6 +365,8 @@ export function setStates(
   const existing = model.states.find((s) => same(s.element, element) && same(s.property, property))
   if (spec === null || spec.rows.length === 0)
     return ok(existing ? applyPatches(source, [{ ...existing.lines, text: '' }]) : source)
+  const bound = model.bindings.find((b) => same(b.element, element) && same(b.property, property))
+  if (bound) return refuse(`${property} is bound to ${bound.variable}: unbind it to give it conditions`)
   for (const row of spec.rows) {
     if (!STATE_VARIABLE.test(row.variable)) return refuse(`${row.variable} is not a variable`)
     if (!STATE_OPERATORS.includes(row.operator)) return refuse(`${row.operator} is not a comparison`)

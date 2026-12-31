@@ -308,10 +308,8 @@ describe('hmiVariablesBelow', () => {
       { path: 'Pump.At.X', type: 'REAL' },
       { path: 'Tank', type: 'TankData', struct: true },
       { path: 'Tank.Level', type: 'REAL' },
-      { path: 'Other', type: 'Unknown', struct: true },
+      { path: 'Other', type: 'Unknown' },
     ])
-    expect(hmiVariablesBelow([{ path: 'Pump', type: 'Motor' }], {})).toEqual([
-      { path: 'Pump', type: 'Motor', struct: true },
-    ])
+    expect(hmiVariablesBelow([{ path: 'Pump', type: 'Motor' }], {})).toEqual([{ path: 'Pump', type: 'Motor' }])
   })
 })

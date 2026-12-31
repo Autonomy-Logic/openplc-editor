@@ -9,6 +9,7 @@
 import type { ASTNode, Statement, VariableExpression } from 'strucpp'
 
 import type { HmiPlcVariable } from '../../../../middleware/shared/ports/hmi-preview-types'
+import { HMI_ARRAY_ELEMENTS_MAX, HMI_NESTING_MAX } from '../../../../middleware/shared/utils/hmi/plc-variables'
 import { maskStComments } from '../../../../middleware/shared/utils/hmi/references'
 import { SourceText } from '../../../../middleware/shared/utils/hmi/st-source-text'
 import { loadStrucpp } from '../../library/strucpp-runtime'
@@ -48,6 +49,35 @@ export function splitPlcTypes(declarations: string): { types: string; rest: stri
     at = end
   }
   return { types: types.join('\n'), rest: rest + declarations.slice(at) }
+}
+
+/**
+ * `types`, a text of TYPE blocks, without the blocks that hold one of `lines` (1-based): what stays, what was taken
+ * out, and the first type name of each block taken out.
+ */
+export function dropTypeBlocks(
+  types: string,
+  lines: readonly number[],
+): { kept: string; dropped: string; names: string[] } {
+  const masked = maskStComments(types)
+  const lineAt = (offset: number): number => types.slice(0, offset).split('\n').length
+  let kept = ''
+  let dropped = ''
+  let at = 0
+  const names: string[] = []
+  for (const match of masked.matchAll(TYPE_BLOCK)) {
+    const start = match.index ?? 0
+    const end = start + match[0].length
+    const first = lineAt(start)
+    const last = lineAt(Math.max(start, end - 1))
+    kept += types.slice(at, start)
+    at = end
+    if (lines.some((line) => line >= first && line <= last)) {
+      dropped += types.slice(start, end)
+      names.push(/TYPE\s+([A-Za-z_]\w*)/i.exec(match[0])?.[1] ?? '?')
+    } else kept += types.slice(start, end)
+  }
+  return { kept: kept + types.slice(at), dropped, names }
 }
 
 /** `source` with every VAR_IN_OUT block written as inputs marked `hmi_inout`, on the same lines. */
@@ -128,6 +158,89 @@ export function expandStructAccess(
   variables: readonly HmiPlcVariable[],
   catalog: HmiWidgetCatalog,
 ): string {
+  const isInOut = (type: string, property: string): boolean =>
+    catalog.widgets.get(type.toUpperCase())?.properties.some((p) => p.inOut && p.name.toUpperCase() === property) ??
+    false
+  return rewriteAccess(source, variables, isInOut, false)
+}
+
+/** The in-outs of the widget block `source`, as written, each with the elementary values below it. */
+export function ownInOutVariables(source: string, structs: HmiStructFields): HmiPlcVariable[] {
+  const fb = loadStrucpp().parse(source).ast?.functionBlocks[0]
+  if (!fb) return []
+  return fb.varBlocks
+    .filter((block) => block.blockType === 'VAR_IN_OUT')
+    .flatMap((block) => block.declarations)
+    .flatMap((d) => d.names.flatMap((name) => leavesOf(name, d.type, structs, 0)))
+}
+
+/** The fields of the structures the TYPE blocks `types` declare, by type name in upper case. */
+export function structFieldsOf(types: string): Map<string, StructField[]> {
+  const fields = new Map<string, StructField[]>()
+  if (types.trim() === '') return fields
+  for (const type of loadStrucpp().parse(types).ast?.types ?? []) {
+    if (type.definition.kind !== 'StructDefinition') continue
+    fields.set(
+      type.name.toUpperCase(),
+      type.definition.fields.flatMap((f) => f.names.map((name) => ({ name, type: f.type }))),
+    )
+  }
+  return fields
+}
+
+/** A field of a structure: its name and its declared type. */
+export interface StructField {
+  name: string
+  type: TypeShape
+}
+/** What a declared type says of itself: its name, and its bounds and element type when an array. */
+export interface TypeShape {
+  name: string
+  arrayDimensions?: ReadonlyArray<{ start: unknown; end: unknown }>
+  elementTypeName?: string
+}
+export type HmiStructFields = ReadonlyMap<string, readonly StructField[]>
+
+/** `path`, of type `type`, as the elementary values below it; itself when the type is no structure and no array. */
+function leavesOf(path: string, type: TypeShape, structs: HmiStructFields, depth: number): HmiPlcVariable[] {
+  if (depth > HMI_NESTING_MAX) return []
+  if (type.arrayDimensions && type.arrayDimensions.length > 0) {
+    const element = { name: type.elementTypeName ?? '' }
+    const ranges = type.arrayDimensions.map((d) => [d.start, d.end])
+    if (element.name === '' || !ranges.every((r): r is [number, number] => r.every((n) => typeof n === 'number')))
+      return []
+    let indexes: number[][] = [[]]
+    for (const [low, high] of ranges) {
+      const next: number[][] = []
+      for (const prefix of indexes)
+        for (let i = low; i <= high && next.length < HMI_ARRAY_ELEMENTS_MAX; i++) next.push([...prefix, i])
+      indexes = next
+    }
+    return indexes.flatMap((index) => leavesOf(`${path}[${index.join(',')}]`, element, structs, depth + 1))
+  }
+  const fields = structs.get(type.name.toUpperCase())
+  if (!fields) return [{ path, type: type.name }]
+  return fields.flatMap((f) => leavesOf(`${path}.${f.name}`, f.type, structs, depth + 1))
+}
+
+/**
+ * `source`, a widget block made of parts, with its own in-outs (`own`, from `ownInOutVariables`) bound to the in-outs
+ * of its parts: read every frame and written back when the part changed them. `isInOut` tells an in-out of a type.
+ */
+export function bindOwnInOuts(
+  source: string,
+  own: readonly HmiPlcVariable[],
+  isInOut: (type: string, property: string) => boolean,
+): string {
+  return own.length === 0 ? source : rewriteAccess(source, own, isInOut, true)
+}
+
+function rewriteAccess(
+  source: string,
+  variables: readonly HmiPlcVariable[],
+  isInOut: (type: string, property: string) => boolean,
+  own: boolean,
+): string {
   const strucpp = loadStrucpp()
   const fb = strucpp.parse(source).ast?.functionBlocks[0]
   if (!fb) return source
@@ -139,9 +252,11 @@ export function expandStructAccess(
   const inOutOf = (target: string): boolean => {
     const parts = target.replace(/\s+/g, '').split('.')
     if (parts.length !== 2) return false
-    const info = catalog.widgets.get((elementTypes.get(parts[0].toUpperCase()) ?? '').toUpperCase())
-    return info?.properties.some((p) => p.inOut && p.name.toUpperCase() === parts[1].toUpperCase()) ?? false
+    return isInOut(elementTypes.get(parts[0].toUpperCase()) ?? '', parts[1].toUpperCase())
   }
+  // A name the block declares is the block's own variable, whatever the PLC names: its key matches no PLC path.
+  const plcKey = (path: string): string =>
+    !own && elementTypes.has(path.replace(/\s+/g, '').split(/[.[]/)[0].toUpperCase()) ? '' : pathKey(path)
   const topLevel = new Set<ASTNode>(fb.body)
   const patches: Patch[] = []
   const shadows: string[] = []
@@ -150,8 +265,8 @@ export function expandStructAccess(
     if (!isAssignment(node) || !isVariable(node.target) || !isVariable(node.value)) return
     const target = text.slice(node.target.sourceSpan)
     const value = text.slice(node.value.sourceSpan)
-    const targetKey = pathKey(target)
-    const valueKey = pathKey(value)
+    const targetKey = plcKey(target)
+    const valueKey = plcKey(value)
     const start = text.start(node.sourceSpan)
     let end = text.end(node.sourceSpan)
     const rest = /^\s*;/.exec(source.slice(end))

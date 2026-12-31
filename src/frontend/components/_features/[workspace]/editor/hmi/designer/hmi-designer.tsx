@@ -9,7 +9,6 @@ import { loadHmiPlcLibraries } from '@root/frontend/services/hmi-code/plc-librar
 import { useOpenPLCStore } from '@root/frontend/store'
 import { hmiDesignerEntry } from '@root/frontend/store/slices/hmi-designer'
 import { cn } from '@root/frontend/utils/cn'
-import { serializeDataTypesToST } from '@root/frontend/utils/PLC/data-type-serializer'
 import { hmiPlcDeclarations } from '@root/frontend/utils/PLC/hmi-plc-declarations'
 import { toast } from '@root/frontend/utils/toast'
 import {
@@ -95,6 +94,7 @@ import {
   toWidgetDesign,
   WIDGET_DESIGN_AREA,
   WIDGET_SIZE_DEFAULT,
+  widgetCodeOnlyReason,
   widgetDesignScreen,
   widgetDesignSize,
   widgetInterface,
@@ -229,12 +229,6 @@ export function useProjectRequest(): {
     [hmi, plcVariables, plcDeclarations, projectNames, libraries],
   )
   return { request, ready: plcLibraries !== null, libraryBlocks }
-}
-
-/** The project's data types as ST, which widget blocks may use. */
-function useHmiDataTypes(): string {
-  const dataTypes = useOpenPLCStore((s) => s.project.data.dataTypes)
-  return useMemo(() => serializeDataTypesToST(dataTypes), [dataTypes])
 }
 
 /** The project's widget catalogue; the last good one stays while widget blocks do not compile. */
@@ -417,7 +411,9 @@ function BlockDesigner({ name, kind }: { name: string; kind: 'screen' | 'widget'
     settle,
   )
   const libraryNames = useProjectLibraryNames()
-  const dataTypes = useHmiDataTypes()
+  const liveRequest = useProjectRequest()
+  // The PLC declarations: the catalogue takes its types from the text the build takes them from.
+  const dataTypes = liveRequest.request.plcDeclarations ?? ''
   const { catalog, errors: catalogErrors } = useCatalog(widgetBlocks ?? NO_WIDGET_BLOCKS, libraryNames, dataTypes)
   const targetCapabilities = useTargetCapabilities()
   const isWidget = useCallback((type: string) => catalog.widgets.has(type.toUpperCase()), [catalog])
@@ -426,7 +422,6 @@ function BlockDesigner({ name, kind }: { name: string; kind: 'screen' | 'widget'
     [kind, stored, isWidget],
   )
   const screenName = kind === 'widget' ? widgetDesignScreen(name) : name
-  const liveRequest = useProjectRequest()
   const settledRequest = useSettled(liveRequest.request, settle)
   const projectRequest = useMemo(
     () => ({ request: settledRequest, ready: liveRequest.ready }),
@@ -516,12 +511,21 @@ function BlockDesigner({ name, kind }: { name: string; kind: 'screen' | 'widget'
     builtSource.current = source
     scheduleRebuild()
   }, [entry.view, parsed.ok, source, scheduleRebuild])
-  const builtLibrary = useRef({ widgets: request.widgets, settings: request.settings })
+  // A widget's own edits reach its preview as the screen that shows its drawing: only the other blocks count here.
+  const libraryWidgets = useMemo(
+    () =>
+      request.widgets
+        .filter((w) => kind !== 'widget' || !same(w.name, name))
+        .map((w) => `${w.name}\n${w.source}`)
+        .join('\0'),
+    [request.widgets, kind, name],
+  )
+  const builtLibrary = useRef({ widgets: libraryWidgets, settings: request.settings })
   useEffect(() => {
-    if (builtLibrary.current.widgets === request.widgets && builtLibrary.current.settings === request.settings) return
-    builtLibrary.current = { widgets: request.widgets, settings: request.settings }
+    if (builtLibrary.current.widgets === libraryWidgets && builtLibrary.current.settings === request.settings) return
+    builtLibrary.current = { widgets: libraryWidgets, settings: request.settings }
     scheduleRebuild(true)
-  }, [request.widgets, request.settings, scheduleRebuild])
+  }, [libraryWidgets, request.settings, scheduleRebuild])
 
   const [notice, setNotice] = useState(false)
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -584,15 +588,31 @@ function BlockDesigner({ name, kind }: { name: string; kind: 'screen' | 'widget'
       toast({ title: 'Not grouped', description: result.message, variant: 'fail' })
       return false
     }
-    const boxes = elements.filter((e) => entry.selection.some((s) => same(s, e.name))).map((e) => e.box)
-    const left = Math.min(...boxes.map((b) => b.x))
-    const top = Math.min(...boxes.map((b) => b.y))
+    // The size is taken in the diagram's own units, as the parts are placed, with the pipes that went along.
+    const diagram = diagramOf(model, catalog, result.parts[0])
+    const frame = (diagram && records.frames.get(diagram.name.toUpperCase())) ?? { x: 0, y: 0, scale: 1 }
+    const isPart = (element: string) => result.parts.some((p) => same(p, element))
+    const isPipe = (element: string) =>
+      widgetIsA(catalog, model.elements.find((e) => same(e.name, element))?.type ?? '', 'HmiPipe')
+    const corners = elements
+      .filter((e) => isPart(e.name) && !isPipe(e.name))
+      .flatMap(({ box }) => [
+        { x: box.x, y: box.y },
+        { x: box.x + box.width, y: box.y + box.height },
+      ])
+      .map((p) => toDesign(frame, p))
+    const reach = [
+      ...corners,
+      ...result.parts.flatMap((p) => records.routes.get(p.toUpperCase()) ?? []).map((p) => toDesign(frame, p)),
+    ]
+    const left = Math.min(...corners.map((p) => p.x))
+    const top = Math.min(...corners.map((p) => p.y))
     const sized =
-      boxes.length === 0
+      corners.length === 0
         ? result.widget
         : setWidgetDesignSize(result.widget, {
-            width: Math.ceil(Math.max(...boxes.map((b) => b.x + b.width)) - left),
-            height: Math.ceil(Math.max(...boxes.map((b) => b.y + b.height)) - top),
+            width: Math.ceil(Math.max(...reach.map((p) => p.x)) - left),
+            height: Math.ceil(Math.max(...reach.map((p) => p.y)) - top),
           })
     const created = createHmiFile('widget', widget, { source: sized, background: true })
     if (!created.ok) {
@@ -629,7 +649,9 @@ function BlockDesigner({ name, kind }: { name: string; kind: 'screen' | 'widget'
       entry.selection.flatMap((s) => ancestors(current, s)),
     )
   }, [entry.selection, actions, name, kind])
-  const selected = model?.elements.find((e) => entry.selection.some((s) => same(s, e.name))) ?? null
+  // The first element selected is the one the card edits and the canvas gives its handles.
+  const primary = entry.selection.find((s) => model?.elements.some((e) => same(e.name, s)))
+  const selected = (primary !== undefined && model?.elements.find((e) => same(e.name, primary))) || null
 
   const inspectorActions: InspectorActions = {
     setProperty: (element, property, value) => {
@@ -992,7 +1014,10 @@ function BlockDesigner({ name, kind }: { name: string; kind: 'screen' | 'widget'
                   capabilities={targetCapabilities}
                   leftOut={
                     kind === 'widget'
-                      ? (info) => isContainerType(catalog, info.name) || same(info.name, name)
+                      ? (info) =>
+                          isContainerType(catalog, info.name) ||
+                          same(info.name, name) ||
+                          (info.sources?.length ?? 0) > 0
                       : undefined
                   }
                   onAdd={addFromPalette}
@@ -1160,19 +1185,39 @@ const WIDGET_PANEL = { width: 332, height: 320 }
 const WIDGET_MAX_ZOOM = 8
 
 export function HmiWidgetEditor({ name }: { name: string }) {
-  const base = useOpenPLCStore((s) =>
-    blockBase(s.project.data.hmi?.widgets.find((f) => same(f.name, name))?.source ?? ''),
-  )
+  const written = useOpenPLCStore((s) => s.project.data.hmi?.widgets.find((f) => same(f.name, name))?.source ?? '')
+  const base = blockBase(written)
   const { request } = useProjectRequest()
-  const { catalog } = useCatalog(useSettled(request.widgets, CODE_SETTLE_MS), request.libraries, useHmiDataTypes())
-  return same(base, COMPOSITE_BASE) || widgetIsA(catalog, base, COMPOSITE_BASE) ? (
-    <BlockDesigner name={name} kind='widget' />
-  ) : (
-    <WidgetCodeEditor name={name} />
+  const { catalog } = useCatalog(
+    useSettled(request.widgets, CODE_SETTLE_MS),
+    request.libraries,
+    request.plcDeclarations ?? '',
+  )
+  const composite = same(base, COMPOSITE_BASE) || widgetIsA(catalog, base, COMPOSITE_BASE)
+  const reason = composite ? widgetCodeOnlyReason(written) : null
+  const wanted = composite && reason === null ? 'designer' : 'code'
+  const [shown, setShown] = useState(wanted)
+  const [blurs, setBlurs] = useState(0)
+  const host = useRef<HTMLDivElement>(null)
+  // The editor is not swapped under a code view that is being typed in: a half-typed header would close it.
+  useEffect(() => {
+    if (wanted === shown) return
+    const focused = document.activeElement
+    if (focused && host.current?.contains(focused) && focused.closest('.monaco-editor')) return
+    setShown(wanted)
+  }, [wanted, shown, blurs])
+  return (
+    <div ref={host} className='contents' onBlur={() => setTimeout(() => setBlurs((n) => n + 1))}>
+      {shown === 'designer' ? (
+        <BlockDesigner name={name} kind='widget' />
+      ) : (
+        <WidgetCodeEditor name={name} note={reason} />
+      )}
+    </div>
   )
 }
 
-function WidgetCodeEditor({ name }: { name: string }) {
+function WidgetCodeEditor({ name, note }: { name: string; note: string | null }) {
   const { request, ready } = useProjectRequest()
   const widgetRequest = useMemo(() => ({ ...request, widgetPreview: name }), [request, name])
   const [box, setBox] = useState(WIDGET_START)
@@ -1232,6 +1277,11 @@ function WidgetCodeEditor({ name }: { name: string }) {
           <span className='font-medium opacity-80'>⌘↵</span>
         </button>
       </div>
+      {note !== null && (
+        <p className='font-caption text-xs text-neutral-700 dark:text-neutral-400' data-testid='hmi-widget-code-note'>
+          {note}
+        </p>
+      )}
       <div className='flex min-h-0 flex-1 gap-2'>
         <div className='min-w-0 flex-1'>
           <HmiCodeEditor name={name} kind='widget' onPreview={() => preview.rebuild()} diagnostics={preview.errors} />

@@ -803,6 +803,56 @@ describe('HMI unit generator', () => {
     expect(result.ok).toBe(true)
   })
 
+  it("binds a part's in-out to the widget's own, and refuses a base made of parts and a data widget as a part", () => {
+    const knob = [
+      'FUNCTION_BLOCK Knob EXTENDS HmiElement',
+      '  VAR_IN_OUT',
+      '    Value : REAL;',
+      '  END_VAR',
+      'END_FUNCTION_BLOCK',
+    ].join('\n')
+    const panel = [
+      'FUNCTION_BLOCK Panel EXTENDS HmiComposite',
+      '  VAR_IN_OUT',
+      '    Speed : REAL;',
+      '  END_VAR',
+      '  VAR',
+      '    Dial : Knob := (X := 0, Y := 0);',
+      '  END_VAR',
+      '  Dial.Value := Speed;',
+      'END_FUNCTION_BLOCK',
+    ].join('\n')
+    const project = sampleProject()
+    const archives = loadHmiWidgetLibraries(project.projectLibraries).libraries.map((l) => l.archive)
+    const catalog = buildHmiWidgetCatalog([], project.projectLibraries).catalog
+    const complete = (...sources: string[]) =>
+      completeCompositeWidgets(
+        sources.map((source) => ({ name: /FUNCTION_BLOCK (\w+)/.exec(source)?.[1] ?? '', source })),
+        catalog,
+        archives,
+      )
+    const completed = complete(knob, panel)
+    expect(completed.errors).toEqual([])
+    expect(completed.sources[1].source).toContain(
+      'IF HMI__Bound AND (Dial.Value <> HMI__io0_0) THEN Speed := Dial.Value; ELSE Dial.Value := Speed; END_IF; HMI__io0_0 := Dial.Value;',
+    )
+    const wide = panel.replace('Panel EXTENDS HmiComposite', 'Wide EXTENDS Panel')
+    expect(complete(knob, panel, wide).errors.map((e) => e.message)).toEqual([
+      'a widget made of parts extends HmiComposite itself; Panel is made of parts too',
+    ])
+    expect(
+      complete(knob, panel.replace('Dial : Knob := (X := 0, Y := 0);', 'Dial : Knob; Log : HmiEventLog;')).errors.map(
+        (e) => e.message,
+      ),
+    ).toEqual(['Log: HmiEventLog takes its data from the screen it is on; it cannot be a part'])
+    const result = generateHmiUnit(
+      withScreen(screen('    Unit1 : Panel;'), {
+        widgets: [...project.widgets, { name: 'Knob', source: knob }, { name: 'Panel', source: panel }],
+      }),
+    )
+    expect(messages(result)).toEqual([])
+  })
+
   it('checks containers, parents and pipe ends', () => {
     expect(
       messages(

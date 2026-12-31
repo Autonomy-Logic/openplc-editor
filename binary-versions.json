@@ -4,8 +4,8 @@
     "repository": "Autonomy-Logic/STruCpp"
   },
   "hmi-widgets": {
-    "version": "v1.5.0-rc1",
+    "version": "v1.5.0-rc2",
     "repository": "Autonomy-Logic/openplc-hmi-widgets",
-    "sumsSha256": "e9cd9fbdf95748584f2ea86a6f9c26cd1766defd6ae02e5ff8b3b6884ac76389"
+    "sumsSha256": "dca76fad563eaa2991297fa152407fc7814a5b90ab0cf1f14c04eae6c517aace"
   }
 }

@@ -3,6 +3,7 @@ import {
   addWidgetVariable,
   fromWidgetDesign,
   removeWidgetVariable,
+  widgetCodeOnlyReason,
   setWidgetDesignSize,
   toWidgetDesign,
   WIDGET_DESIGN_AREA,
@@ -26,6 +27,18 @@ END_FUNCTION_BLOCK
 `
 
 describe('a widget made of parts in the designer', () => {
+  it('is edited as code when it extends another widget made of parts or writes its own Build or Run', () => {
+    expect(widgetCodeOnlyReason(UNIT)).toBeNull()
+    expect(widgetCodeOnlyReason(UNIT.replace('EXTENDS HmiComposite', 'EXTENDS Dosing'))).toBe(
+      'It extends Dosing, itself made of parts, which the build refuses: extend HmiComposite.',
+    )
+    expect(
+      widgetCodeOnlyReason(
+        UNIT.replace('  Tank.Value', '  METHOD PROTECTED OVERRIDE Run : BOOL\n  END_METHOD\n  Tank.Value'),
+      ),
+    ).toBe('It writes its own Run method, so it is edited as code.')
+  })
+
   it('is shown as a screen whose diagram holds its parts, on the same lines, and written back unchanged', () => {
     const design = toWidgetDesign(UNIT, isWidget)
     expect(design.split('\n')).toHaveLength(UNIT.split('\n').length)
@@ -106,6 +119,10 @@ describe('a widget made of parts in the designer', () => {
     expect(removeWidgetVariable(UNIT.replace('Level : REAL;', 'Level, Limit : REAL;'), 'Level')).toEqual({
       ok: false,
       message: 'Level is declared with others: remove it in the code view.',
+    })
+    expect(removeWidgetVariable(UNIT.replace('Level : REAL;', 'Level : REAL; Limit : REAL;'), 'level')).toEqual({
+      ok: true,
+      source: UNIT.replace('Level : REAL;', 'Limit : REAL;'),
     })
     expect(removeWidgetVariable(UNIT, 'Tank')).toEqual({
       ok: false,

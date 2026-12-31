@@ -5,6 +5,7 @@
  */
 import { parse } from 'strucpp'
 
+import { maskStComments } from '../references'
 import { SourceText } from '../st-source-text'
 import { removeProperty, setProperty } from './designer-edits'
 import { parseDesignerBlock } from './designer-model'
@@ -72,6 +73,19 @@ export function setWidgetDesignSize(source: string, size: WidgetDesignSize | nul
 /** The block `source` extends, as written; empty when it extends none. */
 export function blockBase(source: string): string {
   return HEADER.exec(source)?.[4] ?? ''
+}
+
+/**
+ * Why the widget block `source`, made of parts, is edited as code and not drawn: it extends another widget made of
+ * parts, or writes the Build or Run the build generates. Null when the designer edits it.
+ */
+export function widgetCodeOnlyReason(source: string): string | null {
+  const base = blockBase(source)
+  if (!same(base, COMPOSITE_BASE))
+    return `It extends ${base}, itself made of parts, which the build refuses: extend ${COMPOSITE_BASE}.`
+  const method = /\bMETHOD\b[^\n;:]*?\b(BUILD|RUN)\s*:/i.exec(maskStComments(source))?.[1]
+  if (method === undefined) return null
+  return `It writes its own ${method.toUpperCase() === 'BUILD' ? 'Build' : 'Run'} method, so it is edited as code.`
 }
 
 /** The screen that shows the parts of the widget block `source` on a diagram; `source` itself when it cannot be read. */
@@ -223,8 +237,15 @@ export function removeWidgetVariable(source: string, name: string): WidgetInterf
     if (!declaration) continue
     if (declaration.names.length > 1)
       return { ok: false, message: `${name} is declared with others: remove it in the code view.` }
-    let start = lineStart(source, text.start(declaration.sourceSpan))
-    const end = lineEnd(source, source.indexOf(';', text.end(declaration.sourceSpan) - 1))
+    const from = text.start(declaration.sourceSpan)
+    const semicolon = source.indexOf(';', text.end(declaration.sourceSpan) - 1)
+    let start = lineStart(source, from)
+    const end = lineEnd(source, semicolon)
+    // Another declaration on the same line stays: only this one and the spaces after it go.
+    if (source.slice(start, from).trim() !== '' || source.slice(semicolon + 1, end).trim() !== '') {
+      const rest = source.slice(semicolon + 1)
+      return { ok: true, source: `${source.slice(0, from)}${rest.slice(rest.length - rest.trimStart().length)}` }
+    }
     while (start > 0) {
       const previous = lineStart(source, start - 1)
       if (!PRAGMA_LINE.test(source.slice(previous, start - 1))) break

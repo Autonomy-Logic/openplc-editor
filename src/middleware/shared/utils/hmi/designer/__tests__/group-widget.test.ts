@@ -84,6 +84,14 @@ END_FUNCTION_BLOCK
     expect(group(['Feed'])).toEqual({ ok: false, message: 'Line names Feed: add it to the group, or take Feed out.' })
   })
 
+  it('refuses a data widget, which only a screen can feed', () => {
+    const fed = PLANT.replace('    Go :', "    Log : HmiEventLog := (Parent := 'Area', X := 0, Y := 300);\n    Go :")
+    expect(group(['Tank', 'Log'], fed)).toEqual({
+      ok: false,
+      message: 'Log takes its data from the screen it is on: it cannot be a part of a widget.',
+    })
+  })
+
   it('refuses a group that is empty, holds a container, spans containers or is not placed on a diagram', () => {
     const mixed = `FUNCTION_BLOCK Mixed EXTENDS HmiScreen
   VAR

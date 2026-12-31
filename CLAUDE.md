@@ -862,7 +862,9 @@ load does not. A run keeps at most as many interpreters as fit in half of the co
 - **Widgets made of parts:** a widget block that extends `HmiComposite` declares other elements as its parts, placed
   at X and Y and scaled with the widget's box. The HMI build completes it like a screen (`completeCompositeWidgets`:
   a generated Build adds the parts, the block's code becomes Run) and refuses a part named like a member of its base
-  blocks. The designer edits it as a screen whose one diagram holds the parts (`designer/widget-design.ts`,
+  blocks, a base other than `HmiComposite` itself that is made of parts, and a data widget (`hmi_source`) as a part. A
+  part's in-out assigned from the widget's own in-out is read every frame and written back when the part changed it
+  (`bindOwnInOuts`). A block that writes its own Build or Run opens in the code editor (`widgetCodeOnlyReason`). The designer edits it as a screen whose one diagram holds the parts (`designer/widget-design.ts`,
   `toWidgetDesign` and back). Its drawing has a size (`hmi_size` pragma, 8 to 4096 per side, set on the widget's
   card), and the card lists its variables with the cells of the POU variables table (`widget-variables.tsx` over
   `designer/widget-variables-edit.ts`; classes input, in-out, output and local). A block with another base
@@ -875,7 +877,8 @@ load does not. A run keeps at most as many interpreters as fit in half of the co
 - **Structures in the HMI:** `unit/struct-access.ts` turns a whole-structure assignment between a screen and a PLC
   path into one per field, and every `VAR_IN_OUT` of a widget into an input marked `hmi_inout`: a screen statement
   `Element.InOut := <PLC path>;` reads the variable and writes back each field the widget's code changed. The
-  project's data types compile with its widget blocks (`hmi_types`). `e2e/hmi-struct-binding.spec.ts` covers it.
+  project's data types compile with its widget blocks (`hmi_types`); a type that does not compile there is left to the
+  PLC declarations, with a warning naming it. `e2e/hmi-struct-binding.spec.ts` covers it.
 - **Diagrams and pipes:** a diagram draws its children at the size they have and never scales by itself (only one
   with both `DesignW` and `DesignH` scales). A selected pipe offers `Points` (8 to 128) spots to drag; the dragged
   shape is its `Path`. Containers keep their children in lists, so no count is limited.

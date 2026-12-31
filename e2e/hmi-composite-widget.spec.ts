@@ -163,6 +163,13 @@ test.describe('HMI widgets made of widgets', () => {
       await nameField.press('Tab')
       await expect(page.getByTestId('hmi-widget-variable-row-Alarm'), 'the variable under its new name').toBeVisible()
       await expect(page.getByTestId('hmi-widget-variable-type-Alarm')).toContainText('BOOL')
+      const classCell = page.getByTestId('hmi-widget-variable-class-Alarm')
+      for (const picked of ['Output', 'Input']) {
+        await classCell.getByRole('combobox').click()
+        await page.getByRole('option', { name: picked, exact: true }).click()
+        await page.waitForTimeout(500)
+        await expect(classCell, `the class stays ${picked}`).toContainText(new RegExp(picked, 'i'))
+      }
       await page.waitForTimeout(2000)
       await waitFor(page, 'the preview with the variable', async () => (await status(page)).startsWith('ready'), 60000)
       await page.screenshot({ path: join(F.shots, 'widget-variables-card.png') })

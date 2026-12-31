@@ -41,6 +41,8 @@ export interface HmiBlockModel {
   references: ReadonlySet<string>
   /** Every `Element.Member` the block's body or methods assign, upper-case, where Element is a variable of the block. */
   assigned: ReadonlySet<string>
+  /** Upper-case names of every variable the block declares, elements included. */
+  declared: ReadonlySet<string>
   /** Upper-case names of the block's methods. */
   methods: ReadonlySet<string>
   /** Offset where generated methods are inserted: after the declarations, before methods and body. */
@@ -173,7 +175,7 @@ function modelOf(
   const firstAfter = [...fb.methods.map((m) => m.sourceSpan), ...fb.body.map((s) => s.sourceSpan)]
     .map((span) => text.start(span))
     .sort((a, b) => a - b)[0]
-  const end = text.text.toUpperCase().lastIndexOf('END_FUNCTION_BLOCK', text.end(fb.sourceSpan))
+  const end = lastBlockEnd(text.text, text.end(fb.sourceSpan))
   const model: HmiBlockModel = {
     name: text.slice(fb.sourceSpan).match(/FUNCTION_BLOCK\s+(?:(?:ABSTRACT|FINAL)\s+)?([A-Za-z_]\w*)/i)?.[1] ?? fb.name,
     extends: fb.extends ?? '',
@@ -181,6 +183,7 @@ function modelOf(
     bindings,
     references,
     assigned,
+    declared: locals,
     methods: new Set(fb.methods.map((m) => m.name.toUpperCase())),
     insertAt: lastVar ? text.end(lastVar.sourceSpan) : (firstAfter ?? end),
     bodyEnd: end,
@@ -215,4 +218,14 @@ export function parseHmiBlock(source: string, isWidgetType: (type: string) => bo
   if (unit.functionBlocks.length !== 1 || others > 0)
     return { ok: false, errors: ['the file must declare exactly one FUNCTION_BLOCK and nothing else'] }
   return { ok: true, model: modelOf(unit.functionBlocks[0], new SourceText(source), isWidgetType) }
+}
+
+/** Where the last END_FUNCTION_BLOCK that starts at or before `from` starts in `source`, in any case; -1 without one. */
+function lastBlockEnd(source: string, from: number): number {
+  let found = -1
+  for (const match of source.matchAll(/END_FUNCTION_BLOCK/gi)) {
+    if (match.index > from) break
+    found = match.index
+  }
+  return found
 }

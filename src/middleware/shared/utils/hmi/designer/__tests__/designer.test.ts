@@ -676,4 +676,28 @@ describe('designer bindings to nested variables', () => {
     expect(gone.ok && gone.source).not.toContain('Level.Fill')
     expect(setStates(SCREEN, parse(SCREEN), 'Level', 'Fill', { ...spec, otherwise: 'a; b' }).ok).toBe(false)
   })
+
+  it('copies conditions with their element, and keeps a property either bound or with conditions', () => {
+    const spec = {
+      rows: [{ variable: 'instance0.Main.Level', operator: '>=' as const, operand: '8.0', value: 'COLOR.Danger' }],
+      otherwise: 'COLOR.Fill',
+    }
+    const withStates = edited(setStates(SCREEN, parse(SCREEN), 'Level', 'Fill', spec))
+    const model = parse(withStates)
+    const clip = parseDesignerClipboard(JSON.parse(JSON.stringify(copyElements(model, ['Level']))))
+    if (!clip) throw new Error('nothing copied')
+    const pasted = parse(edited(pasteElements(withStates, model, clip, 'Col')))
+    expect(pasted.states.map((s) => [s.element, s.property, s.rows])).toEqual([
+      ['Level', 'Fill', spec.rows],
+      ['Level1', 'Fill', spec.rows],
+    ])
+    expect(setBinding(withStates, model, 'Level', 'Fill', 'instance0.Main.Tone')).toEqual({
+      ok: false,
+      message: 'Fill has conditions: remove them to bind it to a variable',
+    })
+    expect(setStates(SCREEN, parse(SCREEN), 'Level', 'Value', spec)).toEqual({
+      ok: false,
+      message: 'Value is bound to instance0.Main.Level: unbind it to give it conditions',
+    })
+  })
 })

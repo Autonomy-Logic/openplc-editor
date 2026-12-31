@@ -35,6 +35,8 @@ declare module '@tanstack/react-table' {
     updateData: (rowIndex: number, columnId: string, value: unknown) => ProjectResponse
     /** The classes the Class cell offers; every class when absent. */
     variableClasses?: readonly string[]
+    /** The Type cell leaves the Array entry out: the table is not a POU's, which the array dialog edits. */
+    noArrayType?: boolean
   }
 }
 

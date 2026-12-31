@@ -13,7 +13,7 @@ import { type DesignerElement, type DesignerModel, parseDesignerBlock } from './
 import { COMPOSITE_BASE } from './widget-design'
 
 export type GroupResult =
-  | { ok: true; screen: string; widget: string; instance: string }
+  | { ok: true; screen: string; widget: string; instance: string; parts: string[] }
   | { ok: false; message: string }
 
 const same = (a: string, b: string): boolean => a.toUpperCase() === b.toUpperCase()
@@ -61,6 +61,8 @@ function memberOf(
   const input = info.properties.find((p) => same(p.name, written))
   if (!input) return `${part.name}.${written} is not an input or output of ${info.name}`
   const type = input.kind === 'string' && input.maxLength ? `STRING(${input.maxLength})` : input.type
+  // The widget's build binds a part's in-out to the widget's own: read every frame, written back when changed.
+  if (input.inOut) return { part, name, kind: 'inout', type: input.type }
   const twoWay = info.twoWay
   const bound = model.bindings.find((b) => same(b.element, part.name) && same(b.property, written))?.variable
   const variable = bound ? variables.find((v) => same(v.path, bound.replace(/\s+/g, ''))) : undefined
@@ -109,6 +111,8 @@ export function groupIntoWidget(
   for (const e of parts) {
     if (e.locked) return refuse(`${e.name} is edited in the code view: ${e.locked}`)
     if (isContainerType(catalog, e.type)) return refuse(`${e.name} is a container: a widget's parts are placed freely.`)
+    if ((infoOf(e)?.sources?.length ?? 0) > 0)
+      return refuse(`${e.name} takes its data from the screen it is on: it cannot be a part of a widget.`)
     if (!same(e.parent ?? '', parts[0].parent ?? ''))
       return refuse('The elements to group must be in the same container.')
     const outside = referencesOf(e, infoOf(e)).find((name) => !picked(name))
@@ -205,5 +209,5 @@ export function groupIntoWidget(
   let screen = source
   for (const p of [...patches].sort((a, b) => b.start - a.start || b.end - a.end))
     screen = screen.slice(0, p.start) + p.text + screen.slice(p.end)
-  return { ok: true, screen, widget, instance }
+  return { ok: true, screen, widget, instance, parts: parts.map((e) => e.name) }
 }
