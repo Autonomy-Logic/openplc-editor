@@ -843,6 +843,8 @@ describe('HMI unit generator', () => {
     const inRun = complete(knob, panel.replace('  Dial.Value := Speed;', run)).sources[1].source
     expect(inRun).toContain(bound)
     expect(inRun).toContain('Run := TRUE; HMI__Bound := TRUE;')
+    const many = panel.replace('Speed : REAL;', 'Speeds : ARRAY[0..63] OF REAL;').replace(':= Speed;', ':= Speeds[40];')
+    expect(complete(knob, many).sources[1].source).toContain('THEN Speeds[40] := Dial.Value;')
     const wide = panel.replace('Panel EXTENDS HmiComposite', 'Wide EXTENDS Panel')
     expect(complete(knob, panel, wide).errors.map((e) => e.message)).toEqual([
       'a widget made of parts extends HmiComposite itself; Panel is made of parts too',

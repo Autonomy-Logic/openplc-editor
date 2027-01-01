@@ -217,6 +217,24 @@ function wholeLeaves(key: string, listed: readonly Leaf[], cuts: readonly HmiPlc
   return leaves.length > HMI_TRANSFER_VALUES_MAX ? `it holds more than ${HMI_TRANSFER_VALUES_MAX} values` : leaves
 }
 
+/**
+ * `key` with every index past the listed elements of a cut array replaced by the array's first one: the listed path
+ * of the same shape. Itself when no cut array holds it, or an index is outside the array's bounds.
+ */
+function listedKey(key: string, cuts: readonly HmiPlcCut[]): string {
+  let out = key
+  for (const cut of [...cuts].sort((a, b) => a.path.length - b.path.length)) {
+    const cutKey = pathKey(cut.path)
+    if (!cut.ranges || !out.startsWith(`${cutKey}[`)) continue
+    const index = /^\[(-?\d+(?:,-?\d+)*)\]/.exec(out.slice(cutKey.length))
+    const tuple = index?.[1].split(',').map(Number) ?? []
+    if (!index || tuple.length !== cut.ranges.length) continue
+    if (!cut.ranges.every(([low, high], i) => tuple[i] >= low && tuple[i] <= high)) continue
+    out = `${cutKey}[${cut.ranges.map(([low]) => low).join(',')}]${out.slice(cutKey.length + index[0].length)}`
+  }
+  return out
+}
+
 /** Takes the reason a statement cannot be compiled as written. */
 export type HmiAccessReport = (message: string) => void
 
@@ -369,7 +387,8 @@ function rewriteAccess(
   const wholeOf = (key: string, path: string): Leaf[] | undefined => {
     if (key === '') return undefined
     if (wholes.has(key)) return wholes.get(key)
-    const leaves = wholeLeaves(key, below.get(key) ?? [], cuts)
+    const listed = listedKey(key, cuts)
+    const leaves = wholeLeaves(listed, below.get(listed) ?? [], cuts)
     if (typeof leaves === 'string') report(`${path.replace(/\s+/g, '')} cannot be copied whole: ${leaves}`)
     const whole = typeof leaves === 'string' || leaves.length === 0 ? undefined : leaves
     wholes.set(key, whole)
@@ -396,7 +415,7 @@ function rewriteAccess(
     const rest = /^\s*;/.exec(source.slice(end))
     if (rest) end += rest[0].length
     const lines = '\n'.repeat(source.slice(start, end).split('\n').length - 1)
-    const whole = exact.get(valueKey)
+    const whole = exact.get(listedKey(valueKey, cuts))
     const read = wholeOf(valueKey, value)
     const leaves: Leaf[] | undefined = read ?? (whole ? [{ suffix: '', variable: whole }] : undefined)
     if (leaves && topLevel.has(node) && inOutOf(target)) {

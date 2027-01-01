@@ -31,6 +31,7 @@ import {
   HMI_ARRAY_ELEMENTS_MAX,
   HMI_NESTING_MAX,
   hmiLibraryBlocksOfArchives,
+  type HmiStructPin,
 } from '@root/middleware/shared/utils/hmi/plc-variables'
 import { maskStComments } from '@root/middleware/shared/utils/hmi/references'
 import { hmiReservedName } from '@root/middleware/shared/utils/hmi/reserved-names'
@@ -83,6 +84,7 @@ import {
   ownInOutVariables,
   splitPlcTypes,
   structFieldsOf,
+  type TypeShape,
 } from './struct-access'
 import { type HmiElementLimit, hmiElementLimit, hmiLiteralOf, type HmiWriteLimit } from './write-limits'
 
@@ -464,6 +466,16 @@ function unlistedReason(path: string): string {
   return `function blocks and structs are listed ${HMI_NESTING_MAX} levels deep, without in-outs and internal variables`
 }
 
+/** A library structure's field as a declared type: an array field with its bounds and the type of its elements. */
+function structPinShape(field: HmiStructPin): TypeShape {
+  if (!field.array) return { name: field.type }
+  const arrayDimensions = field.array.dimensions.map(({ dimension }) => {
+    const bounds = /^\s*(-?\d+)\s*\.\.\s*(-?\d+)\s*$/.exec(dimension)
+    return bounds ? { start: Number(bounds[1]), end: Number(bounds[2]) } : { start: undefined, end: undefined }
+  })
+  return { name: field.type, arrayDimensions, elementTypeName: field.array.element }
+}
+
 /** Typed write-back of `Element.Value := Variable;` for two-way widgets. */
 function writeBacks(
   plan: ScreenPlan,
@@ -688,7 +700,9 @@ export function completeCompositeWidgets(
   const errors: HmiDiagnostic[] = []
   const structs = new Map([
     ...[...hmiLibraryBlocksOfArchives(archives)].flatMap(([name, block]) =>
-      block.struct ? [[name, block.struct.fields.map((f) => ({ name: f.name, type: { name: f.type } }))] as const] : [],
+      block.struct
+        ? [[name, block.struct.fields.map((f) => ({ name: f.name, type: structPinShape(f) }))] as const]
+        : [],
     ),
     ...structFieldsOf(types),
   ])
