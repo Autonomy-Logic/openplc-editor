@@ -836,6 +836,13 @@ describe('HMI unit generator', () => {
     expect(completed.sources[1].source).toContain(
       'IF HMI__Bound AND (Dial.Value <> HMI__io0_0) THEN Speed := Dial.Value; ELSE Dial.Value := Speed; END_IF; HMI__io0_0 := Dial.Value;',
     )
+    const bound = 'IF HMI__Bound AND (Dial.Value <> HMI__io0_0) THEN Speed := Dial.Value;'
+    const child = 'FUNCTION_BLOCK Child EXTENDS Knob\nEND_FUNCTION_BLOCK'
+    expect(complete(knob, child, panel.replace('Dial : Knob', 'Dial : Child')).sources[2].source).toContain(bound)
+    const run = '  METHOD PROTECTED OVERRIDE Run : BOOL\n    Dial.Value := Speed;\n    Run := TRUE;\n  END_METHOD'
+    const inRun = complete(knob, panel.replace('  Dial.Value := Speed;', run)).sources[1].source
+    expect(inRun).toContain(bound)
+    expect(inRun).toContain('Run := TRUE; HMI__Bound := TRUE;')
     const wide = panel.replace('Panel EXTENDS HmiComposite', 'Wide EXTENDS Panel')
     expect(complete(knob, panel, wide).errors.map((e) => e.message)).toEqual([
       'a widget made of parts extends HmiComposite itself; Panel is made of parts too',

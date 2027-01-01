@@ -436,6 +436,7 @@ export function libraryBuildFromTranspiledSt(
         writtenWidgets,
         widgetLibraries.catalog,
         widgetLibraries.libraries.map((l) => l.archive),
+        split.files.get('_types.st') ?? '',
       )
     : { sources: [], errors: [] }
   const widgetSources = completedWidgets.sources.map((w) => ({ fileName: `${w.name}.st`, source: w.source }))

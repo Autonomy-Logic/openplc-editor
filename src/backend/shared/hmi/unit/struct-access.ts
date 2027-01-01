@@ -55,8 +55,9 @@ export function splitPlcTypes(declarations: string): { types: string; rest: stri
 }
 
 /**
- * `types`, a text of TYPE blocks, without the blocks that hold one of `lines` (1-based): what stays, what was taken
- * out, and the first type name of each block taken out.
+ * `types`, a text of TYPE blocks, without the type declarations that hold one of `lines` (1-based): what stays, what
+ * was taken out, each in a TYPE block of its own, and their names. A line of a block outside its declarations takes
+ * the whole block out.
  */
 export function dropTypeBlocks(
   types: string,
@@ -64,6 +65,14 @@ export function dropTypeBlocks(
 ): { kept: string; dropped: string; names: string[] } {
   const masked = maskStComments(types)
   const lineAt = (offset: number): number => types.slice(0, offset).split('\n').length
+  const text = new SourceText(types)
+  const declared = (loadStrucpp().parse(types).ast?.types ?? []).map((type) => ({
+    start: text.start(type.sourceSpan),
+    end: text.end(type.sourceSpan),
+    first: type.sourceSpan.startLine,
+    last: type.sourceSpan.endLine,
+  }))
+  const nameOf = (declaration: string): string => /^\s*([A-Za-z_]\w*)/.exec(declaration)?.[1] ?? '?'
   let kept = ''
   let dropped = ''
   let at = 0
@@ -75,10 +84,27 @@ export function dropTypeBlocks(
     const last = lineAt(Math.max(start, end - 1))
     kept += types.slice(at, start)
     at = end
-    if (lines.some((line) => line >= first && line <= last)) {
+    const hit = lines.filter((line) => line >= first && line <= last)
+    if (hit.length === 0) {
+      kept += types.slice(start, end)
+      continue
+    }
+    const inside = declared.filter((d) => d.start >= start && d.end <= end)
+    const failing = inside.filter((d) => hit.some((line) => line >= d.first && line <= d.last))
+    const stray = hit.some((line) => !inside.some((d) => line >= d.first && line <= d.last))
+    if (stray || failing.length === inside.length) {
       dropped += types.slice(start, end)
-      names.push(/TYPE\s+([A-Za-z_]\w*)/i.exec(match[0])?.[1] ?? '?')
-    } else kept += types.slice(start, end)
+      names.push(...(inside.length > 0 ? inside.map((d) => nameOf(types.slice(d.start, d.end))) : ['?']))
+      continue
+    }
+    let from = start
+    for (const d of failing) {
+      kept += types.slice(from, d.start)
+      from = d.end
+      dropped += `TYPE\n  ${types.slice(d.start, d.end)}\nEND_TYPE\n`
+      names.push(nameOf(types.slice(d.start, d.end)))
+    }
+    kept += types.slice(from, end)
   }
   return { kept: kept + types.slice(at), dropped, names }
 }
@@ -216,6 +242,13 @@ export function expandStructAccess(
   return rewriteAccess(source, variables, isInOut, false, cuts, report)
 }
 
+/** The names of the in-outs the widget block `source` declares itself, upper case. */
+export function inOutNames(source: string): Set<string> {
+  const fb = loadStrucpp().parse(source).ast?.functionBlocks[0]
+  const blocks = fb?.varBlocks.filter((block) => block.blockType === 'VAR_IN_OUT') ?? []
+  return new Set(blocks.flatMap((block) => block.declarations.flatMap((d) => d.names.map((n) => n.toUpperCase()))))
+}
+
 /**
  * The in-outs of the widget block `source`, as written, each with the elementary values below it; `cuts` takes those
  * whose values cannot all be told.
@@ -226,9 +259,7 @@ export function ownInOutVariables(source: string, structs: HmiStructFields, cuts
   return fb.varBlocks
     .filter((block) => block.blockType === 'VAR_IN_OUT')
     .flatMap((block) => block.declarations)
-    .flatMap((d) =>
-      d.names.flatMap((name) => leavesOf(name, d.type, structs, 0, cuts, { left: HMI_TRANSFER_VALUES_MAX + 1 })),
-    )
+    .flatMap((d) => d.names.flatMap((name) => leavesOf(name, d.type, structs, 0, cuts)))
 }
 
 /** The fields of the structures the TYPE blocks `types` declare, by type name in upper case. */
@@ -265,10 +296,7 @@ function leavesOf(
   structs: HmiStructFields,
   depth: number,
   cuts: HmiPlcCut[],
-  budget: { left: number },
 ): HmiPlcVariable[] {
-  // One value past the limit is enough for the statement that copies it to be refused.
-  if (budget.left <= 0) return []
   if (depth > HMI_NESTING_MAX) {
     cuts.push({ path })
     return []
@@ -280,16 +308,22 @@ function leavesOf(
       cuts.push({ path })
       return []
     }
-    return indexesOf(ranges, HMI_TRANSFER_VALUES_MAX + 1).flatMap((index) =>
-      leavesOf(`${path}[${index.join(',')}]`, element, structs, depth + 1, cuts, budget),
-    )
+    // Listed as the PLC's arrays are: the first elements, and the bounds for a whole copy to take the others.
+    if (ranges.reduce((n, [low, high]) => n * (high - low + 1), 1) > HMI_ARRAY_ELEMENTS_MAX) cuts.push({ path, ranges })
+    const leaves: HmiPlcVariable[] = []
+    for (const index of indexesOf(ranges, HMI_ARRAY_ELEMENTS_MAX)) {
+      leaves.push(...leavesOf(`${path}[${index.join(',')}]`, element, structs, depth + 1, cuts))
+      // An element with no value: the others have none either, and one report covers the array.
+      if (leaves.length === 0) {
+        cuts.push({ path })
+        return []
+      }
+    }
+    return leaves
   }
   const fields = structs.get(type.name.toUpperCase())
-  if (!fields) {
-    budget.left--
-    return [{ path, type: type.name }]
-  }
-  return fields.flatMap((f) => leavesOf(`${path}.${f.name}`, f.type, structs, depth + 1, cuts, budget))
+  if (!fields) return [{ path, type: type.name }]
+  return fields.flatMap((f) => leavesOf(`${path}.${f.name}`, f.type, structs, depth + 1, cuts))
 }
 
 /**
@@ -341,7 +375,13 @@ function rewriteAccess(
     wholes.set(key, whole)
     return whole
   }
-  const topLevel = new Set<ASTNode>(fb.body)
+  // What runs every frame: the block's code, and in a widget block the statements of a Run it writes itself.
+  const frames: ASTNode[][] = [
+    fb.body,
+    ...(own ? fb.methods.filter((m) => m.name.toUpperCase() === 'RUN') : []).map((m) => m.body),
+  ]
+  const topLevel = new Set<ASTNode>(frames.flat())
+  const bound = new Set<ASTNode>()
   const patches: Patch[] = []
   const shadows: string[] = []
   let bindings = 0
@@ -361,6 +401,7 @@ function rewriteAccess(
     const leaves: Leaf[] | undefined = read ?? (whole ? [{ suffix: '', variable: whole }] : undefined)
     if (leaves && topLevel.has(node) && inOutOf(target)) {
       const id = bindings++
+      bound.add(node)
       const statements = leaves.map((leaf, i) => {
         const t = `${target}${leaf.suffix}`
         const v = `${value}${leaf.suffix}`
@@ -387,16 +428,20 @@ function rewriteAccess(
   if (patches.length === 0) return source
   if (bindings > 0) {
     const lastVar = fb.varBlocks[fb.varBlocks.length - 1]
-    const lastStatement = fb.body[fb.body.length - 1]
-    if (!lastVar || !lastStatement) return source
+    if (!lastVar) return source
     const declareAt = text.end(lastVar.sourceSpan)
     patches.push({ start: declareAt, end: declareAt, text: ` VAR ${BOUND_FLAG} : BOOL; ${shadows.join(' ')} END_VAR` })
-    let flagAt = text.end(lastStatement.sourceSpan)
-    const semicolon = /^\s*;/.exec(source.slice(flagAt))
-    if (semicolon) flagAt += semicolon[0].length
-    const lastPatch = patches.find((p) => p.start <= flagAt && p.end >= flagAt && p.start !== p.end)
-    if (lastPatch) lastPatch.text += ` ${BOUND_FLAG} := TRUE;`
-    else patches.push({ start: flagAt, end: flagAt, text: ` ${BOUND_FLAG} := TRUE;` })
+    // The flag is set after the last statement of each code that holds a binding.
+    for (const frame of frames) {
+      const lastStatement = frame[frame.length - 1]
+      if (!lastStatement || !frame.some((statement) => bound.has(statement))) continue
+      let flagAt = text.end(lastStatement.sourceSpan)
+      const semicolon = /^\s*;/.exec(source.slice(flagAt))
+      if (semicolon) flagAt += semicolon[0].length
+      const lastPatch = patches.find((p) => p.start <= flagAt && p.end >= flagAt && p.start !== p.end)
+      if (lastPatch) lastPatch.text += ` ${BOUND_FLAG} := TRUE;`
+      else patches.push({ start: flagAt, end: flagAt, text: ` ${BOUND_FLAG} := TRUE;` })
+    }
   }
   return applyPatches(source, patches)
 }

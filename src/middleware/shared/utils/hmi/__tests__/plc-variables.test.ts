@@ -356,4 +356,35 @@ describe('hmiPlcListing', () => {
       { path: 'instance0.Main.Mode' },
     ])
   })
+
+  it('lists the elements of an array field of a library structure', () => {
+    const blocks = hmiLibraryBlocksOfArchives([
+      {
+        manifest: {
+          functionBlocks: [],
+          types: [
+            {
+              name: 'MOTOR',
+              kind: 'struct',
+              fields: [
+                { name: 'X', type: 'REAL' },
+                {
+                  name: 'BUF',
+                  type: '__INLINE_ARRAY_REAL',
+                  arrayDimensions: [{ start: 0, end: 1 }],
+                  elementTypeName: 'REAL',
+                },
+              ],
+            },
+          ],
+        },
+      },
+    ])
+    expect(hmiVariablesBelow([{ path: 'M', type: 'Motor' }], {}, blocks).map((x) => x.path)).toEqual([
+      'M',
+      'M.X',
+      'M.BUF[0]',
+      'M.BUF[1]',
+    ])
+  })
 })

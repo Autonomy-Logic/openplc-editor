@@ -79,6 +79,7 @@ import {
   expandStructAccess,
   HMI_TYPES_FILE,
   inOutAsInputs,
+  inOutNames,
   ownInOutVariables,
   splitPlcTypes,
   structFieldsOf,
@@ -476,9 +477,10 @@ function writeBacks(
     const widget: HmiWidgetInfo | undefined = element ? catalog.widgets.get(element.type.toUpperCase()) : undefined
     const twoWay = widget?.twoWay
     if (!twoWay || twoWay.value.toUpperCase() !== b.property.toUpperCase()) continue
+    // A variable of the block itself (a widget's own, on the screen that shows its drawing) is no PLC variable,
+    // whatever the PLC names.
+    if (plan.model.declared.has(b.variable.split(/[.[]/)[0].trim().toUpperCase())) continue
     const variable = variables.get(shortPath(b.variable))
-    // A variable of the block itself (a widget's own, on the screen that shows its drawing) is no PLC variable.
-    if (!variable && plan.model.declared.has(b.variable.split(/[.[]/)[0].trim().toUpperCase())) continue
     if (!variable) {
       d.error(
         plan.file.name,
@@ -695,16 +697,23 @@ export function completeCompositeWidgets(
     widgets.map((w) => [
       w.name.toUpperCase(),
       {
-        inOuts: new Set(ownInOutVariables(w.source, new Map()).map((v) => v.path.toUpperCase())),
+        inOuts: inOutNames(w.source),
         fed: /\{\s*attribute\s+'hmi_source'/i.test(maskStComments(w.source)),
         base: blockBase(w.source).toUpperCase(),
       },
     ]),
   )
-  const isInOut = (type: string, property: string): boolean =>
-    written.get(type.toUpperCase())?.inOuts.has(property) ??
-    catalog.widgets.get(type.toUpperCase())?.properties.some((p) => p.inOut && p.name.toUpperCase() === property) ??
-    false
+  /** Whether `property` is an in-out of `type`, declared by it or by a block it extends. */
+  const isInOut = (type: string, property: string, seen = new Set<string>()): boolean => {
+    const key = type.toUpperCase()
+    const own = written.get(key)
+    if (!own)
+      return catalog.widgets.get(key)?.properties.some((p) => p.inOut && p.name.toUpperCase() === property) ?? false
+    if (own.inOuts.has(property)) return true
+    if (seen.has(key)) return false
+    seen.add(key)
+    return isInOut(own.base, property, seen)
+  }
   const isFed = (type: string): boolean =>
     written.get(type.toUpperCase())?.fed ?? (catalog.widgets.get(type.toUpperCase())?.sources?.length ?? 0) > 0
   /** Whether `type` is a widget made of parts: it extends the base of those, directly or through others. */

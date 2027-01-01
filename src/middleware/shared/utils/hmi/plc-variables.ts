@@ -58,19 +58,39 @@ export interface HmiBlockPins {
   inputs: ReadonlyArray<{ name: string; type: string }>
   outputs: ReadonlyArray<{ name: string; type: string }>
   /** Set for a library structure instead of a block: its name as written and its fields. */
-  struct?: { name: string; fields: ReadonlyArray<{ name: string; type: string }> }
+  struct?: { name: string; fields: readonly HmiStructPin[] }
+}
+
+/** A field of a library structure; an array field also has its bounds and the type of its elements. */
+export interface HmiStructPin {
+  name: string
+  type: string
+  array?: { dimensions: Array<{ dimension: string }>; element: string }
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
 
-function pinsOf(value: unknown): Array<{ name: string; type: string }> {
+/** The bounds and element type a manifest gives an array field; none for a field that is no array. */
+function arrayOf(item: Record<string, unknown>): HmiStructPin['array'] {
+  const dims: unknown = item.arrayDimensions
+  if (!Array.isArray(dims) || dims.length === 0 || typeof item.elementTypeName !== 'string') return undefined
+  const entries: unknown[] = dims
+  // A bound that is no number is kept as written, so the array is told as one without literal bounds.
+  const dimensions = entries.map((d) => ({
+    dimension: isRecord(d) ? `${String(d.start)}..${String(d.end)}` : '',
+  }))
+  return { dimensions, element: item.elementTypeName }
+}
+
+function pinsOf(value: unknown): HmiStructPin[] {
   if (!Array.isArray(value)) return []
   const items: unknown[] = value
-  return items.flatMap((item) =>
-    isRecord(item) && typeof item.name === 'string' && typeof item.type === 'string'
-      ? [{ name: typeof item.displayName === 'string' ? item.displayName : item.name, type: item.type }]
-      : [],
-  )
+  return items.flatMap((item) => {
+    if (!isRecord(item) || typeof item.name !== 'string' || typeof item.type !== 'string') return []
+    const array = arrayOf(item)
+    const name = typeof item.displayName === 'string' ? item.displayName : item.name
+    return [{ name, type: item.type, ...(array ? { array } : {}) }]
+  })
 }
 
 /** The function blocks of the PLC's libraries with their pins, and their structures, by upper-case name; archives that do not read are skipped. */
@@ -188,7 +208,13 @@ function expandNamed(
   if (pins?.struct) {
     emit(path, pins.struct.name, output, undefined, true)
     for (const field of pins.struct.fields) {
-      if (isElementary(field.type)) emit(`${path}.${field.name}`, field.type.toUpperCase(), output)
+      if (field.array) {
+        const of = field.array.element
+        const element = isElementary(of)
+          ? { definition: 'base-type' as const, value: of }
+          : { definition: 'user-data-type' as const, value: of }
+        expandArray(`${path}.${field.name}`, element, field.array.dimensions, at, emit, inner, output)
+      } else if (isElementary(field.type)) emit(`${path}.${field.name}`, field.type.toUpperCase(), output)
       else expandNamed(`${path}.${field.name}`, field.type, at, emit, inner, output)
     }
     return
@@ -223,10 +249,20 @@ function expandArray(
     return
   }
   if (ranges.reduce((n, [lo, hi]) => n * (hi - lo + 1), 1) > HMI_ARRAY_ELEMENTS_MAX) at.cut?.(path, ranges)
+  let listed = 0
+  const count: Emit = (...leaf) => {
+    listed++
+    emit(...leaf)
+  }
   for (const tuple of indexTuples(ranges, HMI_ARRAY_ELEMENTS_MAX)) {
     const item = `${path}[${tuple.join(',')}]`
-    if (element.definition === 'base-type') emit(item, element.value.toUpperCase(), output)
-    else expandNamed(item, element.value, at, emit, seen, output)
+    if (element.definition === 'base-type') count(item, element.value.toUpperCase(), output)
+    else expandNamed(item, element.value, at, count, seen, output)
+    // An element with nothing to list: the others have nothing either, and one report covers the array.
+    if (listed === 0) {
+      at.cut?.(path)
+      return
+    }
   }
 }
 

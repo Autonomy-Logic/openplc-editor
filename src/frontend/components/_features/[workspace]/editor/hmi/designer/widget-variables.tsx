@@ -64,7 +64,13 @@ export function WidgetVariablesTable(props: {
       variableClasses: WIDGET_VARIABLE_CLASSES,
       noArrayType: true,
       updateData: (row, column, value) => {
-        const edit = updateWidgetVariable(latest.current, context, row, { [column]: value })
+        // An earlier update of this tick may have moved the variable: it is found again by its name.
+        const name = data[row]?.name
+        const moved =
+          latest.current === source
+            ? row
+            : (readWidgetVariables(latest.current, context, isWidget)?.all.findIndex((v) => v.name === name) ?? -1)
+        const edit = updateWidgetVariable(latest.current, context, moved < 0 ? row : moved, { [column]: value })
         if (edit.ok && edit.source === latest.current) return { ok: true }
         const done = props.onEdit(edit)
         if (done && edit.ok) latest.current = edit.source

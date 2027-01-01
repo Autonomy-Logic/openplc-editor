@@ -1,6 +1,6 @@
 import type { HmiPlcCut, HmiPlcVariable } from '../../../../../middleware/shared/ports/hmi-preview-types'
 import { generateHmiUnit } from '../generate-hmi-unit'
-import { inOutAsInputs, splitPlcTypes } from '../struct-access'
+import { dropTypeBlocks, inOutAsInputs, ownInOutVariables, splitPlcTypes, structFieldsOf } from '../struct-access'
 import { PLC_DECLARATIONS, sampleProject } from './fixtures/sample-project'
 
 const TYPES = `TYPE
@@ -93,6 +93,22 @@ describe('structures on screens', () => {
     expect(result.errors).toEqual([])
     expect(result.pages[0].reads).toEqual([0, 1, 2])
     expect(result.pages[0].writes.map((w) => w.tag)).toEqual([0, 1, 2])
+  })
+
+  it('leaves out only the failing type of a block, and lists what follows a long array of a widget in-out', () => {
+    const shared =
+      'TYPE\n  Good : STRUCT\n    A : REAL;\n  END_STRUCT;\n  Bad : STRUCT\n    M : Main;\n  END_STRUCT;\nEND_TYPE\n'
+    const cut = dropTypeBlocks(shared, [6])
+    expect(cut.names).toEqual(['Bad'])
+    expect(cut.kept).toBe('TYPE\n  Good : STRUCT\n    A : REAL;\n  END_STRUCT;\n  \nEND_TYPE\n')
+    expect(cut.dropped).toBe('TYPE\n  Bad : STRUCT\n    M : Main;\n  END_STRUCT;\nEND_TYPE\n')
+    const long =
+      'TYPE\n  Long : STRUCT\n    Samples : ARRAY[0..1024] OF REAL;\n    Speed : REAL;\n  END_STRUCT;\nEND_TYPE\n'
+    const cuts: HmiPlcCut[] = []
+    const own = ownInOutVariables(FACE.replace('M : Motor;', 'M : Long;'), structFieldsOf(long), cuts)
+    expect(own).toHaveLength(33)
+    expect(own[32].path).toBe('M.SPEED')
+    expect(cuts).toEqual([{ path: 'M.SAMPLES', ranges: [[0, 1024]] }])
   })
 
   it('copies every element of an array listed in part, and refuses a whole copy it cannot complete', () => {
