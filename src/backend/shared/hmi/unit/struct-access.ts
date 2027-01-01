@@ -176,7 +176,7 @@ function wholeLeaves(key: string, listed: readonly Leaf[], cuts: readonly HmiPlc
   const leaves = [...listed]
   for (const { cut } of inside) {
     if (!cut.ranges)
-      return `${cut.path} is reached only in part (array bounds must be literals, and structures are followed ${HMI_NESTING_MAX} levels deep)`
+      return `the HMI cannot reach all of ${cut.path} (an enumeration, an array whose bounds are not literals, or nesting past ${HMI_NESTING_MAX} levels)`
     const at = suffixAfter(cut.path, key.length)
     const count = cut.ranges.reduce((n, [low, high]) => n * (high - low + 1), 1)
     const indexes = indexesOf(cut.ranges, Math.min(count, HMI_TRANSFER_VALUES_MAX + 1))

@@ -145,7 +145,7 @@ interface Lookup {
   dataTypeList: readonly PLCDataType[]
   blocks: ReadonlyMap<string, PLCPou>
   library: ReadonlyMap<string, HmiBlockPins>
-  /** Told each array or structure listed only in part: with `ranges`, an array listed up to its first elements. */
+  /** Told each path listed only in part or not at all: with `ranges`, an array listed up to its first elements. */
   cut?: (path: string, ranges?: ReadonlyArray<readonly [number, number]>) => void
 }
 
@@ -164,8 +164,7 @@ function expandNamed(
   const key = name.trim().toUpperCase()
   const dt = at.dataTypes.get(key)
   if (seen.length >= HMI_NESTING_MAX || seen.includes(key)) {
-    const listable = dt?.derivation === 'structure' || dt?.derivation === 'array'
-    if (listable || at.blocks.has(key) || at.library.has(key)) at.cut?.(path)
+    at.cut?.(path)
     return
   }
   const inner = [...seen, key]
@@ -194,7 +193,9 @@ function expandNamed(
     }
     return
   }
-  if (pins)
+  // An enumeration, or a type nothing here knows: the HMI has no value for it.
+  if (!pins) at.cut?.(path)
+  else
     for (const [list, isOutput] of [
       [pins.inputs, false],
       [pins.outputs, true],

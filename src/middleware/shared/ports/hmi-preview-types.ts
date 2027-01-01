@@ -31,7 +31,7 @@ export interface HmiPlcVariable {
   struct?: true
 }
 
-/** An array or structure of the PLC that the variable list holds only in part. */
+/** A variable, field or element of the PLC that the variable list holds only in part, or not at all. */
 export interface HmiPlcCut {
   /** Its path, written as the variable list writes paths. */
   path: string

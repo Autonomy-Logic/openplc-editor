@@ -316,7 +316,7 @@ describe('hmiVariablesBelow', () => {
 })
 
 describe('hmiPlcListing', () => {
-  it('tells the arrays it lists only in part, with their bounds when they have literal ones', () => {
+  it('tells what it lists only in part or not at all, with the bounds of an array that has literal ones', () => {
     const array = (name: string, dimension: string): PLCVariable => ({
       ...v(name, 'real'),
       type: {
@@ -331,7 +331,14 @@ describe('hmiPlcListing', () => {
           name: 'Main',
           pouType: 'program',
           body: { language: 'st', value: '' },
-          interface: { variables: [array('Short', '0..31'), array('Long', '0..99'), array('Open', '0..N')] },
+          interface: {
+            variables: [
+              array('Short', '0..31'),
+              array('Long', '0..99'),
+              array('Open', '0..N'),
+              { ...v('Mode', 'int'), type: { definition: 'user-data-type', value: 'Modes' } },
+            ],
+          },
         },
       ],
       configurations: {
@@ -343,6 +350,10 @@ describe('hmiPlcListing', () => {
       },
     })
     expect(variables.filter((x) => !x.source)).toHaveLength(64)
-    expect(cuts).toEqual([{ path: 'instance0.Main.Long', ranges: [[0, 99]] }, { path: 'instance0.Main.Open' }])
+    expect(cuts).toEqual([
+      { path: 'instance0.Main.Long', ranges: [[0, 99]] },
+      { path: 'instance0.Main.Open' },
+      { path: 'instance0.Main.Mode' },
+    ])
   })
 })
