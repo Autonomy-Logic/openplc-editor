@@ -27,6 +27,16 @@ export interface HmiPlcVariable {
   scope?: 'global'
   /** The variable is a whole table, log, summary or array a data widget can be fed from; `type` is as declared. */
   source?: HmiPlcSource
+  /** The variable is a whole structure, listed besides its fields; `type` is the structure's name. */
+  struct?: true
+}
+
+/** A variable, field or element of the PLC that the variable list holds only in part, or not at all. */
+export interface HmiPlcCut {
+  /** Its path, written as the variable list writes paths. */
+  path: string
+  /** Bounds of each dimension of an array listed up to its first elements; absent when what is missing has no bounds. */
+  ranges?: ReadonlyArray<readonly [number, number]>
 }
 
 /** The data an `hmi_source` input takes. */
@@ -54,6 +64,8 @@ export interface HmiUnitSources {
   widgets: readonly HmiSourceFile[]
   settings: HmiSettings
   plcVariables: readonly HmiPlcVariable[]
+  /** What `plcVariables` lists only in part (`hmiPlcListing`); a whole copy of one is completed or refused. */
+  plcCuts?: readonly HmiPlcCut[]
   /**
    * The PLC program's declarations, data types and configuration as ST, without bodies: what screens' instance paths
    * resolve against. Builds that show no project screens may leave it out.
@@ -266,6 +278,8 @@ export interface HmiWidgetProperty {
   enumMembers?: readonly string[]
   /** Block that declares the property. */
   declaredBy: string
+  /** Declared VAR_IN_OUT: a PLC variable bound to it is read every frame and written when the widget changes it. */
+  inOut?: true
 }
 
 export interface HmiWidgetOutput {

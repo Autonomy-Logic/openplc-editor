@@ -1,6 +1,6 @@
 /**
  * Process diagrams in the designer: the design-mode records of a frame (ports, diagram frames, pipe routes), canvas
- * and diagram units, snapping, and pipe edits (bends, connections, removal with an element).
+ * and diagram units, snapping, and pipe edits (the points of its shape, connections, removal with an element).
  */
 import type { HmiPreviewBounds, HmiPreviewElementId, HmiWidgetCatalog } from '../../../ports/hmi-preview-types'
 import { widgetIsA } from './designer-canvas'
@@ -10,10 +10,15 @@ import { stringLiteralValue } from './designer-model'
 /** Port slot a diagram uses to record its frame; elements have ports 0 to 3 (`HMI_PORT`). */
 const FRAME_SLOT = 7
 /** Pipe route points are recorded as -(PIPE_POINT_BASE + id * ROUTE_SLOTS + index). */
-const ROUTE_SLOTS = 32
+const ROUTE_SLOTS = 512
 const PIPE_POINT_BASE = 1000000
-/** Bends a pipe's Path holds, as HmiPipe reads it. */
-export const MAX_BENDS = 8
+/** The fewest and the most points a pipe offers to drag (its Points), as HmiPipe declares them. */
+export const MIN_POINTS = 8
+export const MAX_POINTS = 128
+/** Points of a Path that HmiPipe reads at run time; a longer shape reaches it as a table the build makes. */
+export const RUNTIME_PATH_POINTS = 8
+/** Characters a pipe's Path holds. */
+export const PATH_LENGTH = 160
 /** Snap step of a diagram that does not set Grid, as HmiDiagram declares it. */
 export const DEFAULT_GRID = 10
 /** Port names in `HMI_PORT` order. */
@@ -127,11 +132,11 @@ export function numberProp(
 export const gridOf = (catalog: HmiWidgetCatalog, diagram: DesignerElement): number =>
   numberProp(catalog, diagram, 'Grid', DEFAULT_GRID)
 
-/** The bends in a Path value as HmiPipe reads them: 'x,y;x,y', parts that are not two numbers skipped. */
+/** The points in a Path value as HmiPipe reads them: 'x,y;x,y', parts that are not two numbers skipped. */
 export function parsePath(text: string): Point[] {
   const points: Point[] = []
   for (const part of text.split(';')) {
-    if (points.length >= MAX_BENDS) break
+    if (points.length >= MAX_POINTS) break
     const [x, y, ...rest] = part.split(',').map((v) => v.trim())
     if (rest.length > 0 || x === undefined || y === undefined || x === '' || y === '') continue
     const px = Number(x)
@@ -143,11 +148,11 @@ export function parsePath(text: string): Point[] {
 
 export const formatPath = (points: readonly Point[]): string =>
   points
-    .slice(0, MAX_BENDS)
+    .slice(0, MAX_POINTS)
     .map((p) => `${Math.round(p.x)},${Math.round(p.y)}`)
     .join(';')
 
-/** A pipe's bends, from its Path literal; none when Path is not a string literal. */
+/** The points of a pipe's shape, from its Path literal; none when Path is not a string literal. */
 export function bendsOf(pipe: DesignerElement): Point[] {
   const written = prop(pipe, 'Path')
   const text = written === undefined ? '' : stringLiteralValue(written)
@@ -167,29 +172,60 @@ function corners(route: readonly Point[]): Point[] {
   return out
 }
 
-const manhattan = (a: Point, b: Point): number => Math.abs(a.x - b.x) + Math.abs(a.y - b.y)
+/** How many points a pipe offers to drag: its Points as written or declared, kept within the limits. */
+export const pointsOf = (catalog: HmiWidgetCatalog, pipe: DesignerElement): number =>
+  Math.min(MAX_POINTS, Math.max(MIN_POINTS, Math.round(numberProp(catalog, pipe, 'Points', MIN_POINTS))))
+
+/** Whether a Path of these points is set on a running preview: HmiPipe reads that many, in that much text. */
+export const pathSetsLive = (points: readonly Point[]): boolean =>
+  points.length <= RUNTIME_PATH_POINTS && formatPath(points).length <= PATH_LENGTH
 
 /**
- * The bends with `at` added between the two points of the pipe it adds the least right-angle detour to, so a point on
- * the pipe goes where it lies. `route` runs from the source port to the target port in design units; only its ends
- * are used, and its corners when the pipe has no bends yet, which become bends so the pipe keeps its shape.
+ * `count` points spread along a route, which runs from the source port to the target port: its corners first, so the
+ * route keeps its shape through them, then the rest at equal distances between them, the longest stretches taking
+ * more. A route with more corners than `count` gives points at equal distances instead. The ports themselves are never points.
  */
-export function insertBend(bends: readonly Point[], route: readonly Point[], at: Point): Point[] {
-  const current = bends.length > 0 ? [...bends] : corners(route).slice(1, -1)
-  if (route.length < 2) return [...current, at].slice(0, MAX_BENDS)
-  const full = [route[0], ...current, route[route.length - 1]]
-  let best = 0
-  let bestDetour = Infinity
-  for (let k = 0; k < full.length - 1; k++) {
-    const detour = manhattan(full[k], at) + manhattan(at, full[k + 1]) - manhattan(full[k], full[k + 1])
-    if (detour < bestDetour) {
-      best = k
-      bestDetour = detour
+export function spreadPoints(route: readonly Point[], count: number): Point[] {
+  const path = corners(route)
+  if (path.length < 2 || count <= 0) return []
+  const at: number[] = [0]
+  for (let i = 1; i < path.length; i++)
+    at.push(at[i - 1] + Math.hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y))
+  const length = at[at.length - 1]
+  if (length === 0) return []
+  const pointAt = (d: number): Point => {
+    let k = 1
+    while (k < path.length - 1 && at[k] < d) k++
+    const t = at[k] === at[k - 1] ? 0 : (d - at[k - 1]) / (at[k] - at[k - 1])
+    return {
+      x: Math.round(path[k - 1].x + (path[k].x - path[k - 1].x) * t),
+      y: Math.round(path[k - 1].y + (path[k].y - path[k - 1].y) * t),
     }
   }
-  const next = [...current]
-  next.splice(best, 0, at)
-  return next.slice(0, MAX_BENDS)
+  const inner = at.slice(1, -1)
+  if (inner.length > count) return Array.from({ length: count }, (_, k) => pointAt((length * (k + 1)) / (count + 1)))
+  const stops = [0, ...inner, length]
+  const extra = stops.slice(1).map(() => 0)
+  for (let left = count - inner.length; left > 0; left--) {
+    let best = 0
+    const gap = (k: number): number => (stops[k + 1] - stops[k]) / (extra[k] + 1)
+    for (let k = 1; k < extra.length; k++) if (gap(k) > gap(best)) best = k
+    extra[best]++
+  }
+  const marks: number[] = []
+  extra.forEach((n, k) => {
+    for (let i = 1; i <= n; i++) marks.push(stops[k] + ((stops[k + 1] - stops[k]) * i) / (n + 1))
+    if (k < inner.length) marks.push(inner[k])
+  })
+  return marks.map(pointAt)
+}
+
+/**
+ * The points a selected pipe shows: the points of its shape when it has as many as it offers, else `count` points
+ * spread along its route, in design units.
+ */
+export function pipePoints(shape: readonly Point[], route: readonly Point[], count: number): Point[] {
+  return shape.length >= count ? [...shape] : spreadPoints(route, count)
 }
 
 /** The ST properties of a new pipe from one port to another. */

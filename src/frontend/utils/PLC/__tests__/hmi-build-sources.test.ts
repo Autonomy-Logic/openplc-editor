@@ -27,6 +27,7 @@ describe('hmiBuildSources', () => {
       widgets: [],
       settings,
       plcVariables: [],
+      plcCuts: [],
       plcDeclarations: expect.any(String),
       projectNames: [],
     })

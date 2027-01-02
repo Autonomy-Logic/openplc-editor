@@ -59,11 +59,14 @@ export interface HmiPreviewPort {
   build(request: HmiPreviewRequest, onStep?: (step: HmiBuildStep) => void): Promise<HmiPreviewBuild>
   /** What the ST language service and the code view need for screens and widget blocks. */
   codeContext(sources: Pick<HmiPreviewRequest, 'screens' | 'settings' | 'libraries'>): Promise<HmiCodeContext>
-  /** The widgets screens can use: those of the libraries named in `libraries` and the project's widget blocks. */
-  catalog(widgets: readonly HmiSourceFile[], libraries: readonly string[]): Promise<HmiCatalogResult>
+  /**
+   * The widgets screens can use: those of the libraries named in `libraries` and the project's widget blocks, which
+   * may use the project's data types, given as ST in `types`.
+   */
+  catalog(widgets: readonly HmiSourceFile[], libraries: readonly string[], types?: string): Promise<HmiCatalogResult>
   /** The palette's widgets drawn by the core with test values, `scale` device pixels per logical unit. */
   thumbnails(
-    sources: Pick<HmiPreviewRequest, 'widgets' | 'settings' | 'projectNames' | 'libraries'>,
+    sources: Pick<HmiPreviewRequest, 'widgets' | 'settings' | 'projectNames' | 'libraries' | 'plcDeclarations'>,
     scale: number,
   ): Promise<HmiThumbnailResult>
   openSession(): HmiPreviewSession

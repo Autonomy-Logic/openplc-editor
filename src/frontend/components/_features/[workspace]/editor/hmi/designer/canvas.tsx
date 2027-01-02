@@ -20,9 +20,10 @@ import {
   type DiagramFrame,
   diagramOf,
   gridOf,
-  insertBend,
   numberProp,
+  pipePoints,
   type Point,
+  pointsOf,
   portAt,
   snap,
   toCanvas,
@@ -50,15 +51,15 @@ export interface CanvasActions {
   place: (element: string, at: Point, commit: boolean) => void
   /** Adds a pipe between two ports of a diagram's symbols. */
   connect: (diagram: string, from: CanvasPort, to: CanvasPort) => void
-  /** Sets a pipe's bends, in design units; live while dragging, committed on release. */
-  bends: (pipe: string, bends: Point[], commit: boolean) => void
+  /** Sets the points of a pipe's shape, in design units; live while dragging, committed on release. */
+  shape: (pipe: string, points: Point[], commit: boolean) => void
   pointer: (kind: HmiPointerKind, x: number, y: number) => void
   /** An edit was tried while the screen is in preview mode. */
   blocked: () => void
 }
 
 const DRAG_THRESHOLD = 4
-/** Screen pixels within which a port or a bend is under the pointer. */
+/** Screen pixels within which a port or a pipe's point is under the pointer. */
 const HANDLE_RADIUS = 7
 const same = (a: string, b: string): boolean => a.toUpperCase() === b.toUpperCase()
 
@@ -87,7 +88,7 @@ type Gesture =
       reselected: boolean
     }
   | { kind: 'wire'; diagram: string; from: CanvasPort; to: Point }
-  | { kind: 'bend'; pipe: string; index: number; frame: DiagramFrame; grid: number; bends: Point[] }
+  | { kind: 'point'; pipe: string; index: number; frame: DiagramFrame; grid: number; points: Point[]; moved: boolean }
 
 export function DesignerCanvas(props: {
   canvas: RefObject<HTMLCanvasElement>
@@ -139,12 +140,14 @@ export function DesignerCanvas(props: {
     const pipe = name ? elementOf(name) : undefined
     if (!model || !pipe || !widgetIsA(catalog, pipe.type, 'HmiPipe')) return null
     const placed = diagramFrame(pipe.name)
-    return placed ? { pipe, ...placed, bends: bendsOf(pipe) } : null
+    if (!placed) return null
+    const route = (records.routes.get(pipe.name.toUpperCase()) ?? []).map((q) => toDesign(placed.frame, q))
+    return { pipe, ...placed, route, points: pipePoints(bendsOf(pipe), route, pointsOf(catalog, pipe)) }
   })()
   const portsOf = (element: string) => records.ports.filter((p) => same(p.element, element))
-  const bendAt = (p: Point): number =>
+  const pointAt = (p: Point): number =>
     selectedPipe
-      ? selectedPipe.bends.findIndex((b) => {
+      ? selectedPipe.points.findIndex((b) => {
           const c = toCanvas(selectedPipe.frame, b)
           return Math.hypot(c.x - p.x, c.y - p.y) <= handle
         })
@@ -165,21 +168,27 @@ export function DesignerCanvas(props: {
         setGesture({ kind: 'wire', diagram: placed.diagram.name, from: port, to: p })
         return
       }
-      const bend = bendAt(p)
-      if (selectedPipe && bend >= 0) {
+      const point = pointAt(p)
+      if (selectedPipe && point >= 0) {
         e.currentTarget.setPointerCapture(e.pointerId)
         setGesture({
-          kind: 'bend',
+          kind: 'point',
           pipe: selectedPipe.pipe.name,
-          index: bend,
+          index: point,
           frame: selectedPipe.frame,
           grid: gridOf(catalog, selectedPipe.diagram),
-          bends: selectedPipe.bends,
+          points: selectedPipe.points,
+          moved: false,
         })
         return
       }
     }
     const name = elementAt(elements, p.x, p.y)
+    if (name && (e.shiftKey || e.metaKey || e.ctrlKey)) {
+      const others = props.selection.filter((s) => !same(s, name))
+      props.actions.select(others.length < props.selection.length ? others : [...props.selection, name])
+      return
+    }
     const reselected = name !== null && props.selection.length === 1 && same(props.selection[0], name)
     if (!reselected) props.actions.select(name ? [name] : [])
     if (!name) return
@@ -240,16 +249,16 @@ export function DesignerCanvas(props: {
       case 'wire':
         setGesture({ ...gesture, to: p })
         return
-      case 'bend': {
+      case 'point': {
         const d = toDesign(gesture.frame, p)
-        const bends = gesture.bends.map((b, i) =>
+        const points = gesture.points.map((b, i) =>
           i === gesture.index ? { x: snap(d.x, gesture.grid), y: snap(d.y, gesture.grid) } : b,
         )
-        const moved = bends[gesture.index]
-        const before = gesture.bends[gesture.index]
+        const moved = points[gesture.index]
+        const before = gesture.points[gesture.index]
         if (moved.x === before.x && moved.y === before.y) return
-        props.actions.bends(gesture.pipe, bends, false)
-        setGesture({ ...gesture, bends })
+        props.actions.shape(gesture.pipe, points, false)
+        setGesture({ ...gesture, points, moved: true })
         return
       }
       case 'move': {
@@ -281,8 +290,8 @@ export function DesignerCanvas(props: {
       props.actions.place(gesture.name, gesture.at, true)
     } else if ((gesture?.kind === 'move' || gesture?.kind === 'place') && gesture.reselected && !gesture.moved) {
       props.actions.select([])
-    } else if (gesture?.kind === 'bend') {
-      props.actions.bends(gesture.pipe, gesture.bends, true)
+    } else if (gesture?.kind === 'point') {
+      if (gesture.moved) props.actions.shape(gesture.pipe, gesture.points, true)
     } else if (gesture?.kind === 'wire') {
       const target = portAt(
         records.ports,
@@ -294,30 +303,6 @@ export function DesignerCanvas(props: {
     }
     setGesture(null)
     setDrop(null)
-  }
-
-  const onDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (props.mode !== 'design' || props.locked || !selectedPipe) return
-    const p = toLu(e.clientX, e.clientY)
-    const bend = bendAt(p)
-    if (bend >= 0) {
-      props.actions.bends(
-        selectedPipe.pipe.name,
-        selectedPipe.bends.filter((_, i) => i !== bend),
-        true,
-      )
-      return
-    }
-    const route = (records.routes.get(selectedPipe.pipe.name.toUpperCase()) ?? []).map((q) =>
-      toDesign(selectedPipe.frame, q),
-    )
-    const d = toDesign(selectedPipe.frame, p)
-    const grid = gridOf(catalog, selectedPipe.diagram)
-    props.actions.bends(
-      selectedPipe.pipe.name,
-      insertBend(selectedPipe.bends, route, { x: snap(d.x, grid), y: snap(d.y, grid) }),
-      true,
-    )
   }
 
   const startResize = (edge: 'right' | 'bottom' | 'corner') => (e: React.PointerEvent<HTMLDivElement>) => {
@@ -410,7 +395,6 @@ export function DesignerCanvas(props: {
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
           onPointerLeave={() => setHover(null)}
-          onDoubleClick={onDoubleClick}
           onDragOver={onDragOver}
           onDragLeave={() => setDrop(null)}
           onDrop={onDrop}
@@ -439,6 +423,17 @@ export function DesignerCanvas(props: {
               data-testid='hmi-drop-line'
             />
           )}
+          {props.mode === 'design' &&
+            props.selection
+              .slice(1)
+              .map((also) => (
+                <div
+                  key={also}
+                  className='pointer-events-none absolute border-2 border-brand'
+                  style={style(also) ?? undefined}
+                  data-testid={`hmi-also-selected-${also}`}
+                />
+              ))}
           {selectedStyle && (
             <div
               className='pointer-events-none absolute border-2 border-brand'
@@ -482,14 +477,28 @@ export function DesignerCanvas(props: {
               data-testid={`hmi-port-${q.element}-${q.port}`}
             />
           ))}
-          {selectedPipe?.bends.map((b, i) => {
-            const c = toCanvas(selectedPipe.frame, gesture?.kind === 'bend' ? (gesture.bends[i] ?? b) : b)
+          {selectedPipe && gesture?.kind === 'point' && gesture.moved && selectedPipe.route.length > 1 && (
+            <svg className='pointer-events-none absolute inset-0' width={width} height={height}>
+              <polyline
+                points={[selectedPipe.route[0], ...gesture.points, selectedPipe.route[selectedPipe.route.length - 1]]
+                  .map((q) => toCanvas(selectedPipe.frame, q))
+                  .map((c) => `${c.x * zoom},${c.y * zoom}`)
+                  .join(' ')}
+                className='fill-none stroke-brand'
+                strokeWidth={1.5}
+                strokeDasharray='4 3'
+                data-testid='hmi-pipe-shape'
+              />
+            </svg>
+          )}
+          {selectedPipe?.points.map((b, i) => {
+            const c = toCanvas(selectedPipe.frame, gesture?.kind === 'point' ? (gesture.points[i] ?? b) : b)
             return (
               <div
                 key={i}
-                className='pointer-events-none absolute h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-sm border-2 border-brand bg-white'
+                className='pointer-events-none absolute h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-brand bg-white'
                 style={{ left: c.x * zoom, top: c.y * zoom }}
-                data-testid={`hmi-bend-${i}`}
+                data-testid={`hmi-pipe-point-${i}`}
               />
             )
           })}

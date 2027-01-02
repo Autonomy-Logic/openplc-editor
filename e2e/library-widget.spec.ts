@@ -8,11 +8,13 @@
  * Running it needs `npm run setup:hmi-widgets`, a production build and the preload at the path a NON-packaged app looks
  * for it; see "Electron e2e" in CLAUDE.md.
  */
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { expect, type Page, test } from '@playwright/test'
+import electronPath from 'electron'
 
 import { waitForText } from './helpers/app-console'
 import { buildFromMenu, launch, quitApp } from './helpers/ethercat-project'
@@ -35,6 +37,8 @@ const LIBRARY: LibraryFixture = {
   },
 }
 
+const APP_MAIN = join(__dirname, '..', 'release', 'app', 'dist', 'main', 'main.js')
+
 const WIDGET = 'TankBadge'
 
 const MAIN = `PROGRAM Main
@@ -50,6 +54,72 @@ const PANEL = `FUNCTION_BLOCK Panel EXTENDS HmiScreen
     Badge : ${WIDGET} := (Parent := 'Col');
   END_VAR
   Badge.Value := instance0.Main.Level;
+END_FUNCTION_BLOCK
+`
+
+const MOTOR_LIBRARY: LibraryFixture = {
+  name: 'motor_lib',
+  globals: [],
+  lists: [],
+  functionBlocks: {},
+  dataTypes: [
+    {
+      name: 'Motor',
+      derivation: 'structure',
+      variable: [
+        { name: 'Running', type: { definition: 'base-type', value: 'bool' } },
+        { name: 'Speed', type: { definition: 'base-type', value: 'real' } },
+        { name: 'Cmd', type: { definition: 'base-type', value: 'bool' } },
+      ],
+    },
+  ],
+  widgets: {
+    MotorFace: `{attribute 'hmi_palette' := 'Motors'}
+{attribute 'hmi_size' := '120x120'}
+FUNCTION_BLOCK MotorFace EXTENDS HmiComposite
+  VAR_IN_OUT
+    M : Motor;
+  END_VAR
+  VAR
+    Lamp : HmiLamp := (X := 0, Y := 0, PrefWidth := 48, PrefHeight := 48);
+    Go : HmiButton := (Text := 'Start', X := 0, Y := 60, PrefWidth := 120, PrefHeight := 40);
+  END_VAR
+  Lamp.Value := M.Running;
+  IF Go.Clicked THEN M.Cmd := TRUE; END_IF;
+END_FUNCTION_BLOCK
+`,
+    MotorSpeed: `{attribute 'hmi_palette' := 'Motors'}
+{attribute 'hmi_size' := '120x120'}
+FUNCTION_BLOCK MotorSpeed EXTENDS HmiComposite
+  VAR_INPUT
+    M : Motor;
+  END_VAR
+  VAR
+    Dial : HmiGauge := (X := 0, Y := 0, PrefWidth := 120, PrefHeight := 120);
+  END_VAR
+  Dial.Value := M.Speed;
+END_FUNCTION_BLOCK
+`,
+  },
+}
+
+const MOTOR_MAIN = `PROGRAM Main
+  VAR
+    Pump : Motor;
+  END_VAR
+  Pump.Running := Pump.Cmd;
+  Pump.Speed := 42.0;
+END_PROGRAM
+`
+
+const MOTOR_PLANT = `FUNCTION_BLOCK Plant EXTENDS HmiScreen
+  VAR
+    Area : HmiDiagram;
+    Unit1 : MotorFace := (Parent := 'Area', X := 40, Y := 40);
+    Speed1 : MotorSpeed := (Parent := 'Area', X := 220, Y := 40);
+  END_VAR
+  Unit1.M := instance0.Main.Pump;
+  Speed1.M := instance0.Main.Pump;
 END_FUNCTION_BLOCK
 `
 
@@ -107,7 +177,7 @@ async function previewReady(page: Page): Promise<boolean> {
 }
 
 test.describe('widgets authored in a library project', () => {
-  test.setTimeout(180000)
+  test.setTimeout(240000)
 
   test('builds a library widget, installs it, offers it in the palette and builds a screen with it', async () => {
     const archive = await buildWidgetLibrary()
@@ -137,6 +207,56 @@ test.describe('widgets authored in a library project', () => {
     } finally {
       app.process().kill('SIGKILL')
     }
+  })
+
+  test('builds a library with a data type and widgets that use it, and a project uses the widgets and the type', async () => {
+    const built = writeLibraryProject('openplc-e2e-library-widget-types', MOTOR_LIBRARY)
+    const library = await launch(built.userData)
+    try {
+      await library.page.getByText(MOTOR_LIBRARY.name, { exact: true }).first().click({ timeout: 30000 })
+      await expect(leaf(library.page, 'MotorFace')).toBeVisible({ timeout: 30000 })
+      await buildLibrary(library.page)
+      await waitForText(library.page, new RegExp(`Library built successfully: build/${MOTOR_LIBRARY.name}\\.stlib`), {
+        timeout: 60000,
+        failure: /Library build failed|error:/i,
+      })
+    } finally {
+      await quitApp(library.app, library.page)
+    }
+    const archive = builtLibraryPath(built.project, MOTOR_LIBRARY.name)
+    expect(chunkHeaders(archive, 'MOTORFACE')).toEqual([{ name: 'hmi_core.h', version: '1' }])
+    expect(readFileSync(archive, 'utf-8'), 'the data type is in the archive').toMatch(/MOTOR/i)
+
+    const F = hmiFixture('library-widget-types-screen')
+    writeHmiFixture(F, {
+      main: MOTOR_MAIN,
+      screens: { Plant: MOTOR_PLANT },
+      startScreen: 'Plant',
+      libraries: [{ name: MOTOR_LIBRARY.name, version: '1.0.0' }],
+    })
+    install(F.userData, MOTOR_LIBRARY.name, archive)
+    const { app, page } = await launchHmiApp(F)
+    try {
+      await page.getByText(F.name, { exact: true }).first().click({ timeout: 30000 })
+      await waitFor(F, page, 'the HMI branch', async () => (await leaf(page, 'Plant').count()) > 0)
+      await leaf(page, 'Plant').click()
+      await waitFor(F, page, 'the preview with the library widgets', () => previewReady(page), 90000)
+      await page.getByTestId('hmi-palette-tab-widgets').click()
+      for (const widget of ['MotorFace', 'MotorSpeed'])
+        await waitFor(F, page, `${widget} in the palette`, () => page.getByTestId(`hmi-palette-${widget}`).isVisible())
+      await page.screenshot({ path: join(F.shots, 'library-types.png') })
+    } finally {
+      app.process().kill('SIGKILL')
+    }
+    // The whole project builds for the device too: the program with the library's type, the screen with its widgets.
+    const build = spawnSync(
+      String(electronPath),
+      [APP_MAIN, '--cli', 'compile', F.project, '--user-data', F.userData],
+      { encoding: 'utf-8', env: { ...process.env, NODE_ENV: 'production' }, timeout: 150000 },
+    )
+    const output = `${build.stdout}${build.stderr}`
+    expect(output, 'the build output').toMatch(/HMI built: 1 screen\(s\) for the browser, 3 PLC variable\(s\) served/)
+    expect(build.status, output.slice(-2000)).toBe(0)
   })
 
   test("builds a PLC program with the library's plain block", async () => {

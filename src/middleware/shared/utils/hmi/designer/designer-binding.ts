@@ -2,7 +2,12 @@
  * Wiring a PLC variable to a widget's main input or output: which variables fit, and how a momentary output (a push
  * button's Pressed) is written as ST, `IF B.Changed THEN V := B.Pressed; END_IF;` or with NOT for FALSE while pressed.
  */
-import type { HmiPlcVariable, HmiWidgetBinding, HmiWidgetInfo } from '../../../ports/hmi-preview-types'
+import type {
+  HmiPlcVariable,
+  HmiWidgetBinding,
+  HmiWidgetInfo,
+  HmiWidgetProperty,
+} from '../../../ports/hmi-preview-types'
 
 const NUMERIC: ReadonlySet<string> = new Set([
   'SINT',
@@ -36,6 +41,42 @@ export function canBind(main: HmiWidgetBinding, type: string): boolean {
   const have = baseType(type)
   if (want === have) return true
   return main.direction === 'input' && NUMERIC.has(want) && NUMERIC.has(have)
+}
+
+const OTHER_ELEMENTARY: ReadonlySet<string> = new Set(['BOOL', 'STRING', 'TIME', 'LTIME', 'DATE', 'TOD', 'DT', 'CHAR'])
+
+/** Whether `type` names a structure or block: anything that is not an elementary type, a string or an array. */
+export function isStructuredType(type: string): boolean {
+  const t = baseType(type)
+  return !NUMERIC.has(t) && !OTHER_ELEMENTARY.has(t) && !/^W(STRING|CHAR)\b/.test(t) && !/^ARRAY\b/.test(t)
+}
+
+/**
+ * The inputs of a widget, besides its main one, a variable can be bound to: its in-outs, its inputs of a structure
+ * type and every input a widget made of parts declares. `madeOfParts` tells whether a block is one.
+ */
+export function bindableInputs(
+  info: Pick<HmiWidgetInfo, 'main' | 'properties'>,
+  madeOfParts: (block: string) => boolean,
+): HmiWidgetProperty[] {
+  const main = info.main?.name.toUpperCase()
+  return info.properties.filter(
+    (p) =>
+      p.name.toUpperCase() !== main &&
+      p.kind !== 'color' &&
+      p.kind !== 'elementRef' &&
+      p.kind !== 'enum' &&
+      (p.inOut === true || (p.kind === 'other' && isStructuredType(p.type)) || madeOfParts(p.declaredBy)),
+  )
+}
+
+/** Whether `variable` can be bound to the input `property`: the same structure, or a value the input's type takes. */
+export function inputAccepts(property: HmiWidgetProperty, variable: HmiPlcVariable): boolean {
+  if (variable.source) return false
+  if (property.inOut && readOnlyReason(variable) !== null) return false
+  if (property.inOut || variable.struct || isStructuredType(property.type))
+    return baseType(property.type) === baseType(variable.type)
+  return canBind({ name: property.name, direction: 'input', type: property.type }, variable.type)
 }
 
 /** Whether a widget's main binding writes the variable: an output, an input the operator changes, or a momentary output. */

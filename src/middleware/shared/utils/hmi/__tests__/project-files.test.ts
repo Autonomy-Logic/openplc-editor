@@ -104,13 +104,15 @@ describe('HMI project files', () => {
         '',
       ].join('\n'),
     )
-    expect(newHmiWidgetSource('Gauge2')).toMatch(/^FUNCTION_BLOCK Gauge2 EXTENDS HmiElement\n/)
+    expect(newHmiWidgetSource('Gauge2')).toMatch(
+      /^\{attribute 'hmi_size' := '320x320'\}\nFUNCTION_BLOCK Gauge2 EXTENDS HmiComposite\n/,
+    )
   })
 
   it("puts a library's widget under the palette group it names, without characters that end the pragma", () => {
     expect(newHmiWidgetSource('Badge', "tank_lib's")).toMatch(
-      /^\{attribute 'hmi_palette' := 'tank_libs'\}\nFUNCTION_BLOCK Badge EXTENDS HmiElement\n/,
+      /^\{attribute 'hmi_palette' := 'tank_libs'\}\n\{attribute 'hmi_size' := '320x320'\}\nFUNCTION_BLOCK Badge EXTENDS HmiComposite\n/,
     )
-    expect(newHmiWidgetSource('Badge', '  ')).toMatch(/^FUNCTION_BLOCK Badge/)
+    expect(newHmiWidgetSource('Badge', '  ')).toMatch(/^\{attribute 'hmi_size' := '320x320'\}\nFUNCTION_BLOCK Badge/)
   })
 })

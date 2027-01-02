@@ -188,12 +188,12 @@ test.describe('HMI project model', () => {
       await expect(page.getByText('"HmiLamp" is taken by the HMI library').first()).toBeVisible({ timeout: 10000 })
       await page.locator('#hmi-name').fill('Badge')
       await page.locator('#create-hmi-widget-content').getByRole('button', { name: 'Create' }).click()
-      await waitFor(page, 'the Badge editor', async () =>
-        (await editorText(page)).includes('FUNCTION_BLOCK Badge EXTENDS HmiElement'),
-      )
+      await waitFor(page, 'the Badge designer', async () => (await page.getByTestId('hmi-designer').count()) > 0)
       await save(app)
       await waitFor(page, 'Badge on disk', async () => existsSync(hmiFile('widgets', 'Badge.st')))
-      expect(readFileSync(hmiFile('widgets', 'Badge.st'), 'utf-8')).toMatch(/^FUNCTION_BLOCK Badge EXTENDS HmiElement/)
+      expect(readFileSync(hmiFile('widgets', 'Badge.st'), 'utf-8')).toMatch(
+        /^FUNCTION_BLOCK Badge EXTENDS HmiComposite/m,
+      )
 
       // Cancelling the impact dialog renames nothing and reports no failure.
       await leaf(page, 'Overview').locator('span').first().dblclick()

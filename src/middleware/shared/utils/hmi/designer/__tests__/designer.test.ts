@@ -15,6 +15,7 @@ import {
   setBinding,
   setEvent,
   setProperty,
+  setStates,
   setTheme,
   stString,
 } from '../designer-edits'
@@ -639,5 +640,64 @@ describe('designer bindings to nested variables', () => {
       ['Color2', 'COLOR.Warning'],
       ['Value2', '4.5'],
     ])
+  })
+  it('gives a property its states as one IF chain, reads them back and takes them out with their element', () => {
+    const spec = {
+      rows: [
+        { variable: 'instance0.Main.Level', operator: '>=' as const, operand: '8.0', value: 'COLOR.Danger' },
+        { variable: 'instance0.Main.Running', operator: '=' as const, operand: 'TRUE', value: 'COLOR.Success' },
+      ],
+      otherwise: 'COLOR.Fill',
+    }
+    const edit = setStates(SCREEN, parse(SCREEN), 'Level', 'Fill', spec)
+    if (!edit.ok) throw new Error(edit.message)
+    expect(edit.source).toContain(
+      [
+        '  Count := Count + 1;',
+        '  IF instance0.Main.Level >= 8.0 THEN',
+        '    Level.Fill := COLOR.Danger;',
+        '  ELSIF instance0.Main.Running = TRUE THEN',
+        '    Level.Fill := COLOR.Success;',
+        '  ELSE',
+        '    Level.Fill := COLOR.Fill;',
+        '  END_IF;',
+        'END_FUNCTION_BLOCK',
+      ].join('\n'),
+    )
+    const model = parse(edit.source)
+    expect(model.states.map(({ lines: _lines, ...rest }) => rest)).toEqual([
+      { element: 'Level', property: 'Fill', ...spec },
+    ])
+    expect(model.events.map((e) => e.event)).toEqual(['Clicked'])
+    const fewer = setStates(edit.source, model, 'Level', 'Fill', { ...spec, rows: spec.rows.slice(1) })
+    expect(fewer.ok && parse(fewer.source).states[0].rows).toEqual(spec.rows.slice(1))
+    expect(setStates(edit.source, model, 'Level', 'Fill', null)).toEqual({ ok: true, source: SCREEN })
+    const gone = deleteElements(edit.source, model, ['Level'])
+    expect(gone.ok && gone.source).not.toContain('Level.Fill')
+    expect(setStates(SCREEN, parse(SCREEN), 'Level', 'Fill', { ...spec, otherwise: 'a; b' }).ok).toBe(false)
+  })
+
+  it('copies conditions with their element, and keeps a property either bound or with conditions', () => {
+    const spec = {
+      rows: [{ variable: 'instance0.Main.Level', operator: '>=' as const, operand: '8.0', value: 'COLOR.Danger' }],
+      otherwise: 'COLOR.Fill',
+    }
+    const withStates = edited(setStates(SCREEN, parse(SCREEN), 'Level', 'Fill', spec))
+    const model = parse(withStates)
+    const clip = parseDesignerClipboard(JSON.parse(JSON.stringify(copyElements(model, ['Level']))))
+    if (!clip) throw new Error('nothing copied')
+    const pasted = parse(edited(pasteElements(withStates, model, clip, 'Col')))
+    expect(pasted.states.map((s) => [s.element, s.property, s.rows])).toEqual([
+      ['Level', 'Fill', spec.rows],
+      ['Level1', 'Fill', spec.rows],
+    ])
+    expect(setBinding(withStates, model, 'Level', 'Fill', 'instance0.Main.Tone')).toEqual({
+      ok: false,
+      message: 'Fill has conditions: remove them to bind it to a variable',
+    })
+    expect(setStates(SCREEN, parse(SCREEN), 'Level', 'Value', spec)).toEqual({
+      ok: false,
+      message: 'Value is bound to instance0.Main.Level: unbind it to give it conditions',
+    })
   })
 })

@@ -2,7 +2,14 @@
  * What the designer edits in a screen or widget block, read from the STruC++ syntax tree: elements and properties,
  * bindings, event handlers, insertion points and identifier uses, as source spans (end exclusive).
  */
-import type { FunctionBlockDeclaration, SourceSpan, Statement, VarDeclaration, VariableExpression } from 'strucpp'
+import type {
+  Expression,
+  FunctionBlockDeclaration,
+  SourceSpan,
+  Statement,
+  VarDeclaration,
+  VariableExpression,
+} from 'strucpp'
 import { parse } from 'strucpp'
 
 import { lastOf } from '../last-of'
@@ -60,6 +67,32 @@ export interface DesignerEvent {
   lines: DesignerSpan
 }
 
+/** The comparisons a state's condition can make. */
+export const STATE_OPERATORS = ['=', '<>', '>', '>=', '<', '<='] as const
+export type StateOperator = (typeof STATE_OPERATORS)[number]
+
+/** One state of a property: the value it takes while `variable operator operand` holds. */
+export interface DesignerStateRow {
+  variable: string
+  operator: StateOperator
+  /** What the variable is compared with, as ST text. */
+  operand: string
+  /** The property's value in this state, as ST text. */
+  value: string
+}
+
+/**
+ * The states of one property, in the body as one chain: `IF Variable = 1 THEN Element.Property := a; ELSIF ... ELSE
+ * Element.Property := z; END_IF;`. The first state whose condition holds gives the value, else `otherwise`.
+ */
+export interface DesignerStates {
+  element: string
+  property: string
+  rows: DesignerStateRow[]
+  otherwise: string
+  lines: DesignerSpan
+}
+
 /** A use of an identifier in the body, a method or a property. */
 export interface DesignerUse {
   /** Upper-case name. */
@@ -81,6 +114,7 @@ export interface DesignerModel {
   elements: DesignerElement[]
   bindings: DesignerBinding[]
   events: DesignerEvent[]
+  states: DesignerStates[]
   uses: DesignerUse[]
   /** Upper-case names of the block's variables and methods, elements included. */
   members: ReadonlySet<string>
@@ -224,9 +258,38 @@ function bodyParts(
   fb: FunctionBlockDeclaration,
   text: SourceText,
   elements: ReadonlySet<string>,
-): { bindings: DesignerBinding[]; events: DesignerEvent[] } {
+): { bindings: DesignerBinding[]; events: DesignerEvent[]; states: DesignerStates[] } {
   const bindings: DesignerBinding[] = []
   const events: DesignerEvent[] = []
+  const states: DesignerStates[] = []
+  const operatorOf = (text: string): StateOperator | undefined => STATE_OPERATORS.find((o) => o === text)
+  /** `Variable operator operand`, the variable a plain path. */
+  const condition = (node: Expression): Omit<DesignerStateRow, 'value'> | null => {
+    if (node.kind !== 'BinaryExpression' || !isVariableExpression(node.left)) return null
+    const operator = operatorOf(node.operator)
+    const variable = plainPath(node.left, text)
+    return operator && variable ? { variable, operator, operand: text.slice(node.right.sourceSpan).trim() } : null
+  }
+  /** The one `Element.Property := value;` a branch holds. */
+  const branch = (statements: readonly Statement[]): { target: [string, string]; value: string } | null => {
+    const only = statements.length === 1 ? statements[0] : undefined
+    if (only?.kind !== 'AssignmentStatement' || !isVariableExpression(only.target)) return null
+    const target = plainField(only.target, text)
+    return target ? { target, value: text.slice(only.value.sourceSpan).trim() } : null
+  }
+  const statesOf = (s: Extract<Statement, { kind: 'IfStatement' }>): Omit<DesignerStates, 'lines'> | null => {
+    const otherwise = branch(s.elseStatements)
+    if (!otherwise || !elements.has(otherwise.target[0].toUpperCase())) return null
+    const rows: DesignerStateRow[] = []
+    for (const clause of [{ condition: s.condition, statements: s.thenStatements }, ...s.elsifClauses]) {
+      const when = condition(clause.condition)
+      const then = branch(clause.statements)
+      if (!when || !then || then.target.join('.').toUpperCase() !== otherwise.target.join('.').toUpperCase())
+        return null
+      rows.push({ ...when, value: then.value })
+    }
+    return { element: otherwise.target[0], property: otherwise.target[1], rows, otherwise: otherwise.value }
+  }
   const lines = (s: Statement): DesignerSpan =>
     linesOf(text.text, { start: text.start(s.sourceSpan), end: text.end(s.sourceSpan) })
   for (const statement of fb.body) {
@@ -239,6 +302,8 @@ function bodyParts(
         bindings.push({ element: t[0], property: t[1], variable: v, lines: lines(statement) })
     } else if (statement.kind === 'IfStatement') {
       const s = statement
+      const chain = statesOf(s)
+      if (chain) states.push({ ...chain, lines: lines(statement) })
       if (s.elsifClauses.length > 0 || s.elseStatements.length > 0 || !isVariableExpression(s.condition)) continue
       const c = plainField(s.condition, text)
       if (!c || !elements.has(c[0].toUpperCase())) continue
@@ -248,7 +313,7 @@ function bodyParts(
       events.push({ element: c[0], event: c[1], code, lines: lines(statement) })
     }
   }
-  return { bindings, events }
+  return { bindings, events, states }
 }
 
 function modelOf(
@@ -263,7 +328,7 @@ function modelOf(
   const headerStart = source.lastIndexOf('\n', headerOffset - 1) + 1
   const elements = elementsOf(fb, text, isWidgetType)
   const elementNames = new Set(elements.map((e) => e.name.toUpperCase()))
-  const { bindings, events } = bodyParts(fb, text, elementNames)
+  const { bindings, events, states } = bodyParts(fb, text, elementNames)
 
   const varBlocks = fb.varBlocks.filter((b) => b.blockType === 'VAR')
   const lastVar = lastOf(varBlocks)
@@ -316,6 +381,7 @@ function modelOf(
     elements,
     bindings,
     events,
+    states,
     uses,
     members,
     methods,

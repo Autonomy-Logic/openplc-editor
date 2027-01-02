@@ -67,11 +67,14 @@ async function marked(page: Page, word: string): Promise<boolean> {
 /** The message Monaco shows when hovering the first occurrence of a word. */
 async function hoverMessage(page: Page, word: string): Promise<string> {
   await page.keyboard.press('Escape')
-  await page.mouse.move(0, 0)
-  const box = await wordBox(page, word)
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
   const hover = page.locator('.monaco-hover:visible').first()
-  await expect(hover).toBeVisible({ timeout: 10000 })
+  // Markers set again while the pointer rests close the hover, so the pointer comes back to the word.
+  await expect(async () => {
+    await page.mouse.move(0, 0)
+    const box = await wordBox(page, word)
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await expect(hover).toBeVisible({ timeout: 3000 })
+  }).toPass({ timeout: 15000 })
   return hover.innerText()
 }
 

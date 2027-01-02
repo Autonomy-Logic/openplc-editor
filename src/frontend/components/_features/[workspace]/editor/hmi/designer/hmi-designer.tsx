@@ -25,13 +25,20 @@ import {
 import { useHmiPreview, usePlatform } from '@root/middleware/shared/providers'
 import { hmiTextLiteral } from '@root/middleware/shared/utils/hmi/block-checks'
 import { hmiSourceForDrop, hmiSourceLiteral } from '@root/middleware/shared/utils/hmi/data-sources'
-import { bindRefusal, momentaryCode, momentaryOf } from '@root/middleware/shared/utils/hmi/designer/designer-binding'
+import {
+  bindableInputs,
+  bindRefusal,
+  inputAccepts,
+  momentaryCode,
+  momentaryOf,
+} from '@root/middleware/shared/utils/hmi/designer/designer-binding'
 import {
   canvasElements,
   type DropTarget,
   insertionParent,
   isContainerType,
   placementRefusal,
+  widgetIsA,
 } from '@root/middleware/shared/utils/hmi/designer/designer-canvas'
 import {
   copyElements,
@@ -40,9 +47,16 @@ import {
   pasteElements,
 } from '@root/middleware/shared/utils/hmi/designer/designer-clipboard'
 import {
+  bendsOf,
   designRecords,
+  diagramOf,
   formatPath,
+  MAX_POINTS,
+  MIN_POINTS,
+  pathSetsLive,
   pipeProps,
+  spreadPoints,
+  toDesign,
   withTheirPipes,
 } from '@root/middleware/shared/utils/hmi/designer/designer-diagram'
 import {
@@ -59,6 +73,7 @@ import {
   setEvent,
   setProperties,
   setProperty,
+  setStates,
   setTheme,
   stString,
 } from '@root/middleware/shared/utils/hmi/designer/designer-edits'
@@ -69,16 +84,37 @@ import {
   resizeProperties,
   type StackView,
 } from '@root/middleware/shared/utils/hmi/designer/designer-span'
+import { groupIntoWidget } from '@root/middleware/shared/utils/hmi/designer/group-widget'
+import {
+  blockBase,
+  COMPOSITE_BASE,
+  fromWidgetDesign,
+  removeWidgetVariable,
+  setWidgetDesignSize,
+  toWidgetDesign,
+  WIDGET_DESIGN_AREA,
+  WIDGET_SIZE_DEFAULT,
+  widgetCodeOnlyReason,
+  widgetDesignScreen,
+  widgetDesignSize,
+  widgetInterface,
+  type WidgetInterfaceEdit,
+} from '@root/middleware/shared/utils/hmi/designer/widget-design'
 import { widgetOverflow } from '@root/middleware/shared/utils/hmi/designer/widget-overflow'
 import { HMI_DEVICE_PRESETS, hmiDevicePreset } from '@root/middleware/shared/utils/hmi/device-presets'
 import { lastOf } from '@root/middleware/shared/utils/hmi/last-of'
-import { hmiLibraryBlocks, hmiPlcVariables } from '@root/middleware/shared/utils/hmi/plc-variables'
+import {
+  type HmiBlockPins,
+  hmiLibraryBlocks,
+  hmiPlcListing,
+  hmiVariablesBelow,
+} from '@root/middleware/shared/utils/hmi/plc-variables'
 import { defaultHmiSettings, HMI_BUILTIN_THEMES } from '@root/middleware/shared/utils/hmi/settings'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { HmiCodeEditor } from '../code-editor'
 import { type CanvasActions, type CanvasMode, DesignerCanvas } from './canvas'
-import { type InspectorActions, PropertiesCard } from './inspector'
+import { type InspectorActions, PropertiesCard, WidgetCard } from './inspector'
 import { Outline } from './outline'
 import { SidePanel, type SidePanelTab, VariableList, WidgetPalette } from './palette'
 import {
@@ -92,8 +128,11 @@ import {
 } from './parts'
 import { previewProgress } from './preview-progress'
 import { usePreviewSession } from './use-preview-session'
+import { WidgetInterfacePanel } from './widget-interface'
+import { WidgetVariablesTable } from './widget-variables'
 
 const EMPTY_CATALOG: HmiWidgetCatalog = { widgets: new Map(), colors: [] }
+const NO_WIDGET_BLOCKS: HmiPreviewRequest['widgets'] = []
 const REBUILD_DELAY_MS = 300
 /** How long the build of an edit the preview already shows waits for the next edit, so it does not slow them down. */
 const BACKGROUND_REBUILD_DELAY_MS = 1500
@@ -145,7 +184,12 @@ export type ProjectPreviewRequest = Omit<HmiPreviewRequest, 'widgetPreview'>
  * What every preview request carries: the project's HMI and what screens may refer to. `ready` is false until the PLC's
  * libraries are loaded, which give the pins of library blocks; a preview waits for them.
  */
-export function useProjectRequest(): { request: ProjectPreviewRequest; ready: boolean } {
+export function useProjectRequest(): {
+  request: ProjectPreviewRequest
+  ready: boolean
+  /** The blocks and structures of the project's PLC libraries. */
+  libraryBlocks: ReadonlyMap<string, HmiBlockPins>
+} {
   const hmi = useOpenPLCStore((s) => s.project.data.hmi)
   const libraries = useProjectLibraryNames()
   const installedPlcLibraries = usePlcLibraries()
@@ -162,8 +206,8 @@ export function useProjectRequest(): { request: ProjectPreviewRequest; ready: bo
   const configurations = useOpenPLCStore((s) => s.project.data.configurations)
   const globalVariableLists = useOpenPLCStore((s) => s.project.data.globalVariableLists)
   const libraryBlocks = useMemo(() => hmiLibraryBlocks(plcLibraries ?? []), [plcLibraries])
-  const plcVariables = useMemo(
-    () => hmiPlcVariables({ pous, configurations, globalVariableLists, dataTypes }, libraryBlocks),
+  const { variables: plcVariables, cuts: plcCuts } = useMemo(
+    () => hmiPlcListing({ pous, configurations, globalVariableLists, dataTypes }, libraryBlocks),
     [pous, configurations, globalVariableLists, dataTypes, libraryBlocks],
   )
   const projectNames = useMemo(() => [...pous.map((p) => p.name), ...dataTypes.map((d) => d.name)], [pous, dataTypes])
@@ -178,26 +222,28 @@ export function useProjectRequest(): { request: ProjectPreviewRequest; ready: bo
       widgets: hmi?.widgets ?? [],
       settings: hmi?.settings ?? defaultHmiSettings(),
       plcVariables,
+      plcCuts,
       plcDeclarations,
       projectNames,
       libraries,
     }),
-    [hmi, plcVariables, plcDeclarations, projectNames, libraries],
+    [hmi, plcVariables, plcCuts, plcDeclarations, projectNames, libraries],
   )
-  return { request, ready: plcLibraries !== null }
+  return { request, ready: plcLibraries !== null, libraryBlocks }
 }
 
 /** The project's widget catalogue; the last good one stays while widget blocks do not compile. */
 function useCatalog(
   widgets: HmiPreviewRequest['widgets'],
   libraries: HmiPreviewRequest['libraries'],
+  types: string,
 ): HmiCatalogResult {
   const port = useHmiPreview()
   const [result, setResult] = useState<HmiCatalogResult>({ catalog: EMPTY_CATALOG, errors: [] })
   useEffect(() => {
     if (!port) return
     let live = true
-    void port.catalog(widgets, libraries).then((next) => {
+    void port.catalog(widgets, libraries, types).then((next) => {
       if (!live) return
       setResult((previous) =>
         next.errors.length > 0 && previous.catalog.widgets.size > next.catalog.widgets.size
@@ -208,7 +254,7 @@ function useCatalog(
     return () => {
       live = false
     }
-  }, [port, widgets, libraries])
+  }, [port, widgets, libraries, types])
   return result
 }
 
@@ -230,7 +276,7 @@ interface PaletteThumbnails {
 }
 
 /** The palette's thumbnails, redrawn a moment after the widget blocks change. */
-function useThumbnails(request: HmiPreviewRequest): PaletteThumbnails {
+function useThumbnails(request: HmiPreviewRequest, types: string): PaletteThumbnails {
   const port = useHmiPreview()
   const [thumbnails, setThumbnails] = useState<PaletteThumbnails>({ urls: new Map(), naturals: new Map() })
   const { widgets, settings, projectNames, libraries } = request
@@ -238,7 +284,8 @@ function useThumbnails(request: HmiPreviewRequest): PaletteThumbnails {
     if (!port) return
     let live = true
     const timer = setTimeout(() => {
-      void port.thumbnails({ widgets, settings, projectNames, libraries }, THUMBNAIL_SCALE).then((result) => {
+      const sources = { widgets, settings, projectNames, libraries, plcDeclarations: types }
+      void port.thumbnails(sources, THUMBNAIL_SCALE).then((result) => {
         if (live && result.thumbnails.length > 0)
           setThumbnails({
             urls: new Map(result.thumbnails.map((t) => [t.widget.toUpperCase(), thumbnailUrl(t)])),
@@ -250,7 +297,7 @@ function useThumbnails(request: HmiPreviewRequest): PaletteThumbnails {
       live = false
       clearTimeout(timer)
     }
-  }, [port, widgets, settings, projectNames, libraries])
+  }, [port, widgets, settings, projectNames, libraries, types])
   return thumbnails
 }
 
@@ -320,18 +367,87 @@ function Notices(props: { warnings: readonly HmiDiagnostic[] }) {
   )
 }
 
+/** How long typed code rests before what is derived from it is worked out again. */
+const CODE_SETTLE_MS = 300
+
+/** `value` once it has stayed the same for `delayMs`; with no delay, `value` itself. */
+function useSettled<T>(value: T, delayMs: number): T {
+  const [settled, setSettled] = useState(value)
+  useEffect(() => {
+    if (delayMs === 0) {
+      setSettled(value)
+      return
+    }
+    const timer = setTimeout(() => setSettled(value), delayMs)
+    return () => clearTimeout(timer)
+  }, [value, delayMs])
+  return delayMs === 0 ? value : settled
+}
+
 export function HmiScreenDesigner({ name }: { name: string }) {
-  const kind = 'screen'
-  const source = useOpenPLCStore((s) => s.project.data.hmi?.screens.find((f) => same(f.name, name))?.source ?? '')
+  return <BlockDesigner name={name} kind='screen' />
+}
+
+/**
+ * The designer of a screen, or of a widget block made of parts: that one is edited as a screen whose diagram holds
+ * the parts (`toWidgetDesign`), and every edit is written back to the block (`fromWidgetDesign`).
+ */
+function BlockDesigner({ name, kind }: { name: string; kind: 'screen' | 'widget' }) {
   const entry = useOpenPLCStore((s) => hmiDesignerEntry(s, kind, name))
+  // Typed code is parsed once it rests: parsing half-typed code on every key holds the editor back.
+  const settle = entry.view === 'code' ? CODE_SETTLE_MS : 0
+  const stored = useSettled(
+    useOpenPLCStore(
+      (s) =>
+        (kind === 'screen' ? s.project.data.hmi?.screens : s.project.data.hmi?.widgets)?.find((f) => same(f.name, name))
+          ?.source ?? '',
+    ),
+    settle,
+  )
   const actions = useOpenPLCStore((s) => s.hmiDesignerActions)
   const variablesCollapsed = useOpenPLCStore((s) => s.hmiVariablesCollapsed)
   const debugging = useOpenPLCStore((s) => s.workspace.isDebuggerVisible)
-  const { request, ready } = useProjectRequest()
-  const { catalog, errors: catalogErrors } = useCatalog(request.widgets, request.libraries)
+  const widgetBlocks = useSettled(
+    useOpenPLCStore((s) => s.project.data.hmi?.widgets),
+    settle,
+  )
+  const libraryNames = useProjectLibraryNames()
+  const liveRequest = useProjectRequest()
+  // The PLC declarations: the catalogue takes its types from the text the build takes them from.
+  const dataTypes = liveRequest.request.plcDeclarations ?? ''
+  const { catalog, errors: catalogErrors } = useCatalog(widgetBlocks ?? NO_WIDGET_BLOCKS, libraryNames, dataTypes)
   const targetCapabilities = useTargetCapabilities()
-  const thumbnails = useThumbnails(request)
   const isWidget = useCallback((type: string) => catalog.widgets.has(type.toUpperCase()), [catalog])
+  const source = useMemo(
+    () => (kind === 'widget' ? toWidgetDesign(stored, isWidget) : stored),
+    [kind, stored, isWidget],
+  )
+  const screenName = kind === 'widget' ? widgetDesignScreen(name) : name
+  const settledRequest = useSettled(liveRequest.request, settle)
+  const projectRequest = useMemo(
+    () => ({ request: settledRequest, ready: liveRequest.ready }),
+    [settledRequest, liveRequest.ready],
+  )
+  const { ready } = projectRequest
+  const thumbnails = useThumbnails(projectRequest.request, dataTypes)
+  const request = useMemo(
+    () =>
+      kind === 'widget'
+        ? { ...projectRequest.request, screens: [...projectRequest.request.screens, { name: screenName, source }] }
+        : projectRequest.request,
+    [kind, projectRequest.request, screenName, source],
+  )
+  const ownVariables = useMemo(() => (kind === 'widget' ? widgetInterface(stored) : null), [kind, stored])
+  const projectTypes = useOpenPLCStore((s) => s.project.data.dataTypes)
+  const projectPous = useOpenPLCStore((s) => s.project.data.pous)
+  const ownBindable = useMemo(
+    () =>
+      ownVariables
+        ? hmiVariablesBelow(ownVariables, { dataTypes: projectTypes, pous: projectPous }, liveRequest.libraryBlocks)
+        : null,
+    [ownVariables, projectTypes, projectPous, liveRequest.libraryBlocks],
+  )
+  const bindable = ownBindable ?? request.plcVariables
 
   const parsed = useMemo(() => parseDesignerBlock(source, isWidget), [source, isWidget])
   const fallback = useMemo(
@@ -341,10 +457,17 @@ export function HmiScreenDesigner({ name }: { name: string }) {
   const model: DesignerModel | null = parsed.ok ? parsed.model : fallback?.ok ? fallback.model : null
   useEffect(() => {
     if (parsed.ok && entry.lastValidSource !== source) actions.setLastValidSource(kind, name, source)
-  }, [parsed.ok, source, entry.lastValidSource, actions, name])
+  }, [parsed.ok, source, entry.lastValidSource, actions, name, kind])
   const locked = !parsed.ok || debugging
 
-  const device = hmiDevicePreset(entry.device)
+  const widgetSize = useMemo(() => (kind === 'widget' ? widgetDesignSize(stored) : null), [kind, stored])
+  const device = useMemo(
+    () =>
+      kind === 'widget'
+        ? { id: 'widget', label: 'Widget', density: 2, ...(widgetSize ?? WIDGET_SIZE_DEFAULT) }
+        : hmiDevicePreset(entry.device),
+    [kind, widgetSize, entry.device],
+  )
   const [mode, setMode] = useState<CanvasMode>('design')
   const [panel, setPanel] = useState<SidePanelTab>('widgets')
   const [filter, setFilter] = useState('')
@@ -354,7 +477,7 @@ export function HmiScreenDesigner({ name }: { name: string }) {
   const zoom = entry.zoom ?? fit
   const preview = usePreviewSession({
     request: ready ? request : null,
-    screen: name,
+    screen: screenName,
     device,
     design: mode === 'design',
     framePeriodMs: request.settings.framePeriodMs,
@@ -364,12 +487,12 @@ export function HmiScreenDesigner({ name }: { name: string }) {
     catalog,
   })
   const elements = useMemo(
-    () => (model && preview.built ? canvasElements(preview.bounds, preview.built.elementIds, name, model) : []),
-    [model, preview.built, preview.bounds, name],
+    () => (model && preview.built ? canvasElements(preview.bounds, preview.built.elementIds, screenName, model) : []),
+    [model, preview.built, preview.bounds, screenName],
   )
   const records = useMemo(
-    () => designRecords(preview.bounds, preview.built?.elementIds ?? [], name),
-    [preview.built, preview.bounds, name],
+    () => designRecords(preview.bounds, preview.built?.elementIds ?? [], screenName),
+    [preview.built, preview.bounds, screenName],
   )
 
   const rebuildTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -389,12 +512,21 @@ export function HmiScreenDesigner({ name }: { name: string }) {
     builtSource.current = source
     scheduleRebuild()
   }, [entry.view, parsed.ok, source, scheduleRebuild])
-  const builtLibrary = useRef({ widgets: request.widgets, settings: request.settings })
+  // A widget's own edits reach its preview as the screen that shows its drawing: only the other blocks count here.
+  const libraryWidgets = useMemo(
+    () =>
+      request.widgets
+        .filter((w) => kind !== 'widget' || !same(w.name, name))
+        .map((w) => `${w.name}\n${w.source}`)
+        .join('\0'),
+    [request.widgets, kind, name],
+  )
+  const builtLibrary = useRef({ widgets: libraryWidgets, settings: request.settings })
   useEffect(() => {
-    if (builtLibrary.current.widgets === request.widgets && builtLibrary.current.settings === request.settings) return
-    builtLibrary.current = { widgets: request.widgets, settings: request.settings }
+    if (builtLibrary.current.widgets === libraryWidgets && builtLibrary.current.settings === request.settings) return
+    builtLibrary.current = { widgets: libraryWidgets, settings: request.settings }
     scheduleRebuild(true)
-  }, [request.widgets, request.settings, scheduleRebuild])
+  }, [libraryWidgets, request.settings, scheduleRebuild])
 
   const [notice, setNotice] = useState(false)
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -436,14 +568,77 @@ export function HmiScreenDesigner({ name }: { name: string }) {
         toast({ title: 'Not changed', description: result.message, variant: 'fail' })
         return false
       }
+      const text =
+        kind === 'widget' ? fromWidgetDesign(result.source, name, blockBase(stored), isWidget) : result.source
+      if (text === null) {
+        toast({ title: 'Not changed', description: 'The widget block does not parse.', variant: 'fail' })
+        return false
+      }
       if (!options.rebuild) builtSource.current = result.source
-      actions.applySource(kind, name, result.source, options.merge ? { key: options.merge, at: Date.now() } : undefined)
+      actions.applySource(kind, name, text, options.merge ? { key: options.merge, at: Date.now() } : undefined)
       return true
     },
-    [actions, name],
+    [actions, name, kind, stored, isWidget],
   )
 
-  const select = useCallback((names: string[]) => actions.select(kind, name, names), [actions, name])
+  const createHmiFile = useOpenPLCStore((s) => s.hmiActions.create)
+  const groupSelection = (widget: string): boolean => {
+    if (!model) return false
+    const result = groupIntoWidget(source, model, catalog, entry.selection, widget, request.plcVariables)
+    if (!result.ok) {
+      toast({ title: 'Not grouped', description: result.message, variant: 'fail' })
+      return false
+    }
+    // The size is taken in the diagram's own units, as the parts are placed, with the pipes that went along.
+    const diagram = diagramOf(model, catalog, result.parts[0])
+    const frame = (diagram && records.frames.get(diagram.name.toUpperCase())) ?? { x: 0, y: 0, scale: 1 }
+    const isPart = (element: string) => result.parts.some((p) => same(p, element))
+    const isPipe = (element: string) =>
+      widgetIsA(catalog, model.elements.find((e) => same(e.name, element))?.type ?? '', 'HmiPipe')
+    const corners = elements
+      .filter((e) => isPart(e.name) && !isPipe(e.name))
+      .flatMap(({ box }) => [
+        { x: box.x, y: box.y },
+        { x: box.x + box.width, y: box.y + box.height },
+      ])
+      .map((p) => toDesign(frame, p))
+    const reach = [
+      ...corners,
+      ...result.parts.flatMap((p) => records.routes.get(p.toUpperCase()) ?? []).map((p) => toDesign(frame, p)),
+    ]
+    const left = Math.min(...corners.map((p) => p.x))
+    const top = Math.min(...corners.map((p) => p.y))
+    const sized =
+      corners.length === 0
+        ? result.widget
+        : setWidgetDesignSize(result.widget, {
+            width: Math.ceil(Math.max(...reach.map((p) => p.x)) - left),
+            height: Math.ceil(Math.max(...reach.map((p) => p.y)) - top),
+          })
+    const created = createHmiFile('widget', widget, { source: sized, background: true })
+    if (!created.ok) {
+      toast({ title: 'Not grouped', description: created.message ?? `${widget} cannot be created`, variant: 'fail' })
+      return false
+    }
+    actions.applySource(kind, name, result.screen)
+    actions.select(kind, name, [result.instance])
+    return true
+  }
+
+  const editInterface = (edit: WidgetInterfaceEdit): boolean => {
+    if (!edit.ok) {
+      toast({ title: 'Not changed', description: edit.message, variant: 'fail' })
+      return false
+    }
+    actions.applySource(kind, name, edit.source)
+    return true
+  }
+
+  const select = useCallback(
+    (names: string[]) =>
+      actions.select(kind, name, kind === 'widget' ? names.filter((n) => !same(n, WIDGET_DESIGN_AREA)) : names),
+    [actions, name, kind],
+  )
   const modelNow = useRef(model)
   modelNow.current = model
   useEffect(() => {
@@ -454,21 +649,67 @@ export function HmiScreenDesigner({ name }: { name: string }) {
       name,
       entry.selection.flatMap((s) => ancestors(current, s)),
     )
-  }, [entry.selection, actions, name])
-  const selected = model?.elements.find((e) => entry.selection.some((s) => same(s, e.name))) ?? null
+  }, [entry.selection, actions, name, kind])
+  // The first element selected is the one the card edits and the canvas gives its handles.
+  const primary = entry.selection.find((s) => model?.elements.some((e) => same(e.name, s)))
+  const selected = (primary !== undefined && model?.elements.find((e) => same(e.name, primary))) || null
 
   const inspectorActions: InspectorActions = {
     setProperty: (element, property, value) => {
       if (!model) return
+      const pipe = model.elements.find((e) => same(e.name, element) && widgetIsA(catalog, e.type, 'HmiPipe'))
+      if (pipe && value !== null && same(property, 'Points')) {
+        // A pipe that has a shape gets it again in as many points as it now offers.
+        const count = Math.min(MAX_POINTS, Math.max(MIN_POINTS, Math.round(Number(value)) || MIN_POINTS))
+        const diagram = diagramOf(model, catalog, pipe.name)
+        const frame = diagram ? records.frames.get(diagram.name.toUpperCase()) : undefined
+        const route = frame ? (records.routes.get(pipe.name.toUpperCase()) ?? []).map((q) => toDesign(frame, q)) : []
+        const points = bendsOf(pipe).length > 0 ? spreadPoints(route, count) : []
+        const entries: Array<readonly [string, string]> = [['Points', String(count)]]
+        if (points.length > 0) entries.push(['Path', stString(formatPath(points))])
+        apply(setProperties(source, model, element, entries, isWidget))
+        return
+      }
       if (value === null) {
         apply(removeProperty(source, model, element, property))
         return
       }
-      const live = preview.setLive(name, element, property, value)
+      const live = preview.setLive(screenName, element, property, value)
       apply(setProperty(source, model, element, property, value), { rebuild: !live, merge: `${element}.${property}` })
     },
     bind: (element, property, variable) => model && apply(setBinding(source, model, element, property, variable)),
     setEvent: (element, event, code) => model && apply(setEvent(source, model, element, event, code)),
+    setStates: (element, changes) => {
+      if (!model) return
+      let edit: DesignerEdit = { ok: true, source }
+      let current = model
+      const step = (change: (text: string, parsed: DesignerModel) => DesignerEdit): boolean => {
+        if (!edit.ok) return false
+        edit = change(edit.source, current)
+        const parsed = edit.ok ? parseDesignerBlock(edit.source, isWidget) : null
+        if (parsed?.ok) current = parsed.model
+        return edit.ok && parsed?.ok === true
+      }
+      for (const { property, states } of changes) {
+        const had = current.states.find((s) => same(s.element, element) && same(s.property, property))
+        // Without its states the property keeps the value it had outside them.
+        const target = current.elements.find((e) => same(e.name, element))
+        const written = target?.props.find((p) => same(p.name, property))?.value
+        const byDefault = catalog.widgets
+          .get(target?.type.toUpperCase() ?? '')
+          ?.properties.find((p) => same(p.name, property))?.defaultValue
+        const keeps = had !== undefined && had.otherwise.trim() !== (written ?? byDefault ?? '').trim()
+        if (
+          states === null &&
+          had &&
+          keeps &&
+          !step((text, m) => setProperty(text, m, element, property, had.otherwise))
+        )
+          break
+        if (!step((text, m) => setStates(text, m, element, property, states))) break
+      }
+      apply(edit)
+    },
     rename: (element, newName) => {
       if (!model || newName === element) return
       const refers = (type: string, property: string) =>
@@ -502,14 +743,35 @@ export function HmiScreenDesigner({ name }: { name: string }) {
 
   const setLiveAndCommit = (element: string, entries: Array<[string, string]>, commit: boolean) => {
     if (!model) return
-    const live = entries.map(([property, value]) => preview.setLive(name, element, property, value)).every(Boolean)
+    const live = entries
+      .map(([property, value]) => preview.setLive(screenName, element, property, value))
+      .every(Boolean)
     if (commit) apply(setProperties(source, model, element, entries, isWidget), { rebuild: !live })
+  }
+
+  /** A widget's parts stay inside its drawing: `at` moved so a box of this size does not reach past it. */
+  const inside = (at: { x: number; y: number }, size: { width: number; height: number }) =>
+    kind !== 'widget'
+      ? at
+      : {
+          x: Math.max(0, Math.min(at.x, device.width - size.width)),
+          y: Math.max(0, Math.min(at.y, device.height - size.height)),
+        }
+  const boxOf = (element: string) => elements.find((e) => same(e.name, element))?.box
+  /** How far the widget's parts reach, which its drawing cannot be smaller than. */
+  const partsReach = () => {
+    const boxes = elements.filter((e) => !same(e.name, WIDGET_DESIGN_AREA)).map((e) => e.box)
+    return {
+      width: Math.ceil(Math.max(0, ...boxes.map((b) => b.x + b.width))),
+      height: Math.ceil(Math.max(0, ...boxes.map((b) => b.y + b.height))),
+    }
   }
 
   const canvasActions: CanvasActions = {
     select,
-    add: (type, target: DropTarget, at) => {
+    add: (type, target: DropTarget, dropped) => {
       if (!model || refused([type], target.parent)) return
+      const at = dropped && inside(dropped, thumbnails.naturals.get(type.toUpperCase()) ?? { width: 0, height: 0 })
       const props: Array<[string, string]> = at
         ? [
             ['X', String(at.x)],
@@ -529,7 +791,22 @@ export function HmiScreenDesigner({ name }: { name: string }) {
       const type = target?.type
       const info = type ? catalog.widgets.get(type.toUpperCase()) : undefined
       const main = info?.main
-      const plcVariable = request.plcVariables.find((v) => same(v.path, variable))
+      const plcVariable = bindable.find((v) => same(v.path, variable))
+      const input =
+        info && plcVariable && (plcVariable.struct || !main)
+          ? bindableInputs(
+              info,
+              (block) => !same(block, COMPOSITE_BASE) && widgetIsA(catalog, block, COMPOSITE_BASE),
+            ).find((p) => inputAccepts(p, plcVariable))
+          : undefined
+      if (input && model) {
+        apply(setBinding(source, model, element, input.name, variable))
+        return
+      }
+      if (plcVariable?.struct) {
+        toast({ title: 'Not wired', description: `${element} takes no ${plcVariable.type}`, variant: 'warn' })
+        return
+      }
       if (plcVariable?.source && info && model && target) {
         const input = hmiSourceForDrop(
           info,
@@ -571,11 +848,19 @@ export function HmiScreenDesigner({ name }: { name: string }) {
         ),
       )
     },
-    resize: (element, size, commit) => {
+    resize: (element, asked, commit) => {
       if (!model) return
+      const box = kind === 'widget' ? boxOf(element) : undefined
+      const size = box
+        ? {
+            ...(asked.width === undefined ? {} : { width: Math.min(asked.width, device.width - box.x) }),
+            ...(asked.height === undefined ? {} : { height: Math.min(asked.height, device.height - box.y) }),
+          }
+        : asked
       setLiveAndCommit(element, resizeProperties(stackView(model), element, size), commit)
     },
-    place: (element, at, commit) =>
+    place: (element, asked, commit) => {
+      const at = inside(asked, boxOf(element) ?? { width: 0, height: 0 })
       setLiveAndCommit(
         element,
         [
@@ -583,18 +868,19 @@ export function HmiScreenDesigner({ name }: { name: string }) {
           ['Y', String(at.y)],
         ],
         commit,
-      ),
+      )
+    },
     connect: (diagram, from, to) => {
       if (!model) return
       const result = addElement(source, model, { type: 'HmiPipe', parent: diagram, props: pipeProps(from, to) })
       if (apply(result) && result.ok && result.name) select([result.name])
     },
-    bends: (pipe, bends, commit) => {
+    shape: (pipe, points, commit) => {
       if (!model) return
-      const path = stString(formatPath(bends))
-      const live = preview.setLive(name, pipe, 'Path', path)
+      const path = stString(formatPath(points))
+      const live = pathSetsLive(points) && preview.setLive(screenName, pipe, 'Path', path)
       if (!commit) return
-      if (bends.length === 0) apply(removeProperty(source, model, pipe, 'Path'), { rebuild: !live })
+      if (points.length === 0) apply(removeProperty(source, model, pipe, 'Path'), { rebuild: !live })
       else apply(setProperty(source, model, pipe, 'Path', path), { rebuild: !live })
     },
     pointer: preview.pointer,
@@ -695,7 +981,7 @@ export function HmiScreenDesigner({ name }: { name: string }) {
         <ViewModeToggle
           display={entry.view === 'design' ? 'table' : 'code'}
           onDisplayChange={(d) => actions.setView(kind, name, d === 'table' ? 'design' : 'code')}
-          containerLabel='Screen view'
+          containerLabel={kind === 'widget' ? 'Widget view' : 'Screen view'}
           tableLabel='Designer'
           codeLabel='Code'
           tableIcon='layout'
@@ -727,11 +1013,28 @@ export function HmiScreenDesigner({ name }: { name: string }) {
                   thumbnails={thumbnails.urls}
                   filter={filter}
                   capabilities={targetCapabilities}
+                  leftOut={
+                    kind === 'widget'
+                      ? (info) =>
+                          isContainerType(catalog, info.name) ||
+                          same(info.name, name) ||
+                          (info.sources?.length ?? 0) > 0
+                      : undefined
+                  }
                   onAdd={addFromPalette}
                   disabled={locked || mode === 'run'}
                 />
               )}
-              {panel === 'variables' && (
+              {panel === 'variables' && ownVariables && (
+                <WidgetInterfacePanel
+                  variables={ownVariables}
+                  fields={ownBindable ?? []}
+                  filter={filter}
+                  disabled={locked || mode === 'run'}
+                  onRemove={(variable) => editInterface(removeWidgetVariable(stored, variable))}
+                />
+              )}
+              {panel === 'variables' && !ownVariables && (
                 <VariableList
                   variables={request.plcVariables}
                   filter={filter}
@@ -743,8 +1046,12 @@ export function HmiScreenDesigner({ name }: { name: string }) {
               {panel === 'layers' && model && (
                 <Outline
                   model={model}
+                  root={kind === 'widget' ? WIDGET_DESIGN_AREA : null}
                   selection={entry.selection}
-                  onSelect={(n) => select([n])}
+                  onSelect={(n, add) => {
+                    const others = entry.selection.filter((s) => !same(s, n))
+                    select(!add ? [n] : others.length < entry.selection.length ? others : [...entry.selection, n])
+                  }}
                   onShift={shift}
                   isContainer={(type) => isContainerType(catalog, type)}
                   collapsed={entry.collapsedLayers}
@@ -762,7 +1069,10 @@ export function HmiScreenDesigner({ name }: { name: string }) {
             <CanvasBackdrop id={`hmi-bg-${name}`} />
             <div ref={area} className='absolute inset-0 overflow-auto'>
               <div className='flex min-h-full min-w-fit flex-col items-start gap-2 py-3 pl-14 pr-[280px]'>
-                <div className='flex gap-2' onPointerDownCapture={mode === 'run' ? showNotice : undefined}>
+                <div
+                  className={kind === 'widget' ? 'hidden' : 'flex gap-2'}
+                  onPointerDownCapture={mode === 'run' ? showNotice : undefined}
+                >
                   <div className='w-48'>
                     <DesignerSelect
                       value={device.id}
@@ -815,12 +1125,31 @@ export function HmiScreenDesigner({ name }: { name: string }) {
                 model={model}
                 element={selected}
                 catalog={catalog}
-                variables={request.plcVariables}
+                variables={bindable}
                 screens={screens}
                 actions={inspectorActions}
                 locked={locked}
                 onShowInCode={showInCode}
+                onGroup={kind === 'screen' ? groupSelection : undefined}
               />
+            )}
+            {kind === 'widget' && !selected && mode === 'design' && (
+              <WidgetCard
+                name={name}
+                size={widgetSize}
+                shown={device}
+                locked={locked}
+                onSize={(asked) => {
+                  const reach = partsReach()
+                  const size = {
+                    width: Math.max(asked.width, reach.width),
+                    height: Math.max(asked.height, reach.height),
+                  }
+                  actions.applySource(kind, name, setWidgetDesignSize(stored, size))
+                }}
+              >
+                <WidgetVariablesTable source={stored} isWidget={isWidget} disabled={locked} onEdit={editInterface} />
+              </WidgetCard>
             )}
             <CanvasControls
               zoom={zoom}
@@ -857,6 +1186,39 @@ const WIDGET_PANEL = { width: 332, height: 320 }
 const WIDGET_MAX_ZOOM = 8
 
 export function HmiWidgetEditor({ name }: { name: string }) {
+  const written = useOpenPLCStore((s) => s.project.data.hmi?.widgets.find((f) => same(f.name, name))?.source ?? '')
+  const base = blockBase(written)
+  const { request } = useProjectRequest()
+  const { catalog } = useCatalog(
+    useSettled(request.widgets, CODE_SETTLE_MS),
+    request.libraries,
+    request.plcDeclarations ?? '',
+  )
+  const composite = same(base, COMPOSITE_BASE) || widgetIsA(catalog, base, COMPOSITE_BASE)
+  const reason = composite ? widgetCodeOnlyReason(written) : null
+  const wanted = composite && reason === null ? 'designer' : 'code'
+  const [shown, setShown] = useState(wanted)
+  const [blurs, setBlurs] = useState(0)
+  const host = useRef<HTMLDivElement>(null)
+  // The editor is not swapped under a code view that is being typed in: a half-typed header would close it.
+  useEffect(() => {
+    if (wanted === shown) return
+    const focused = document.activeElement
+    if (focused && host.current?.contains(focused) && focused.closest('.monaco-editor')) return
+    setShown(wanted)
+  }, [wanted, shown, blurs])
+  return (
+    <div ref={host} className='contents' onBlur={() => setTimeout(() => setBlurs((n) => n + 1))}>
+      {shown === 'designer' ? (
+        <BlockDesigner name={name} kind='widget' />
+      ) : (
+        <WidgetCodeEditor name={name} note={reason} />
+      )}
+    </div>
+  )
+}
+
+function WidgetCodeEditor({ name, note }: { name: string; note: string | null }) {
   const { request, ready } = useProjectRequest()
   const widgetRequest = useMemo(() => ({ ...request, widgetPreview: name }), [request, name])
   const [box, setBox] = useState(WIDGET_START)
@@ -916,6 +1278,11 @@ export function HmiWidgetEditor({ name }: { name: string }) {
           <span className='font-medium opacity-80'>⌘↵</span>
         </button>
       </div>
+      {note !== null && (
+        <p className='font-caption text-xs text-neutral-700 dark:text-neutral-400' data-testid='hmi-widget-code-note'>
+          {note}
+        </p>
+      )}
       <div className='flex min-h-0 flex-1 gap-2'>
         <div className='min-w-0 flex-1'>
           <HmiCodeEditor name={name} kind='widget' onPreview={() => preview.rebuild()} diagnostics={preview.errors} />

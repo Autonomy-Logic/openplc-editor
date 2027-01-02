@@ -125,6 +125,7 @@ function propertyOf(
   if (previewValue) property.previewValue = previewValue
   if (typeof v.maxLength === 'number') property.maxLength = v.maxLength
   if (enumMembers) property.enumMembers = enumMembers
+  if (attribute(v, 'hmi_inout')) property.inOut = true
   return property
 }
 

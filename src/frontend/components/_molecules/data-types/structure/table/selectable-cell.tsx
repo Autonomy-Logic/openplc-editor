@@ -10,6 +10,7 @@ import { useOpenPLCStore } from '../../../../../store'
 import { cn } from '../../../../../utils/cn'
 import { hasStringName, safeUpper } from '../../../../../utils/safe-upper'
 import { InputWithRef } from '../../../../_atoms/input'
+import { LibraryDataTypesMenu } from '../../../../_atoms/library-data-types-menu'
 import { ArrayModal } from './elements/array-modal'
 
 type ISelectableCellProps = CellContext<PLCStructureVariable, unknown> & {
@@ -246,6 +247,8 @@ const SelectableTypeCell = ({
             >
               <span className='font-caption text-xs font-normal text-neutral-700 dark:text-neutral-500'>Array</span>
             </PrimitiveDropdown.Item>
+
+            <LibraryDataTypesMenu onSelect={(type) => onSelect('user-data-type', type)} />
           </PrimitiveDropdown.Content>
         </PrimitiveDropdown.Portal>
       </PrimitiveDropdown.Root>

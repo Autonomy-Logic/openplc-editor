@@ -10,6 +10,9 @@ const plcVariable = z.object({
   type: z.string(),
   initialValue: z.string().optional(),
   constant: z.literal(true).optional(),
+  blockOutput: z.literal(true).optional(),
+  scope: z.literal('global').optional(),
+  struct: z.literal(true).optional(),
   source: z
     .object({
       kind: z.enum(['alarms', 'events', 'summary', 'numbers']),
@@ -26,6 +29,9 @@ export const hmiBuildSourcesSchema = z.object({
   widgets: z.array(sourceFile),
   settings: hmiSettingsSchema,
   plcVariables: z.array(plcVariable),
+  plcCuts: z
+    .array(z.object({ path: z.string(), ranges: z.array(z.tuple([z.number().int(), z.number().int()])).optional() }))
+    .optional(),
   plcDeclarations: z.string().optional(),
   projectNames: z.array(z.string()),
 })

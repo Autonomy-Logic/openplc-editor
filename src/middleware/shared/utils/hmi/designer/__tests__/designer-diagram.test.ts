@@ -5,13 +5,15 @@ import {
   diagramOf,
   formatPath,
   gridOf,
-  insertBend,
-  MAX_BENDS,
+  MAX_POINTS,
   numberProp,
   parsePath,
+  pathSetsLive,
+  pipePoints,
   pipeProps,
   portAt,
   snap,
+  spreadPoints,
   toCanvas,
   toDesign,
   withTheirPipes,
@@ -75,8 +77,8 @@ describe('designer diagrams', () => {
         { id: -(2 * 8 + 7) - 1, x: 10, y: 20, width: 32768, height: 0 },
         { id: -(4 * 8 + 1) - 1, x: 50, y: 60, width: 0, height: 0 },
         { id: -(4 * 8 + 3) - 1, x: 30, y: 60, width: 0, height: 0 },
-        { id: -(1000000 + 7 * 32 + 1), x: 5, y: 6, width: 0, height: 0 },
-        { id: -(1000000 + 7 * 32 + 0), x: 1, y: 2, width: 0, height: 0 },
+        { id: -(1000000 + 7 * 512 + 1), x: 5, y: 6, width: 0, height: 0 },
+        { id: -(1000000 + 7 * 512 + 0), x: 1, y: 2, width: 0, height: 0 },
         { id: -(9 * 8 + 1) - 1, x: 0, y: 0, width: 0, height: 0 },
         { id: -(4 * 8 + 5) - 1, x: 0, y: 0, width: 0, height: 0 },
       ],
@@ -130,57 +132,39 @@ describe('designer diagrams', () => {
       { x: 8, y: 9 },
     ])
     const many = Array.from({ length: 12 }, (_, i) => ({ x: i, y: i }))
-    expect(parsePath(formatPath(many))).toHaveLength(MAX_BENDS)
+    expect(parsePath(formatPath(many))).toHaveLength(12)
+    expect(parsePath(formatPath(Array.from({ length: 200 }, (_, i) => ({ x: i, y: i }))))).toHaveLength(MAX_POINTS)
     expect(formatPath([{ x: 1.4, y: 2.6 }])).toBe('1,3')
   })
 
-  it('adds a bend on the nearest segment, starting from the automatic route', () => {
+  it('spreads the points of a pipe along its route, corners first', () => {
     const route = [
       { x: 0, y: 0 },
-      { x: 0, y: 50 },
-      { x: 100, y: 50 },
-      { x: 100, y: 100 },
+      { x: 0, y: 40 },
+      { x: 120, y: 40 },
+      { x: 120, y: 100 },
     ]
-    expect(insertBend([], route, { x: 50, y: 60 })).toEqual([
-      { x: 0, y: 50 },
-      { x: 50, y: 60 },
-      { x: 100, y: 50 },
-    ])
-    expect(insertBend([{ x: 0, y: 50 }], [route[0], { x: 0, y: 50 }, route[3]], { x: 2, y: 20 })).toEqual([
-      { x: 2, y: 20 },
-      { x: 0, y: 50 },
-    ])
-    const withElbows = [
+    const points = spreadPoints(route, 8)
+    expect(points).toHaveLength(8)
+    expect(points).toContainEqual({ x: 0, y: 40 })
+    expect(points).toContainEqual({ x: 120, y: 40 })
+    expect(points.every((p) => p.x === 0 || p.y === 40 || p.x === 120)).toBe(true)
+    expect(points).not.toContainEqual(route[0])
+    expect(points).not.toContainEqual(route[3])
+    expect(spreadPoints(route, 1)).toEqual([{ x: 70, y: 40 }])
+    expect(spreadPoints([route[0]], 8)).toEqual([])
+  })
+
+  it('shows a pipe its shape, or points along its route when the shape has fewer than it offers', () => {
+    const route = [
       { x: 0, y: 0 },
-      { x: 40, y: 0 },
-      { x: 40, y: 80 },
-      { x: 160, y: 80 },
-      { x: 160, y: 0 },
-      { x: 200, y: 0 },
+      { x: 90, y: 0 },
     ]
-    const two = [
-      { x: 40, y: 80 },
-      { x: 160, y: 80 },
-    ]
-    expect(insertBend(two, withElbows, { x: 100, y: 80 })).toEqual([two[0], { x: 100, y: 80 }, two[1]])
-    expect(insertBend(two, withElbows, { x: 180, y: 0 })).toEqual([...two, { x: 180, y: 0 }])
-    expect(insertBend(two, withElbows, { x: 20, y: 0 })).toEqual([{ x: 20, y: 0 }, ...two])
-    expect(insertBend([], [], { x: 1, y: 1 })).toEqual([{ x: 1, y: 1 }])
-    const straight = [
-      { x: 0, y: 10 },
-      { x: 50, y: 10 },
-      { x: 50, y: 10 },
-      { x: 100, y: 10 },
-    ]
-    expect(insertBend([], straight, { x: 30, y: 10 })).toEqual([{ x: 30, y: 10 }])
-    const ends = [
-      { x: 120, y: 120 },
-      { x: 460, y: 120 },
-    ]
-    expect(insertBend([{ x: 230, y: 120 }], ends, { x: 370, y: 120 })).toEqual([
-      { x: 230, y: 120 },
-      { x: 370, y: 120 },
-    ])
+    const shape = Array.from({ length: 8 }, (_, i) => ({ x: 10 * (i + 1), y: 5 }))
+    expect(pipePoints(shape, route, 8)).toEqual(shape)
+    expect(pipePoints(shape.slice(0, 2), route, 8).map((p) => p.x)).toEqual([10, 20, 30, 40, 50, 60, 70, 80])
+    expect(pathSetsLive(shape)).toBe(true)
+    expect(pathSetsLive([...shape, { x: 1, y: 1 }])).toBe(false)
   })
 
   it('describes a new pipe between ports, and the pipes that go with a deleted element', () => {

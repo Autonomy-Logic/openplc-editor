@@ -33,6 +33,10 @@ declare module '@tanstack/react-table' {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   interface TableMeta<TData extends RowData> {
     updateData: (rowIndex: number, columnId: string, value: unknown) => ProjectResponse
+    /** The classes the Class cell offers; every class when absent. */
+    variableClasses?: readonly string[]
+    /** The Type cell leaves the Array entry out: the table is not a POU's, which the array dialog edits. */
+    noArrayType?: boolean
   }
 }
 
@@ -261,11 +265,12 @@ const EditableNameCell = ({
 
   useEffect(() => {
     setVariable(
+      // A table over text that is not a POU of the project has its variables only in its rows.
       getVariable({
         rowId: index,
         scope,
         associatedPou: editor.meta.name,
-      }),
+      }) ?? table.options.data[index],
     )
   }, [editor.meta.name, index, table.options.data, scope, getVariable])
 
@@ -402,11 +407,12 @@ const EditableInitialValueCell = ({
 
   useEffect(() => {
     setVariable(
+      // A table over text that is not a POU of the project has its variables only in its rows.
       getVariable({
         rowId: index,
         scope,
         associatedPou: editor.meta.name,
-      }),
+      }) ?? table.options.data[index],
     )
   }, [editor.meta.name, index, table.options.data, scope, getVariable])
 
@@ -546,11 +552,12 @@ const EditableLocationCell = ({
 
   useEffect(() => {
     setVariable(
+      // A table over text that is not a POU of the project has its variables only in its rows.
       getVariable({
         rowId: index,
         scope,
         associatedPou: editor.meta.name,
-      }),
+      }) ?? table.options.data[index],
     )
   }, [editor.meta.name, index, table.options.data, scope, getVariable])
 

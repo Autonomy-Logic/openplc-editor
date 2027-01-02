@@ -54,7 +54,7 @@ describe('HmiWidgetEditor', () => {
           warnings: [],
           stats: { units: 1, cached: 1 },
         }),
-      catalog: () => Promise.reject(new Error('not used')),
+      catalog: () => Promise.resolve({ catalog: { widgets: new Map(), colors: [] }, errors: [] }),
       thumbnails: () => Promise.reject(new Error('not used')),
       codeContext: () => Promise.reject(new Error('not used')),
       openSession: () => session,
@@ -62,7 +62,13 @@ describe('HmiWidgetEditor', () => {
     }
     const store = createTestStore()
     store.getState().hmiActions.create('screen', 'Overview')
-    store.getState().hmiActions.create('widget', 'Badge')
+    store
+      .getState()
+      .projectActions.createHmiElement(
+        'widget',
+        'Badge',
+        'FUNCTION_BLOCK Badge EXTENDS HmiElement\n  METHOD PROTECTED OVERRIDE Draw : BOOL\n    Draw := TRUE;\n  END_METHOD\nEND_FUNCTION_BLOCK\n',
+      )
     const ports = createTestPorts({ capabilities: EDITOR_CAPABILITIES, hmiPreview })
     render(<HmiWidgetEditor name='Badge' />, { wrapper: createStoreWrapper(store, ports) })
     await waitFor(() => expect(starts).toHaveLength(1))

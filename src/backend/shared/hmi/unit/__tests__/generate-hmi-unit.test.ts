@@ -4,7 +4,10 @@ import { join } from 'path'
 import { NEW_SCREEN_STACK, newHmiScreenSource } from '../../../../../middleware/shared/utils/hmi/project-files'
 import { hmiSettingsSchema } from '../../../../../middleware/shared/utils/hmi/settings'
 import { hmiDebugPath } from '../../artefact/tag-resolver'
+import { loadHmiWidgetLibraries } from '../../lib/widget-libraries'
 import {
+  buildHmiWidgetCatalog,
+  completeCompositeWidgets,
   generateHmiUnit,
   HMI_GALLERY_SCREEN,
   HMI_THEME_PREVIEW_SCREEN,
@@ -722,6 +725,143 @@ describe('HMI unit generator', () => {
     expect(overview).toContain('Connect(ADR(P2), ADR(B), ADR(A), ADR(P1));')
   })
 
+  it('gives a pipe whose shape has more points than its Path reads tables of exactly that shape', () => {
+    const path = Array.from({ length: 9 }, (_, i) => `${10 * i},${i}`).join(';')
+    const result = generateHmiUnit(
+      withScreen(
+        screen(
+          [
+            '    D1 : HmiDiagram;',
+            "    A : HmiPump := (Parent := 'D1');",
+            "    B : HmiValve := (Parent := 'D1');",
+            `    Long : HmiPipe := (Parent := 'D1', Source := 'A', Target := 'B', Path := '${path}');`,
+            "    Short : HmiPipe := (Parent := 'D1', Source := 'B', Target := 'A', Path := '10,10;10,90');",
+          ].join('\n'),
+        ),
+      ),
+    )
+    expect(messages(result)).toEqual([])
+    const overview = Object.values(result.sources).find((t) => t.includes('FUNCTION_BLOCK Overview')) ?? ''
+    expect(overview).toContain('HmiShapeOfLong : ARRAY[0..17] OF DINT := [0, 0, 10, 1, 20, 2,')
+    expect(overview).toContain('HmiRouteOfLong : ARRAY[0..41] OF DINT;')
+    expect(overview).toContain('PipeTables(ADR(Long), ADR(HmiShapeOfLong), 9, 9, ADR(HmiRouteOfLong), 21);')
+    expect(overview).toContain("Target := 'B', Path := '');")
+    expect(overview).toContain("Path := '10,10;10,90');")
+    expect(overview).not.toContain('HmiShapeOfShort')
+  })
+
+  it('completes a widget made of parts: its Build adds the parts and its code becomes Run', () => {
+    const dosing = [
+      'FUNCTION_BLOCK Dosing EXTENDS HmiComposite',
+      '  VAR_INPUT',
+      '    Level : REAL;',
+      '  END_VAR',
+      '  VAR_OUTPUT',
+      '    Start : BOOL;',
+      '  END_VAR',
+      '  VAR',
+      '    Tank : HmiTank := (X := 0, Y := 0, PrefWidth := 80, PrefHeight := 120);',
+      '    Feed : HmiPump := (X := 120, Y := 60);',
+      "    Line : HmiPipe := (Source := 'Feed', Target := 'Tank');",
+      "    Go : HmiButton := (Text := 'Start', X := 100, Y := 0);",
+      '  END_VAR',
+      '  Tank.Value := Level;',
+      '  Start := Go.Clicked;',
+      'END_FUNCTION_BLOCK',
+    ].join('\n')
+    const project = sampleProject()
+    const archives = loadHmiWidgetLibraries(project.projectLibraries).libraries.map((l) => l.archive)
+    const catalog = buildHmiWidgetCatalog([], project.projectLibraries).catalog
+    const completed = completeCompositeWidgets([{ name: 'Dosing', source: dosing }], catalog, archives).sources[0]
+      .source
+    expect(
+      completeCompositeWidgets(
+        [{ name: 'Dosing', source: dosing.replace(/\bGo\b/g, 'Run') }],
+        catalog,
+        archives,
+      ).errors.map((e) => e.message),
+    ).toEqual(['Run: HmiComposite already has a member of that name; rename it'])
+    expect(
+      completeCompositeWidgets(
+        [{ name: 'Dosing', source: `{attribute 'hmi_size' := '300x200'}\n${dosing}` }],
+        catalog,
+        archives,
+      ).sources[0].source,
+    ).toContain('Build : BOOL DesignSize(300, 200); AddPart(ADR(Line));')
+    expect(completed).toContain(
+      'METHOD PROTECTED OVERRIDE Build : BOOL AddPart(ADR(Line)); AddPart(ADR(Tank)); AddPart(ADR(Feed)); AddPart(ADR(Go)); Connect(ADR(Line), ADR(Feed), ADR(Tank), 0); Build := TRUE; END_METHOD',
+    )
+    expect(completed).toMatch(
+      /METHOD PROTECTED OVERRIDE Run : BOOL Tank\.Value := Level;\s+Start := Go\.Clicked;\s+IF Feed\.Changed THEN Feed\.Value := Feed\.NewValue; END_IF; Run := TRUE; END_METHOD END_FUNCTION_BLOCK/,
+    )
+    const result = generateHmiUnit(
+      withScreen(screen('    Unit1 : Dosing;', '  Unit1.Level := instance0.Main.Level;'), {
+        widgets: [...project.widgets, { name: 'Dosing', source: dosing }],
+      }),
+    )
+    expect(messages(result)).toEqual([])
+    expect(result.ok).toBe(true)
+  })
+
+  it("binds a part's in-out to the widget's own, and refuses a base made of parts and a data widget as a part", () => {
+    const knob = [
+      'FUNCTION_BLOCK Knob EXTENDS HmiElement',
+      '  VAR_IN_OUT',
+      '    Value : REAL;',
+      '  END_VAR',
+      'END_FUNCTION_BLOCK',
+    ].join('\n')
+    const panel = [
+      'FUNCTION_BLOCK Panel EXTENDS HmiComposite',
+      '  VAR_IN_OUT',
+      '    Speed : REAL;',
+      '  END_VAR',
+      '  VAR',
+      '    Dial : Knob := (X := 0, Y := 0);',
+      '  END_VAR',
+      '  Dial.Value := Speed;',
+      'END_FUNCTION_BLOCK',
+    ].join('\n')
+    const project = sampleProject()
+    const archives = loadHmiWidgetLibraries(project.projectLibraries).libraries.map((l) => l.archive)
+    const catalog = buildHmiWidgetCatalog([], project.projectLibraries).catalog
+    const complete = (...sources: string[]) =>
+      completeCompositeWidgets(
+        sources.map((source) => ({ name: /FUNCTION_BLOCK (\w+)/.exec(source)?.[1] ?? '', source })),
+        catalog,
+        archives,
+      )
+    const completed = complete(knob, panel)
+    expect(completed.errors).toEqual([])
+    expect(completed.sources[1].source).toContain(
+      'IF HMI__Bound AND (Dial.Value <> HMI__io0_0) THEN Speed := Dial.Value; ELSE Dial.Value := Speed; END_IF; HMI__io0_0 := Dial.Value;',
+    )
+    const bound = 'IF HMI__Bound AND (Dial.Value <> HMI__io0_0) THEN Speed := Dial.Value;'
+    const child = 'FUNCTION_BLOCK Child EXTENDS Knob\nEND_FUNCTION_BLOCK'
+    expect(complete(knob, child, panel.replace('Dial : Knob', 'Dial : Child')).sources[2].source).toContain(bound)
+    const run = '  METHOD PROTECTED OVERRIDE Run : BOOL\n    Dial.Value := Speed;\n    Run := TRUE;\n  END_METHOD'
+    const inRun = complete(knob, panel.replace('  Dial.Value := Speed;', run)).sources[1].source
+    expect(inRun).toContain(bound)
+    expect(inRun).toContain('Run := TRUE; HMI__Bound := TRUE;')
+    const many = panel.replace('Speed : REAL;', 'Speeds : ARRAY[0..63] OF REAL;').replace(':= Speed;', ':= Speeds[40];')
+    expect(complete(knob, many).sources[1].source).toContain('THEN Speeds[40] := Dial.Value;')
+    const wide = panel.replace('Panel EXTENDS HmiComposite', 'Wide EXTENDS Panel')
+    expect(complete(knob, panel, wide).errors.map((e) => e.message)).toEqual([
+      'a widget made of parts extends HmiComposite itself; Panel is made of parts too',
+    ])
+    expect(
+      complete(knob, panel.replace('Dial : Knob := (X := 0, Y := 0);', 'Dial : Knob; Log : HmiEventLog;')).errors.map(
+        (e) => e.message,
+      ),
+    ).toEqual(['Log: HmiEventLog takes its data from the screen it is on; it cannot be a part'])
+    const result = generateHmiUnit(
+      withScreen(screen('    Unit1 : Panel;'), {
+        widgets: [...project.widgets, { name: 'Knob', source: knob }, { name: 'Panel', source: panel }],
+      }),
+    )
+    expect(messages(result)).toEqual([])
+  })
+
   it('checks containers, parents and pipe ends', () => {
     expect(
       messages(
@@ -747,10 +887,6 @@ describe('HMI unit generator', () => {
       'Overview: S1: its Parent chain is a cycle',
       'Overview: S2: its Parent chain is a cycle',
       'Overview: P: Target must name an element of this screen',
-    ])
-    const labels = Array.from({ length: 65 }, (_, i) => `    L${i} : HmiLabel := (Parent := 'Col');`).join('\n')
-    expect(messages(generateHmiUnit(withScreen(screen(`    Col : HmiVerticalStack;\n${labels}`))))).toEqual([
-      'Overview: Col holds 65 elements; at most 64',
     ])
   })
 

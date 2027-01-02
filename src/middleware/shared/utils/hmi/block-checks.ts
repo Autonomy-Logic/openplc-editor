@@ -60,10 +60,6 @@ export interface HmiCheckFinding {
   span?: HmiCheckSpan
 }
 
-export const HMI_SCREEN_CAPACITY = 256
-export const HMI_STACK_CAPACITY = 64
-export const HMI_DIAGRAM_CAPACITY = 256
-
 /** Methods the HMI build adds to every screen. */
 const GENERATED_METHODS = [
   ['BUILD', 'Build'],
@@ -153,14 +149,6 @@ export function checkHmiBlockElements(block: HmiCheckBlock, ctx: HmiCheckContext
       p = parentOf.get(p)
     }
     if (p) at(`${e.name}: its Parent chain is a cycle`, e.nameSpan)
-  }
-  if (block.elements.length > HMI_SCREEN_CAPACITY)
-    at(`${block.elements.length} elements; a screen holds at most ${HMI_SCREEN_CAPACITY}`, block.nameSpan)
-  const held = new Map<HmiCheckElement, number>()
-  for (const parent of parentOf.values()) held.set(parent, (held.get(parent) ?? 0) + 1)
-  for (const [container, n] of held) {
-    const cap = widgetIsA(catalog, container.type, 'HMIDIAGRAM') ? HMI_DIAGRAM_CAPACITY : HMI_STACK_CAPACITY
-    if (n > cap) at(`${container.name} holds ${n} elements; at most ${cap}`, container.nameSpan)
   }
   for (const e of block.elements) {
     if (!widgetIsA(catalog, e.type, 'HMIPIPE')) continue

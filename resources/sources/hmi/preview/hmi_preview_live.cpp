@@ -18,10 +18,6 @@ namespace {
 
 /** Elements a screen may have created, taken off or moved before a build replaces them. */
 constexpr int kLiveMax = 256;
-/** Capacities of the screen's drawing list, a stack's children and a diagram's parts (StandardWidgets). */
-constexpr int kItemsMax = 256;
-constexpr int kKidsMax = 64;
-constexpr int kPartsMax = 256;
 
 /** An element the preview created (`type` >= 0) or took off or moved (`type` -1, compiled with the screen). */
 struct Live {
@@ -38,74 +34,13 @@ int g_live_count;
 /** The page whose screen the entries belong to. */
 int g_live_page = -1;
 
-/** An element of a pointer list, as STruC++ dereferences POINTER TO HmiElement. */
-template <typename List>
-int id_at(List &list, int i) {
-    return list[i].get()->ELEMENTID().get();
+hmi::HMIELEMENT *as_element(void *element) {
+    return static_cast<hmi::HMIELEMENT *>(element);
 }
 
-/** Index of element `id` among the first `count` of `list`, or -1. */
-template <typename List>
-int index_of(List &list, int count, int id) {
-    for (int i = 0; i < count; i++)
-        if (id_at(list, i) == id) return i;
-    return -1;
-}
-
-/** Inserts `element` at `at` of a pointer list holding `count`; false when it is full. */
-template <typename List>
-bool insert_at(List &list, int count, int capacity, int at, void *element) {
-    if (count >= capacity) return false;
-    for (int i = count; i > at; i--) list[i] = list[i - 1];
-    list[at] = element;
-    return true;
-}
-
-/** Removes entry `at` of a pointer list holding `count`. */
-template <typename List>
-void remove_at(List &list, int count, int at) {
-    for (int i = at; i < count - 1; i++) list[i] = list[i + 1];
-    list[count - 1] = nullptr;
-}
-
-/** Adds `element` to a container's children before child `before` (0: last); false when full or `before` is unknown. */
-bool add_child(void *parent, int kind, void *element, int before) {
-    if (kind == HMI_LIVE_STACK) {
-        auto *stack = static_cast<hmi::HMISTACK *>(parent);
-        const int n = stack->N.get();
-        const int at = before > 0 ? index_of(stack->KIDS, n, before) : n;
-        if (at < 0 || !insert_at(stack->KIDS, n, kKidsMax, at, element)) return false;
-        stack->N.set(static_cast<int16_t>(n + 1));
-        return true;
-    }
-    if (kind == HMI_LIVE_DIAGRAM) {
-        auto *diagram = static_cast<hmi::HMIDIAGRAM *>(parent);
-        const int n = diagram->NP.get();
-        const int at = before > 0 ? index_of(diagram->PARTS, n, before) : n;
-        if (at < 0 || !insert_at(diagram->PARTS, n, kPartsMax, at, element)) return false;
-        diagram->NP.set(static_cast<int16_t>(n + 1));
-        return true;
-    }
-    return false;
-}
-
-/** Takes element `id` out of a container's children. */
-void remove_child(void *parent, int kind, int id) {
-    if (kind == HMI_LIVE_STACK) {
-        auto *stack = static_cast<hmi::HMISTACK *>(parent);
-        const int n = stack->N.get();
-        const int at = index_of(stack->KIDS, n, id);
-        if (at < 0) return;
-        remove_at(stack->KIDS, n, at);
-        stack->N.set(static_cast<int16_t>(n - 1));
-    } else if (kind == HMI_LIVE_DIAGRAM) {
-        auto *diagram = static_cast<hmi::HMIDIAGRAM *>(parent);
-        const int n = diagram->NP.get();
-        const int at = index_of(diagram->PARTS, n, id);
-        if (at < 0) return;
-        remove_at(diagram->PARTS, n, at);
-        diagram->NP.set(static_cast<int16_t>(n - 1));
-    }
+/** The screen's element numbered `id`, or null. */
+hmi::HMIELEMENT *item(hmi::HMISCREEN *screen, int id) {
+    return as_element(screen->ITEMBYID(id).get_void());
 }
 
 int live_index(int id) {
@@ -117,30 +52,28 @@ int live_index(int id) {
 /** The container object of element `parent` (0: the screen's own stack) for a child of kind `kind`, or null. */
 void *container_of(hmi::HMISCREEN *screen, int parent, int kind) {
     if (parent == 0) return kind == HMI_LIVE_STACK ? &screen->ROOT : nullptr;
-    const int at = index_of(screen->ITEMS, screen->COUNT.get(), parent);
-    return at < 0 ? nullptr : screen->ITEMS[at].get_void();
+    return item(screen, parent);
 }
 
-/** Puts `element` (id `id`) into `container` before child `before` and the drawing list before `draw_before`. */
-bool place(hmi::HMISCREEN *screen, void *container, int kind, void *element, int before, int draw_before) {
-    const int count = screen->COUNT.get();
-    if (count >= kItemsMax) return false;
-    const int slot = draw_before > 0 ? index_of(screen->ITEMS, count, draw_before) : count;
-    if (slot < 0 || !add_child(container, kind, element, before)) return false;
-    insert_at(screen->ITEMS, count, kItemsMax, slot, element);
-    screen->COUNT.set(static_cast<int16_t>(count + 1));
+/**
+ * Puts `element` into `container` before child `before` and into the drawing order before `draw_before` (0: last),
+ * followed by the parts it is made of; false when either is not there.
+ */
+bool place(hmi::HMISCREEN *screen, void *container, void *element, int before, int draw_before) {
+    hmi::HMIELEMENT *next_child = before > 0 ? item(screen, before) : nullptr;
+    hmi::HMIELEMENT *next_drawn = draw_before > 0 ? item(screen, draw_before) : nullptr;
+    if ((before > 0 && !next_child) || (draw_before > 0 && !next_drawn)) return false;
+    if (!static_cast<hmi::HMICONTAINER *>(container)->INSERTCHILD(as_element(element), next_child).get()) return false;
+    screen->INSERTITEM(as_element(element), next_drawn);
+    screen->ADOPT(as_element(element));
     return true;
 }
 
-/** Takes element `id` out of the drawing list and out of `container`. */
-void unplace(hmi::HMISCREEN *screen, void *container, int kind, int id) {
-    const int count = screen->COUNT.get();
-    const int at = index_of(screen->ITEMS, count, id);
-    if (at >= 0) {
-        remove_at(screen->ITEMS, count, at);
-        screen->COUNT.set(static_cast<int16_t>(count - 1));
-    }
-    remove_child(container, kind, id);
+/** Takes `element` and the parts it is made of out of the drawing order, and `element` out of `container`. */
+void unplace(hmi::HMISCREEN *screen, void *container, void *element) {
+    screen->DISOWN(as_element(element));
+    screen->REMOVEITEM(as_element(element));
+    static_cast<hmi::HMICONTAINER *>(container)->REMOVECHILD(as_element(element));
 }
 
 /** The shown screen, forgetting the entries of a screen that is gone. */
@@ -164,7 +97,7 @@ int hmi_unit_live_add(void *unit, int type, int parent, int parent_kind, int bef
     if (!element) return -1;
     const int id = screen->NEXTID.get();
     static_cast<hmi::HMIELEMENT *>(element)->SETID(id);
-    if (!place(screen, container, parent_kind, element, before, draw_before)) {
+    if (!place(screen, container, element, before, draw_before)) {
         hmi_factory_destroy(type, element);
         return -1;
     }
@@ -179,13 +112,13 @@ int hmi_unit_live_detach(void *unit, int element, int parent, int parent_kind) {
     int i = live_index(element);
     if (i >= 0 && !g_live[i].parent) return -1;
     if (i < 0) {
-        const int at = index_of(screen->ITEMS, screen->COUNT.get(), element);
+        void *compiled = item(screen, element);
         void *container = container_of(screen, parent, parent_kind);
-        if (at < 0 || !container || g_live_count >= kLiveMax) return -1;
+        if (!compiled || !container || g_live_count >= kLiveMax) return -1;
         i = g_live_count++;
-        g_live[i] = Live{element, -1, screen->ITEMS[at].get_void(), container, parent_kind};
+        g_live[i] = Live{element, -1, compiled, container, parent_kind};
     }
-    unplace(screen, g_live[i].parent, g_live[i].parent_kind, element);
+    unplace(screen, g_live[i].parent, g_live[i].element);
     g_live[i].parent = nullptr;
     return 0;
 }
@@ -195,7 +128,7 @@ int hmi_unit_live_attach(void *unit, int element, int parent, int parent_kind, i
     const int i = live_index(element);
     if (!screen || i < 0 || g_live[i].parent) return -1;
     void *container = container_of(screen, parent, parent_kind);
-    if (!container || !place(screen, container, parent_kind, g_live[i].element, before, draw_before)) return -1;
+    if (!container || !place(screen, container, g_live[i].element, before, draw_before)) return -1;
     g_live[i].parent = container;
     g_live[i].parent_kind = parent_kind;
     return element;
@@ -219,7 +152,7 @@ int hmi_unit_live_remove(void *unit, int element) {
     if (!screen || i < 0 || g_live[i].type < 0) return -1;
     for (int k = 0; k < g_live_count; k++)
         if (g_live[k].parent == g_live[i].element) return -1;
-    if (g_live[i].parent) unplace(screen, g_live[i].parent, g_live[i].parent_kind, element);
+    if (g_live[i].parent) unplace(screen, g_live[i].parent, g_live[i].element);
     hmi_factory_destroy(g_live[i].type, g_live[i].element);
     g_live[i] = g_live[--g_live_count];
     return 0;

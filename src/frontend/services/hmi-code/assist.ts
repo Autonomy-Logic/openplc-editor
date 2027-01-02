@@ -13,6 +13,7 @@ import { defaultHmiSettings } from '../../../middleware/shared/utils/hmi/setting
 import { hmiFixedDrawCalls } from '../../../middleware/shared/utils/hmi/widget-draw-checks'
 import { projectLibraryNames } from '../../../middleware/shared/utils/library/project-libraries'
 import type { OpenPLCStore } from '../../store'
+import { serializeDataTypesToST } from '../../utils/PLC/data-type-serializer'
 import { parseHmiFileUri } from './uris'
 
 const MARKER_OWNER = 'hmi-checks'
@@ -71,17 +72,21 @@ export function attachHmiCodeAssist(options: HmiCodeAssistOptions): { dispose():
   const { store, preview, monaco: api } = options
   const hmi = () => store.getState().project.data.hmi
   const catalogNow = async () => {
-    const { bundledLibraryNames, enabledLibraries } = store.getState()
-    return (await preview.catalog(hmi()?.widgets ?? [], projectLibraryNames(bundledLibraryNames, enabledLibraries)))
+    const { bundledLibraryNames, enabledLibraries, project } = store.getState()
+    const libraries = projectLibraryNames(bundledLibraryNames, enabledLibraries)
+    return (await preview.catalog(hmi()?.widgets ?? [], libraries, serializeDataTypesToST(project.data.dataTypes)))
       .catalog
   }
   let timer: ReturnType<typeof setTimeout> | null = null
   let disposed = false
+  /** The catalogue of the last check: completions read it, so a keystroke compiles no widget block. */
+  let lastCatalog: Awaited<ReturnType<typeof catalogNow>> | null = null
 
   const markAll = async (): Promise<void> => {
     const models = api.editor.getModels().filter((m) => parseHmiFileUri(m.uri.toString()) !== null)
     if (models.length === 0) return
     const catalog = await catalogNow()
+    lastCatalog = catalog
     const settings = hmi()?.settings ?? defaultHmiSettings()
     for (const model of models) {
       const file = parseHmiFileUri(model.uri.toString())
@@ -133,9 +138,15 @@ export function attachHmiCodeAssist(options: HmiCodeAssistOptions): { dispose():
   }
 
   const unsubscribe = store.subscribe((s) => s.project.data.hmi, schedule)
+  // What a block can use changed outside the HMI files: the kept catalogue is dropped, then checked anew.
+  const renew = (): void => {
+    lastCatalog = null
+    schedule()
+  }
+  const unsubscribeDataTypes = store.subscribe((s) => s.project.data.dataTypes, renew)
   const unsubscribeLibraries = store.subscribe(
     (s) => projectLibraryNames(s.bundledLibraryNames, s.enabledLibraries).join('\n'),
-    schedule,
+    renew,
   )
   const created = api.editor.onDidCreateModel((model) => {
     if (parseHmiFileUri(model.uri.toString()) !== null) schedule()
@@ -144,7 +155,7 @@ export function attachHmiCodeAssist(options: HmiCodeAssistOptions): { dispose():
     triggerCharacters: ['(', ',', "'", ' '],
     async provideCompletionItems(model, position) {
       if (parseHmiFileUri(model.uri.toString()) === null) return { suggestions: [] }
-      const catalog = await catalogNow()
+      const catalog = lastCatalog ?? (lastCatalog = await catalogNow())
       const settings = hmi()?.settings ?? defaultHmiSettings()
       const items = hmiCompletions(model.getValue(), model.getOffsetAt(position), catalog, settings)
       if (!items) return { suggestions: [] }
@@ -176,6 +187,7 @@ export function attachHmiCodeAssist(options: HmiCodeAssistOptions): { dispose():
       disposed = true
       if (timer) clearTimeout(timer)
       unsubscribe()
+      unsubscribeDataTypes()
       unsubscribeLibraries()
       created.dispose()
       completions.dispose()

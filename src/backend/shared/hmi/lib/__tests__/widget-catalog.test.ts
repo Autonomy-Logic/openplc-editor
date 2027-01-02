@@ -53,6 +53,7 @@ describe('widget catalogue', () => {
       HmiDiagram: 'Containers',
       HmiRect: 'Shapes',
       HmiEllipse: 'Shapes',
+      HmiArc: 'Shapes',
       HmiPolygon: 'Shapes',
       HmiLine: 'Shapes',
       HmiLabel: 'Display',

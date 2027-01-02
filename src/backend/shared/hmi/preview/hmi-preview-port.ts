@@ -25,6 +25,7 @@ import {
   hmiScreenMembers,
   type HmiWidgetLibrary,
 } from '../unit/generate-hmi-unit'
+import { splitPlcTypes } from '../unit/struct-access'
 import {
   buildHmiPreview,
   HMI_PREVIEW_PRELUDE_FLAGS,
@@ -103,13 +104,15 @@ export function createHmiPreviewPort(
     widgets: readonly HmiSourceFile[],
     names: readonly string[],
     selected: readonly unknown[],
+    types = '',
   ): HmiWidgetLibrary => {
     const key = [
+      splitPlcTypes(types).types,
       librariesVersion,
       names.join('\u0000'),
       widgets.map((w) => `${w.name}\u0000${w.source}`).join('\u0001'),
     ].join('\u0002')
-    if (catalogCache?.key !== key) catalogCache = { key, result: buildHmiWidgetCatalog(widgets, selected) }
+    if (catalogCache?.key !== key) catalogCache = { key, result: buildHmiWidgetCatalog(widgets, selected, types) }
     return catalogCache.result
   }
   /** A shipped file, or null when it cannot be read: the prelude is optional. */
@@ -215,8 +218,8 @@ export function createHmiPreviewPort(
         screenMembers: [...new Set(loaded.flatMap((l) => [...hmiScreenMembers(l.archive)]))],
       }
     },
-    async catalog(widgets, names) {
-      const library = catalogOf(widgets, names, await loadLibraries(names))
+    async catalog(widgets, names, types) {
+      const library = catalogOf(widgets, names, await loadLibraries(names), types)
       return { catalog: library.catalog, errors: library.errors }
     },
     async thumbnails(sources, scale) {
@@ -227,11 +230,12 @@ export function createHmiPreviewPort(
         sources.widgets,
         sources.settings,
         sources.projectNames,
+        sources.plcDeclarations,
         scale,
       ])
       if (thumbnailCache?.key !== key) {
         const result =
-          catalogOf(sources.widgets, sources.libraries, selected).errors.length > 0
+          catalogOf(sources.widgets, sources.libraries, selected, sources.plcDeclarations).errors.length > 0
             ? renderHmiThumbnails({ ...sources, widgets: [] }, scale, build, openSession)
             : renderHmiThumbnails(sources, scale, build, openSession)
         thumbnailCache = { key, result }

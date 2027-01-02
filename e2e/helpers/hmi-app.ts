@@ -10,6 +10,8 @@ import { join } from 'node:path'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { _electron as electron } from '@playwright/test'
 
+import { sizeWindowFromEnv } from './window-size'
+
 /** Where one spec keeps its project, user data and screenshots. */
 export interface HmiFixture {
   root: string
@@ -24,6 +26,8 @@ export interface HmiProject {
   /** ST of the Main program. */
   main: string
   globals?: Array<{ name: string; type: string; initialValue?: string; constant?: boolean }>
+  /** The project's data types, as project.json stores them; none by default. */
+  dataTypes?: object[]
   screens: Record<string, string>
   widgets?: Record<string, string>
   startScreen: string
@@ -53,7 +57,7 @@ export function writeHmiFixture(f: HmiFixture, project: HmiProject): void {
     JSON.stringify({
       meta: { name: f.name, type: 'plc-project' },
       data: {
-        dataTypes: [],
+        dataTypes: project.dataTypes ?? [],
         pous: [],
         configuration: {
           resource: {
@@ -156,6 +160,7 @@ export async function launchHmiApp(f: HmiFixture): Promise<{ app: ElectronApplic
         if (w.url().includes('index.html')) {
           await w.waitForLoadState('domcontentloaded')
           await countPreviewBuilds(w)
+          await sizeWindowFromEnv(app)
           return { app, page: w }
         }
       } catch {

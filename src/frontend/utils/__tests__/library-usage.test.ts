@@ -31,6 +31,15 @@ describe('findOwningLibrary', () => {
     expect(findOwningLibrary(SYSTEM, 'analogscale')?.name).toBe('demo-utils')
   })
 
+  it('names the library that declares a data type', () => {
+    const system = [
+      ...SYSTEM,
+      { ...lib('motion', ['MC_POWER']), structs: [{ name: 'AXIS_REF' }], enums: [{ name: 'AXIS_STATE' }] },
+    ]
+    expect(findOwningLibrary(system, 'axis_ref')?.name).toBe('motion')
+    expect(findOwningLibrary(system, 'AXIS_STATE')?.name).toBe('motion')
+  })
+
   it('answers nothing for a type no installed library provides', () => {
     expect(findOwningLibrary(SYSTEM, 'MY_STRUCT')).toBeUndefined()
   })

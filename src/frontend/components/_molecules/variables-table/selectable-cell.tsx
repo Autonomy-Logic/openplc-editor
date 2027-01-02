@@ -14,6 +14,7 @@ import { syncNodesWithVariables, syncNodesWithVariablesFBD } from '../../../util
 import { PYTHON_UNSUPPORTED_CLASSES } from '../../../utils/python/block-interface'
 import { safeUpper } from '../../../utils/safe-upper'
 import { InputWithRef } from '../../_atoms/input'
+import { LibraryDataTypesMenu } from '../../_atoms/library-data-types-menu'
 import { Select, SelectContent, SelectItem, SelectTrigger } from '../../_atoms/select'
 import { TypeChangeModal } from '../type-change-modal'
 import { ArrayModal } from './elements/array-modal'
@@ -291,15 +292,19 @@ const SelectableTypeCell = ({
                 )
               })}
 
-              <PrimitiveDropdown.Item
-                onSelect={() => {
-                  setArrayModalIsOpen(true)
-                  setPoppoverIsOpen(false)
-                }}
-                className='flex h-8 w-full cursor-pointer items-center justify-center py-1 outline-none hover:bg-neutral-100 data-[state=open]:bg-neutral-100 dark:hover:bg-neutral-900 data-[state=open]:dark:bg-neutral-900'
-              >
-                <span className='font-caption text-xs font-normal text-neutral-700 dark:text-neutral-500'>Array</span>
-              </PrimitiveDropdown.Item>
+              {!table.options.meta?.noArrayType && (
+                <PrimitiveDropdown.Item
+                  onSelect={() => {
+                    setArrayModalIsOpen(true)
+                    setPoppoverIsOpen(false)
+                  }}
+                  className='flex h-8 w-full cursor-pointer items-center justify-center py-1 outline-none hover:bg-neutral-100 data-[state=open]:bg-neutral-100 dark:hover:bg-neutral-900 data-[state=open]:dark:bg-neutral-900'
+                >
+                  <span className='font-caption text-xs font-normal text-neutral-700 dark:text-neutral-500'>Array</span>
+                </PrimitiveDropdown.Item>
+              )}
+
+              <LibraryDataTypesMenu onSelect={(type) => onSelect('user-data-type', type)} />
 
               {availableLibraryTypes.map((scope) => {
                 const filteredValues = scope.definition === 'system' ? filteredSystemLibraries : filteredUserLibraries
@@ -383,8 +388,11 @@ const SelectableClassCell = ({
    * about what a Python block accepts, and a class that stops being refused
    * should reappear in the dropdown by deleting one entry, not two.
    */
+  const offered = table.options.meta?.variableClasses
   const variableClasses = ALL_VARIABLE_CLASSES.filter(
-    (variableClass) => language !== 'python' || !(variableClass in PYTHON_UNSUPPORTED_CLASSES),
+    (variableClass) =>
+      (language !== 'python' || !(variableClass in PYTHON_UNSUPPORTED_CLASSES)) &&
+      (offered === undefined || offered.includes(variableClass)),
   )
 
   // Get the current value from the table

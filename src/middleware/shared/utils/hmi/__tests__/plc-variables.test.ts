@@ -1,5 +1,13 @@
 import type { PLCVariable } from '../../../ports/types'
-import { filterHmiVariableTree, HMI_GLOBALS_NODE, hmiPlcVariables, hmiVariableTree } from '../plc-variables'
+import {
+  filterHmiVariableTree,
+  HMI_GLOBALS_NODE,
+  hmiLibraryBlocksOfArchives,
+  hmiPlcListing,
+  hmiPlcVariables,
+  hmiVariablesBelow,
+  hmiVariableTree,
+} from '../plc-variables'
 
 const v = (name: string, value: string, extra: Partial<PLCVariable> = {}): PLCVariable => ({
   name,
@@ -94,7 +102,63 @@ describe('hmiPlcVariables', () => {
     })
     expect(variables).toEqual([
       { path: 'instance0.Main.Note', type: 'STRING(20)', initialValue: "'shift A'" },
+      { path: 'instance0.Main.Batch', type: 'Recipe', struct: true },
       { path: 'instance0.Main.Batch.Label', type: 'WSTRING[8]' },
+    ])
+  })
+
+  it('lists the fields of a structure declared by a library', () => {
+    const library = hmiLibraryBlocksOfArchives([
+      {
+        manifest: {
+          functionBlocks: [],
+          types: [
+            {
+              name: 'MOTOR',
+              displayName: 'Motor',
+              kind: 'struct',
+              fields: [
+                { name: 'RUNNING', displayName: 'Running', type: 'BOOL' },
+                { name: 'SPEED', displayName: 'Speed', type: 'REAL' },
+              ],
+            },
+          ],
+        },
+      },
+    ])
+    const variables = hmiPlcVariables(
+      {
+        pous: [
+          {
+            name: 'Main',
+            pouType: 'program',
+            body: { language: 'st', value: '' },
+            interface: {
+              variables: [
+                {
+                  name: 'Pump',
+                  type: { definition: 'user-data-type', value: 'Motor' },
+                  location: '',
+                  documentation: '',
+                },
+              ],
+            },
+          },
+        ],
+        configurations: {
+          resource: {
+            tasks: [],
+            instances: [{ name: 'instance0', program: 'Main', task: 'task0' }],
+            globalVariables: [],
+          },
+        },
+      },
+      library,
+    )
+    expect(variables).toEqual([
+      { path: 'instance0.Main.Pump', type: 'Motor', struct: true },
+      { path: 'instance0.Main.Pump.Running', type: 'BOOL' },
+      { path: 'instance0.Main.Pump.Speed', type: 'REAL' },
     ])
   })
 
@@ -188,5 +252,139 @@ describe('hmiVariableTree', () => {
     expect(shape(filterHmiVariableTree(hmiVariableTree(VARS), 'lev'))).toEqual([['instance0', [['Main', ['Level']]]]])
     expect(shape(filterHmiVariableTree(hmiVariableTree(VARS), 'alarm'))).toEqual([['Globals', ['AlarmOn']]])
     expect(filterHmiVariableTree(hmiVariableTree(VARS), 'nothing')).toEqual([])
+  })
+})
+
+describe('hmiVariablesBelow', () => {
+  it("lists a widget's variables: elementary ones as they are, structures whole with their fields", () => {
+    const library = hmiLibraryBlocksOfArchives([
+      {
+        manifest: {
+          functionBlocks: [],
+          types: [
+            {
+              name: 'POINT',
+              displayName: 'Point',
+              kind: 'struct',
+              fields: [{ name: 'X', displayName: 'X', type: 'REAL' }],
+            },
+            {
+              name: 'MOTOR',
+              displayName: 'Motor',
+              kind: 'struct',
+              fields: [
+                { name: 'RUNNING', displayName: 'Running', type: 'BOOL' },
+                { name: 'AT', displayName: 'At', type: 'Point' },
+              ],
+            },
+            { name: 'MODE', displayName: 'Mode', kind: 'enum' },
+            { kind: 'struct' },
+          ],
+        },
+      },
+    ])
+    const variables = hmiVariablesBelow(
+      [
+        { path: 'Running', type: 'bool' },
+        { path: 'Pump', type: 'Motor' },
+        { path: 'Tank', type: 'TankData' },
+        { path: 'Other', type: 'Unknown' },
+      ],
+      {
+        dataTypes: [
+          {
+            name: 'TankData',
+            derivation: 'structure',
+            variable: [{ name: 'Level', type: { definition: 'base-type', value: 'real' } }],
+          },
+        ],
+      },
+      library,
+    )
+    expect(variables).toEqual([
+      { path: 'Running', type: 'BOOL' },
+      { path: 'Pump', type: 'Motor', struct: true },
+      { path: 'Pump.Running', type: 'BOOL' },
+      { path: 'Pump.At', type: 'Point', struct: true },
+      { path: 'Pump.At.X', type: 'REAL' },
+      { path: 'Tank', type: 'TankData', struct: true },
+      { path: 'Tank.Level', type: 'REAL' },
+      { path: 'Other', type: 'Unknown' },
+    ])
+    expect(hmiVariablesBelow([{ path: 'Pump', type: 'Motor' }], {})).toEqual([{ path: 'Pump', type: 'Motor' }])
+  })
+})
+
+describe('hmiPlcListing', () => {
+  it('tells what it lists only in part or not at all, with the bounds of an array that has literal ones', () => {
+    const array = (name: string, dimension: string): PLCVariable => ({
+      ...v(name, 'real'),
+      type: {
+        definition: 'array',
+        value: `ARRAY[${dimension}] OF REAL`,
+        data: { baseType: { definition: 'base-type', value: 'real' }, dimensions: [{ dimension }] },
+      },
+    })
+    const { variables, cuts } = hmiPlcListing({
+      pous: [
+        {
+          name: 'Main',
+          pouType: 'program',
+          body: { language: 'st', value: '' },
+          interface: {
+            variables: [
+              array('Short', '0..31'),
+              array('Long', '0..99'),
+              array('Open', '0..N'),
+              { ...v('Mode', 'int'), type: { definition: 'user-data-type', value: 'Modes' } },
+            ],
+          },
+        },
+      ],
+      configurations: {
+        resource: {
+          tasks: [],
+          instances: [{ name: 'instance0', task: 'task0', program: 'Main' }],
+          globalVariables: [],
+        },
+      },
+    })
+    expect(variables.filter((x) => !x.source)).toHaveLength(64)
+    expect(cuts).toEqual([
+      { path: 'instance0.Main.Long', ranges: [[0, 99]] },
+      { path: 'instance0.Main.Open' },
+      { path: 'instance0.Main.Mode' },
+    ])
+  })
+
+  it('lists the elements of an array field of a library structure', () => {
+    const blocks = hmiLibraryBlocksOfArchives([
+      {
+        manifest: {
+          functionBlocks: [],
+          types: [
+            {
+              name: 'MOTOR',
+              kind: 'struct',
+              fields: [
+                { name: 'X', type: 'REAL' },
+                {
+                  name: 'BUF',
+                  type: '__INLINE_ARRAY_REAL',
+                  arrayDimensions: [{ start: 0, end: 1 }],
+                  elementTypeName: 'REAL',
+                },
+              ],
+            },
+          ],
+        },
+      },
+    ])
+    expect(hmiVariablesBelow([{ path: 'M', type: 'Motor' }], {}, blocks).map((x) => x.path)).toEqual([
+      'M',
+      'M.X',
+      'M.BUF[0]',
+      'M.BUF[1]',
+    ])
   })
 })

@@ -9,8 +9,9 @@ import {
   eventStatement,
   nextElementName,
   pasteDeclarations,
+  statesStatement,
 } from './designer-edits'
-import type { DesignerModel } from './designer-model'
+import { type DesignerModel, type DesignerStateRow, type DesignerStates, STATE_OPERATORS } from './designer-model'
 
 export interface CopiedElement {
   name: string
@@ -27,7 +28,11 @@ export interface DesignerClipboard {
   elements: CopiedElement[]
   bindings: Array<{ element: string; property: string; variable: string }>
   events: Array<{ element: string; event: string; code: string }>
+  /** The conditions on the copied elements' properties; absent in a payload written before they were copied. */
+  states?: CopiedStates[]
 }
+
+type CopiedStates = Pick<DesignerStates, 'element' | 'property' | 'rows' | 'otherwise'>
 
 const same = (a: string, b: string): boolean => a.toUpperCase() === b.toUpperCase()
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
@@ -62,13 +67,16 @@ export function copyElements(model: DesignerModel, names: readonly string[]): De
       .filter((b) => copied(b.element))
       .map(({ element, property, variable }) => ({ element, property, variable })),
     events: model.events.filter((e) => copied(e.element)).map(({ element, event, code }) => ({ element, event, code })),
+    states: model.states
+      .filter((s) => copied(s.element))
+      .map(({ element, property, rows, otherwise }) => ({ element, property, rows, otherwise })),
   }
 }
 
 /** Reads a clipboard payload that came from outside, such as the system clipboard; null when it is not one. */
 export function parseDesignerClipboard(value: unknown): DesignerClipboard | null {
   if (!isRecord(value) || value.kind !== 'openplc-hmi-elements' || value.version !== 1) return null
-  const { elements, bindings, events } = value
+  const { elements, bindings, events, states } = value
   if (!Array.isArray(elements) || !Array.isArray(bindings) || !Array.isArray(events)) return null
   const parsed: DesignerClipboard = { kind: 'openplc-hmi-elements', version: 1, elements: [], bindings: [], events: [] }
   for (const e of elements) {
@@ -89,6 +97,22 @@ export function parseDesignerClipboard(value: unknown): DesignerClipboard | null
   for (const e of events) {
     if (!isRecord(e) || !isString(e.element) || !isString(e.event) || !isString(e.code)) return null
     parsed.events.push({ element: e.element, event: e.event, code: e.code })
+  }
+  if (states !== undefined) {
+    if (!Array.isArray(states)) return null
+    parsed.states = []
+    for (const s of states) {
+      if (!isRecord(s) || !isString(s.element) || !isString(s.property) || !isString(s.otherwise)) return null
+      if (!Array.isArray(s.rows)) return null
+      const rows: DesignerStateRow[] = []
+      for (const r of s.rows) {
+        if (!isRecord(r) || !isString(r.variable) || !isString(r.operand) || !isString(r.value)) return null
+        const operator = STATE_OPERATORS.find((o) => o === r.operator)
+        if (operator === undefined) return null
+        rows.push({ variable: r.variable, operator, operand: r.operand, value: r.value })
+      }
+      parsed.states.push({ element: s.element, property: s.property, rows, otherwise: s.otherwise })
+    }
   }
   return parsed.elements.length > 0 ? parsed : null
 }
@@ -129,6 +153,7 @@ export function pasteElements(
   const result = pasteDeclarations(source, model, elements, parent, before, [
     ...clipboard.bindings.map((b) => bindingStatement(model, renamed(b.element), b.property, b.variable)),
     ...clipboard.events.map((e) => eventStatement(model, renamed(e.element), e.event, e.code)),
+    ...(clipboard.states ?? []).map((s) => statesStatement(model, renamed(s.element), s.property, s)),
   ])
   return result.ok ? { ...result, names: elements.map((e) => e.name) } : result
 }

@@ -25,6 +25,10 @@ export interface LibraryFixture {
   globals: GlobalVariableFixture[]
   lists: GlobalVariableListFixture[]
   functionBlocks: Record<string, string>
+  /** The library's data types, as `project.json` stores them. */
+  dataTypes?: object[]
+  /** Widget blocks by name, written under `hmi/widgets/`. */
+  widgets?: Record<string, string>
 }
 
 export interface ConsumerFixture {
@@ -119,7 +123,7 @@ export function writeLibraryProject(rootName: string, fixture: LibraryFixture): 
     JSON.stringify({
       meta: { name: fixture.name, type: 'plc-library' },
       data: {
-        dataTypes: [],
+        dataTypes: fixture.dataTypes ?? [],
         pous: [],
         globalVariableLists: fixture.lists.map((list) => ({
           name: list.name,
@@ -149,6 +153,10 @@ export function writeLibraryProject(rootName: string, fixture: LibraryFixture): 
   )
   for (const [name, source] of Object.entries(fixture.functionBlocks)) {
     writeFileSync(join(project, 'pous', 'function-blocks', `${name}.st`), source)
+  }
+  if (fixture.widgets) mkdirSync(join(project, 'hmi', 'widgets'), { recursive: true })
+  for (const [name, source] of Object.entries(fixture.widgets ?? {})) {
+    writeFileSync(join(project, 'hmi', 'widgets', `${name}.st`), source)
   }
   writeDevice(project)
   writeProfile(userData, fixture.name, project)

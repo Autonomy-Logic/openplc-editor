@@ -30,6 +30,7 @@ function setup(source: string) {
     },
     bind: ignore,
     setEvent: ignore,
+    setStates: ignore,
     rename: (_element, name) => {
       renamed.push(name)
     },
@@ -77,7 +78,7 @@ describe('PropertiesCard', () => {
   it('shows each property group on its tab, and collapses to its header', () => {
     setup('FUNCTION_BLOCK S EXTENDS HmiScreen\n  VAR\n    Title : HmiLabel;\n  END_VAR\nEND_FUNCTION_BLOCK\n')
     fireEvent.click(screen.getByTestId('hmi-prop-tab-actions'))
-    expect(screen.getByText('This widget has no actions.')).toBeTruthy()
+    expect(screen.getByTestId('hmi-state-new')).toBeTruthy()
     fireEvent.click(screen.getByTestId('hmi-prop-tab-style'))
     expect(screen.getByText('This widget has no style properties.')).toBeTruthy()
     fireEvent.click(screen.getByTestId('hmi-properties-collapse'))
@@ -155,6 +156,7 @@ function trend(decl: string, body = '', variables: HmiPlcVariable[] = []) {
         },
         bind: ignore,
         setEvent: ignore,
+        setStates: ignore,
         rename: ignore,
         remove: ignore,
         removeSeries: (e, i) => {

@@ -19,7 +19,10 @@ function childrenOf(model: DesignerModel, parent: string | null): DesignerElemen
 export function Outline(props: {
   model: DesignerModel
   selection: readonly string[]
-  onSelect: (name: string) => void
+  /** The element whose children are listed, itself left out; null or absent lists the screen's elements. */
+  root?: string | null
+  /** `add`: the click held Shift, Ctrl or Command, so the element joins or leaves the selection. */
+  onSelect: (name: string, add: boolean) => void
   /** Moves an element one place up (-1) or down (1) among its siblings. */
   onShift: (name: string, step: -1 | 1) => void
   /** Whether an element of this type holds others, and so gets an arrow. */
@@ -40,7 +43,7 @@ export function Outline(props: {
             aria-selected={selected}
             tabIndex={0}
             data-testid={`hmi-outline-${e.name}`}
-            onClick={() => props.onSelect(e.name)}
+            onClick={(event) => props.onSelect(e.name, event.shiftKey || event.metaKey || event.ctrlKey)}
             onKeyDown={(event) => {
               if (event.altKey && event.key === 'ArrowUp') props.onShift(e.name, -1)
               if (event.altKey && event.key === 'ArrowDown') props.onShift(e.name, 1)
@@ -81,7 +84,7 @@ export function Outline(props: {
     })
   return (
     <ul role='tree' aria-label='Elements' className='flex flex-col py-1' data-testid='hmi-outline'>
-      {render(null, 0)}
+      {render(props.root ?? null, 0)}
     </ul>
   )
 }
